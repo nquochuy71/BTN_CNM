@@ -10,6 +10,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { QUERY_KEYS } from "@/constants/query-keys";
 import { ConversationResponseData } from "@/types/conversation";
 import { MessageResponse } from "@/types/chat";
+import { playNotificationSound } from "@/utils/sound";
 
 interface SelectedConversation {
     _id: string;
@@ -36,6 +37,13 @@ export default function ChatPage() {
         if (!socketChat) return;
 
         const handleNewMessage = (msg: MessageResponse) => {
+            // Play notification sound for new message from other user
+            const isFromOther = msg.senderId !== user?.id;
+            if (isFromOther) {
+                console.log('🔔 Playing notification sound for message from:', msg.senderId);
+                playNotificationSound();
+            }
+
             // Update conversation lastMessage in query cache
             queryClient.setQueryData<{ data: ConversationResponseData[] }>(
                 [QUERY_KEYS.CONVERSATION_BY_USER, user?.id],
@@ -44,10 +52,6 @@ export default function ChatPage() {
 
                     const updatedConversations = oldData.data.map(conv => {
                         if (conv._id === msg.conversationId) {
-                            // Increment unread count only if:
-                            // 1. Message is from someone else
-                            // 2. User is not currently viewing this conversation
-                            const isFromOther = msg.senderId !== user?.id;
                             const isNotSelected = selectedConversation?._id !== msg.conversationId;
                             const newUnreadCount = isFromOther && isNotSelected
                                 ? (conv.unreadCount || 0) + 1
