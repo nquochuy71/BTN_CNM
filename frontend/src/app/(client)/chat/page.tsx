@@ -44,6 +44,15 @@ export default function ChatPage() {
 
                     const updatedConversations = oldData.data.map(conv => {
                         if (conv._id === msg.conversationId) {
+                            // Increment unread count only if:
+                            // 1. Message is from someone else
+                            // 2. User is not currently viewing this conversation
+                            const isFromOther = msg.senderId !== user?.id;
+                            const isNotSelected = selectedConversation?._id !== msg.conversationId;
+                            const newUnreadCount = isFromOther && isNotSelected
+                                ? (conv.unreadCount || 0) + 1
+                                : conv.unreadCount || 0;
+
                             return {
                                 ...conv,
                                 lastMessage: {
@@ -54,6 +63,7 @@ export default function ChatPage() {
                                     senderId: msg.senderId,
                                 },
                                 lastMessageAt: msg.createdAt,
+                                unreadCount: newUnreadCount,
                             };
                         }
                         return conv;
@@ -71,12 +81,35 @@ export default function ChatPage() {
             );
         };
 
+        // Handle conversation marked as read - set unreadCount to 0
+        const handleConversationRead = (data: { conversationId: string; userId: string }) => {
+            if (data.userId !== user?.id) return; // Only update for current user
+
+            queryClient.setQueryData<{ data: ConversationResponseData[] }>(
+                [QUERY_KEYS.CONVERSATION_BY_USER, user?.id],
+                (oldData) => {
+                    if (!oldData) return oldData;
+
+                    const updatedConversations = oldData.data.map(conv => {
+                        if (conv._id === data.conversationId) {
+                            return { ...conv, unreadCount: 0 };
+                        }
+                        return conv;
+                    });
+
+                    return { ...oldData, data: updatedConversations };
+                }
+            );
+        };
+
         socketChat.on("message:new", handleNewMessage);
+        socketChat.on("conversation:read", handleConversationRead);
 
         return () => {
             socketChat.off("message:new", handleNewMessage);
+            socketChat.off("conversation:read", handleConversationRead);
         };
-    }, [socketChat, user?.id, queryClient]);
+    }, [socketChat, user?.id, queryClient, selectedConversation]);
 
     return (
         <Box

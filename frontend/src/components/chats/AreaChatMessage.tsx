@@ -169,11 +169,14 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         return 10000 - totalOlderMessages;
     }, [pages]);
 
-    // Join conversation room
+    // Join conversation room and mark as read
     useEffect(() => {
         if (!socketChat || !selectedConversation._id) return;
 
         socketChat.emit("room", { conversationId: selectedConversation._id });
+
+        // Mark conversation as read when opening
+        socketChat.emit("conversation:markRead", { conversationId: selectedConversation._id });
 
         return () => {
             // No leave event in backend, just clean up
@@ -246,6 +249,9 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         const handleNewMessage = (msg: MessageResponse) => {
             // Only add if message belongs to this conversation
             if (msg.conversationId !== selectedConversation._id) return;
+
+            // Mark conversation as read immediately when receiving new message in active conversation
+            socketChat.emit("conversation:markRead", { conversationId: selectedConversation._id });
 
             queryClient.setQueryData<InfiniteData<MessagesResponse>>(
                 [QUERY_KEYS.CHATS, selectedConversation._id],

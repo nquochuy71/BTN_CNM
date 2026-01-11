@@ -17,9 +17,7 @@ export interface ConversationResponseData {
     type: ConversationTypeEnum;
     isBlocked: boolean;
     quickReaction: string;
-    unreadCount: {
-        _id: string;
-    };
+    unreadCount?: number;
     participants: Array<{
         user: ConversationParticipantUser;
         joinedAt: Date;

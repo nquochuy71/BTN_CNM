@@ -19,6 +19,7 @@ import { ReactMessageDto } from './dto/react-message.dto';
 import { EditMessageDto } from './dto/edit-message.dto';
 import { ChangeQuickReactionDto } from './dto/change-quick-reaction';
 import { UpdateNicknameDto } from 'src/conversation/dto/update-conversation.dto';
+import { MarkReadDto } from './dto/mark-read.dto';
 
 // Map để lưu userId -> Set<socketId> (support multiple connections per user)
 const userSockets = new Map<string, Set<string>>();
@@ -157,8 +158,19 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
       await this.conversationService.updateLastMessage(
         data.conversationId.toString(),
-        savedMessage._id.toString()
+        data.type === 'IMAGE'
+          ? 'Đã gửi một ảnh'
+          : data.type === 'VIDEO'
+            ? 'Đã gửi một video'
+            : data.type === 'FILE'
+              ? 'Đã gửi một tập tin'
+              : data.type === 'EMOJI'
+                ? data.content // Emoji content itself
+                : data.content
       );
+
+      // Auto mark read for sender
+      await this.conversationService.markAsRead(data.conversationId.toString(), userId);
 
       return { success: true, message: savedMessage };
     } catch (err) {
@@ -323,6 +335,29 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     } catch (err) {
       this.logger.error('Failed to change nickname', err);
       return { success: false, error: 'Failed to change nickname' };
+    }
+  }
+
+  @SubscribeMessage('conversation:markRead')
+  async handleMarkRead(@MessageBody() data: MarkReadDto, @ConnectedSocket() client: Socket) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      await this.conversationService.markAsRead(data.conversationId, userId);
+
+      // Notify all clients in the room that user has read
+      this.server.to(`room:${data.conversationId}`).emit('conversation:read', {
+        conversationId: data.conversationId,
+        userId: userId,
+      });
+
+      return { success: true };
+    } catch (err) {
+      this.logger.error('Failed to mark as read', err);
+      return { success: false, error: 'Failed to mark as read' };
     }
   }
 }

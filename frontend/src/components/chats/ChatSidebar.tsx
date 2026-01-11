@@ -400,9 +400,10 @@ export default function ChatSidebar({
                                                 <Typography
                                                     noWrap
                                                     variant="body2"
-                                                    color="#65676b"
+                                                    color={conversation.unreadCount && conversation.unreadCount > 0 ? "#050505" : "#65676b"}
                                                     component="span"
                                                     fontSize={13}
+                                                    fontWeight={conversation.unreadCount && conversation.unreadCount > 0 ? 600 : 400}
                                                     sx={{ flex: 1 }}
                                                 >
                                                     {conversation.lastMessage
@@ -415,20 +416,22 @@ export default function ChatSidebar({
                                             </Box>
                                         }
                                     />
-                                    {conversation.lastMessage && (
+                                    {conversation.unreadCount && conversation.unreadCount > 0 ? (
                                         <Badge
-                                            badgeContent=" "
+                                            badgeContent={conversation.unreadCount}
+                                            color="primary"
                                             sx={{
                                                 '& .MuiBadge-badge': {
                                                     backgroundColor: '#1877f2',
-                                                    width: 12,
-                                                    height: 12,
-                                                    borderRadius: '50%',
-                                                    minWidth: 12,
+                                                    minWidth: 20,
+                                                    height: 20,
+                                                    borderRadius: 10,
+                                                    fontSize: 11,
+                                                    fontWeight: 600,
                                                 },
                                             }}
                                         />
-                                    )}
+                                    ) : null}
                                 </ListItemButton>
                             );
                         })}
