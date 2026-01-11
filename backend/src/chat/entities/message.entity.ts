@@ -41,11 +41,11 @@ export class Message {
   @Prop({ type: String, required: true, maxlength: 5000 })
   content: string; // Nội dung text hoặc URL của file/image (max 5000 chars)
 
-  @Prop({ type: { userId: Types.ObjectId, emotionType: String } })
+  @Prop({ type: [{ userId: Types.ObjectId, emotionType: String }], default: [] })
   emotions?: {
     userId: Types.ObjectId;
     emotionType: EmotionType; // Loại cảm xúc, ví dụ: 'LIKE', 'LOVE', 'FUNNY', 'SAD', 'ANGRY'
-  };
+  }[];
 
   @Prop({ type: [String] })
   attachments?: string[]; // Danh sách file đính kèm

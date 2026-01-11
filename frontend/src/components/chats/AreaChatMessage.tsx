@@ -9,14 +9,28 @@ import {
     TextField,
     Badge,
     CircularProgress,
+    Dialog,
+    DialogTitle,
+    DialogContent,
+    Tabs,
+    Tab,
+    List,
+    ListItem,
+    ListItemAvatar,
+    ListItemText,
 } from "@mui/material";
+import CloseIcon from "@mui/icons-material/Close";
 import SendIcon from "@mui/icons-material/Send";
 import VideocamIcon from "@mui/icons-material/Videocam";
 import CallIcon from "@mui/icons-material/Call";
 import InfoIcon from "@mui/icons-material/Info";
+import { EmotionType, MessageReactedEvent, ReactMessagePayload } from "@/types/chat";
+import { Popover } from "@mui/material";
 import InsertPhotoIcon from "@mui/icons-material/InsertPhoto";
 import EmojiEmotionsIcon from "@mui/icons-material/EmojiEmotions";
 import AddCircleIcon from "@mui/icons-material/AddCircle";
+import MoreVertIcon from "@mui/icons-material/MoreVert";
+import ReplyIcon from "@mui/icons-material/Reply";
 import { useChatByConversationId } from "@/queries/useChatQueries";
 import { MessageResponse, SendMessagePayload } from "@/types/chat";
 import { formatTime } from "@/utils/formatDate";
@@ -37,10 +51,29 @@ interface SelectedConversation {
     lastActive?: string;
 }
 
-
+const EMOJI_MAP: Record<EmotionType, string> = {
+    LIKE: '👍',
+    LOVE: '❤️',
+    FUNNY: '😆',
+    SAD: '😢',
+    ANGRY: '😠',
+};
+const EMOJI_LIST: EmotionType[] = ['LIKE', 'LOVE', 'FUNNY', 'SAD', 'ANGRY'];
 
 export default function AreaChatMessages({ selectedConversation, userId }: { selectedConversation: SelectedConversation, userId: string }) {
     const { socketChat } = useSocket();
+    const [reactionAnchor, setReactionAnchor] = useState<{
+        element: HTMLElement | null;
+        messageId: string | null;
+    }>({ element: null, messageId: null });
+
+    // State cho modal danh sách người react
+    const [reactionDetailOpen, setReactionDetailOpen] = useState(false);
+    const [selectedMessageReactions, setSelectedMessageReactions] = useState<{
+        messageId: string;
+        emotions: { userId: string; emotionType: EmotionType }[];
+    } | null>(null);
+    const [activeTab, setActiveTab] = useState<'ALL' | EmotionType>('ALL');
     const queryClient = useQueryClient();
     const virtuosoRef = useRef<VirtuosoHandle>(null);
 
@@ -110,7 +143,66 @@ export default function AreaChatMessages({ selectedConversation, userId }: { sel
             // No leave event in backend, just clean up
         };
     }, [socketChat, selectedConversation._id]);
+    const handleCloseReactions = () => {
+        setReactionAnchor({ element: null, messageId: null });
+    };
+    const handleReact = (emotionType: EmotionType) => {
+        if (!socketChat || !reactionAnchor.messageId) return;
+        const payload: ReactMessagePayload = {
+            messageId: reactionAnchor.messageId,
+            conversationId: selectedConversation._id,
+            emotionType,
+        };
+        socketChat.emit('message:react', payload);
+        handleCloseReactions();
+    }
+    const handleMessageReacted = (data: MessageReactedEvent) => {
+        queryClient.setQueryData<InfiniteData<MessagesResponse>>(
+            [QUERY_KEYS.CHATS, selectedConversation._id],
+            (oldData) => {
+                if (!oldData) return oldData;
+                const newPages = oldData.pages.map((page) => ({
+                    ...page,
+                    data: page.data.map((msg) =>
+                        msg._id === data.messageId
+                            ? { ...msg, emotions: data.emotions }
+                            : msg
+                    ),
+                }));
+                return { ...oldData, pages: newPages };
+            }
+        );
+    };
+    const handleOpenReactions = (event: React.MouseEvent<HTMLElement>, messageId: string) => {
+        setReactionAnchor({ element: event.currentTarget, messageId });
+    };
 
+    // Handlers cho modal chi tiết reactions
+    const handleOpenReactionDetail = (message: MessageResponse) => {
+        if (message.emotions && message.emotions.length > 0) {
+            setSelectedMessageReactions({
+                messageId: message._id,
+                emotions: message.emotions,
+            });
+            setActiveTab('ALL');
+            setReactionDetailOpen(true);
+        }
+    };
+
+    const handleCloseReactionDetail = () => {
+        setReactionDetailOpen(false);
+        setSelectedMessageReactions(null);
+    };
+
+    // Handler để gỡ reaction
+    const handleUnreact = (messageId: string) => {
+        if (!socketChat) return;
+        socketChat.emit('message:unreact', {
+            messageId,
+            conversationId: selectedConversation._id,
+        });
+        handleCloseReactionDetail();
+    };
     // Listen for new messages
     useEffect(() => {
         if (!socketChat) return;
@@ -146,9 +238,11 @@ export default function AreaChatMessages({ selectedConversation, userId }: { sel
         };
 
         socketChat.on("message:new", handleNewMessage);
+        socketChat.on("message:reacted", handleMessageReacted);
 
         return () => {
             socketChat.off("message:new", handleNewMessage);
+            socketChat.off("message:reacted", handleMessageReacted);
         };
     }, [socketChat, selectedConversation._id, queryClient]);
 
@@ -351,7 +445,7 @@ export default function AreaChatMessages({ selectedConversation, userId }: { sel
                                                 {formatTime(message.createdAt)}
                                             </Typography>
                                         }
-                                        <Paper
+                                        {/* <Paper
                                             sx={{
                                                 p: 1.5,
                                                 bgcolor: isOwn ? "#1877f2" : "#f0f2f5",
@@ -362,7 +456,104 @@ export default function AreaChatMessages({ selectedConversation, userId }: { sel
                                             }}
                                         >
                                             <Typography fontSize={15}>{message.content}</Typography>
-                                        </Paper>
+                                        </Paper> */}
+                                        <Box sx={{ position: 'relative', display: 'flex', flexDirection: isOwn ? 'row' : 'row-reverse', alignItems: 'center', gap: 0.5 }}>
+                                            {/* 3-Action box - show on hover */}
+                                            <Box
+                                                sx={{
+                                                    display: 'flex',
+                                                    flexDirection: isOwn ? 'row' : 'row-reverse',
+                                                    alignItems: 'center',
+                                                    gap: 0.25,
+                                                    opacity: 0,
+                                                    '.MuiBox-root:hover > &': { opacity: 1 },
+                                                    transition: 'opacity 0.15s',
+                                                }}
+                                            >
+                                                <IconButton size="small" sx={{ p: 0.5, color: '#65676b' }}>
+                                                    <MoreVertIcon sx={{ fontSize: 18 }} />
+                                                </IconButton>
+                                                <IconButton size="small" sx={{ p: 0.5, color: '#65676b' }}>
+                                                    <ReplyIcon sx={{ fontSize: 18 }} />
+                                                </IconButton>
+                                                <IconButton
+                                                    size="small"
+                                                    onClick={(e) => handleOpenReactions(e, message._id)}
+                                                    sx={{ p: 0.5, color: '#65676b' }}
+                                                >
+                                                    <EmojiEmotionsIcon sx={{ fontSize: 18 }} />
+                                                </IconButton>
+                                            </Box>
+                                            <Paper
+                                                sx={{
+                                                    p: 1.5,
+                                                    bgcolor: isOwn ? "#1877f2" : "#f0f2f5",
+                                                    color: isOwn ? "white" : "#050505",
+                                                    borderRadius: 4,
+                                                    wordBreak: "break-word",
+                                                    boxShadow: "none",
+                                                }}
+                                            >
+                                                <Typography fontSize={15}>{message.content}</Typography>
+                                            </Paper>
+                                            {/* Display reactions - stacked & clickable */}
+                                            {message.emotions && message.emotions.length > 0 && (
+                                                <Box
+                                                    onClick={() => handleOpenReactionDetail(message)}
+                                                    sx={{
+                                                        position: 'absolute',
+                                                        bottom: -10,
+                                                        [isOwn ? 'left' : 'right']: 60,
+                                                        display: 'flex',
+                                                        alignItems: 'center',
+                                                        bgcolor: 'white',
+                                                        borderRadius: 3,
+                                                        px: 0.5,
+                                                        py: 0.25,
+                                                        boxShadow: '0 1px 3px rgba(0,0,0,0.12)',
+                                                        cursor: 'pointer',
+                                                        '&:hover': { boxShadow: '0 2px 6px rgba(0,0,0,0.2)' },
+                                                    }}
+                                                >
+                                                    {/* Stacked emoji icons */}
+                                                    <Box sx={{ display: 'flex', position: 'relative', height: 18 }}>
+                                                        {Object.keys(
+                                                            message.emotions.reduce((acc, e) => {
+                                                                acc[e.emotionType] = true;
+                                                                return acc;
+                                                            }, {} as Record<string, boolean>)
+                                                        ).slice(0, 3).map((type, index) => (
+                                                            <Box
+                                                                key={type}
+                                                                sx={{
+                                                                    position: index === 0 ? 'relative' : 'absolute',
+                                                                    left: index === 0 ? 0 : index * 10,
+                                                                    fontSize: 14,
+                                                                    zIndex: 3 - index,
+                                                                    bgcolor: 'white',
+                                                                    borderRadius: '50%',
+                                                                    lineHeight: 1,
+                                                                }}
+                                                            >
+                                                                {EMOJI_MAP[type as EmotionType]}
+                                                            </Box>
+                                                        ))}
+                                                    </Box>
+                                                    {/* Total count */}
+                                                    {/* <Typography
+                                                        sx={{
+                                                            fontSize: 12,
+                                                            color: '#65676b',
+                                                            ml: Object.keys(
+                                                                message.emotions.reduce((acc, e) => { acc[e.emotionType] = true; return acc; }, {} as Record<string, boolean>)
+                                                            ).length > 1 ? 2 : 0.5,
+                                                        }}
+                                                    >
+                                                        {message.emotions.length}
+                                                    </Typography> */}
+                                                </Box>
+                                            )}
+                                        </Box>
                                         {!isOwn &&
                                             <Typography
                                                 variant="caption"
@@ -380,6 +571,177 @@ export default function AreaChatMessages({ selectedConversation, userId }: { sel
                     />
                 )}
             </Box>
+            {/* Reaction Emoji Picker Popover */}
+            <Popover
+                open={Boolean(reactionAnchor.element)}
+                anchorEl={reactionAnchor.element}
+                onClose={handleCloseReactions}
+                anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
+                transformOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+                slotProps={{
+                    paper: {
+                        sx: {
+                            borderRadius: 5,
+                            p: 0.5,
+                            display: 'flex',
+                            gap: 0.5,
+                            boxShadow: '0 2px 12px rgba(0,0,0,0.15)',
+                            bgcolor: '#242526',
+                        },
+                    },
+                }}
+            >
+                {EMOJI_LIST.map((type) => {
+                    // Check if user already reacted with this emoji
+                    const currentMessage = allMessages.find(m => m._id === reactionAnchor.messageId);
+                    const isSelected = currentMessage?.emotions?.some(
+                        e => e.userId === userId && e.emotionType === type
+                    );
+
+                    return (
+                        <IconButton
+                            key={type}
+                            size="small"
+                            onClick={() => handleReact(type)}
+                            sx={{
+                                fontSize: 24,
+                                p: 0.75,
+                                borderRadius: '50%',
+                                bgcolor: isSelected ? 'rgba(238, 237, 237, 0.1)' : 'transparent',
+                                // boxShadow: isSelected ? '0 0 0 2px rgba(201, 201, 201, 1)' : 'none',
+                                '&:hover': {
+                                    // transform: 'scale(1.2)',
+                                    bgcolor: isSelected ? 'rgba(238, 237, 237, 0.1)' : 'rgba(255,255,255,0.1)',
+                                },
+                                transition: 'all 0.15s',
+                                color: "white"
+                            }}
+                        >
+                            {EMOJI_MAP[type]}
+                        </IconButton>
+                    );
+                })}
+            </Popover>
+
+            {/* Reaction Detail Modal - Dark Mode */}
+            <Dialog
+                open={reactionDetailOpen}
+                onClose={handleCloseReactionDetail}
+                maxWidth="xs"
+                fullWidth
+                PaperProps={{
+                    sx: {
+                        borderRadius: 3,
+                        bgcolor: 'white',
+                        color: '#424242ff',
+                    }
+                }}
+            >
+                <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', pb: 0, color: '#424242ff' }}>
+                    <Typography fontWeight={600} color="#424242ff">Cảm xúc về tin nhắn</Typography>
+                    <IconButton size="small" onClick={handleCloseReactionDetail} sx={{ color: '#424242ff' }}>
+                        <CloseIcon fontSize="small" />
+                    </IconButton>
+                </DialogTitle>
+
+                <DialogContent sx={{ pt: 1, bgcolor: "white" }}>
+                    {selectedMessageReactions && (
+                        <>
+                            {/* Tabs */}
+                            <Tabs
+                                value={activeTab}
+                                onChange={(_, newValue) => setActiveTab(newValue)}
+                                variant="scrollable"
+                                scrollButtons="auto"
+                                sx={{
+                                    minHeight: 40,
+                                    borderBottom: '1px solid #3e4042',
+                                    '& .MuiTab-root': {
+                                        minHeight: 40,
+                                        textTransform: 'none',
+                                        color: '#424242ff',
+                                        '&.Mui-selected': { color: '#2d88ff' },
+                                    },
+                                    '& .MuiTabs-indicator': { bgcolor: '#2d88ff' },
+                                }}
+                            >
+                                <Tab
+                                    value="ALL"
+                                    label={`Tất cả ${selectedMessageReactions.emotions.length}`}
+                                />
+                                {Object.entries(
+                                    selectedMessageReactions.emotions.reduce((acc, e) => {
+                                        acc[e.emotionType] = (acc[e.emotionType] || 0) + 1;
+                                        return acc;
+                                    }, {} as Record<string, number>)
+                                ).map(([type, count]) => (
+                                    <Tab
+                                        key={type}
+                                        value={type}
+                                        label={
+                                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                                                <span>{EMOJI_MAP[type as EmotionType]}</span>
+                                                <span>{count}</span>
+                                            </Box>
+                                        }
+                                    />
+                                ))}
+                            </Tabs>
+
+                            {/* User list */}
+                            <List sx={{ pt: 1 }}>
+                                {selectedMessageReactions.emotions
+                                    .filter(e => activeTab === 'ALL' || e.emotionType === activeTab)
+                                    .map((emotion, index) => (
+                                        <ListItem
+                                            key={`${emotion.userId}-${index}`}
+                                            sx={{
+                                                padding: 1,
+                                                cursor: emotion.userId === userId ? 'pointer' : 'default',
+                                                borderRadius: 2,
+
+                                                '&:hover': emotion.userId === userId ? { bgcolor: 'rgba(228, 228, 228, 0.5)' } : {},
+                                            }}
+                                            onClick={() => {
+                                                if (emotion.userId === userId && selectedMessageReactions) {
+                                                    handleUnreact(selectedMessageReactions.messageId);
+                                                }
+                                            }}
+                                            secondaryAction={
+                                                <Typography fontSize={20}>
+                                                    {EMOJI_MAP[emotion.emotionType]}
+                                                </Typography>
+                                            }
+                                        >
+                                            <ListItemAvatar>
+                                                <Avatar
+                                                    src={emotion.userId === userId ? undefined : selectedConversation.avatar}
+                                                    sx={{ width: 36, height: 36 }}
+                                                />
+                                            </ListItemAvatar>
+                                            <ListItemText
+                                                primary={
+                                                    <Typography fontSize={14} fontWeight={500} color="#424242ff">
+                                                        {emotion.userId === userId
+                                                            ? 'Bạn'
+                                                            : selectedConversation.fullName}
+                                                    </Typography>
+                                                }
+                                                secondary={
+                                                    emotion.userId === userId ? (
+                                                        <Typography fontSize={12} color="#b0b3b8">
+                                                            Nhấp để gỡ
+                                                        </Typography>
+                                                    ) : null
+                                                }
+                                            />
+                                        </ListItem>
+                                    ))}
+                            </List>
+                        </>
+                    )}
+                </DialogContent>
+            </Dialog>
 
             {/* Input Area */}
             <Box

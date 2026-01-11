@@ -3,8 +3,9 @@ import { CreateMessageDto } from './dto/create-message.dto';
 import { UpdateMessageDto } from './dto/update-message.dto';
 import { InjectModel } from '@nestjs/mongoose';
 import { Conversation, ConversationDocument } from 'src/conversation/entities/conversation.entity';
-import { Model } from 'mongoose';
+import { Model, Types } from 'mongoose';
 import { Message } from 'src/chat/entities/message.entity';
+import { ReactMessageDto } from './dto/react-message.dto';
 
 @Injectable()
 export class ChatService {
@@ -72,4 +73,45 @@ export class ChatService {
   remove(id: number) {
     return `This action removes a #${id} chat`;
   }
+
+  async reactToMessage(reactMessageDto: ReactMessageDto) {
+      const { messageId, userId, emotionType } = reactMessageDto;
+      const userObjectId = new Types.ObjectId(userId);
+
+      // Remove existing reaction of this user
+      await this.messageModel.updateOne(
+        { _id: messageId },
+        {
+          $pull: {
+            emotions: { userId: userObjectId },
+          },
+        }
+      )
+
+      if(emotionType){
+        await this.messageModel.updateOne(
+          { _id: messageId },
+          {
+            $push: {
+              emotions: { userId: userObjectId, emotionType },
+            },
+          }
+        )
+      }  return this.messageModel
+    .findById(messageId)
+    .populate('emotions.userId', 'username avatar fullname')
+    .lean();
+}
+/**
+ * Remove reaction from a message
+ */
+async removeReaction(messageId: string, userId: string) {
+  const userObjectId = new Types.ObjectId(userId);
+  
+  await this.messageModel.updateOne(
+    { _id: messageId },
+    { $pull: { emotions: { userId: userObjectId } } }
+  );
+  return this.messageModel.findById(messageId).lean();
+}
 }
