@@ -6,6 +6,7 @@ import { Conversation, ConversationDocument } from 'src/conversation/entities/co
 import { Model, Types } from 'mongoose';
 import { Message } from 'src/chat/entities/message.entity';
 import { ReactMessageDto } from './dto/react-message.dto';
+import { EditMessageDto } from './dto/edit-message.dto';
 
 @Injectable()
 export class ChatService {
@@ -75,43 +76,62 @@ export class ChatService {
   }
 
   async reactToMessage(reactMessageDto: ReactMessageDto) {
-      const { messageId, userId, emotionType } = reactMessageDto;
-      const userObjectId = new Types.ObjectId(userId);
+    const { messageId, userId, emotionType } = reactMessageDto;
+    const userObjectId = new Types.ObjectId(userId);
 
-      // Remove existing reaction of this user
+    // Remove existing reaction of this user
+    await this.messageModel.updateOne(
+      { _id: messageId },
+      {
+        $pull: {
+          emotions: { userId: userObjectId },
+        },
+      }
+    );
+
+    if (emotionType) {
       await this.messageModel.updateOne(
         { _id: messageId },
         {
-          $pull: {
-            emotions: { userId: userObjectId },
+          $push: {
+            emotions: { userId: userObjectId, emotionType },
           },
         }
-      )
+      );
+    }
+    return this.messageModel
+      .findById(messageId)
+      .populate('emotions.userId', 'username avatar fullname')
+      .lean();
+  }
+  /**
+   * Remove reaction from a message
+   */
+  async removeReaction(messageId: string, userId: string) {
+    const userObjectId = new Types.ObjectId(userId);
 
-      if(emotionType){
-        await this.messageModel.updateOne(
-          { _id: messageId },
-          {
-            $push: {
-              emotions: { userId: userObjectId, emotionType },
-            },
-          }
-        )
-      }  return this.messageModel
-    .findById(messageId)
-    .populate('emotions.userId', 'username avatar fullname')
-    .lean();
-}
-/**
- * Remove reaction from a message
- */
-async removeReaction(messageId: string, userId: string) {
-  const userObjectId = new Types.ObjectId(userId);
-  
-  await this.messageModel.updateOne(
-    { _id: messageId },
-    { $pull: { emotions: { userId: userObjectId } } }
-  );
-  return this.messageModel.findById(messageId).lean();
-}
+    await this.messageModel.updateOne(
+      { _id: messageId },
+      { $pull: { emotions: { userId: userObjectId } } }
+    );
+    return this.messageModel.findById(messageId).lean();
+  }
+  async editMessage(messageId: string, content: string, userId: string) {
+    const message = await this.messageModel.findById(messageId);
+    if (!message) {
+      throw new Error('Message not found');
+    }
+    if (message.senderId + '' !== userId) {
+      throw new Error('You are not the sender of this message');
+    }
+    // Kiểm tra thời gian: VD chỉ cho sửa trong 15 phút
+    const fifteenMinutes = 15 * 60 * 1000;
+    const timeDiff = Date.now() - message.createdAt.getTime();
+    if (timeDiff > fifteenMinutes) {
+      throw new Error('You can only edit messages within 15 minutes of being sent');
+    }
+    message.content = content;
+    message.isEdited = true;
+    return message.save();
+  }
 }

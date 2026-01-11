@@ -16,6 +16,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Account, AccountDocument } from 'src/account/entities/account.entity';
 import { Model } from 'mongoose';
 import { ReactMessageDto } from './dto/react-message.dto';
+import { EditMessageDto } from './dto/edit-message.dto';
 
 // Map để lưu userId -> Set<socketId> (support multiple connections per user)
 const userSockets = new Map<string, Set<string>>();
@@ -229,6 +230,29 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     } catch (err) {
       this.logger.error('Failed to remove reaction', err);
       return { success: false, error: 'Failed to remove reaction' };
+    }
+  }
+  @SubscribeMessage('message:edit')
+  async handleEditMessage(@MessageBody() data: EditMessageDto, @ConnectedSocket() client: Socket) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+    try {
+      const updatedMessage = await this.chatService.editMessage(
+        data.messageId,
+        data.content,
+        userId
+      );
+      this.server.to(`room:${data.conversationId}`).emit('message:edited', {
+        messageId: data.messageId,
+        content: updatedMessage.content,
+        isEdited: true,
+      });
+      return { success: true, message: updatedMessage };
+    } catch (err) {
+      this.logger.error('Failed to edit message', err);
+      return { success: false, error: 'Failed to edit message' };
     }
   }
 }

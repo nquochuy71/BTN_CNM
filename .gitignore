@@ -1,0 +1,5 @@
+*.yml
+
+#redis_data
+
+/redis_data

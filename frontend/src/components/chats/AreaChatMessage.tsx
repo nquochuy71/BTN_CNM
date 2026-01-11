@@ -18,13 +18,20 @@ import {
     ListItem,
     ListItemAvatar,
     ListItemText,
+    Menu,
+    MenuItem,
 } from "@mui/material";
+import CheckCircleIcon from "@mui/icons-material/CheckCircle";
+import EditIcon from "@mui/icons-material/Edit";
+import DeleteIcon from "@mui/icons-material/Delete";
+import ForwardIcon from "@mui/icons-material/Forward";
+import PushPinIcon from "@mui/icons-material/PushPin";
 import CloseIcon from "@mui/icons-material/Close";
 import SendIcon from "@mui/icons-material/Send";
 import VideocamIcon from "@mui/icons-material/Videocam";
 import CallIcon from "@mui/icons-material/Call";
 import InfoIcon from "@mui/icons-material/Info";
-import { EmotionType, MessageReactedEvent, ReactMessagePayload } from "@/types/chat";
+import { EditMessagePayload, EmotionType, MessageEditedEvent, MessageReactedEvent, ReactMessagePayload } from "@/types/chat";
 import { Popover } from "@mui/material";
 import InsertPhotoIcon from "@mui/icons-material/InsertPhoto";
 import EmojiEmotionsIcon from "@mui/icons-material/EmojiEmotions";
@@ -62,6 +69,8 @@ const EMOJI_LIST: EmotionType[] = ['LIKE', 'LOVE', 'FUNNY', 'SAD', 'ANGRY'];
 
 export default function AreaChatMessages({ selectedConversation, userId }: { selectedConversation: SelectedConversation, userId: string }) {
     const { socketChat } = useSocket();
+    const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+    const [editContent, setEditContent] = useState<string>('');
     const [reactionAnchor, setReactionAnchor] = useState<{
         element: HTMLElement | null;
         messageId: string | null;
@@ -74,6 +83,13 @@ export default function AreaChatMessages({ selectedConversation, userId }: { sel
         emotions: { userId: string; emotionType: EmotionType }[];
     } | null>(null);
     const [activeTab, setActiveTab] = useState<'ALL' | EmotionType>('ALL');
+
+    // State cho menu 3 chấm
+    const [menuAnchor, setMenuAnchor] = useState<{
+        element: HTMLElement | null;
+        message: MessageResponse | null;
+    }>({ element: null, message: null });
+
     const queryClient = useQueryClient();
     const virtuosoRef = useRef<VirtuosoHandle>(null);
 
@@ -239,10 +255,12 @@ export default function AreaChatMessages({ selectedConversation, userId }: { sel
 
         socketChat.on("message:new", handleNewMessage);
         socketChat.on("message:reacted", handleMessageReacted);
+        socketChat.on("message:edited", handleMessageEdited);
 
         return () => {
             socketChat.off("message:new", handleNewMessage);
             socketChat.off("message:reacted", handleMessageReacted);
+            socketChat.off("message:edited", handleMessageEdited);
         };
     }, [socketChat, selectedConversation._id, queryClient]);
 
@@ -272,6 +290,55 @@ export default function AreaChatMessages({ selectedConversation, userId }: { sel
             handleSendMessage();
         }
     };
+
+    // Menu handlers
+    const handleOpenMenu = (event: React.MouseEvent<HTMLElement>, message: MessageResponse) => {
+        setMenuAnchor({ element: event.currentTarget, message });
+    };
+
+    const handleCloseMenu = () => {
+        setMenuAnchor({ element: null, message: null });
+    };
+
+    const handleStartEdit = (message: MessageResponse) => {
+        if (message.senderId.toString() !== userId) return;
+        setEditingMessageId(message._id);
+        setEditContent(message.content);
+        handleCloseMenu();
+    }
+    const handleCancelEdit = () => {
+        setEditingMessageId(null);
+        setEditContent("");
+    }
+    const handleSaveEdit = () => {
+        if (!socketChat || !editingMessageId || !editContent.trim()) return;
+
+        const payload: EditMessagePayload = {
+            messageId: editingMessageId,
+            conversationId: selectedConversation._id,
+            content: editContent.trim(),
+        }
+
+        socketChat.emit("message:edit", payload);
+        handleCancelEdit()
+    }
+    const handleMessageEdited = (data: MessageEditedEvent) => {
+        queryClient.setQueryData<InfiniteData<MessagesResponse>>(
+            [QUERY_KEYS.CHATS, selectedConversation._id],
+            (oldData) => {
+                if (!oldData) return oldData;
+                const newPages = oldData.pages.map((page) => ({
+                    ...page,
+                    data: page.data.map((msg) =>
+                        msg._id === data.messageId
+                            ? { ...msg, content: data.content, isEdited: true }
+                            : msg
+                    ),
+                }));
+                return { ...oldData, pages: newPages };
+            }
+        );
+    }
 
     // Header component showing loading when fetching older messages
     const Header = () => {
@@ -411,7 +478,7 @@ export default function AreaChatMessages({ selectedConversation, userId }: { sel
                                     sx={{
                                         display: "flex",
                                         justifyContent: isOwn ? "flex-end" : "flex-start",
-                                        alignItems: "center",
+                                        alignItems: "start",
                                         px: 2,
                                         py: 0.5,
                                         gap: 1,
@@ -424,6 +491,7 @@ export default function AreaChatMessages({ selectedConversation, userId }: { sel
                                                 width: 28,
                                                 height: 28,
                                                 visibility: showAvatar ? "visible" : "hidden",
+                                                mt: 0.5,
                                             }}
                                         />
                                     )}
@@ -435,7 +503,7 @@ export default function AreaChatMessages({ selectedConversation, userId }: { sel
                                             alignItems: "center",
                                         }}
                                     >
-                                        {isOwn &&
+                                        {/* {isOwn &&
                                             <Typography
                                                 variant="caption"
                                                 color="#65676b"
@@ -444,7 +512,7 @@ export default function AreaChatMessages({ selectedConversation, userId }: { sel
                                             >
                                                 {formatTime(message.createdAt)}
                                             </Typography>
-                                        }
+                                        } */}
                                         {/* <Paper
                                             sx={{
                                                 p: 1.5,
@@ -470,7 +538,11 @@ export default function AreaChatMessages({ selectedConversation, userId }: { sel
                                                     transition: 'opacity 0.15s',
                                                 }}
                                             >
-                                                <IconButton size="small" sx={{ p: 0.5, color: '#65676b' }}>
+                                                <IconButton
+                                                    size="small"
+                                                    sx={{ p: 0.5, color: '#65676b' }}
+                                                    onClick={(e) => handleOpenMenu(e, message)}
+                                                >
                                                     <MoreVertIcon sx={{ fontSize: 18 }} />
                                                 </IconButton>
                                                 <IconButton size="small" sx={{ p: 0.5, color: '#65676b' }}>
@@ -484,26 +556,13 @@ export default function AreaChatMessages({ selectedConversation, userId }: { sel
                                                     <EmojiEmotionsIcon sx={{ fontSize: 18 }} />
                                                 </IconButton>
                                             </Box>
-                                            <Paper
-                                                sx={{
-                                                    p: 1.5,
-                                                    bgcolor: isOwn ? "#1877f2" : "#f0f2f5",
-                                                    color: isOwn ? "white" : "#050505",
-                                                    borderRadius: 4,
-                                                    wordBreak: "break-word",
-                                                    boxShadow: "none",
-                                                }}
-                                            >
-                                                <Typography fontSize={15}>{message.content}</Typography>
-                                            </Paper>
-                                            {/* Display reactions - stacked & clickable */}
                                             {message.emotions && message.emotions.length > 0 && (
                                                 <Box
                                                     onClick={() => handleOpenReactionDetail(message)}
                                                     sx={{
                                                         position: 'absolute',
-                                                        bottom: -10,
-                                                        [isOwn ? 'left' : 'right']: 60,
+                                                        bottom: 25,
+                                                        [isOwn ? 'left' : 'right']: 75,
                                                         display: 'flex',
                                                         alignItems: 'center',
                                                         bgcolor: 'white',
@@ -539,31 +598,49 @@ export default function AreaChatMessages({ selectedConversation, userId }: { sel
                                                             </Box>
                                                         ))}
                                                     </Box>
-                                                    {/* Total count */}
-                                                    {/* <Typography
-                                                        sx={{
-                                                            fontSize: 12,
-                                                            color: '#65676b',
-                                                            ml: Object.keys(
-                                                                message.emotions.reduce((acc, e) => { acc[e.emotionType] = true; return acc; }, {} as Record<string, boolean>)
-                                                            ).length > 1 ? 2 : 0.5,
-                                                        }}
-                                                    >
-                                                        {message.emotions.length}
-                                                    </Typography> */}
+
                                                 </Box>
                                             )}
-                                        </Box>
-                                        {!isOwn &&
-                                            <Typography
-                                                variant="caption"
-                                                color="#65676b"
-                                                fontSize={11}
-                                                sx={{ mt: 0.5, px: 1 }}
+                                            {/* Message content */}
+                                            <Box
+                                                sx={{
+                                                    display: 'flex',
+                                                    flexDirection: 'column',
+                                                    alignItems: isOwn ? 'flex-end' : 'flex-start',
+                                                    justifyContent: 'flex-start'
+                                                }}
                                             >
-                                                {formatTime(message.createdAt)}
-                                            </Typography>
-                                        }
+                                                <Paper
+                                                    sx={{
+                                                        p: 1.5,
+                                                        bgcolor: isOwn ? "#1877f2" : "#f0f2f5",
+                                                        color: isOwn ? "white" : "#050505",
+                                                        borderRadius: 4,
+                                                        wordBreak: "break-word",
+                                                        boxShadow: "none",
+                                                        border: editingMessageId === message._id ? '2px solid #1877f2' : 'none',
+                                                        width: 'fit-content',
+                                                    }}
+                                                >
+                                                    <Typography fontSize={15}>{message.content}</Typography>
+                                                </Paper>
+                                                <Typography
+                                                    variant="caption"
+                                                    sx={{
+                                                        color: '#65676b',
+                                                        fontSize: 11,
+                                                        display: 'block',
+                                                        textAlign: isOwn ? 'left' : 'right',
+                                                        width: "100%",
+                                                        mt: 2,
+                                                    }}
+                                                >
+                                                    {formatTime(message.createdAt)}
+                                                    {message.isEdited && ' · Đã chỉnh sửa'}
+                                                </Typography>
+                                            </Box>
+
+                                        </Box>
                                     </Box>
                                 </Box>
                             );
@@ -622,6 +699,44 @@ export default function AreaChatMessages({ selectedConversation, userId }: { sel
                     );
                 })}
             </Popover>
+
+            {/* Message Action Menu */}
+            <Menu
+                anchorEl={menuAnchor.element}
+                open={Boolean(menuAnchor.element)}
+                onClose={handleCloseMenu}
+                anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
+                transformOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+                PaperProps={{
+                    sx: {
+                        borderRadius: 2,
+                        boxShadow: '0 2px 12px rgba(0,0,0,0.15)',
+                        minWidth: 150,
+                        bgcolor: "white"
+                    }
+                }}
+            >
+                {menuAnchor.message?.senderId === userId && (new Date(menuAnchor.message.createdAt)).getTime() + 15 * 60 * 1000 > Date.now() && (
+                    <MenuItem onClick={() => menuAnchor.message && handleStartEdit(menuAnchor.message)}>
+                        <EditIcon sx={{ fontSize: 18, mr: 1.5, color: '#65676b' }} />
+                        Chỉnh sửa
+                    </MenuItem>
+                )}
+                {menuAnchor.message?.senderId === userId && (new Date(menuAnchor.message.createdAt)).getTime() + 15 * 60 * 1000 > Date.now() && (
+                    <MenuItem onClick={handleCloseMenu}>
+                        <DeleteIcon sx={{ fontSize: 18, mr: 1.5, color: '#65676b' }} />
+                        Thu hồi
+                    </MenuItem>
+                )}
+                <MenuItem onClick={handleCloseMenu}>
+                    <ForwardIcon sx={{ fontSize: 18, mr: 1.5, color: '#65676b' }} />
+                    Chuyển tiếp
+                </MenuItem>
+                <MenuItem onClick={handleCloseMenu}>
+                    <PushPinIcon sx={{ fontSize: 18, mr: 1.5, color: '#65676b' }} />
+                    Ghim
+                </MenuItem>
+            </Menu>
 
             {/* Reaction Detail Modal - Dark Mode */}
             <Dialog
@@ -751,6 +866,29 @@ export default function AreaChatMessages({ selectedConversation, userId }: { sel
                     borderTop: "1px solid #e4e6eb",
                 }}
             >
+                {/* Edit mode header */}
+                {editingMessageId && (
+                    <Box sx={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        bgcolor: '#e7f3ff',
+                        borderRadius: 2,
+                        px: 2,
+                        py: 1,
+                        mb: 1,
+                    }}>
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                            <EditIcon sx={{ fontSize: 16, color: '#1877f2' }} />
+                            <Typography fontSize={13} color="#1877f2" fontWeight={500}>
+                                Chỉnh sửa tin nhắn
+                            </Typography>
+                        </Box>
+                        <IconButton size="small" onClick={handleCancelEdit}>
+                            <CloseIcon sx={{ fontSize: 16 }} />
+                        </IconButton>
+                    </Box>
+                )}
                 <Box
                     sx={{
                         display: "flex",
@@ -760,22 +898,32 @@ export default function AreaChatMessages({ selectedConversation, userId }: { sel
                         borderRadius: 5,
                         px: 2,
                         py: 1,
+                        border: editingMessageId ? '2px solid #1877f2' : 'none',
                     }}
                 >
-                    <IconButton size="small" sx={{ color: "#1877f2" }}>
-                        <AddCircleIcon fontSize="small" />
-                    </IconButton>
-                    <IconButton size="small" sx={{ color: "#1877f2" }}>
-                        <InsertPhotoIcon fontSize="small" />
-                    </IconButton>
+                    {!editingMessageId && (
+                        <>
+                            <IconButton size="small" sx={{ color: "#1877f2" }}>
+                                <AddCircleIcon fontSize="small" />
+                            </IconButton>
+                            <IconButton size="small" sx={{ color: "#1877f2" }}>
+                                <InsertPhotoIcon fontSize="small" />
+                            </IconButton>
+                        </>
+                    )}
                     <TextField
                         fullWidth
                         multiline
                         maxRows={4}
-                        placeholder="Aa"
-                        value={newMessage}
-                        onChange={(e) => setNewMessage(e.target.value)}
-                        onKeyPress={handleKeyPress}
+                        placeholder={editingMessageId ? "Nhập nội dung mới..." : "Aa"}
+                        value={editingMessageId ? editContent : newMessage}
+                        onChange={(e) => editingMessageId ? setEditContent(e.target.value) : setNewMessage(e.target.value)}
+                        onKeyPress={(e) => {
+                            if (e.key === 'Enter' && !e.shiftKey) {
+                                e.preventDefault();
+                                editingMessageId ? handleSaveEdit() : handleSendMessage();
+                            }
+                        }}
                         variant="standard"
                         InputProps={{
                             disableUnderline: true,
@@ -792,10 +940,16 @@ export default function AreaChatMessages({ selectedConversation, userId }: { sel
                             },
                         }}
                     />
-                    <IconButton size="small" sx={{ color: "#1877f2" }}>
-                        <EmojiEmotionsIcon fontSize="small" />
-                    </IconButton>
-                    {newMessage.trim() ? (
+                    {!editingMessageId && (
+                        <IconButton size="small" sx={{ color: "#1877f2" }}>
+                            <EmojiEmotionsIcon fontSize="small" />
+                        </IconButton>
+                    )}
+                    {editingMessageId ? (
+                        <IconButton onClick={handleSaveEdit} size="small" sx={{ color: "#1877f2" }}>
+                            <CheckCircleIcon fontSize="small" />
+                        </IconButton>
+                    ) : newMessage.trim() ? (
                         <IconButton onClick={handleSendMessage} size="small" sx={{ color: "#1877f2" }}>
                             <SendIcon fontSize="small" />
                         </IconButton>

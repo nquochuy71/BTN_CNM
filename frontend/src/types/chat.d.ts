@@ -32,6 +32,8 @@ export interface MessageResponse {
 
     readBy?: Types.ObjectId[];
 
+    isEdited?: boolean;
+
     createdAt: Date;
 }
 
@@ -61,4 +63,15 @@ export interface MessageReactedEvent {
         userId: string;
         emotionType: EmotionType;
     }[];
+}
+
+export interface EditMessagePayload {
+    messageId: string;
+    conversationId: string;
+    content: string;
+}
+export interface MessageEditedEvent {
+    messageId: string;
+    content: string;
+    isEdited: boolean;
 }
