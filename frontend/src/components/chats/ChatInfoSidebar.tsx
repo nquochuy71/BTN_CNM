@@ -15,6 +15,7 @@ import {
   DialogContent,
   TextField,
   InputAdornment,
+  Switch,
 } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
@@ -27,6 +28,7 @@ import PaletteIcon from "@mui/icons-material/Palette";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import EditIcon from "@mui/icons-material/Edit";
 import CheckIcon from "@mui/icons-material/Check";
+import NotificationsOffIcon from "@mui/icons-material/NotificationsOff";
 import { Socket } from "socket.io-client";
 
 interface SelectedConversation {
@@ -58,6 +60,7 @@ interface ChatInfoSidebarProps {
   userFullName: string;
   userAvatar: string;
   socketChat: Socket | null;
+  isMuted?: boolean;
 }
 
 // Popular emojis similar to Messenger
@@ -82,12 +85,14 @@ export default function ChatInfoSidebar({
   userFullName,
   userAvatar,
   socketChat,
+  isMuted: initialMuted = false,
 }: ChatInfoSidebarProps) {
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const [nicknameDialogOpen, setNicknameDialogOpen] = useState(false);
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [editNicknameValue, setEditNicknameValue] = useState("");
+  const [isMuted, setIsMuted] = useState(initialMuted);
 
   // Nicknames state (initialized from props, updated via socket)
   const [nicknames, setNicknames] = useState<Record<string, string>>({});
@@ -157,6 +162,17 @@ export default function ChatInfoSidebar({
   const handleEmojiSelect = (emoji: string) => {
     onQuickReactionChange(emoji);
     setEmojiPickerOpen(false);
+  };
+
+  const handleMuteToggle = () => {
+    const newMuted = !isMuted;
+    setIsMuted(newMuted);
+    if (socketChat) {
+      socketChat.emit("conversation:mute", {
+        conversationId: conversation._id,
+        isMuted: newMuted,
+      });
+    }
   };
 
   const handleStartEdit = (participantId: string, currentNickname?: string) => {
@@ -391,6 +407,36 @@ export default function ChatInfoSidebar({
               primaryTypographyProps={{ fontSize: 15 }}
             />
             <ChevronRightIcon sx={{ color: "#65676b" }} />
+          </ListItemButton>
+
+          {/* Tắt thông báo */}
+          <ListItemButton
+            onClick={handleMuteToggle}
+            sx={{
+              borderRadius: 2,
+              mb: 0.5,
+              "&:hover": { bgcolor: "#f0f2f5" },
+            }}
+          >
+            <ListItemIcon sx={{ minWidth: 40 }}>
+              <NotificationsOffIcon sx={{ color: isMuted ? "#1877f2" : "#050505" }} />
+            </ListItemIcon>
+            <ListItemText
+              primary="Tắt thông báo"
+              primaryTypographyProps={{ fontSize: 15 }}
+            />
+            <Switch
+              checked={isMuted}
+              size="small"
+              sx={{
+                "& .MuiSwitch-switchBase.Mui-checked": {
+                  color: "#1877f2",
+                },
+                "& .MuiSwitch-switchBase.Mui-checked + .MuiSwitch-track": {
+                  backgroundColor: "#1877f2",
+                },
+              }}
+            />
           </ListItemButton>
 
           {/* Quyền riêng tư và hỗ trợ */}

@@ -23,6 +23,7 @@ export interface ConversationResponseData {
         joinedAt: Date;
         isAdmin: boolean;
         nickname: string;
+        isMuted?: boolean;
     }>;
     lastMessage?: {
         _id: string;

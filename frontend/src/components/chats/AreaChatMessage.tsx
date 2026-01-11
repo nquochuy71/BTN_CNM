@@ -60,6 +60,7 @@ interface SelectedConversation {
     quickReaction?: string;
     nickname?: string;
     myNickname?: string;
+    isMuted?: boolean;
 }
 
 const EMOJI_MAP: Record<EmotionType, string> = {
@@ -1156,6 +1157,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                 userFullName={userFullName}
                 userAvatar={userAvatar}
                 socketChat={socketChat}
+                isMuted={selectedConversation.isMuted}
             />
         </Box>
     );

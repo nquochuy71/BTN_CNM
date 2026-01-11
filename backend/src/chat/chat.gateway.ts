@@ -18,7 +18,10 @@ import { Model } from 'mongoose';
 import { ReactMessageDto } from './dto/react-message.dto';
 import { EditMessageDto } from './dto/edit-message.dto';
 import { ChangeQuickReactionDto } from './dto/change-quick-reaction';
-import { UpdateNicknameDto } from 'src/conversation/dto/update-conversation.dto';
+import {
+  UpdateNicknameDto,
+  MuteConversationDto,
+} from 'src/conversation/dto/update-conversation.dto';
 import { MarkReadDto } from './dto/mark-read.dto';
 
 // Map để lưu userId -> Set<socketId> (support multiple connections per user)
@@ -358,6 +361,32 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     } catch (err) {
       this.logger.error('Failed to mark as read', err);
       return { success: false, error: 'Failed to mark as read' };
+    }
+  }
+
+  @SubscribeMessage('conversation:mute')
+  async handleMuteConversation(
+    @MessageBody() data: MuteConversationDto,
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      await this.conversationService.muteConversation(userId, data);
+
+      // Notify all user's devices about mute change
+      this.server.to(`user:${userId}`).emit('conversation:muted', {
+        conversationId: data.conversationId,
+        isMuted: data.isMuted,
+      });
+
+      return { success: true };
+    } catch (err) {
+      this.logger.error('Failed to mute conversation', err);
+      return { success: false, error: 'Failed to mute conversation' };
     }
   }
 }

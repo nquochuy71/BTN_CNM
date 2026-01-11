@@ -22,6 +22,7 @@ interface SelectedConversation {
     quickReaction?: string;
     nickname?: string;
     myNickname?: string;
+    isMuted?: boolean;
 }
 
 export default function ChatPage() {
@@ -37,11 +38,20 @@ export default function ChatPage() {
         if (!socketChat) return;
 
         const handleNewMessage = (msg: MessageResponse) => {
-            // Play notification sound for new message from other user
+            // Play notification sound for new message from other user (if not muted)
             const isFromOther = msg.senderId !== user?.id;
             if (isFromOther) {
-                console.log('🔔 Playing notification sound for message from:', msg.senderId);
-                playNotificationSound();
+                // Check if conversation is muted
+                const conversation = listConversation?.data?.find(c => c._id === msg.conversationId);
+                const myParticipant = conversation?.participants?.find(p => p.user._id === user?.id);
+                const isMuted = myParticipant?.isMuted ?? false;
+
+                if (!isMuted) {
+                    console.log('🔔 Playing notification sound for message from:', msg.senderId);
+                    playNotificationSound();
+                } else {
+                    console.log('🔇 Notification muted for conversation:', msg.conversationId);
+                }
             }
 
             // Update conversation lastMessage in query cache
@@ -106,14 +116,43 @@ export default function ChatPage() {
             );
         };
 
+        // Handle conversation muted/unmuted
+        const handleConversationMuted = (data: { conversationId: string; isMuted: boolean }) => {
+            console.log('🔇 Mute status changed:', data);
+            queryClient.setQueryData<{ data: ConversationResponseData[] }>(
+                [QUERY_KEYS.CONVERSATION_BY_USER, user?.id],
+                (oldData) => {
+                    if (!oldData) return oldData;
+
+                    const updatedConversations = oldData.data.map(conv => {
+                        if (conv._id === data.conversationId) {
+                            // Update isMuted for current user's participant
+                            const updatedParticipants = conv.participants.map(p => {
+                                if (p.user._id === user?.id) {
+                                    return { ...p, isMuted: data.isMuted };
+                                }
+                                return p;
+                            });
+                            return { ...conv, participants: updatedParticipants };
+                        }
+                        return conv;
+                    });
+
+                    return { ...oldData, data: updatedConversations };
+                }
+            );
+        };
+
         socketChat.on("message:new", handleNewMessage);
         socketChat.on("conversation:read", handleConversationRead);
+        socketChat.on("conversation:muted", handleConversationMuted);
 
         return () => {
             socketChat.off("message:new", handleNewMessage);
             socketChat.off("conversation:read", handleConversationRead);
+            socketChat.off("conversation:muted", handleConversationMuted);
         };
-    }, [socketChat, user?.id, queryClient, selectedConversation]);
+    }, [socketChat, user?.id, queryClient, selectedConversation, listConversation]);
 
     return (
         <Box

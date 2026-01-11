@@ -45,6 +45,7 @@ export class Conversation {
         avatar: String,
         nickname: String,
         lastReadAt: Date,
+        isMuted: { type: Boolean, default: false },
       },
     ],
   })
@@ -55,6 +56,7 @@ export class Conversation {
       joinedAt: Date;
       isAdmin: boolean;
       lastReadAt?: Date;
+      isMuted?: boolean;
     },
   ];
 

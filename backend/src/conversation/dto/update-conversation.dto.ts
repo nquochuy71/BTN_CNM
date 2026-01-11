@@ -13,3 +13,8 @@ export class UpdateNicknameDto {
   targetUserId: string;
   conversationId: string;
 }
+
+export class MuteConversationDto {
+  conversationId: string;
+  isMuted: boolean;
+}

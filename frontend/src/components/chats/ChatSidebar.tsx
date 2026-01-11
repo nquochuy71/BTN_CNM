@@ -48,6 +48,7 @@ interface ChatSidebarProps {
         quickReaction?: string;
         nickname?: string;
         myNickname?: string;
+        isMuted?: boolean;
     }) => void;
 }
 
@@ -347,6 +348,7 @@ export default function ChatSidebar({
                                             quickReaction: conversation.quickReaction,
                                             nickname: otherNickname,
                                             myNickname: myNickname,
+                                            isMuted: myParticipant?.isMuted,
                                         });
                                     }}
                                     sx={{

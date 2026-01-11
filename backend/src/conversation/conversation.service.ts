@@ -4,6 +4,7 @@ import {
   UpdateConversationDto,
   UpdateNicknameDto,
   UpdateQuickReactionDto,
+  MuteConversationDto,
 } from './dto/update-conversation.dto';
 import { Model, Types } from 'mongoose';
 import { Conversation, ConversationDocument } from 'src/conversation/entities/conversation.entity';
@@ -87,6 +88,16 @@ export class ConversationService {
       .updateOne(
         { _id: conversationId, 'participants.user': userId },
         { $set: { 'participants.$.lastReadAt': new Date() } }
+      )
+      .exec();
+  }
+
+  // Mute/unmute conversation for a user
+  async muteConversation(userId: string, muteDto: MuteConversationDto) {
+    return await this.conversationModel
+      .updateOne(
+        { _id: muteDto.conversationId, 'participants.user': userId },
+        { $set: { 'participants.$.isMuted': muteDto.isMuted } }
       )
       .exec();
   }
