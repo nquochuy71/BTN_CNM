@@ -1,6 +1,12 @@
 export type EmotionType = "LIKE" | "LOVE" | "FUNNY" | "SAD" | "ANGRY";
 
-export type MessageType = "TEXT" | "IMAGE" | "VIDEO" | "FILE" | "POST";
+export type MessageType =
+    | "TEXT"
+    | "IMAGE"
+    | "VIDEO"
+    | "FILE"
+    | "POST"
+    | "EMOJI";
 
 export type MessageStatus = "SENT" | "DELIVERED" | "READ";
 
@@ -34,6 +40,8 @@ export interface MessageResponse {
 
     isEdited?: boolean;
 
+    emojiSize?: number; // Size của emoji (24-64px) tính từ thời gian hold
+
     createdAt: Date;
 }
 
@@ -45,6 +53,7 @@ export interface SendMessagePayload {
     attachments?: string[];
     replyTo?: string;
     postId?: string;
+    emojiSize?: number; // Size của emoji khi type = EMOJI
 }
 
 export interface PaginatedMessagesResponse {

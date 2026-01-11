@@ -13,6 +13,7 @@ interface SelectedConversation {
     status: "online" | "offline";
     otherId: string;
     lastActive?: string;
+    quickReaction?: string;
 }
 
 export default function ChatPage() {

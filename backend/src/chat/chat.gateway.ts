@@ -17,6 +17,7 @@ import { Account, AccountDocument } from 'src/account/entities/account.entity';
 import { Model } from 'mongoose';
 import { ReactMessageDto } from './dto/react-message.dto';
 import { EditMessageDto } from './dto/edit-message.dto';
+import { ChangeQuickReactionDto } from './dto/change-quick-reaction';
 
 // Map để lưu userId -> Set<socketId> (support multiple connections per user)
 const userSockets = new Map<string, Set<string>>();
@@ -253,6 +254,30 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     } catch (err) {
       this.logger.error('Failed to edit message', err);
       return { success: false, error: 'Failed to edit message' };
+    }
+  }
+  @SubscribeMessage('conversation:changeQuickReaction')
+  async handleChangeQuickReaction(
+    @MessageBody() data: ChangeQuickReactionDto,
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+    // Update in database
+    try {
+      await this.conversationService.update(data.conversationId, {
+        quickReaction: data.quickReactionEmoji,
+      } as any);
+
+      this.server.to(`room:${data.conversationId}`).emit('conversation:quickReactionUpdated', {
+        conversationId: data.conversationId,
+        quickReactionEmoji: data.quickReactionEmoji,
+      });
+    } catch (err) {
+      this.logger.error('Failed to change quick reaction', err);
+      return { success: false, error: 'Failed to change quick reaction' };
     }
   }
 }

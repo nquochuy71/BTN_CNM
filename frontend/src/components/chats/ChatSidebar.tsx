@@ -45,6 +45,7 @@ interface ChatSidebarProps {
         status: 'online' | 'offline';
         otherId: string;
         lastActive?: string;
+        quickReaction?: string;
     }) => void;
 }
 
@@ -336,6 +337,7 @@ export default function ChatSidebar({
                                             status: status.isOnline ? 'online' : 'offline',
                                             otherId: chatUser?._id || '',
                                             lastActive: status.lastActive as string | undefined,
+                                            quickReaction: conversation.quickReaction,
                                         });
                                     }}
                                     sx={{

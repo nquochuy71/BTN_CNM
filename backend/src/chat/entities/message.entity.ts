@@ -11,6 +11,7 @@ export enum MessageType {
   FILE = 'FILE',
   SYSTEM = 'SYSTEM', // Thông báo hệ thống (vd: X đã tham gia nhóm)
   POST = 'POST', // Bài viết được chia sẻ
+  EMOJI = 'EMOJI', // Quick reaction emoji
 }
 
 export enum MessageStatus {
@@ -74,6 +75,9 @@ export class Message {
   // Tự check bên backend giới hạn thời gian được phép chỉnh sửa tin nhắn (ví dụ: 15 phút)
   @Prop({ type: Boolean, default: false })
   isEdited: boolean;
+
+  @Prop({ type: Number })
+  emojiSize?: number; // Size của emoji (24-64px) tính từ thời gian hold
 
   @Prop({ type: Date })
   deletedAt?: Date;
