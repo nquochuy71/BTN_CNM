@@ -134,4 +134,13 @@ export class ChatService {
     message.isEdited = true;
     return message.save();
   }
+  async sendSystemMessage(conversationId: string, content: string) {
+    const message = await this.messageModel.create({
+      conversationId,
+      senderId: new Types.ObjectId(), // System không có sender thực
+      type: 'SYSTEM',
+      content,
+    });
+    return message.save();
+  }
 }

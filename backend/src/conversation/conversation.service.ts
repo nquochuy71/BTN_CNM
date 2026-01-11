@@ -1,6 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { CreateConversationDto } from './dto/create-conversation.dto';
-import { UpdateConversationDto, UpdateQuickReactionDto } from './dto/update-conversation.dto';
+import {
+  UpdateConversationDto,
+  UpdateNicknameDto,
+  UpdateQuickReactionDto,
+} from './dto/update-conversation.dto';
 import { Model } from 'mongoose';
 import { Conversation, ConversationDocument } from 'src/conversation/entities/conversation.entity';
 import { InjectModel } from '@nestjs/mongoose';
@@ -39,6 +43,17 @@ export class ConversationService {
 
   async update(id: string, updateConversationDto: UpdateConversationDto | UpdateQuickReactionDto) {
     return await this.conversationModel.findByIdAndUpdate(id, updateConversationDto).exec();
+  }
+  async updateParticipantNickname(updateParticipantNicknameDto: UpdateNicknameDto) {
+    return await this.conversationModel
+      .updateOne(
+        {
+          _id: updateParticipantNicknameDto.conversationId,
+          'participants.user': updateParticipantNicknameDto.targetUserId,
+        },
+        { $set: { 'participants.$.nickname': updateParticipantNicknameDto.nickname } }
+      )
+      .exec();
   }
 
   async remove(id: string) {

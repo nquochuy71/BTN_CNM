@@ -18,6 +18,7 @@ import { Model } from 'mongoose';
 import { ReactMessageDto } from './dto/react-message.dto';
 import { EditMessageDto } from './dto/edit-message.dto';
 import { ChangeQuickReactionDto } from './dto/change-quick-reaction';
+import { UpdateNicknameDto } from 'src/conversation/dto/update-conversation.dto';
 
 // Map để lưu userId -> Set<socketId> (support multiple connections per user)
 const userSockets = new Map<string, Set<string>>();
@@ -275,9 +276,53 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         conversationId: data.conversationId,
         quickReactionEmoji: data.quickReactionEmoji,
       });
+
+      // Get user info for system message
+      const user = await this.accountModel.findById(userId);
+      const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
+
+      // Create + broadcast system message
+      const systemMsg = await this.chatService.sendSystemMessage(
+        data.conversationId,
+        `${userName} đã thay đổi biểu tượng cảm xúc thành ${data.quickReactionEmoji}`
+      );
+      this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
     } catch (err) {
       this.logger.error('Failed to change quick reaction', err);
       return { success: false, error: 'Failed to change quick reaction' };
+    }
+  }
+  @SubscribeMessage('conversation:changeNickname')
+  async handleChangeNickname(
+    @MessageBody() data: UpdateNicknameDto,
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+    try {
+      await this.conversationService.updateParticipantNickname(data);
+      this.server.to(`room:${data.conversationId}`).emit('conversation:nicknameUpdated', {
+        conversationId: data.conversationId,
+        nickname: data.nickname,
+        targetUserId: data.targetUserId,
+      });
+      const user = await this.accountModel.findById(userId);
+      const targetUser = await this.accountModel.findById(data.targetUserId);
+      const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
+      const targetName = targetUser ? `${targetUser.firstName} ${targetUser.lastName}` : 'Ai đó';
+
+      const systemMsg = await this.chatService.sendSystemMessage(
+        data.conversationId,
+        data.nickname
+          ? `${userName} đã đặt biệt danh cho ${targetName} là ${data.nickname}`
+          : `${userName} đã xóa biệt danh của ${targetName}`
+      );
+      this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+    } catch (err) {
+      this.logger.error('Failed to change nickname', err);
+      return { success: false, error: 'Failed to change nickname' };
     }
   }
 }

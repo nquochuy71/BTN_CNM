@@ -6,7 +6,8 @@ export type MessageType =
     | "VIDEO"
     | "FILE"
     | "POST"
-    | "EMOJI";
+    | "EMOJI"
+    | "SYSTEM";
 
 export type MessageStatus = "SENT" | "DELIVERED" | "READ";
 

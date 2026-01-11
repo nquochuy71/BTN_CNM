@@ -31,6 +31,7 @@ export interface ConversationResponseData {
         type: MessageType;
         content: string;
         createdAt: Date;
+        senderId?: string;
     };
     lastMessageAt?: Date;
 }

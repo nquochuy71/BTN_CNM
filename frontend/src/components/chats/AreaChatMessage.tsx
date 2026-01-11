@@ -58,6 +58,8 @@ interface SelectedConversation {
     otherId: string;
     lastActive?: string;
     quickReaction?: string;
+    nickname?: string;
+    myNickname?: string;
 }
 
 const EMOJI_MAP: Record<EmotionType, string> = {
@@ -69,7 +71,12 @@ const EMOJI_MAP: Record<EmotionType, string> = {
 };
 const EMOJI_LIST: EmotionType[] = ['LIKE', 'LOVE', 'FUNNY', 'SAD', 'ANGRY'];
 
-export default function AreaChatMessages({ selectedConversation, userId }: { selectedConversation: SelectedConversation, userId: string }) {
+export default function AreaChatMessages({ selectedConversation, userId, userFullName, userAvatar }: {
+    selectedConversation: SelectedConversation,
+    userId: string,
+    userFullName: string,
+    userAvatar: string
+}) {
     const { socketChat } = useSocket();
     const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
     const [editContent, setEditContent] = useState<string>('');
@@ -237,6 +244,9 @@ export default function AreaChatMessages({ selectedConversation, userId }: { sel
         if (!socketChat) return;
 
         const handleNewMessage = (msg: MessageResponse) => {
+            // Only add if message belongs to this conversation
+            if (msg.conversationId !== selectedConversation._id) return;
+
             queryClient.setQueryData<InfiniteData<MessagesResponse>>(
                 [QUERY_KEYS.CHATS, selectedConversation._id],
                 (oldData) => {
@@ -246,10 +256,19 @@ export default function AreaChatMessages({ selectedConversation, userId }: { sel
                             pageParams: [undefined],
                         };
                     }
+
+                    // Check if message already exists (prevent duplicates)
+                    const messageExists = oldData.pages.some(page =>
+                        page.data.some(m => m._id === msg._id)
+                    );
+                    if (messageExists) return oldData;
+
+                    // Add to the LAST page (most recent messages)
                     const newPages = [...oldData.pages];
-                    newPages[0] = {
-                        ...newPages[0],
-                        data: [...newPages[0].data, msg],
+                    const lastIndex = newPages.length - 1;
+                    newPages[lastIndex] = {
+                        ...newPages[lastIndex],
+                        data: [...newPages[lastIndex].data, msg],
                     };
                     return {
                         ...oldData,
@@ -561,6 +580,32 @@ export default function AreaChatMessages({ selectedConversation, userId }: { sel
                                 const actualIndex = index - firstItemIndex;
                                 const isOwn = message.senderId === userId;
                                 const showAvatar = actualIndex === 0 || (allMessages[actualIndex - 1]?.senderId !== message.senderId);
+
+                                // SYSTEM message - centered, no avatar, no background
+                                if (message.type === 'SYSTEM') {
+                                    return (
+                                        <Box
+                                            key={message._id}
+                                            sx={{
+                                                display: "flex",
+                                                justifyContent: "center",
+                                                px: 2,
+                                                py: 1,
+                                            }}
+                                        >
+                                            <Typography
+                                                fontSize={13}
+                                                color="#65676b"
+                                                sx={{
+                                                    textAlign: 'center',
+                                                    fontStyle: 'italic',
+                                                }}
+                                            >
+                                                {message.content}
+                                            </Typography>
+                                        </Box>
+                                    );
+                                }
 
                                 return (
                                     <Box
@@ -1067,7 +1112,7 @@ export default function AreaChatMessages({ selectedConversation, userId }: { sel
                                 onTouchStart={handleQuickReactionStart}
                                 onTouchEnd={handleQuickReactionEnd}
                                 sx={{
-                                    color: "#1877f2",
+                                    color: "white",
                                     p: 0.5,
                                     transition: isHoldingQuickReaction ? 'none' : 'all 0.2s ease',
                                     transform: isHoldingQuickReaction ? `scale(${quickReactionSize / MIN_EMOJI_SIZE})` : 'scale(1)',
@@ -1101,6 +1146,10 @@ export default function AreaChatMessages({ selectedConversation, userId }: { sel
                 conversation={selectedConversation}
                 currentQuickReaction={quickReaction}
                 onQuickReactionChange={handleQuickReactionChange}
+                userId={userId}
+                userFullName={userFullName}
+                userAvatar={userAvatar}
+                socketChat={socketChat}
             />
         </Box>
     );

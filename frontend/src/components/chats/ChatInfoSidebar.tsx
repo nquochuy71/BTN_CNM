@@ -1,5 +1,5 @@
 "use client";
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   Box,
   Avatar,
@@ -13,6 +13,8 @@ import {
   Dialog,
   DialogTitle,
   DialogContent,
+  TextField,
+  InputAdornment,
 } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
@@ -22,9 +24,10 @@ import TuneIcon from "@mui/icons-material/Tune";
 import PhotoLibraryIcon from "@mui/icons-material/PhotoLibrary";
 import SecurityIcon from "@mui/icons-material/Security";
 import PaletteIcon from "@mui/icons-material/Palette";
-import EmojiEmotionsIcon from "@mui/icons-material/EmojiEmotions";
-import EditIcon from "@mui/icons-material/Edit";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
+import EditIcon from "@mui/icons-material/Edit";
+import CheckIcon from "@mui/icons-material/Check";
+import { Socket } from "socket.io-client";
 
 interface SelectedConversation {
   _id: string;
@@ -34,6 +37,15 @@ interface SelectedConversation {
   otherId: string;
   lastActive?: string;
   quickReaction?: string;
+  nickname?: string;
+  myNickname?: string;
+}
+
+interface ParticipantNickname {
+  oderId: string;
+  fullName: string;
+  avatar: string;
+  nickname?: string;
 }
 
 interface ChatInfoSidebarProps {
@@ -42,6 +54,10 @@ interface ChatInfoSidebarProps {
   conversation: SelectedConversation;
   currentQuickReaction: string;
   onQuickReactionChange: (emoji: string) => void;
+  userId: string;
+  userFullName: string;
+  userAvatar: string;
+  socketChat: Socket | null;
 }
 
 // Popular emojis similar to Messenger
@@ -62,13 +78,121 @@ export default function ChatInfoSidebar({
   conversation,
   currentQuickReaction,
   onQuickReactionChange,
+  userId,
+  userFullName,
+  userAvatar,
+  socketChat,
 }: ChatInfoSidebarProps) {
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
+  const [nicknameDialogOpen, setNicknameDialogOpen] = useState(false);
+  const [editingUserId, setEditingUserId] = useState<string | null>(null);
+  const [editNicknameValue, setEditNicknameValue] = useState("");
+
+  // Nicknames state (initialized from props, updated via socket)
+  const [nicknames, setNicknames] = useState<Record<string, string>>({});
+
+  // Initialize nicknames from conversation prop
+  useEffect(() => {
+    const newNicknames: Record<string, string> = {};
+
+    // Other user's nickname
+    if (conversation.nickname) {
+      newNicknames[conversation.otherId] = conversation.nickname;
+    }
+
+    // My nickname
+    if (conversation.myNickname) {
+      newNicknames[userId] = conversation.myNickname;
+    }
+
+    if (Object.keys(newNicknames).length > 0) {
+      setNicknames((prev) => ({
+        ...prev,
+        ...newNicknames,
+      }));
+    }
+  }, [conversation.otherId, conversation.nickname, conversation.myNickname, userId]);
+
+  // Create participants list
+  const participants: ParticipantNickname[] = [
+    {
+      oderId: userId,
+      fullName: userFullName,
+      avatar: userAvatar,
+      nickname: nicknames[userId],
+    },
+    {
+      oderId: conversation.otherId,
+      fullName: conversation.fullName,
+      avatar: conversation.avatar,
+      nickname: nicknames[conversation.otherId],
+    },
+  ];
+
+  // Listen for nickname updates
+  useEffect(() => {
+    if (!socketChat) return;
+
+    const handleNicknameUpdated = (data: {
+      conversationId: string;
+      targetUserId: string;
+      nickname: string;
+    }) => {
+      if (data.conversationId === conversation._id) {
+        setNicknames((prev) => ({
+          ...prev,
+          [data.targetUserId]: data.nickname,
+        }));
+      }
+    };
+
+    socketChat.on("conversation:nicknameUpdated", handleNicknameUpdated);
+
+    return () => {
+      socketChat.off("conversation:nicknameUpdated", handleNicknameUpdated);
+    };
+  }, [socketChat, conversation._id]);
 
   const handleEmojiSelect = (emoji: string) => {
     onQuickReactionChange(emoji);
     setEmojiPickerOpen(false);
+  };
+
+  const handleStartEdit = (participantId: string, currentNickname?: string) => {
+    setEditingUserId(participantId);
+    setEditNicknameValue(currentNickname || "");
+  };
+
+  const handleCancelEdit = () => {
+    setEditingUserId(null);
+    setEditNicknameValue("");
+  };
+
+  const handleSaveNickname = () => {
+    if (!socketChat || !editingUserId) return;
+
+    socketChat.emit("conversation:changeNickname", {
+      conversationId: conversation._id,
+      targetUserId: editingUserId,
+      nickname: editNicknameValue.trim(),
+    });
+
+    // Optimistically update local state
+    setNicknames((prev) => ({
+      ...prev,
+      [editingUserId]: editNicknameValue.trim(),
+    }));
+
+    handleCancelEdit();
+  };
+
+  const handleKeyPress = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter") {
+      handleSaveNickname();
+    } else if (e.key === "Escape") {
+      handleCancelEdit();
+    }
   };
 
   if (!isOpen) return null;
@@ -124,8 +248,13 @@ export default function ChatInfoSidebar({
             sx={{ width: 80, height: 80, mb: 1.5 }}
           />
           <Typography fontWeight={600} fontSize={17} color="#050505">
-            {conversation.fullName}
+            {nicknames[conversation.otherId] || conversation.fullName}
           </Typography>
+          {nicknames[conversation.otherId] && (
+            <Typography fontSize={13} color="#65676b">
+              {conversation.fullName}
+            </Typography>
+          )}
         </Box>
 
         {/* Menu Items */}
@@ -183,9 +312,7 @@ export default function ChatInfoSidebar({
                 }}
               >
                 <ListItemIcon sx={{ minWidth: 36 }}>
-                  <PaletteIcon
-                    sx={{ color: "#1877f2", fontSize: 20 }}
-                  />
+                  <PaletteIcon sx={{ color: "#1877f2", fontSize: 20 }} />
                 </ListItemIcon>
                 <ListItemText
                   primary="Đổi chủ đề"
@@ -222,6 +349,7 @@ export default function ChatInfoSidebar({
 
               {/* Chỉnh sửa biệt danh */}
               <ListItemButton
+                onClick={() => setNicknameDialogOpen(true)}
                 sx={{
                   borderRadius: 2,
                   py: 1,
@@ -294,7 +422,7 @@ export default function ChatInfoSidebar({
         PaperProps={{
           sx: {
             borderRadius: 3,
-            maxWidth: 400,
+            maxWidth: "600px",
           },
         }}
       >
@@ -304,25 +432,19 @@ export default function ChatInfoSidebar({
             justifyContent: "space-between",
             alignItems: "center",
             pb: 1,
+            bgcolor: "white"
           }}
         >
           <Typography fontWeight={600} fontSize={18}>
             Biểu tượng cảm xúc
           </Typography>
-          <IconButton
-            size="small"
-            onClick={() => setEmojiPickerOpen(false)}
-          >
+          <IconButton size="small" onClick={() => setEmojiPickerOpen(false)}>
             <CloseIcon fontSize="small" />
           </IconButton>
         </DialogTitle>
 
-        <DialogContent sx={{ pt: 1 }}>
-          <Typography
-            variant="body2"
-            color="text.secondary"
-            sx={{ mb: 2 }}
-          >
+        <DialogContent sx={{ pt: 1, bgcolor: "white" }}>
+          <Typography color="text.secondary" sx={{ mb: 2 }}>
             Mặt cười và hình người
           </Typography>
           <Box
@@ -340,16 +462,15 @@ export default function ChatInfoSidebar({
                   fontSize: 24,
                   p: 1,
                   borderRadius: 2,
+                  color: "white",
                   bgcolor:
-                    currentQuickReaction === emoji
-                      ? "#e7f3ff"
-                      : "transparent",
-                  border:
-                    currentQuickReaction === emoji
-                      ? "2px solid #1877f2"
-                      : "2px solid transparent",
+                    currentQuickReaction === emoji ? "rgba(196, 196, 196, 0.4 )" : "transparent",
+                  // border:
+                  //   currentQuickReaction === emoji
+                  //     ? "2px solid #1877f2"
+                  //     : "2px solid transparent",
                   "&:hover": {
-                    bgcolor: "#f0f2f5",
+                    bgcolor: "rgba(196, 196, 196, 0.4 )",
                   },
                 }}
               >
@@ -357,6 +478,133 @@ export default function ChatInfoSidebar({
               </IconButton>
             ))}
           </Box>
+        </DialogContent>
+      </Dialog>
+
+      {/* Nickname Dialog */}
+      <Dialog
+        open={nicknameDialogOpen}
+        onClose={() => {
+          setNicknameDialogOpen(false);
+          handleCancelEdit();
+        }}
+        maxWidth="xs"
+        fullWidth
+        PaperProps={{
+          sx: {
+            borderRadius: 3,
+            maxWidth: 400,
+          },
+        }}
+      >
+        <DialogTitle
+          sx={{
+            display: "flex",
+            justifyContent: "center",
+            alignItems: "center",
+            position: "relative",
+            pb: 1,
+          }}
+        >
+          <Typography fontWeight={600} fontSize={18}>
+            Biệt danh
+          </Typography>
+          <IconButton
+            size="small"
+            onClick={() => {
+              setNicknameDialogOpen(false);
+              handleCancelEdit();
+            }}
+            sx={{ position: "absolute", right: 8 }}
+          >
+            <CloseIcon fontSize="small" />
+          </IconButton>
+        </DialogTitle>
+
+        <DialogContent sx={{ pt: 1 }}>
+          {participants.map((participant) => (
+            <Box
+              key={participant.oderId}
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                py: 1.5,
+                gap: 1.5,
+              }}
+            >
+              <Avatar
+                src={participant.avatar}
+                sx={{ width: 40, height: 40 }}
+              />
+
+              {editingUserId === participant.oderId ? (
+                // Edit mode
+                <Box
+                  sx={{
+                    flex: 1,
+                    display: "flex",
+                    alignItems: "center",
+                  }}
+                >
+                  <TextField
+                    fullWidth
+                    variant="outlined"
+                    size="small"
+                    value={editNicknameValue}
+                    onChange={(e) => setEditNicknameValue(e.target.value)}
+                    onKeyDown={handleKeyPress}
+                    autoFocus
+                    placeholder={participant.fullName}
+                    sx={{
+                      "& .MuiOutlinedInput-root": {
+                        borderRadius: 2,
+                        bgcolor: "#f0f2f5",
+                        "& fieldset": {
+                          border: "none",
+                        },
+                        "&:hover fieldset": {
+                          border: "none",
+                        },
+                        "&.Mui-focused fieldset": {
+                          border: "2px solid #1877f2",
+                        },
+                      },
+                    }}
+                  />
+                  <IconButton
+                    size="small"
+                    onClick={handleSaveNickname}
+                    sx={{ ml: 1, color: "#65676b" }}
+                  >
+                    <CheckIcon fontSize="small" />
+                  </IconButton>
+                </Box>
+              ) : (
+                // Display mode
+                <>
+                  <Box sx={{ flex: 1 }}>
+                    <Typography fontWeight={600} fontSize={15} color="#050505">
+                      {participant.nickname || participant.fullName}
+                    </Typography>
+                    <Typography fontSize={13} color="#65676b">
+                      {participant.nickname
+                        ? participant.fullName
+                        : "Đặt biệt danh"}
+                    </Typography>
+                  </Box>
+                  <IconButton
+                    size="small"
+                    onClick={() =>
+                      handleStartEdit(participant.oderId, participant.nickname)
+                    }
+                    sx={{ color: "#65676b" }}
+                  >
+                    <EditIcon fontSize="small" />
+                  </IconButton>
+                </>
+              )}
+            </Box>
+          ))}
         </DialogContent>
       </Dialog>
     </>

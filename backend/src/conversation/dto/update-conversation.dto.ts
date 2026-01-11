@@ -7,3 +7,9 @@ export class UpdateConversationDto extends PartialType(CreateConversationDto) {}
 export class UpdateQuickReactionDto {
   quickReactionEmoji: string;
 }
+
+export class UpdateNicknameDto {
+  nickname: string;
+  targetUserId: string;
+  conversationId: string;
+}

@@ -1,10 +1,15 @@
 "use client";
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { Box } from "@mui/material";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useConversationByUserId } from "@/queries/useConversationQueries";
 import AreaChatMessages from "@/components/chats/AreaChatMessage";
 import ChatSidebar from "@/components/chats/ChatSidebar";
+import { useSocket } from "@/contexts/SocketContext";
+import { useQueryClient } from "@tanstack/react-query";
+import { QUERY_KEYS } from "@/constants/query-keys";
+import { ConversationResponseData } from "@/types/conversation";
+import { MessageResponse } from "@/types/chat";
 
 interface SelectedConversation {
     _id: string;
@@ -14,13 +19,64 @@ interface SelectedConversation {
     otherId: string;
     lastActive?: string;
     quickReaction?: string;
+    nickname?: string;
+    myNickname?: string;
 }
 
 export default function ChatPage() {
     const user = useAuthStore((state) => state.user);
     const [selectedConversation, setSelectConversation] = useState<SelectedConversation | null>(null);
+    const { socketChat } = useSocket();
+    const queryClient = useQueryClient();
 
     const { data: listConversation, isLoading: isLoadingConversations } = useConversationByUserId(user?.id || "");
+
+    // Listen for new messages to update sidebar lastMessage
+    useEffect(() => {
+        if (!socketChat) return;
+
+        const handleNewMessage = (msg: MessageResponse) => {
+            // Update conversation lastMessage in query cache
+            queryClient.setQueryData<{ data: ConversationResponseData[] }>(
+                [QUERY_KEYS.CONVERSATION_BY_USER, user?.id],
+                (oldData) => {
+                    if (!oldData) return oldData;
+
+                    const updatedConversations = oldData.data.map(conv => {
+                        if (conv._id === msg.conversationId) {
+                            return {
+                                ...conv,
+                                lastMessage: {
+                                    _id: msg._id,
+                                    type: msg.type,
+                                    content: msg.content,
+                                    createdAt: msg.createdAt,
+                                    senderId: msg.senderId,
+                                },
+                                lastMessageAt: msg.createdAt,
+                            };
+                        }
+                        return conv;
+                    });
+
+                    // Sort by lastMessageAt (most recent first)
+                    updatedConversations.sort((a, b) => {
+                        const timeA = a.lastMessageAt ? new Date(a.lastMessageAt).getTime() : 0;
+                        const timeB = b.lastMessageAt ? new Date(b.lastMessageAt).getTime() : 0;
+                        return timeB - timeA;
+                    });
+
+                    return { ...oldData, data: updatedConversations };
+                }
+            );
+        };
+
+        socketChat.on("message:new", handleNewMessage);
+
+        return () => {
+            socketChat.off("message:new", handleNewMessage);
+        };
+    }, [socketChat, user?.id, queryClient]);
 
     return (
         <Box
@@ -42,7 +98,12 @@ export default function ChatPage() {
 
             {/* Main Chat Area */}
             {selectedConversation ? (
-                <AreaChatMessages selectedConversation={selectedConversation} userId={user?.id || ""} />
+                <AreaChatMessages
+                    selectedConversation={selectedConversation}
+                    userId={user?.id || ""}
+                    userFullName={user?.fullName || ""}
+                    userAvatar={user?.avatar || ""}
+                />
             ) : (
                 <Box
                     sx={{
