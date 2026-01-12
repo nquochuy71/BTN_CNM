@@ -27,7 +27,7 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
   server: Server;
   private logger = new Logger('RelationshipGateway');
 
-  constructor(private readonly relationshipService: RelationshipService) { }
+  constructor(private readonly relationshipService: RelationshipService) {}
 
   async handleConnection(client: Socket) {
     try {
@@ -35,7 +35,6 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
 
       //  Lúc vô là join room theo userId để gửi request dễ hơn.
       client.join(userId);
-      console.log(`Client ${client.id} joined room ${userId}`);
 
       if (!userId) {
         this.logger.warn(`Client ${client.id} connected without userId`);
@@ -51,7 +50,7 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
         userSockets.set(userId, new Set());
       }
       userSockets.get(userId)!.add(client.id);
-    } catch { }
+    } catch {}
   }
 
   async handleDisconnect(client: Socket) {
@@ -110,9 +109,11 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
       // Gửi cho người B (friendId)
       this.server.to(data.friendId.toString()).emit('friend:sent', sentForFriendId);
       this.server.to(data.friendId.toString()).emit('friend:received', receivedForFriendId);
+
+      return { success: true };
     } catch (err) {
-      this.logger.error('Failed to save message', err);
-      return { success: false, error: 'Failed to save message' };
+      this.logger.error('Failed to send friend request', err);
+      return { success: false, error: err.message || 'Failed to send friend request' };
     }
   }
 
@@ -161,9 +162,11 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
       this.server.to(data.friendId.toString()).emit('friend:sent', sentForFriendId);
       this.server.to(data.friendId.toString()).emit('friend:received', receivedForFriendId);
       this.server.to(data.friendId.toString()).emit('friend:friends', friendsForFriendId);
+
+      return { success: true };
     } catch (err) {
-      this.logger.error('Failed to save message', err);
-      return { success: false, error: 'Failed to save message' };
+      this.logger.error('Failed to cancel friend request', err);
+      return { success: false, error: err.message || 'Failed to cancel friend request' };
     }
   }
 
@@ -208,9 +211,85 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
       this.server.to(data.friendId.toString()).emit('friend:sent', sentForFriendId);
       this.server.to(data.friendId.toString()).emit('friend:received', receivedForFriendId);
       this.server.to(data.friendId.toString()).emit('friend:friends', friendsForFriendId);
+
+      return { success: true };
     } catch (err) {
-      this.logger.error('Failed to save message', err);
-      return { success: false, error: 'Failed to save message' };
+      this.logger.error('Failed to accept friend request', err);
+      return { success: false, error: err.message || 'Failed to accept friend request' };
+    }
+  }
+
+  // Block a user
+  @SubscribeMessage('user:block')
+  async handleBlockUser(
+    @MessageBody() data: { targetUserId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      await this.relationshipService.blockUser(userId, data.targetUserId);
+
+      // Notify both users about the block
+      this.server.to(userId).emit('user:blocked', {
+        blockedUserId: data.targetUserId,
+        blockedByUserId: userId,
+      });
+
+      // Notify the blocked user that they were blocked (so they can update UI)
+      this.server.to(data.targetUserId).emit('user:blockedBy', {
+        blockedByUserId: userId,
+      });
+
+      // Update friends list for both (blocking removes friendship)
+      const [friendsForUser, friendsForTarget] = await Promise.all([
+        this.relationshipService.getFriendsList(userId),
+        this.relationshipService.getFriendsList(data.targetUserId),
+      ]);
+
+      this.server.to(userId).emit('friend:friends', friendsForUser);
+      this.server.to(data.targetUserId).emit('friend:friends', friendsForTarget);
+
+      return { success: true };
+    } catch (err) {
+      this.logger.error('Failed to block user', err);
+      return { success: false, error: err.message || 'Failed to block user' };
+    }
+  }
+
+  // Unblock a user
+  @SubscribeMessage('user:unblock')
+  async handleUnblockUser(
+    @MessageBody() data: { targetUserId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      await this.relationshipService.unblockUser(userId, data.targetUserId);
+
+      // Notify both users about the unblock
+      this.server.to(userId).emit('user:unblocked', {
+        unblockedUserId: data.targetUserId,
+      });
+
+      // Notify the unblocked user
+      this.server.to(data.targetUserId).emit('user:unblockedBy', {
+        unblockedByUserId: userId,
+      });
+
+      return { success: true };
+    } catch (err) {
+      this.logger.error('Failed to unblock user', err);
+      return { success: false, error: err.message || 'Failed to unblock user' };
     }
   }
 }
