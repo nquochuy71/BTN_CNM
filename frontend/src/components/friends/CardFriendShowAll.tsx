@@ -1,5 +1,5 @@
 'use client';
-import { Box, Card, CardContent, Typography, Avatar, Button } from '@mui/material';
+import { Box, Card, CardContent, Typography, Avatar, Button, CircularProgress, useTheme } from '@mui/material';
 
 import {
     PersonAdd as PersonAddIcon,
@@ -9,31 +9,66 @@ import { useState } from 'react';
 // import { useAddFriendMutation } from '@/queries/useRelationshipQueries';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useSocket } from '@/contexts/SocketContext';
+import { toast } from 'sonner';
 
 
 
 export default function CardFriendShowAllComponent({ friend }: { friend: AccountCardFriendType }) {
     const { user } = useAuthStore();
+    const theme = useTheme();
+    const isDark = theme.palette.mode === 'dark';
     const [addFriend, setAddFriend] = useState<boolean>(false);
+    const [isLoading, setIsLoading] = useState<boolean>(false);
     const { socketRelationship } = useSocket();
 
     const handleAddFriend = (friendId: string) => {
-        socketRelationship?.emit("friend:request", { userId: user?.id, friendId });
+        if (isLoading || !socketRelationship) return;
+
+        setIsLoading(true);
+        // Optimistic update
         setAddFriend(true);
+
+        socketRelationship.emit("friend:request", { userId: user?.id, friendId }, (response: { success: boolean; error?: string }) => {
+            setIsLoading(false);
+            if (!response?.success) {
+                // Revert on error
+                setAddFriend(false);
+                toast.error(response?.error || 'Không thể gửi lời mời kết bạn');
+            } else {
+                toast.success('Đã gửi lời mời kết bạn');
+            }
+        });
     };
 
     const handleCancelAddFriend = (friendId: string) => {
-        socketRelationship?.emit("friend:cancel", { userId: user?.id, friendId, status: 'CANCELED' });
-        setAddFriend(false);
-    }
+        if (isLoading || !socketRelationship) return;
 
+        setIsLoading(true);
+        // Optimistic update
+        setAddFriend(false);
+
+        socketRelationship.emit("friend:cancel", { userId: user?.id, friendId, status: 'CANCELED' }, (response: { success: boolean; error?: string }) => {
+            setIsLoading(false);
+            if (!response?.success) {
+                // Revert on error
+                setAddFriend(true);
+                toast.error(response?.error || 'Không thể hủy lời mời');
+            } else {
+                toast.success('Đã hủy lời mời kết bạn');
+            }
+        });
+    };
+
+
+    const hoverBg = isDark ? 'rgba(255,255,255,0.1)' : '#e4e6eb';
+    const cancelBg = isDark ? 'rgba(255,255,255,0.15)' : '#e4e6eb';
 
     return (
-        <Card key={friend.id} sx={{ borderRadius: 2, border: 1, borderColor: "#ddd", boxShadow: '0 1px 2px rgba(0,0,0,0.1)', bgcolor: 'white' }}>
+        <Card key={friend.id} sx={{ borderRadius: 2, boxShadow: isDark ? 'none' : '0 1px 2px rgba(0,0,0,0.1)' }}>
             <CardContent sx={{ p: 0 }}>
-                <Box sx={{ position: 'relative', pb: '100%', bgcolor: '#e4e6eb', borderRadius: '8px 8px 0 0', overflow: 'hidden' }}>
+                <Box sx={{ position: 'relative', pb: '100%', bgcolor: hoverBg, borderRadius: '8px 8px 0 0', overflow: 'hidden' }}>
                     <Avatar
-                        src={`https://ui-avatars.com/api/?name=${friend.name.charAt(0)}&background=1877f2&color=fff&size=200`}
+                        src={friend.avatar || ""}
                         sx={{
                             position: 'absolute',
                             top: 0,
@@ -45,10 +80,10 @@ export default function CardFriendShowAllComponent({ friend }: { friend: Account
                     />
                 </Box>
                 <Box sx={{ p: 2 }}>
-                    <Typography fontWeight={600} fontSize={15} color="#050505" sx={{ mb: 0.5 }}>
+                    <Typography fontWeight={600} fontSize={15} color="text.primary" sx={{ mb: 0.5 }}>
                         {friend.name}
                     </Typography>
-                    <Typography variant="body2" color="#65676b" fontSize={13} sx={{ mb: 1.5 }}>
+                    <Typography variant="body2" color="text.secondary" fontSize={13} sx={{ mb: 1.5 }}>
                         {friend.mutualFriends} bạn chung
                     </Typography>
 
@@ -58,8 +93,9 @@ export default function CardFriendShowAllComponent({ friend }: { friend: Account
                         <Button
                             fullWidth
                             onClick={() => handleAddFriend(friend.id)}
+                            disabled={isLoading}
                             variant="contained"
-                            startIcon={<PersonAddIcon />}
+                            startIcon={isLoading ? <CircularProgress size={16} sx={{ color: 'white' }} /> : <PersonAddIcon />}
                             sx={{
                                 bgcolor: '#1877f2',
                                 textTransform: 'none',
@@ -71,28 +107,42 @@ export default function CardFriendShowAllComponent({ friend }: { friend: Account
                                     bgcolor: '#166fe5',
                                     boxShadow: 'none',
                                 },
-                            }}
-                        >
-                            Thêm bạn bè
-                        </Button>
-                        :
-                        // Đã kết bạn
-                        <Button
-                            fullWidth
-                            onClick={() => handleCancelAddFriend(friend.id)}
-                            variant="contained"
-                            sx={{
-                                bgcolor: '#e4e6eb',
-                                color: '#050505',
-                                textTransform: 'none',
-                                fontWeight: 600,
-                                py: 1,
-                                '&:hover': {
-                                    bgcolor: '#d8dadf',
+                                '&.Mui-disabled': {
+                                    bgcolor: '#1877f2',
+                                    color: 'white',
+                                    opacity: 0.7,
                                 },
                             }}
                         >
-                            Hủy
+                            {isLoading ? 'Đang gửi...' : 'Thêm bạn bè'}
+                        </Button>
+                        :
+                        // Đã gửi lời mời
+                        <Button
+                            fullWidth
+                            onClick={() => handleCancelAddFriend(friend.id)}
+                            disabled={isLoading}
+                            variant="contained"
+                            startIcon={isLoading ? <CircularProgress size={16} sx={{ color: 'text.primary' }} /> : null}
+                            sx={{
+                                bgcolor: cancelBg,
+                                color: 'text.primary',
+                                textTransform: 'none',
+                                fontWeight: 600,
+                                py: 1,
+                                boxShadow: 'none',
+                                '&:hover': {
+                                    bgcolor: isDark ? 'rgba(255,255,255,0.2)' : '#d8dadf',
+                                    boxShadow: 'none',
+                                },
+                                '&.Mui-disabled': {
+                                    bgcolor: cancelBg,
+                                    color: 'text.primary',
+                                    opacity: 0.7,
+                                },
+                            }}
+                        >
+                            {isLoading ? 'Đang hủy...' : 'Hủy lời mời'}
                         </Button>
                     }
 
