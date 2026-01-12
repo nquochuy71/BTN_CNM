@@ -2,6 +2,7 @@ export const QUERY_KEYS = {
   // CONVERSATIONS
   CONVERSATIONS: "conversations",
   CONVERSATION_BY_USER: "conversation_by_user",
+  CONVERSATION_DETAIL: "conversation_detail",
 
   ACCOUNTS_PAGINATED: "accounts-paginated",
   ACCOUNT_BY_ID: "account-by-id",
@@ -38,5 +39,12 @@ export const QUERY_KEYS = {
   POSTS_PAGINATED: "posts_paginated",
   POST_DETAIL: "post_detail",
   NEWS_FEED: "news_feed",
+  SEARCH_FEED: "search_feed",
   USER_POSTS: "user_posts",
+  GROUP_POSTS: "group_posts",
+
+  // Stories
+  STORIES_FEED: "stories_feed",
+  MY_STORIES: "my_stories",
+  STORY_DETAIL: "story_detail",
 } as const;
