@@ -1,8 +1,23 @@
-export type EmotionType = "LIKE" | "LOVE" | "FUNNY" | "SAD" | "ANGRY";
+export type EmotionType = "LIKE" | "LOVE" | "FUNNY" | "SAD" | "ANGRY" | "WOW";
 
-export type MessageType = "TEXT" | "IMAGE" | "VIDEO" | "FILE" | "POST";
+export type MessageType =
+  | "TEXT"
+  | "IMAGE"
+  | "VIDEO"
+  | "FILE"
+  | "POST"
+  | "SYSTEM"
+  | "STORY_REPLY"
+  | "CHATBOT";
 
 export type MessageStatus = "SENT" | "DELIVERED" | "READ";
+
+export interface AttachmentData {
+  url: string;
+  fileName: string;
+  fileSize: number;
+  mediaType: "IMAGE" | "VIDEO" | "RAW";
+}
 
 export interface MessageResponse {
   _id: string;
@@ -20,7 +35,7 @@ export interface MessageResponse {
     emotionType: EmotionType; // Loại cảm xúc, ví dụ: 'LIKE', 'LOVE', 'FUNNY', 'SAD', 'ANGRY'
   };
 
-  attachments?: string[]; // Danh sách file đính kèm
+  attachments?: AttachmentData[]; // Danh sách file đính kèm
 
   replyTo?: Types.ObjectId; // Tin nhắn được reply
 
@@ -40,7 +55,7 @@ export interface SendMessagePayload {
   senderId: string;
   type: MessageType;
   content: string;
-  attachments?: string[];
+  attachments?: AttachmentData[];
   replyTo?: string;
   postId?: string;
 }
