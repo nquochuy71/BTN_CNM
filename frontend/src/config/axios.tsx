@@ -93,110 +93,103 @@ instance.interceptors.response.use(
         originalRequest.isSecure
       ) {
         originalRequest._retry = true;
-        // 🔄 Nếu accessToken hết hạn → refresh (only for secure endpoints)
-        if (
-          status === 401 &&
-          !originalRequest._retry &&
-          originalRequest.isSecure
-        ) {
-          originalRequest._retry = true;
 
-          if (isRefreshing) {
-            return new Promise((resolve, reject) => {
-              failedQueue.push({ resolve, reject });
+        if (isRefreshing) {
+          return new Promise((resolve, reject) => {
+            failedQueue.push({ resolve, reject });
+          })
+            .then((token) => {
+              if (originalRequest.headers) {
+                originalRequest.headers["Authorization"] = `Bearer ${token}`;
+              }
+              return instance(originalRequest);
             })
-              .then((token) => {
-                if (originalRequest.headers) {
-                  originalRequest.headers["Authorization"] = `Bearer ${token}`;
+            .catch((err) => Promise.reject(err));
+        }
+
+        isRefreshing = true;
+
+        try {
+
+          // ✅ Gọi API refresh-token
+          const response = await axios.post("/api/auth/token");
+          const pathname = window.location.pathname;
+
+          if (response.status === 200 && response.data !== null) {
+            const { accessToken, data } = response.data;
+            const { account } = data;
+            // Cập nhật access token mới (nếu có refresh)
+            if (accessToken) {
+              useAuthStore.setState({
+                accessToken: accessToken, user: {
+                  id: account._id || account.username,
+                  username: account.username,
+                  fullName: account.fullname || `${account.firstName || ''} ${account.lastName || ''}`.trim(),
+                  email: account.email,
+                  avatar: account.avatar,
+                  role: account.role,
+                  gender: account.gender,
                 }
-                return instance(originalRequest);
-              })
-              .catch((err) => Promise.reject(err));
+              });
+              // Redirect logic
+              if (pathname === CLIENT_PATH.LOGIN && account) {
+                window.location.href = CLIENT_PATH.HOME;
+              }
+              // Gửi lại các request đang chờ
+              processQueue(null, accessToken);
+              if (originalRequest.headers) {
+                originalRequest.headers[
+                  "Authorization"
+                ] = `Bearer ${accessToken}`;
+              }
+
+              return instance(originalRequest);
+            }
           }
-
-          isRefreshing = true;
-
-          try {
-
-            // ✅ Gọi API refresh-token
-            const response = await axios.post("/api/auth/token");
+        } catch (err) {
+          processQueue(err, null);
+          useAuthStore.setState({ accessToken: null, user: null });
+          toast.error("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
+          if (typeof window !== "undefined") {
             const pathname = window.location.pathname;
-
-            if (response.status === 200 && response.data !== null) {
-              const { accessToken, data } = response.data;
-              const { account } = data;
-              // Cập nhật access token mới (nếu có refresh)
-              if (accessToken) {
-                useAuthStore.setState({
-                  accessToken: accessToken, user: {
-                    id: account._id || account.username,
-                    username: account.username,
-                    fullName: account.fullname || `${account.firstName || ''} ${account.lastName || ''}`.trim(),
-                    email: account.email,
-                    avatar: account.avatar,
-                    role: account.role,
-                    gender: account.gender,
-                  }
-                });
-                // Redirect logic
-                if (pathname === CLIENT_PATH.LOGIN && account) {
-                  window.location.href = CLIENT_PATH.HOME;
-                }
-                // Gửi lại các request đang chờ
-                processQueue(null, accessToken);
-                if (originalRequest.headers) {
-                  originalRequest.headers[
-                    "Authorization"
-                  ] = `Bearer ${accessToken}`;
-                }
-
-                return instance(originalRequest);
-              }
+            if (pathname.startsWith("/")) {
+              window.location.href = CLIENT_PATH.LOGIN;
             }
-          } catch (err) {
-            processQueue(err, null);
-            useAuthStore.setState({ accessToken: null, user: null });
-            toast.error("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
-            if (typeof window !== "undefined") {
-              const pathname = window.location.pathname;
-              if (pathname.startsWith("/")) {
-                window.location.href = CLIENT_PATH.LOGIN;
-              }
-            }
-            return Promise.reject(err);
-          } finally {
-            isRefreshing = false;
           }
+          return Promise.reject(err);
+        } finally {
+          isRefreshing = false;
         }
-
-        switch (status) {
-          case 400:
-            toast.error(
-              Array.isArray(data.message) && data.message.length > 0
-                ? data.message[0]
-                : data.message || "Yêu cầu không hợp lệ (400)"
-            );
-            break;
-          case 403:
-            toast.error("Không có quyền truy cập (403)");
-            break;
-          case 404:
-            toast.info("Không tìm thấy tài nguyên (404)");
-            break;
-          case 500:
-            // toast.error("Lỗi máy chủ (500). Vui lòng thử lại sau.");
-            break;
-          default:
-            toast.error(data.message || "Đã xảy ra lỗi không xác định");
-        }
-      } else if (error.request) {
-        toast.error("Không thể kết nối đến máy chủ.");
-      } else {
-        toast.error("Lỗi khi gửi yêu cầu: " + error.message);
       }
 
-      return Promise.reject(error);
+      switch (status) {
+        case 400:
+          toast.error(
+            Array.isArray(data.message) && data.message.length > 0
+              ? data.message[0]
+              : data.message || "Yêu cầu không hợp lệ (400)"
+          );
+          break;
+        case 403:
+          toast.error("Không có quyền truy cập (403)");
+          break;
+        case 404:
+          toast.info("Không tìm thấy tài nguyên (404)");
+          break;
+        case 500:
+          // toast.error("Lỗi máy chủ (500). Vui lòng thử lại sau.");
+          break;
+        default:
+          toast.error(data.message || "Đã xảy ra lỗi không xác định");
+      }
+    } else if (error.request) {
+      toast.error("Không thể kết nối đến máy chủ.");
+    } else {
+      toast.error("Lỗi khi gửi yêu cầu: " + error.message);
     }
+
+    return Promise.reject(error);
+  }
 );
 
 export default instance;
