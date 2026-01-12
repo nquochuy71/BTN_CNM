@@ -57,8 +57,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                         router.replace(CLIENT_PATH.LOGIN);
                     }
                 }
-            } catch (error) {
-                console.error("Failed to fetch account:", error);
+            } catch (error: any) {
+                // Chỉ log lỗi nếu không phải là 401 (người dùng chưa đăng nhập)
+                if (error.response?.status !== 401) {
+                    console.error("Failed to fetch account:", error);
+                }
+
                 // Clear auth nếu có lỗi
                 logout();
 
