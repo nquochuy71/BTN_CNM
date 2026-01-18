@@ -1,36 +1,60 @@
-import { MessageType } from "@/types/chat";
+import { AttachmentData, MessageType } from "@/types/chat";
 
 export type ConversationTypeEnum = "DIRECT" | "GROUP";
 
 export interface ConversationParticipantUser {
-    _id: string;
-    firstName?: string;
-    lastName?: string;
-    username?: string;
-    avatar?: string;
-    status?: string;
-    lastActive?: string;
+  _id: string;
+  firstName?: string;
+  lastName?: string;
+  username?: string;
+  avatar?: string;
+  status?: string;
+  lastActive?: string;
+}
+
+export interface ConversationParticipant {
+  user: ConversationParticipantUser;
+  joinedAt: Date;
+  isAdmin: boolean;
+  nickname: string;
+  kickedAt?: Date; // Thời điểm thành viên bị kick (null nếu chưa bị kick)
+  leftAt?: Date; // Thời điểm thành viên tự rời nhóm (null nếu chưa rời)
+}
+
+export interface ConversationSettings {
+  allowMembersToAdd: boolean; // Cho phép thành viên thêm người mới
+  onlyAdminCanChat: boolean; // Chỉ admin mới được nhắn tin
 }
 
 export interface ConversationResponseData {
+  _id: string;
+  type: ConversationTypeEnum;
+  isBlocked: boolean;
+  blockedByMe?: boolean;
+  isDeleted?: boolean;
+  creator: string; // ID của người tạo nhóm
+  nickname?: string; // Tên nhóm
+  avatar?: string; // Avatar nhóm
+  deletedAt?: Date; // Thời điểm giải tán
+  quickReaction: string;
+  unreadCount?: number; // Record<string, number>; // Map userId -> unread count
+  settings?: ConversationSettings; // Group settings
+  mutedBy?: string[]; // Array of userIds who muted this conversation
+  theme?: string; // Theme color for chat background
+  participants: Array<{
+    user: ConversationParticipantUser;
+    joinedAt: Date;
+    isAdmin: boolean;
+    nickname: string;
+    isMuted?: boolean;
+  }>;
+  lastMessage?: {
     _id: string;
-    type: ConversationTypeEnum;
-    isBlocked: boolean;
-    quickReaction: string;
-    unreadCount?: number;
-    participants: Array<{
-        user: ConversationParticipantUser;
-        joinedAt: Date;
-        isAdmin: boolean;
-        nickname: string;
-        isMuted?: boolean;
-    }>;
-    lastMessage?: {
-        _id: string;
-        type: MessageType;
-        content: string;
-        createdAt: Date;
-        senderId?: string;
-    };
-    lastMessageAt?: Date;
+    type: MessageType;
+    content: string;
+    createdAt: Date;
+    senderId?: string;
+    attachments?: AttachmentData[];
+  };
+  lastMessageAt?: Date;
 }

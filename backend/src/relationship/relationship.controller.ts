@@ -72,7 +72,7 @@ export class RelationshipController {
     return this.relationshipService.getSentFriendRequests(user._id);
   }
 
-  // Lấy danh sách bạn bè hiện tại của người dùng
+  // Lấy danh sách bạn bè hiện tại của người dùng đang đăng nhập
   @Get('/friends')
   getFriends(@UserInfo() user: any) {
     return this.relationshipService.getFriendsList(user._id);

@@ -1,3 +1,4 @@
+import { CLIENT_PATH } from "@/constants/paths";
 import { useAuthStore } from "@/stores/useAuthStore";
 import axios, {
   AxiosError,
@@ -67,15 +68,15 @@ instance.interceptors.response.use(
     };
 
     // // 👉 Ẩn lỗi 401 trong lúc đang refresh token
-    // if (error.response?.status === 401 && originalRequest.isSecure) {
-    //   console.debug("Token expired, refreshing...");
-    //   // Không console.error nữa
-    // } else if (error.response?.status === 500 && originalRequest.isSecure) {
-    //   console.debug("Temporary 500 while refreshing, ignore.");
-    // } else {
-    //   // Chỉ log các lỗi thực sự quan trọng
-    //   console.error("Request error:", error);
-    // }
+    if (error.response?.status === 401 && originalRequest.isSecure) {
+      console.debug("Token expired, refreshing...");
+      // Không console.error nữa
+    } else if (error.response?.status === 500 && originalRequest.isSecure) {
+      console.debug("Temporary 500 while refreshing, ignore.");
+    } else {
+      // Chỉ log các lỗi thực sự quan trọng
+      console.error("Request error:", error);
+    }
 
     if (error.response) {
       const status = error.response.status;
@@ -109,33 +110,52 @@ instance.interceptors.response.use(
         isRefreshing = true;
 
         try {
-          // ✅ Gọi API refresh-token via Proxy (Next.js Server sẽ tự lấy Cookie gửi đi)
-          const response = await axios.post("/api/auth/refresh");
 
-          if (!response.data?.data?.accessToken) {
-            throw new Error("Refresh failed");
+          // ✅ Gọi API refresh-token
+          const response = await axios.post("/api/auth/token");
+          const pathname = window.location.pathname;
+
+          if (response.status === 200 && response.data !== null) {
+            const { accessToken, data } = response.data;
+            const { account } = data;
+            // Cập nhật access token mới (nếu có refresh)
+            if (accessToken) {
+              useAuthStore.setState({
+                accessToken: accessToken, user: {
+                  id: account._id || account.username,
+                  username: account.username,
+                  fullName: account.fullname || `${account.firstName || ''} ${account.lastName || ''}`.trim(),
+                  email: account.email,
+                  avatar: account.avatar,
+                  role: account.role,
+                  gender: account.gender,
+                }
+              });
+              // Redirect logic
+              if (pathname === CLIENT_PATH.LOGIN && account) {
+                window.location.href = CLIENT_PATH.HOME;
+              }
+              // Gửi lại các request đang chờ
+              processQueue(null, accessToken);
+              if (originalRequest.headers) {
+                originalRequest.headers[
+                  "Authorization"
+                ] = `Bearer ${accessToken}`;
+              }
+
+              return instance(originalRequest);
+            }
           }
-
-          const newAccessToken = response.data.data.accessToken;
-
-          // Update Context/Store
-          useAuthStore.getState().setAccessToken(newAccessToken);
-
-          // Gửi lại các request đang chờ
-          processQueue(null, newAccessToken);
-
-          if (originalRequest.headers) {
-            originalRequest.headers[
-              "Authorization"
-            ] = `Bearer ${newAccessToken}`;
-          }
-
-          return instance(originalRequest);
         } catch (err) {
           processQueue(err, null);
-          useAuthStore.getState().logout();
+          useAuthStore.setState({ accessToken: null, user: null });
           toast.error("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
-
+          if (typeof window !== "undefined") {
+            const pathname = window.location.pathname;
+            if (pathname.startsWith("/")) {
+              window.location.href = CLIENT_PATH.LOGIN;
+            }
+          }
           return Promise.reject(err);
         } finally {
           isRefreshing = false;

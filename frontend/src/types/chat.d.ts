@@ -1,87 +1,96 @@
-export type EmotionType = "LIKE" | "LOVE" | "FUNNY" | "SAD" | "ANGRY";
+export type EmotionType = "LIKE" | "LOVE" | "FUNNY" | "SAD" | "ANGRY" | "WOW";
 
 export type MessageType =
-    | "TEXT"
-    | "IMAGE"
-    | "VIDEO"
-    | "FILE"
-    | "POST"
-    | "EMOJI"
-    | "SYSTEM";
+  | "TEXT"
+  | "IMAGE"
+  | "VIDEO"
+  | "FILE"
+  | "POST"
+  | "SYSTEM"
+  | "EMOJI"
+  | "STORY_REPLY"
+  | "CHATBOT";
 
 export type MessageStatus = "SENT" | "DELIVERED" | "READ";
 
+export interface AttachmentData {
+  url: string;
+  fileName: string;
+  fileSize: number;
+  mediaType: "IMAGE" | "VIDEO" | "RAW";
+}
+
 export interface MessageResponse {
-    _id: string;
+  _id: string;
 
-    conversationId: Types.ObjectId;
+  conversationId: Types.ObjectId;
 
-    senderId: Types.ObjectId;
+  senderId: Types.ObjectId;
 
-    type: MessageType;
+  type: MessageType;
 
-    content: string;
+  content: string;
 
-    emotions?: {
-        userId: string;
-        emotionType: EmotionType;
-    }[];
+  emotions?: {
+    userId: string;
+    emotionType: EmotionType;
+  }[];
 
-    attachments?: string[]; // Danh sách file đính kèm
+  attachments?: AttachmentData[]; // Danh sách file đính kèm
 
-    replyTo?: Types.ObjectId; // Tin nhắn được reply
+  replyTo?: Types.ObjectId; // Tin nhắn được reply
 
-    postId?: Types.ObjectId;
+  postId?: Types.ObjectId;
 
-    // postData?: any;
+  // postData?: any;
 
-    status?: MessageStatus;
+  status?: MessageStatus;
 
-    readBy?: Types.ObjectId[];
+  readBy?: Types.ObjectId[];
 
-    isEdited?: boolean;
+  isEdited?: boolean;
 
-    emojiSize?: number; // Size của emoji (24-64px) tính từ thời gian hold
+  emojiSize?: number; // Size của emoji (24-64px) tính từ thời gian hold
 
-    createdAt: Date;
+  createdAt: Date;
 }
 
 export interface SendMessagePayload {
-    conversationId: string;
-    senderId: string;
-    type: MessageType;
-    content: string;
-    attachments?: string[];
-    replyTo?: string;
-    postId?: string;
-    emojiSize?: number; // Size của emoji khi type = EMOJI
+  conversationId: string;
+  senderId: string;
+  type: MessageType;
+  content: string;
+  attachments?: AttachmentData[];
+  replyTo?: string;
+  postId?: string;
+  emojiSize?: number; // Size của emoji khi type = EMOJI
 }
 
 export interface PaginatedMessagesResponse {
-    messages: MessageResponse[];
-    hasMore: boolean;
-    nextCursor: string | null;
+  messages: MessageResponse[];
+  hasMore: boolean;
+  nextCursor: string | null;
 }
 export interface ReactMessagePayload {
-    messageId: string;
-    conversationId: string;
-    emotionType: EmotionType;
+  messageId: string;
+  conversationId: string;
+  emotionType: EmotionType;
 }
 export interface MessageReactedEvent {
-    messageId: string;
-    emotions: {
-        userId: string;
-        emotionType: EmotionType;
-    }[];
+  messageId: string;
+  emotions: {
+    userId: string;
+    emotionType: EmotionType;
+  }[];
 }
 
 export interface EditMessagePayload {
-    messageId: string;
-    conversationId: string;
-    content: string;
+  messageId: string;
+  conversationId: string;
+  content: string;
 }
 export interface MessageEditedEvent {
-    messageId: string;
-    content: string;
-    isEdited: boolean;
+  messageId: string;
+  content: string;
+  isEdited: boolean;
 }

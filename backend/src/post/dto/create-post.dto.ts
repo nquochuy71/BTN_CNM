@@ -47,4 +47,24 @@ export class CreatePostDto {
   @IsOptional()
   @IsString()
   background?: string | null;
+
+  @IsOptional()
+  @IsString()
+  sharedPostId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  groupId?: string | null;
+
+  @IsOptional()
+  isAnonymous?: boolean;
+
+  @IsOptional()
+  allowComments?: boolean;
+
+  @IsOptional()
+  allowShares?: boolean;
+
+  @IsOptional()
+  allowReactions?: boolean;
 }
