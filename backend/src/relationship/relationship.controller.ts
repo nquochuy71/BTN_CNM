@@ -11,6 +11,7 @@ import {
 import { RelationshipService } from './relationship.service';
 import { CreateRelationshipDto } from './dto/create-relationship.dto';
 import { UpdateRelationshipDto } from './dto/update-relationship.dto';
+import { BlockUserDto, UnblockUserDto } from './dto/block-user.dto';
 import { RelationshipStatus } from 'src/relationship/entities/relationship.entity';
 import { UserInfo } from 'decorators/customize';
 
@@ -75,5 +76,38 @@ export class RelationshipController {
   @Get('/friends')
   getFriends(@UserInfo() user: any) {
     return this.relationshipService.getFriendsList(user._id);
+  }
+
+  // ==================== BLOCK USER ENDPOINTS ====================
+
+  // Block một user
+  @Post('/block')
+  blockUser(@Body() blockUserDto: BlockUserDto) {
+    return this.relationshipService.blockUser(
+      blockUserDto.userId,
+      blockUserDto.blockedUserId,
+      blockUserDto.blockType || 'MESSAGE_ONLY'
+    );
+  }
+
+  // Bỏ chặn user
+  @Patch('/unblock')
+  unblockUser(@Body() unblockUserDto: UnblockUserDto) {
+    return this.relationshipService.unblockUser(
+      unblockUserDto.userId,
+      unblockUserDto.unblockedUserId
+    );
+  }
+
+  // Lấy danh sách users mà mình đã block
+  @Get('/blocked-users')
+  getBlockedUsers(@UserInfo() user: any) {
+    return this.relationshipService.getBlockedUsers(user._id);
+  }
+
+  // Kiểm tra xem có bị block bởi user nào đó không
+  @Get('/check-blocked/:targetUserId')
+  checkBlocked(@UserInfo() user: any, @Param('targetUserId') targetUserId: string) {
+    return this.relationshipService.checkBlocked(user._id, targetUserId);
   }
 }

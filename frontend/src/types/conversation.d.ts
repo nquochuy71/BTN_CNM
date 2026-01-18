@@ -1,4 +1,3 @@
-
 import { MessageType } from "@/types/chat";
 
 export type ConversationTypeEnum = "DIRECT" | "GROUP";
@@ -14,24 +13,24 @@ export interface ConversationParticipantUser {
 }
 
 export interface ConversationResponseData {
-    _id: string,
-    type: ConversationTypeEnum,
-    isBlocked: boolean,
-    quickReaction: string,
-    unreadCount: {
-        _id: string;
-    },
+    _id: string;
+    type: ConversationTypeEnum;
+    isBlocked: boolean;
+    quickReaction: string;
+    unreadCount?: number;
     participants: Array<{
-        user: ConversationParticipantUser,
-        joinedAt: Date,
-        isAdmin: boolean,
-        nickname: string
-    }>,
+        user: ConversationParticipantUser;
+        joinedAt: Date;
+        isAdmin: boolean;
+        nickname: string;
+        isMuted?: boolean;
+    }>;
     lastMessage?: {
-        _id: string,
-        type: MessageType,
-        content: string,
-        createdAt: Date
-    },
-    lastMessageAt?: Date,
+        _id: string;
+        type: MessageType;
+        content: string;
+        createdAt: Date;
+        senderId?: string;
+    };
+    lastMessageAt?: Date;
 }

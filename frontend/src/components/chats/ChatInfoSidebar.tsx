@@ -1,0 +1,702 @@
+"use client";
+import React, { useState, useEffect } from "react";
+import {
+  Box,
+  Avatar,
+  Typography,
+  IconButton,
+  Collapse,
+  List,
+  ListItemButton,
+  ListItemIcon,
+  ListItemText,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  TextField,
+  InputAdornment,
+  Switch,
+} from "@mui/material";
+import CloseIcon from "@mui/icons-material/Close";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
+import ExpandLessIcon from "@mui/icons-material/ExpandLess";
+import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
+import TuneIcon from "@mui/icons-material/Tune";
+import PhotoLibraryIcon from "@mui/icons-material/PhotoLibrary";
+import SecurityIcon from "@mui/icons-material/Security";
+import PaletteIcon from "@mui/icons-material/Palette";
+import ChevronRightIcon from "@mui/icons-material/ChevronRight";
+import EditIcon from "@mui/icons-material/Edit";
+import CheckIcon from "@mui/icons-material/Check";
+import NotificationsOffIcon from "@mui/icons-material/NotificationsOff";
+import BlockIcon from "@mui/icons-material/Block";
+import { Socket } from "socket.io-client";
+import BlockUserModal from "./BlockUserModal";
+
+interface SelectedConversation {
+  _id: string;
+  fullName: string;
+  avatar: string;
+  status: "online" | "offline";
+  otherId: string;
+  lastActive?: string;
+  quickReaction?: string;
+  nickname?: string;
+  myNickname?: string;
+}
+
+interface ParticipantNickname {
+  oderId: string;
+  fullName: string;
+  avatar: string;
+  nickname?: string;
+}
+
+interface ChatInfoSidebarProps {
+  isOpen: boolean;
+  onClose: () => void;
+  conversation: SelectedConversation;
+  currentQuickReaction: string;
+  onQuickReactionChange: (emoji: string) => void;
+  userId: string;
+  userFullName: string;
+  userAvatar: string;
+  socketChat: Socket | null;
+  socketRelationship?: Socket | null;
+  isMuted?: boolean;
+}
+
+// Popular emojis similar to Messenger
+const EMOJI_GRID = [
+  ["😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂"],
+  ["🙂", "🙃", "😉", "😊", "😇", "🥰", "😍", "🤩"],
+  ["😘", "😗", "☺️", "😚", "😙", "🥲", "😋", "😛"],
+  ["😜", "🤪", "😝", "🤑", "🤗", "🤭", "🤫", "🤔"],
+  ["🤐", "🤨", "😐", "😑", "😶", "😏", "😒", "🙄"],
+  ["😬", "🤥", "😌", "😔", "😪", "🤤", "😴", "😷"],
+  ["👍", "👎", "👊", "✊", "🤛", "🤜", "🤞", "✌️"],
+  ["❤️", "🧡", "💛", "💚", "💙", "💜", "🖤", "🤍"],
+];
+
+export default function ChatInfoSidebar({
+  isOpen,
+  onClose,
+  conversation,
+  currentQuickReaction,
+  onQuickReactionChange,
+  userId,
+  userFullName,
+  userAvatar,
+  socketChat,
+  socketRelationship,
+  isMuted: initialMuted = false,
+}: ChatInfoSidebarProps) {
+  const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [blockModalOpen, setBlockModalOpen] = useState(false);
+  const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
+  const [nicknameDialogOpen, setNicknameDialogOpen] = useState(false);
+  const [editingUserId, setEditingUserId] = useState<string | null>(null);
+  const [editNicknameValue, setEditNicknameValue] = useState("");
+  const [isMuted, setIsMuted] = useState(initialMuted);
+
+  // Nicknames state (initialized from props, updated via socket)
+  const [nicknames, setNicknames] = useState<Record<string, string>>({});
+
+  // Initialize nicknames from conversation prop
+  useEffect(() => {
+    const newNicknames: Record<string, string> = {};
+
+    // Other user's nickname
+    if (conversation.nickname) {
+      newNicknames[conversation.otherId] = conversation.nickname;
+    }
+
+    // My nickname
+    if (conversation.myNickname) {
+      newNicknames[userId] = conversation.myNickname;
+    }
+
+    if (Object.keys(newNicknames).length > 0) {
+      setNicknames((prev) => ({
+        ...prev,
+        ...newNicknames,
+      }));
+    }
+  }, [conversation.otherId, conversation.nickname, conversation.myNickname, userId]);
+
+  // Create participants list
+  const participants: ParticipantNickname[] = [
+    {
+      oderId: userId,
+      fullName: userFullName,
+      avatar: userAvatar,
+      nickname: nicknames[userId],
+    },
+    {
+      oderId: conversation.otherId,
+      fullName: conversation.fullName,
+      avatar: conversation.avatar,
+      nickname: nicknames[conversation.otherId],
+    },
+  ];
+
+  // Listen for nickname updates
+  useEffect(() => {
+    if (!socketChat) return;
+
+    const handleNicknameUpdated = (data: {
+      conversationId: string;
+      targetUserId: string;
+      nickname: string;
+    }) => {
+      if (data.conversationId === conversation._id) {
+        setNicknames((prev) => ({
+          ...prev,
+          [data.targetUserId]: data.nickname,
+        }));
+      }
+    };
+
+    socketChat.on("conversation:nicknameUpdated", handleNicknameUpdated);
+
+    return () => {
+      socketChat.off("conversation:nicknameUpdated", handleNicknameUpdated);
+    };
+  }, [socketChat, conversation._id]);
+
+  const handleEmojiSelect = (emoji: string) => {
+    onQuickReactionChange(emoji);
+    setEmojiPickerOpen(false);
+  };
+
+  const handleMuteToggle = () => {
+    const newMuted = !isMuted;
+    setIsMuted(newMuted);
+    if (socketChat) {
+      socketChat.emit("conversation:mute", {
+        conversationId: conversation._id,
+        isMuted: newMuted,
+      });
+    }
+  };
+
+  const handleStartEdit = (participantId: string, currentNickname?: string) => {
+    setEditingUserId(participantId);
+    setEditNicknameValue(currentNickname || "");
+  };
+
+  const handleCancelEdit = () => {
+    setEditingUserId(null);
+    setEditNicknameValue("");
+  };
+
+  const handleSaveNickname = () => {
+    if (!socketChat || !editingUserId) return;
+
+    socketChat.emit("conversation:changeNickname", {
+      conversationId: conversation._id,
+      targetUserId: editingUserId,
+      nickname: editNicknameValue.trim(),
+    });
+
+    // Optimistically update local state
+    setNicknames((prev) => ({
+      ...prev,
+      [editingUserId]: editNicknameValue.trim(),
+    }));
+
+    handleCancelEdit();
+  };
+
+  const handleKeyPress = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter") {
+      handleSaveNickname();
+    } else if (e.key === "Escape") {
+      handleCancelEdit();
+    }
+  };
+
+  if (!isOpen) return null;
+
+  return (
+    <>
+      <Box
+        sx={{
+          width: 320,
+          height: "100vh",
+          bgcolor: "white",
+          borderLeft: "1px solid #e4e6eb",
+          display: "flex",
+          flexDirection: "column",
+          overflow: "hidden",
+        }}
+      >
+        {/* Header */}
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            p: 2,
+            borderBottom: "1px solid #e4e6eb",
+            position: "relative",
+          }}
+        >
+          <Typography fontWeight={600} fontSize={16}>
+            Thông tin về cuộc trò chuyện
+          </Typography>
+          <IconButton
+            size="small"
+            onClick={onClose}
+            sx={{ position: "absolute", right: 8 }}
+          >
+            <CloseIcon fontSize="small" />
+          </IconButton>
+        </Box>
+
+        {/* User Profile Section */}
+        <Box
+          sx={{
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            py: 3,
+            px: 2,
+          }}
+        >
+          <Avatar
+            src={conversation.avatar}
+            sx={{ width: 80, height: 80, mb: 1.5 }}
+          />
+          <Typography fontWeight={600} fontSize={17} color="#050505">
+            {nicknames[conversation.otherId] || conversation.fullName}
+          </Typography>
+          {nicknames[conversation.otherId] && (
+            <Typography fontSize={13} color="#65676b">
+              {conversation.fullName}
+            </Typography>
+          )}
+        </Box>
+
+        {/* Menu Items */}
+        <Box sx={{ flex: 1, overflow: "auto", px: 1 }}>
+          {/* Thông tin về đoạn chat */}
+          <ListItemButton
+            sx={{
+              borderRadius: 2,
+              mb: 0.5,
+              "&:hover": { bgcolor: "#f0f2f5" },
+            }}
+          >
+            <ListItemIcon sx={{ minWidth: 40 }}>
+              <InfoOutlinedIcon sx={{ color: "#050505" }} />
+            </ListItemIcon>
+            <ListItemText
+              primary="Thông tin về đoạn chat"
+              primaryTypographyProps={{ fontSize: 15 }}
+            />
+            <ChevronRightIcon sx={{ color: "#65676b" }} />
+          </ListItemButton>
+
+          {/* Tùy chỉnh đoạn chat - Collapsible */}
+          <ListItemButton
+            onClick={() => setCustomizeOpen(!customizeOpen)}
+            sx={{
+              borderRadius: 2,
+              mb: 0.5,
+              "&:hover": { bgcolor: "#f0f2f5" },
+            }}
+          >
+            <ListItemIcon sx={{ minWidth: 40 }}>
+              <TuneIcon sx={{ color: "#050505" }} />
+            </ListItemIcon>
+            <ListItemText
+              primary="Tùy chỉnh đoạn chat"
+              primaryTypographyProps={{ fontSize: 15 }}
+            />
+            {customizeOpen ? (
+              <ExpandLessIcon sx={{ color: "#65676b" }} />
+            ) : (
+              <ExpandMoreIcon sx={{ color: "#65676b" }} />
+            )}
+          </ListItemButton>
+
+          {/* Dropdown content */}
+          <Collapse in={customizeOpen} timeout="auto" unmountOnExit>
+            <List component="div" disablePadding sx={{ pl: 2 }}>
+              {/* Đổi chủ đề */}
+              <ListItemButton
+                sx={{
+                  borderRadius: 2,
+                  py: 1,
+                  "&:hover": { bgcolor: "#f0f2f5" },
+                }}
+              >
+                <ListItemIcon sx={{ minWidth: 36 }}>
+                  <PaletteIcon sx={{ color: "#1877f2", fontSize: 20 }} />
+                </ListItemIcon>
+                <ListItemText
+                  primary="Đổi chủ đề"
+                  primaryTypographyProps={{ fontSize: 14 }}
+                />
+              </ListItemButton>
+
+              {/* Thay đổi biểu tượng cảm xúc */}
+              <ListItemButton
+                onClick={() => setEmojiPickerOpen(true)}
+                sx={{
+                  borderRadius: 2,
+                  py: 1,
+                  "&:hover": { bgcolor: "#f0f2f5" },
+                }}
+              >
+                <ListItemIcon sx={{ minWidth: 36 }}>
+                  <Box
+                    sx={{
+                      fontSize: 20,
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    {currentQuickReaction}
+                  </Box>
+                </ListItemIcon>
+                <ListItemText
+                  primary="Thay đổi biểu tượng cảm xúc"
+                  primaryTypographyProps={{ fontSize: 14 }}
+                />
+              </ListItemButton>
+
+              {/* Chỉnh sửa biệt danh */}
+              <ListItemButton
+                onClick={() => setNicknameDialogOpen(true)}
+                sx={{
+                  borderRadius: 2,
+                  py: 1,
+                  "&:hover": { bgcolor: "#f0f2f5" },
+                }}
+              >
+                <ListItemIcon sx={{ minWidth: 36 }}>
+                  <Typography
+                    sx={{
+                      fontWeight: 600,
+                      fontSize: 14,
+                      color: "#050505",
+                    }}
+                  >
+                    Aa
+                  </Typography>
+                </ListItemIcon>
+                <ListItemText
+                  primary="Chỉnh sửa biệt danh"
+                  primaryTypographyProps={{ fontSize: 14 }}
+                />
+              </ListItemButton>
+            </List>
+          </Collapse>
+
+          {/* File phương tiện & file */}
+          <ListItemButton
+            sx={{
+              borderRadius: 2,
+              mb: 0.5,
+              "&:hover": { bgcolor: "#f0f2f5" },
+            }}
+          >
+            <ListItemIcon sx={{ minWidth: 40 }}>
+              <PhotoLibraryIcon sx={{ color: "#050505" }} />
+            </ListItemIcon>
+            <ListItemText
+              primary="File phương tiện & file"
+              primaryTypographyProps={{ fontSize: 15 }}
+            />
+            <ChevronRightIcon sx={{ color: "#65676b" }} />
+          </ListItemButton>
+
+          {/* Tắt thông báo */}
+          <ListItemButton
+            onClick={handleMuteToggle}
+            sx={{
+              borderRadius: 2,
+              mb: 0.5,
+              "&:hover": { bgcolor: "#f0f2f5" },
+            }}
+          >
+            <ListItemIcon sx={{ minWidth: 40 }}>
+              <NotificationsOffIcon sx={{ color: isMuted ? "#1877f2" : "#050505" }} />
+            </ListItemIcon>
+            <ListItemText
+              primary="Tắt thông báo"
+              primaryTypographyProps={{ fontSize: 15 }}
+            />
+            <Switch
+              checked={isMuted}
+              size="small"
+              sx={{
+                "& .MuiSwitch-switchBase.Mui-checked": {
+                  color: "#1877f2",
+                },
+                "& .MuiSwitch-switchBase.Mui-checked + .MuiSwitch-track": {
+                  backgroundColor: "#1877f2",
+                },
+              }}
+            />
+          </ListItemButton>
+
+          {/* Quyền riêng tư và hỗ trợ - Collapsible */}
+          <ListItemButton
+            onClick={() => setPrivacyOpen(!privacyOpen)}
+            sx={{
+              borderRadius: 2,
+              mb: 0.5,
+              "&:hover": { bgcolor: "#f0f2f5" },
+            }}
+          >
+            <ListItemIcon sx={{ minWidth: 40 }}>
+              <SecurityIcon sx={{ color: "#050505" }} />
+            </ListItemIcon>
+            <ListItemText
+              primary="Quyền riêng tư và hỗ trợ"
+              primaryTypographyProps={{ fontSize: 15 }}
+            />
+            {privacyOpen ? (
+              <ExpandLessIcon sx={{ color: "#65676b" }} />
+            ) : (
+              <ExpandMoreIcon sx={{ color: "#65676b" }} />
+            )}
+          </ListItemButton>
+
+          {/* Privacy Dropdown content */}
+          <Collapse in={privacyOpen} timeout="auto" unmountOnExit>
+            <List component="div" disablePadding sx={{ pl: 2 }}>
+              {/* Chặn */}
+              <ListItemButton
+                onClick={() => setBlockModalOpen(true)}
+                sx={{
+                  borderRadius: 2,
+                  py: 1,
+                  "&:hover": { bgcolor: "#f0f2f5" },
+                }}
+              >
+                <ListItemIcon sx={{ minWidth: 36 }}>
+                  <BlockIcon sx={{ color: "#050505", fontSize: 20 }} />
+                </ListItemIcon>
+                <ListItemText
+                  primary="Chặn"
+                  primaryTypographyProps={{ fontSize: 14 }}
+                />
+              </ListItemButton>
+            </List>
+          </Collapse>
+        </Box>
+      </Box>
+
+      {/* Emoji Picker Dialog */}
+      <Dialog
+        open={emojiPickerOpen}
+        onClose={() => setEmojiPickerOpen(false)}
+        maxWidth="xs"
+        fullWidth
+        PaperProps={{
+          sx: {
+            borderRadius: 3,
+            maxWidth: "600px",
+          },
+        }}
+      >
+        <DialogTitle
+          sx={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            pb: 1,
+            bgcolor: "white"
+          }}
+        >
+          <Typography fontWeight={600} fontSize={18}>
+            Biểu tượng cảm xúc
+          </Typography>
+          <IconButton size="small" onClick={() => setEmojiPickerOpen(false)}>
+            <CloseIcon fontSize="small" />
+          </IconButton>
+        </DialogTitle>
+
+        <DialogContent sx={{ pt: 1, bgcolor: "white" }}>
+          <Typography color="text.secondary" sx={{ mb: 2 }}>
+            Mặt cười và hình người
+          </Typography>
+          <Box
+            sx={{
+              display: "grid",
+              gridTemplateColumns: "repeat(8, 1fr)",
+              gap: 0.5,
+            }}
+          >
+            {EMOJI_GRID.flat().map((emoji, index) => (
+              <IconButton
+                key={index}
+                onClick={() => handleEmojiSelect(emoji)}
+                sx={{
+                  fontSize: 24,
+                  p: 1,
+                  borderRadius: 2,
+                  color: "white",
+                  bgcolor:
+                    currentQuickReaction === emoji ? "rgba(196, 196, 196, 0.4 )" : "transparent",
+                  // border:
+                  //   currentQuickReaction === emoji
+                  //     ? "2px solid #1877f2"
+                  //     : "2px solid transparent",
+                  "&:hover": {
+                    bgcolor: "rgba(196, 196, 196, 0.4 )",
+                  },
+                }}
+              >
+                {emoji}
+              </IconButton>
+            ))}
+          </Box>
+        </DialogContent>
+      </Dialog>
+
+      {/* Nickname Dialog */}
+      <Dialog
+        open={nicknameDialogOpen}
+        onClose={() => {
+          setNicknameDialogOpen(false);
+          handleCancelEdit();
+        }}
+        maxWidth="xs"
+        fullWidth
+        PaperProps={{
+          sx: {
+            borderRadius: 3,
+            maxWidth: 400,
+          },
+        }}
+      >
+        <DialogTitle
+          sx={{
+            display: "flex",
+            justifyContent: "center",
+            alignItems: "center",
+            position: "relative",
+            pb: 1,
+          }}
+        >
+          <Typography fontWeight={600} fontSize={18}>
+            Biệt danh
+          </Typography>
+          <IconButton
+            size="small"
+            onClick={() => {
+              setNicknameDialogOpen(false);
+              handleCancelEdit();
+            }}
+            sx={{ position: "absolute", right: 8 }}
+          >
+            <CloseIcon fontSize="small" />
+          </IconButton>
+        </DialogTitle>
+
+        <DialogContent sx={{ pt: 1 }}>
+          {participants.map((participant) => (
+            <Box
+              key={participant.oderId}
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                py: 1.5,
+                gap: 1.5,
+              }}
+            >
+              <Avatar
+                src={participant.avatar}
+                sx={{ width: 40, height: 40 }}
+              />
+
+              {editingUserId === participant.oderId ? (
+                // Edit mode
+                <Box
+                  sx={{
+                    flex: 1,
+                    display: "flex",
+                    alignItems: "center",
+                  }}
+                >
+                  <TextField
+                    fullWidth
+                    variant="outlined"
+                    size="small"
+                    value={editNicknameValue}
+                    onChange={(e) => setEditNicknameValue(e.target.value)}
+                    onKeyDown={handleKeyPress}
+                    autoFocus
+                    placeholder={participant.fullName}
+                    sx={{
+                      "& .MuiOutlinedInput-root": {
+                        borderRadius: 2,
+                        bgcolor: "#f0f2f5",
+                        "& fieldset": {
+                          border: "none",
+                        },
+                        "&:hover fieldset": {
+                          border: "none",
+                        },
+                        "&.Mui-focused fieldset": {
+                          border: "2px solid #1877f2",
+                        },
+                      },
+                    }}
+                  />
+                  <IconButton
+                    size="small"
+                    onClick={handleSaveNickname}
+                    sx={{ ml: 1, color: "#65676b" }}
+                  >
+                    <CheckIcon fontSize="small" />
+                  </IconButton>
+                </Box>
+              ) : (
+                // Display mode
+                <>
+                  <Box sx={{ flex: 1 }}>
+                    <Typography fontWeight={600} fontSize={15} color="#050505">
+                      {participant.nickname || participant.fullName}
+                    </Typography>
+                    <Typography fontSize={13} color="#65676b">
+                      {participant.nickname
+                        ? participant.fullName
+                        : "Đặt biệt danh"}
+                    </Typography>
+                  </Box>
+                  <IconButton
+                    size="small"
+                    onClick={() =>
+                      handleStartEdit(participant.oderId, participant.nickname)
+                    }
+                    sx={{ color: "#65676b" }}
+                  >
+                    <EditIcon fontSize="small" />
+                  </IconButton>
+                </>
+              )}
+            </Box>
+          ))}
+        </DialogContent>
+      </Dialog>
+
+      {/* Block User Modal */}
+      <BlockUserModal
+        open={blockModalOpen}
+        onClose={() => setBlockModalOpen(false)}
+        targetUserName={nicknames[conversation.otherId] || conversation.fullName}
+        targetUserId={conversation.otherId}
+        currentUserId={userId}
+        socketRelationship={socketRelationship || null}
+      />
+    </>
+  );
+}

@@ -45,6 +45,10 @@ interface ChatSidebarProps {
         status: 'online' | 'offline';
         otherId: string;
         lastActive?: string;
+        quickReaction?: string;
+        nickname?: string;
+        myNickname?: string;
+        isMuted?: boolean;
     }) => void;
 }
 
@@ -317,8 +321,13 @@ export default function ChatSidebar({
                 <List disablePadding>
                     {!isLoading &&
                         filteredConversations.map((conversation) => {
-                            const chatUser = conversation.participants.find((p) => p.user._id !== user?.id)?.user;
+                            const otherParticipant = conversation.participants.find((p) => p.user._id !== user?.id);
+                            const myParticipant = conversation.participants.find((p) => p.user._id === user?.id);
+                            const chatUser = otherParticipant?.user;
+                            const otherNickname = otherParticipant?.nickname;
+                            const myNickname = myParticipant?.nickname;
                             const fullName = `${chatUser?.firstName || ''} ${chatUser?.lastName || ''}`;
+                            const displayName = otherNickname || fullName;
                             const isSelected = conversation._id === selectedConversationId;
                             const status = chatUser ? getUserStatus(chatUser._id, chatUser.status, chatUser.lastActive) : { isOnline: false, lastActive: undefined };
 
@@ -336,6 +345,10 @@ export default function ChatSidebar({
                                             status: status.isOnline ? 'online' : 'offline',
                                             otherId: chatUser?._id || '',
                                             lastActive: status.lastActive as string | undefined,
+                                            quickReaction: conversation.quickReaction,
+                                            nickname: otherNickname,
+                                            myNickname: myNickname,
+                                            isMuted: myParticipant?.isMuted,
                                         });
                                     }}
                                     sx={{
@@ -381,7 +394,7 @@ export default function ChatSidebar({
                                     <ListItemText
                                         primary={
                                             <Typography noWrap fontWeight={600} fontSize={15} color="#050505">
-                                                {fullName}
+                                                {displayName}
                                             </Typography>
                                         }
                                         secondary={
@@ -389,13 +402,14 @@ export default function ChatSidebar({
                                                 <Typography
                                                     noWrap
                                                     variant="body2"
-                                                    color="#65676b"
+                                                    color={conversation.unreadCount && conversation.unreadCount > 0 ? "#050505" : "#65676b"}
                                                     component="span"
                                                     fontSize={13}
+                                                    fontWeight={conversation.unreadCount && conversation.unreadCount > 0 ? 600 : 400}
                                                     sx={{ flex: 1 }}
                                                 >
                                                     {conversation.lastMessage
-                                                        ? conversation.lastMessage.content
+                                                        ? `${conversation.lastMessage.senderId === user?.id ? 'Bạn: ' : ''}${conversation.lastMessage.content}`
                                                         : 'Bắt đầu cuộc trò chuyện mới'}
                                                 </Typography>
                                                 <Typography variant="caption" color="#65676b" fontSize={12}>
@@ -404,20 +418,22 @@ export default function ChatSidebar({
                                             </Box>
                                         }
                                     />
-                                    {conversation.lastMessage && (
+                                    {conversation.unreadCount && conversation.unreadCount > 0 ? (
                                         <Badge
-                                            badgeContent=" "
+                                            badgeContent={conversation.unreadCount}
+                                            color="primary"
                                             sx={{
                                                 '& .MuiBadge-badge': {
                                                     backgroundColor: '#1877f2',
-                                                    width: 12,
-                                                    height: 12,
-                                                    borderRadius: '50%',
-                                                    minWidth: 12,
+                                                    minWidth: 20,
+                                                    height: 20,
+                                                    borderRadius: 10,
+                                                    fontSize: 11,
+                                                    fontWeight: 600,
                                                 },
                                             }}
                                         />
-                                    )}
+                                    ) : null}
                                 </ListItemButton>
                             );
                         })}
