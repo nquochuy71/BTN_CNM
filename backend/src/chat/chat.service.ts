@@ -143,4 +143,57 @@ export class ChatService {
     });
     return message.save();
   }
+
+  /**
+   * Thu hồi tin nhắn với mọi người
+   * - Chỉ người gửi mới được thu hồi
+   * - Đánh dấu isRecalled = true
+   */
+  async recallMessageForEveryone(messageId: string, userId: string) {
+    const message = await this.messageModel.findById(messageId);
+    if (!message) {
+      throw new Error('Message not found');
+    }
+    if (message.senderId.toString() !== userId) {
+      throw new Error('Bạn không phải người gửi tin nhắn này');
+    }
+    if (message.isRecalled) {
+      throw new Error('Tin nhắn đã được thu hồi');
+    }
+
+    // Cập nhật tin nhắn
+    message.isRecalled = true;
+    message.recalledBy = new Types.ObjectId(userId);
+    message.recalledAt = new Date();
+    message.content = 'Tin nhắn đã được thu hồi'; // Thay thế nội dung
+
+    return message.save();
+  }
+
+  /**
+   * Thu hồi tin nhắn phía mình (chỉ ẩn với người gọi)
+   * - Ai cũng có thể ẩn tin nhắn phía mình
+   */
+  async recallMessageForSelf(messageId: string, userId: string) {
+    const message = await this.messageModel.findById(messageId);
+    if (!message) {
+      throw new Error('Message not found');
+    }
+
+    const userObjectId = new Types.ObjectId(userId);
+
+    // Kiểm tra xem đã ẩn chưa
+    const alreadyHidden = message.hiddenFor?.some((id) => id.toString() === userId);
+    if (alreadyHidden) {
+      throw new Error('Tin nhắn đã được ẩn với bạn');
+    }
+
+    // Thêm userId vào danh sách hiddenFor
+    await this.messageModel.updateOne(
+      { _id: messageId },
+      { $addToSet: { hiddenFor: userObjectId } }
+    );
+
+    return this.messageModel.findById(messageId).lean();
+  }
 }

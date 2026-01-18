@@ -29,7 +29,9 @@ import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import EditIcon from "@mui/icons-material/Edit";
 import CheckIcon from "@mui/icons-material/Check";
 import NotificationsOffIcon from "@mui/icons-material/NotificationsOff";
+import BlockIcon from "@mui/icons-material/Block";
 import { Socket } from "socket.io-client";
+import BlockUserModal from "./BlockUserModal";
 
 interface SelectedConversation {
   _id: string;
@@ -60,6 +62,7 @@ interface ChatInfoSidebarProps {
   userFullName: string;
   userAvatar: string;
   socketChat: Socket | null;
+  socketRelationship?: Socket | null;
   isMuted?: boolean;
 }
 
@@ -85,9 +88,12 @@ export default function ChatInfoSidebar({
   userFullName,
   userAvatar,
   socketChat,
+  socketRelationship,
   isMuted: initialMuted = false,
 }: ChatInfoSidebarProps) {
   const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [blockModalOpen, setBlockModalOpen] = useState(false);
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
   const [nicknameDialogOpen, setNicknameDialogOpen] = useState(false);
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
@@ -439,8 +445,9 @@ export default function ChatInfoSidebar({
             />
           </ListItemButton>
 
-          {/* Quyền riêng tư và hỗ trợ */}
+          {/* Quyền riêng tư và hỗ trợ - Collapsible */}
           <ListItemButton
+            onClick={() => setPrivacyOpen(!privacyOpen)}
             sx={{
               borderRadius: 2,
               mb: 0.5,
@@ -454,8 +461,35 @@ export default function ChatInfoSidebar({
               primary="Quyền riêng tư và hỗ trợ"
               primaryTypographyProps={{ fontSize: 15 }}
             />
-            <ChevronRightIcon sx={{ color: "#65676b" }} />
+            {privacyOpen ? (
+              <ExpandLessIcon sx={{ color: "#65676b" }} />
+            ) : (
+              <ExpandMoreIcon sx={{ color: "#65676b" }} />
+            )}
           </ListItemButton>
+
+          {/* Privacy Dropdown content */}
+          <Collapse in={privacyOpen} timeout="auto" unmountOnExit>
+            <List component="div" disablePadding sx={{ pl: 2 }}>
+              {/* Chặn */}
+              <ListItemButton
+                onClick={() => setBlockModalOpen(true)}
+                sx={{
+                  borderRadius: 2,
+                  py: 1,
+                  "&:hover": { bgcolor: "#f0f2f5" },
+                }}
+              >
+                <ListItemIcon sx={{ minWidth: 36 }}>
+                  <BlockIcon sx={{ color: "#050505", fontSize: 20 }} />
+                </ListItemIcon>
+                <ListItemText
+                  primary="Chặn"
+                  primaryTypographyProps={{ fontSize: 14 }}
+                />
+              </ListItemButton>
+            </List>
+          </Collapse>
         </Box>
       </Box>
 
@@ -653,6 +687,16 @@ export default function ChatInfoSidebar({
           ))}
         </DialogContent>
       </Dialog>
+
+      {/* Block User Modal */}
+      <BlockUserModal
+        open={blockModalOpen}
+        onClose={() => setBlockModalOpen(false)}
+        targetUserName={nicknames[conversation.otherId] || conversation.fullName}
+        targetUserId={conversation.otherId}
+        currentUserId={userId}
+        socketRelationship={socketRelationship || null}
+      />
     </>
   );
 }

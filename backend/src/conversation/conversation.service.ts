@@ -60,9 +60,9 @@ export class ConversationService {
     return result;
   }
 
-  async updateLastMessage(id: string, lastMessage: string) {
+  async updateLastMessage(id: string, lastMessageId: string) {
     return await this.conversationModel
-      .updateOne({ _id: id }, { $set: { lastMessage: lastMessage, lastMessageAt: new Date() } })
+      .updateOne({ _id: id }, { $set: { lastMessage: lastMessageId, lastMessageAt: new Date() } })
       .exec();
   }
 

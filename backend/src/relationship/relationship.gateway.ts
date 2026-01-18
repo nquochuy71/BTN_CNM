@@ -10,6 +10,7 @@ import {
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
 import { CreateRelationshipDto } from 'src/relationship/dto/create-relationship.dto';
+import { BlockUserDto, UnblockUserDto } from 'src/relationship/dto/block-user.dto';
 import { RelationshipService } from 'src/relationship/relationship.service';
 
 // Map để lưu userId -> Set<socketId> (support multiple connections per user)
@@ -27,7 +28,7 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
   server: Server;
   private logger = new Logger('RelationshipGateway');
 
-  constructor(private readonly relationshipService: RelationshipService) { }
+  constructor(private readonly relationshipService: RelationshipService) {}
 
   async handleConnection(client: Socket) {
     try {
@@ -51,7 +52,7 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
         userSockets.set(userId, new Set());
       }
       userSockets.get(userId)!.add(client.id);
-    } catch { }
+    } catch {}
   }
 
   async handleDisconnect(client: Socket) {
@@ -211,6 +212,81 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
     } catch (err) {
       this.logger.error('Failed to save message', err);
       return { success: false, error: 'Failed to save message' };
+    }
+  }
+
+  // ==================== BLOCK USER EVENTS ====================
+
+  // Block user event
+  @SubscribeMessage('user:block')
+  async handleBlockUser(@MessageBody() data: BlockUserDto, @ConnectedSocket() client: Socket) {
+    const userId = client.data.userId;
+
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      const blockType = data.blockType || 'MESSAGE_ONLY';
+      const result = await this.relationshipService.blockUser(
+        data.userId,
+        data.blockedUserId,
+        blockType
+      );
+
+      // Notify người block - cập nhật danh sách blocked users
+      const blockedUsers = await this.relationshipService.getBlockedUsers(data.userId);
+      this.server.to(data.userId).emit('user:blocked-list', blockedUsers);
+
+      // Notify người bị block
+      this.server.to(data.blockedUserId).emit('user:you-are-blocked', {
+        blockedBy: data.userId,
+        blockType: blockType,
+      });
+
+      // Nếu FULL_BLOCK thì cập nhật danh sách bạn bè cho cả 2
+      if (blockType === 'FULL_BLOCK') {
+        const [friendsUserId, friendsBlockedUser] = await Promise.all([
+          this.relationshipService.getFriendsList(data.userId),
+          this.relationshipService.getFriendsList(data.blockedUserId),
+        ]);
+
+        this.server.to(data.userId).emit('friend:friends', friendsUserId);
+        this.server.to(data.blockedUserId).emit('friend:friends', friendsBlockedUser);
+      }
+
+      return { success: true, blockType };
+    } catch (err) {
+      this.logger.error('Failed to block user', err);
+      return { success: false, error: err.message };
+    }
+  }
+
+  // Unblock user event
+  @SubscribeMessage('user:unblock')
+  async handleUnblockUser(@MessageBody() data: UnblockUserDto, @ConnectedSocket() client: Socket) {
+    const userId = client.data.userId;
+
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      await this.relationshipService.unblockUser(data.userId, data.unblockedUserId);
+
+      // Notify người unblock - cập nhật danh sách blocked users
+      const blockedUsers = await this.relationshipService.getBlockedUsers(data.userId);
+      this.server.to(data.userId).emit('user:blocked-list', blockedUsers);
+
+      // Notify người được unblock
+      this.server.to(data.unblockedUserId).emit('user:you-are-unblocked', {
+        unblockedBy: data.userId,
+      });
+
+      return { success: true };
+    } catch (err) {
+      this.logger.error('Failed to unblock user', err);
+      return { success: false, error: err.message };
     }
   }
 }

@@ -67,7 +67,7 @@ export class Conversation {
   creator?: mongoose.Schema.Types.ObjectId; // Người tạo nhóm (admin đầu tiên)
 
   @Prop({ type: mongoose.Schema.Types.ObjectId, ref: 'Message' })
-  lastMessage?: mongoose.Schema.Types.ObjectId; // Tin nhắn cuối cùng
+  lastMessage?: any; // Tin nhắn cuối cùng
 
   @Prop({ type: Date })
   lastMessageAt?: Date; // Thời gian tin nhắn cuối cùng

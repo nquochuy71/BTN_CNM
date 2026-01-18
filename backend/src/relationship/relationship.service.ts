@@ -6,7 +6,7 @@ import {
   RelationshipDocument,
   RelationshipStatus,
 } from 'src/relationship/entities/relationship.entity';
-import { Model } from 'mongoose';
+import { Model, Types } from 'mongoose';
 import { InjectModel } from '@nestjs/mongoose';
 import { Conversation, ConversationDocument } from 'src/conversation/entities/conversation.entity';
 import { Account, AccountDocument } from 'src/account/entities/account.entity';
@@ -169,5 +169,197 @@ export class RelationshipService {
         ? { ...rel.friendId, time: rel.sendRequestAt }
         : { ...rel.userId, time: rel.sendRequestAt }
     );
+  }
+
+  // ==================== BLOCK USER METHODS ====================
+
+  /**
+   * Block một user
+   * @param userId - Người thực hiện block
+   * @param blockedUserId - Người bị block
+   * @param blockType - Loại block:
+   *   - MESSAGE_ONLY: Chỉ block tin nhắn/cuộc gọi, vẫn giữ bạn bè
+   *   - FULL_BLOCK: Block hoàn toàn + xóa kết bạn
+   */
+  async blockUser(
+    userId: string,
+    blockedUserId: string,
+    blockType: 'MESSAGE_ONLY' | 'FULL_BLOCK' = 'MESSAGE_ONLY'
+  ) {
+    // 1. Tìm relationship giữa 2 user
+    let relationship = await this.relationshipModel.findOne({
+      $or: [
+        { $and: [{ userId: userId }, { friendId: blockedUserId }] },
+        { $and: [{ userId: blockedUserId }, { friendId: userId }] },
+      ],
+    });
+
+    // 2. Xử lý theo loại block
+    if (blockType === 'FULL_BLOCK') {
+      // FULL_BLOCK: Block hoàn toàn + xóa kết bạn
+      if (relationship) {
+        relationship = await this.relationshipModel.findByIdAndUpdate(
+          relationship._id,
+          {
+            status: RelationshipStatus.BLOCKED,
+            block: {
+              isBlocked: true,
+              blockedAt: new Date(),
+              userBlockedId: new Types.ObjectId(userId),
+            },
+          },
+          { new: true }
+        );
+      } else {
+        // Tạo mới relationship với status BLOCKED
+        relationship = await this.relationshipModel.create({
+          userId: userId,
+          friendId: blockedUserId,
+          status: RelationshipStatus.BLOCKED,
+          block: {
+            isBlocked: true,
+            blockedAt: new Date(),
+            userBlockedId: new Types.ObjectId(userId),
+          },
+        });
+      }
+    } else {
+      // MESSAGE_ONLY: Chỉ block tin nhắn, giữ nguyên status bạn bè
+      if (relationship) {
+        relationship = await this.relationshipModel.findByIdAndUpdate(
+          relationship._id,
+          {
+            // Giữ nguyên status (ACCEPTED nếu là bạn bè)
+            block: {
+              isBlocked: true,
+              blockedAt: new Date(),
+              userBlockedId: new Types.ObjectId(userId),
+            },
+          },
+          { new: true }
+        );
+      } else {
+        // Chưa có relationship -> tạo mới với status BLOCKED (vì chưa từng là bạn bè)
+        relationship = await this.relationshipModel.create({
+          userId: userId,
+          friendId: blockedUserId,
+          status: RelationshipStatus.BLOCKED,
+          block: {
+            isBlocked: true,
+            blockedAt: new Date(),
+            userBlockedId: new Types.ObjectId(userId),
+          },
+        });
+      }
+    }
+
+    // 3. Block conversation DIRECT giữa 2 người (nếu có)
+    await this.conversationModel.updateOne(
+      {
+        type: 'DIRECT',
+        participants: {
+          $all: [{ $elemMatch: { user: userId } }, { $elemMatch: { user: blockedUserId } }],
+        },
+      },
+      { isBlocked: true }
+    );
+
+    return { relationship, blockType };
+  }
+
+  /**
+   * Unblock một user
+   */
+  async unblockUser(userId: string, unblockedUserId: string) {
+    // 1. Tìm relationship
+    const relationship = await this.relationshipModel.findOne({
+      $or: [
+        { $and: [{ userId: userId }, { friendId: unblockedUserId }] },
+        { $and: [{ userId: unblockedUserId }, { friendId: userId }] },
+      ],
+    });
+
+    if (!relationship) {
+      throw new NotFoundException('Không tìm thấy mối quan hệ');
+    }
+
+    // Kiểm tra xem người này có phải là người đã block không
+    if (relationship.block?.userBlockedId?.toString() !== userId) {
+      throw new ConflictException('Bạn không phải người đã block');
+    }
+
+    // 2. Cập nhật relationship - đưa về REJECTED (không còn là bạn bè)
+    await this.relationshipModel.findByIdAndUpdate(relationship._id, {
+      status: RelationshipStatus.REJECTED,
+      block: {
+        isBlocked: false,
+        blockedAt: null,
+        userBlockedId: null,
+      },
+    });
+
+    // 3. Unblock conversation
+    await this.conversationModel.updateOne(
+      {
+        type: 'DIRECT',
+        participants: {
+          $all: [{ $elemMatch: { user: userId } }, { $elemMatch: { user: unblockedUserId } }],
+        },
+      },
+      { isBlocked: false }
+    );
+
+    return { success: true, message: 'Đã bỏ chặn thành công' };
+  }
+
+  /**
+   * Kiểm tra xem user có bị block không
+   */
+  async checkBlocked(
+    userId: string,
+    targetUserId: string
+  ): Promise<{
+    isBlocked: boolean;
+    blockedBy: string | null;
+  }> {
+    const relationship = await this.relationshipModel.findOne({
+      $or: [
+        { $and: [{ userId: userId }, { friendId: targetUserId }] },
+        { $and: [{ userId: targetUserId }, { friendId: userId }] },
+      ],
+      status: RelationshipStatus.BLOCKED,
+    });
+
+    if (relationship && relationship.block?.isBlocked) {
+      return {
+        isBlocked: true,
+        blockedBy: relationship.block.userBlockedId?.toString() || null,
+      };
+    }
+
+    return { isBlocked: false, blockedBy: null };
+  }
+
+  /**
+   * Lấy danh sách những user mà mình đã block
+   */
+  async getBlockedUsers(userId: string) {
+    const relationships = await this.relationshipModel
+      .find({
+        'block.isBlocked': true,
+        'block.userBlockedId': new Types.ObjectId(userId),
+      })
+      .populate('userId friendId', '-password -email -createdAt -updatedAt -__v')
+      .lean();
+
+    // Trả về user bị block (không phải người block)
+    return relationships.map((rel: any) => {
+      const blockedById = rel.block?.userBlockedId?.toString();
+      if (blockedById === rel.userId?._id?.toString()) {
+        return rel.friendId;
+      } else {
+        return rel.userId;
+      }
+    });
   }
 }

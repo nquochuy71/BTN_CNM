@@ -12,6 +12,7 @@ interface SocketContextType {
   isConnected: boolean;
   socketRelationship: Socket | null;
   socketReaction: Socket | null;
+  socketCall: Socket | null;
 }
 
 const SocketContext = createContext<SocketContextType>({
@@ -20,12 +21,14 @@ const SocketContext = createContext<SocketContextType>({
   isConnected: false,
   socketRelationship: null,
   socketReaction: null,
+  socketCall: null,
 });
 
 export const useSocket = () => useContext(SocketContext);
 
 export const SocketProvider = ({ children }: { children: ReactNode }) => {
   const [socket, setSocket] = useState<Socket | null>(null);
+  const [socketCall, setSocketCall] = useState<Socket | null>(null);
   const [socketRelationship, setSocketRelationship] = useState<Socket | null>(null);
   const [socketReaction, setSocketReaction] = useState<Socket | null>(null);
   const [isConnected, setIsConnected] = useState(false);
@@ -49,6 +52,10 @@ export const SocketProvider = ({ children }: { children: ReactNode }) => {
       transports: ["websocket"],
       reconnection: true,
     });
+    const socketCallIo = io(process.env.NEXT_PUBLIC_SOCKET_URL + "/call", {
+      query: { userId },
+      autoConnect: false,
+    });
 
     // Relationship socket
     const socketRelationshipIo = io(process.env.NEXT_PUBLIC_SOCKET_URL + "/relationship", {
@@ -63,6 +70,8 @@ export const SocketProvider = ({ children }: { children: ReactNode }) => {
       transports: ["websocket"],
       reconnection: true,
     });
+    socketCallIo.connect();
+    setSocketCall(socketCallIo);
 
     // Event handlers
     socketIo.on("connect", () => {
@@ -107,12 +116,13 @@ export const SocketProvider = ({ children }: { children: ReactNode }) => {
       socketIo.disconnect();
       socketRelationshipIo.disconnect();
       socketReactionIo.disconnect();
+      socketCallIo.disconnect();
     };
   }, [user?.id]);
 
 
   return (
-    <SocketContext.Provider value={{ socket, socketChat: socket, isConnected, socketRelationship, socketReaction }}>
+    <SocketContext.Provider value={{ socket, socketChat: socket, isConnected, socketRelationship, socketReaction, socketCall }}>
       {children}
     </SocketContext.Provider>
   );

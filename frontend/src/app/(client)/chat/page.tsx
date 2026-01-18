@@ -11,6 +11,9 @@ import { QUERY_KEYS } from "@/constants/query-keys";
 import { ConversationResponseData } from "@/types/conversation";
 import { MessageResponse } from "@/types/chat";
 import { playNotificationSound } from "@/utils/sound";
+import { useWebRTC } from "../../../../hooks/useWebRTC";
+import IncomingCallModal from "@/components/call/IncomingCallModal";
+import VideoCallDialog from "@/components/call/VideoCallDialog";
 
 interface SelectedConversation {
     _id: string;
@@ -28,11 +31,236 @@ interface SelectedConversation {
 export default function ChatPage() {
     const user = useAuthStore((state) => state.user);
     const [selectedConversation, setSelectConversation] = useState<SelectedConversation | null>(null);
-    const { socketChat } = useSocket();
+    const { socketChat, socketCall } = useSocket();
     const queryClient = useQueryClient();
-
+    const [callDialogOpen, setCallDialogOpen] = useState(false);
+    const [incomingCallOpen, setIncomingCallOpen] = useState(false);
+    const [callStartTime, setCallStartTime] = useState<number>(0); // Thời điểm bắt đầu cuộc gọi
+    const [incomingCallData, setIncomingCallData] = useState<{
+        callerId: string;
+        callerName: string;
+        callerAvatar: string;
+        callType: "video" | "audio";
+        startTime?: number; // Thời điểm bắt đầu từ caller
+    } | null>(null);
     const { data: listConversation, isLoading: isLoadingConversations } = useConversationByUserId(user?.id || "");
 
+    // 3. Khởi tạo WebRTC hook
+    const {
+        localStream,
+        localStreamRef, // Ref để tránh stale closure
+        remoteStream,
+        connectionState,
+        startLocalStream,
+        createPeerConnection,
+        addLocalStream,
+        createOffer,
+        createAnswer,
+        setRemoteAnswer,
+        addIceCandidate,
+        endCall,
+        toggleMic,
+        toggleCamera,
+    } = useWebRTC();
+    const initiateCall = async (targetUserId: string, callType: "video" | "audio") => {
+        try {
+            // Bật camera/mic và đợi stream sẵn sàng
+            const stream = await startLocalStream(callType === "video");
+            console.log('Local stream started:', stream);
+
+            // Mở dialog sau khi có stream
+            setCallDialogOpen(true);
+
+            // Emit call với timestamp để sync timer
+            socketCall?.emit("call:initiate", {
+                targetUserId,
+                conversationId: selectedConversation?._id,
+                callType,
+                startTime: Date.now(), // Thêm startTime để sync
+            });
+        } catch (error) {
+            console.error('Failed to start call:', error);
+            alert('Không thể bật camera/mic. Vui lòng kiểm tra quyền truy cập.');
+        }
+    };
+    const handleAnswerCall = async () => {
+        if (!incomingCallData) return;
+
+        try {
+            // Bật camera/mic và đợi stream sẵn sàng
+            const stream = await startLocalStream(incomingCallData.callType === "video");
+            console.log('Local stream started:', stream);
+
+            // Đóng modal, mở dialog
+            setIncomingCallOpen(false);
+            setCallDialogOpen(true);
+
+            // Emit answer
+            socketCall?.emit("call:answer", {
+                callerId: incomingCallData.callerId,
+                conversationId: selectedConversation?._id,
+            });
+        } catch (error) {
+            console.error('Failed to answer call:', error);
+            alert('Không thể bật camera/mic. Vui lòng kiểm tra quyền truy cập.');
+            setIncomingCallOpen(false);
+        }
+    };
+    // 8. Xử lý từ chối
+    const handleRejectCall = () => {
+        if (!incomingCallData) return;
+
+        socketCall?.emit("call:reject", {
+            callerId: incomingCallData.callerId,
+            conversationId: selectedConversation?._id,
+            reason: "declined",
+        });
+
+        setIncomingCallOpen(false);
+        setIncomingCallData(null);
+    };
+    // 9. Xử lý kết thúc cuộc gọi
+    const handleEndCall = () => {
+        socketCall?.emit("call:end", {
+            targetUserId: selectedConversation?.otherId,
+            conversationId: selectedConversation?._id,
+        });
+
+        endCall();
+        setCallDialogOpen(false);
+        setCallStartTime(0); // Reset call start time
+    };
+    useEffect(() => {
+        if (!socketCall) return;
+        // Có cuộc gọi đến
+        socketCall.on("call:incoming", (data) => {
+            console.log("Incoming call:", data);
+
+            // Tìm thông tin caller từ danh sách conversation
+            const conversation = listConversation?.data?.find(c => c._id === data.conversationId);
+            const callerParticipant = conversation?.participants?.find(
+                p => p.user._id === data.callerId
+            );
+
+            // Tạo full name từ firstName + lastName
+            const callerUser = callerParticipant?.user;
+            const callerFullName = callerUser ?
+                `${callerUser.firstName || ''} ${callerUser.lastName || ''}`.trim() || callerUser.username || "Người gọi"
+                : "Người gọi";
+
+            setIncomingCallData({
+                callerId: data.callerId,
+                callerName: callerFullName,
+                callerAvatar: callerParticipant?.user?.avatar || "",
+                callType: data.callType,
+                startTime: data.startTime,
+            });
+
+            // Tự động select conversation của người gọi để hiện đúng tên khi accept
+            if (conversation) {
+                const otherParticipant = conversation.participants.find(p => p.user._id !== user?.id);
+                if (otherParticipant) {
+                    const otherUser = otherParticipant.user;
+                    const otherFullName = `${otherUser.firstName || ''} ${otherUser.lastName || ''}`.trim() || otherUser.username || "";
+                    setSelectConversation({
+                        _id: conversation._id,
+                        fullName: otherFullName,
+                        avatar: otherUser.avatar || "",
+                        status: otherUser.status === "online" ? "online" : "offline",
+                        otherId: otherUser._id,
+                    });
+                }
+            }
+
+            // Set call start time để đồng bộ timer
+            if (data.startTime) {
+                setCallStartTime(data.startTime);
+            }
+            setIncomingCallOpen(true);
+        });
+        // Người nhận chấp nhận cuộc gọi (đổi tên event cho khớp backend)
+        socketCall.on("call:answered", async (data) => {
+            console.log("Call answered:", data);
+
+            // Tạo PeerConnection
+            createPeerConnection((candidate) => {
+                socketCall.emit("call:ice-candidate", {
+                    targetUserId: data.answererId,
+                    conversationId: data.conversationId,
+                    candidate: candidate.toJSON(),
+                });
+            });
+
+            // Thêm local stream (dùng ref để tránh stale closure)
+            if (localStreamRef.current) addLocalStream(localStreamRef.current);
+
+            // Tạo và gửi offer
+            const offer = await createOffer();
+            socketCall.emit("call:offer", {
+                targetUserId: data.answererId,
+                conversationId: data.conversationId,
+                sdp: offer,
+            });
+        });
+        // Nhận offer từ caller
+        socketCall.on("call:offer", async (data) => {
+            console.log("Received offer:", data);
+
+            // Tạo PeerConnection
+            createPeerConnection((candidate) => {
+                socketCall.emit("call:ice-candidate", {
+                    targetUserId: data.callerId,
+                    conversationId: data.conversationId,
+                    candidate: candidate.toJSON(),
+                });
+            });
+
+            // Thêm local stream (dùng ref để tránh stale closure)
+            if (localStreamRef.current) addLocalStream(localStreamRef.current);
+
+            // Tạo answer
+            const answer = await createAnswer(data.sdp);
+            socketCall.emit("call:answer-sdp", {
+                targetUserId: data.callerId,
+                conversationId: data.conversationId,
+                sdp: answer,
+            });
+        });
+        // Nhận answer từ callee
+        socketCall.on("call:answer-sdp", async (data) => {
+            console.log("Received answer:", data);
+            await setRemoteAnswer(data.sdp);
+        });
+        // Nhận ICE candidate
+        socketCall.on("call:ice-candidate", async (data) => {
+            console.log("Received ICE candidate:", data);
+            await addIceCandidate(data.candidate);
+        });
+        // Cuộc gọi bị từ chối
+        socketCall.on("call:rejected", (data) => {
+            console.log("Call rejected:", data);
+            endCall();
+            setCallDialogOpen(false);
+            setCallStartTime(0);
+            alert("Cuộc gọi bị từ chối");
+        });
+        // Cuộc gọi kết thúc
+        socketCall.on("call:ended", (data) => {
+            console.log("Call ended:", data);
+            endCall();
+            setCallDialogOpen(false);
+            setCallStartTime(0);
+        });
+        return () => {
+            socketCall.off("call:incoming");
+            socketCall.off("call:answered");
+            socketCall.off("call:offer");
+            socketCall.off("call:answer-sdp");
+            socketCall.off("call:ice-candidate");
+            socketCall.off("call:rejected");
+            socketCall.off("call:ended");
+        };
+    }, [socketCall, localStream, createPeerConnection, addLocalStream, createOffer, createAnswer, setRemoteAnswer, addIceCandidate, endCall, listConversation, user?.id]);
     // Listen for new messages to update sidebar lastMessage
     useEffect(() => {
         if (!socketChat) return;
@@ -179,6 +407,8 @@ export default function ChatPage() {
                     userId={user?.id || ""}
                     userFullName={user?.fullName || ""}
                     userAvatar={user?.avatar || ""}
+                    onVideoCall={() => initiateCall(selectedConversation.otherId, 'video')}
+                    onVoiceCall={() => initiateCall(selectedConversation.otherId, 'audio')}
                 />
             ) : (
                 <Box
@@ -217,7 +447,31 @@ export default function ChatPage() {
                         </p>
                     </Box>
                 </Box>
+
             )}
+            <VideoCallDialog
+                open={callDialogOpen}
+                onClose={() => setCallDialogOpen(false)}
+                localStream={localStream}
+                remoteStream={remoteStream}
+                connectionState={connectionState}
+                calleeName={selectedConversation?.fullName || ""}
+                calleeAvatar={selectedConversation?.avatar || ""}
+                onEndCall={handleEndCall}
+                onToggleMic={toggleMic}
+                onToggleCamera={toggleCamera}
+            />
+
+            {/* Incoming Call Modal */}
+            <IncomingCallModal
+                open={incomingCallOpen}
+                callerName={incomingCallData?.callerName || ""}
+                callerAvatar={incomingCallData?.callerAvatar || ""}
+                callType={incomingCallData?.callType || "video"}
+                onAnswer={handleAnswerCall}
+                onReject={handleRejectCall}
+            />
         </Box>
+
     );
 }

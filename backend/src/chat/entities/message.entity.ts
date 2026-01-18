@@ -79,6 +79,19 @@ export class Message {
   @Prop({ type: Number })
   emojiSize?: number; // Size của emoji (24-64px) tính từ thời gian hold
 
+  // Thu hồi tin nhắn
+  @Prop({ type: [Types.ObjectId], ref: 'Account', default: [] })
+  hiddenFor?: Types.ObjectId[]; // Danh sách user đã ẩn tin nhắn này (thu hồi phía mình)
+
+  @Prop({ type: Boolean, default: false })
+  isRecalled: boolean; // Tin nhắn đã bị thu hồi với mọi người
+
+  @Prop({ type: Types.ObjectId, ref: 'Account' })
+  recalledBy?: Types.ObjectId; // Ai đã thu hồi tin nhắn
+
+  @Prop({ type: Date })
+  recalledAt?: Date; // Thời gian thu hồi
+
   @Prop({ type: Date })
   deletedAt?: Date;
 }

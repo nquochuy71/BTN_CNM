@@ -72,17 +72,18 @@ const EMOJI_MAP: Record<EmotionType, string> = {
 };
 const EMOJI_LIST: EmotionType[] = ['LIKE', 'LOVE', 'FUNNY', 'SAD', 'ANGRY'];
 
-export default function AreaChatMessages({ selectedConversation, userId, userFullName, userAvatar }: {
+export default function AreaChatMessages({ selectedConversation, userId, userFullName, userAvatar, onVideoCall, onVoiceCall }: {
     selectedConversation: SelectedConversation,
     userId: string,
     userFullName: string,
-    userAvatar: string
+    userAvatar: string,
+    onVideoCall: () => void;
+    onVoiceCall: () => void;
 }) {
-    const { socketChat } = useSocket();
+    const { socketChat, socketRelationship } = useSocket();
     const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
     const [editContent, setEditContent] = useState<string>('');
     const [sidebarOpen, setSidebarOpen] = useState(false);
-    const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
     const [quickReaction, setQuickReaction] = useState(selectedConversation.quickReaction || '👍');
     const [reactionAnchor, setReactionAnchor] = useState<{
         element: HTMLElement | null;
@@ -102,6 +103,9 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         element: HTMLElement | null;
         message: MessageResponse | null;
     }>({ element: null, message: null });
+
+    // Track when menu was opened to check message edit/delete eligibility
+    const [menuOpenTime, setMenuOpenTime] = useState<number>(0);
 
     const queryClient = useQueryClient();
     const virtuosoRef = useRef<VirtuosoHandle>(null);
@@ -196,7 +200,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         socketChat.emit('message:react', payload);
         handleCloseReactions();
     }
-    const handleMessageReacted = (data: MessageReactedEvent) => {
+    const handleMessageReacted = useCallback((data: MessageReactedEvent) => {
         queryClient.setQueryData<InfiniteData<MessagesResponse>>(
             [QUERY_KEYS.CHATS, selectedConversation._id],
             (oldData) => {
@@ -212,7 +216,26 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                 return { ...oldData, pages: newPages };
             }
         );
-    };
+    }, [queryClient, selectedConversation._id]);
+
+    const handleMessageEdited = useCallback((data: MessageEditedEvent) => {
+        queryClient.setQueryData<InfiniteData<MessagesResponse>>(
+            [QUERY_KEYS.CHATS, selectedConversation._id],
+            (oldData) => {
+                if (!oldData) return oldData;
+                const newPages = oldData.pages.map((page) => ({
+                    ...page,
+                    data: page.data.map((msg) =>
+                        msg._id === data.messageId
+                            ? { ...msg, content: data.content, isEdited: true }
+                            : msg
+                    ),
+                }));
+                return { ...oldData, pages: newPages };
+            }
+        );
+    }, [queryClient, selectedConversation._id]);
+
     const handleOpenReactions = (event: React.MouseEvent<HTMLElement>, messageId: string) => {
         setReactionAnchor({ element: event.currentTarget, messageId });
     };
@@ -310,7 +333,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
             socketChat.off("message:edited", handleMessageEdited);
             socketChat.off("conversation:quickReactionUpdated", handleQuickReactionUpdated);
         };
-    }, [socketChat, selectedConversation._id, queryClient]);
+    }, [socketChat, selectedConversation._id, queryClient, handleMessageReacted, handleMessageEdited]);
 
     // Load more messages when scrolling to top
     const handleStartReached = useCallback(() => {
@@ -332,21 +355,24 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         }
     };
 
-    const handleKeyPress = (e: React.KeyboardEvent) => {
-        if (e.key === "Enter" && !e.shiftKey) {
-            e.preventDefault();
-            handleSendMessage();
-        }
-    };
-
     // Menu handlers
     const handleOpenMenu = (event: React.MouseEvent<HTMLElement>, message: MessageResponse) => {
         setMenuAnchor({ element: event.currentTarget, message });
+        // Use new Date().getTime() to avoid React Compiler warning about Date.now()
+        setMenuOpenTime(new Date().getTime());
     };
 
     const handleCloseMenu = () => {
         setMenuAnchor({ element: null, message: null });
+        setMenuOpenTime(0);
     };
+
+    // Check if message can be edited/deleted (within 15 minutes)
+    const canEditOrDelete = useMemo(() => {
+        if (!menuAnchor.message || menuOpenTime === 0) return false;
+        const messageTime = new Date(menuAnchor.message.createdAt).getTime();
+        return (menuOpenTime - messageTime) < 15 * 60 * 1000;
+    }, [menuAnchor.message, menuOpenTime]);
 
     const handleStartEdit = (message: MessageResponse) => {
         if (message.senderId.toString() !== userId) return;
@@ -369,23 +395,6 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
 
         socketChat.emit("message:edit", payload);
         handleCancelEdit()
-    }
-    const handleMessageEdited = (data: MessageEditedEvent) => {
-        queryClient.setQueryData<InfiniteData<MessagesResponse>>(
-            [QUERY_KEYS.CHATS, selectedConversation._id],
-            (oldData) => {
-                if (!oldData) return oldData;
-                const newPages = oldData.pages.map((page) => ({
-                    ...page,
-                    data: page.data.map((msg) =>
-                        msg._id === data.messageId
-                            ? { ...msg, content: data.content, isEdited: true }
-                            : msg
-                    ),
-                }));
-                return { ...oldData, pages: newPages };
-            }
-        );
     }
 
     // Handler for quick reaction change
@@ -532,6 +541,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                     <Box sx={{ display: "flex", gap: 1 }}>
                         <IconButton
                             size="small"
+                            onClick={onVoiceCall}
                             sx={{
                                 color: "#1877f2",
                                 bgcolor: "#f0f2f5",
@@ -542,6 +552,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                         </IconButton>
                         <IconButton
                             size="small"
+                            onClick={onVideoCall}
                             sx={{
                                 color: "#1877f2",
                                 bgcolor: "#f0f2f5",
@@ -872,13 +883,13 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                         }
                     }}
                 >
-                    {menuAnchor.message?.senderId === userId && menuAnchor.message?.type !== 'EMOJI' && (new Date(menuAnchor.message.createdAt)).getTime() + 15 * 60 * 1000 > Date.now() && (
+                    {menuAnchor.message?.senderId === userId && menuAnchor.message?.type !== 'EMOJI' && canEditOrDelete && (
                         <MenuItem onClick={() => menuAnchor.message && handleStartEdit(menuAnchor.message)}>
                             <EditIcon sx={{ fontSize: 18, mr: 1.5, color: '#65676b' }} />
                             Chỉnh sửa
                         </MenuItem>
                     )}
-                    {menuAnchor.message?.senderId === userId && (new Date(menuAnchor.message.createdAt)).getTime() + 15 * 60 * 1000 > Date.now() && (
+                    {menuAnchor.message?.senderId === userId && canEditOrDelete && (
                         <MenuItem onClick={handleCloseMenu}>
                             <DeleteIcon sx={{ fontSize: 18, mr: 1.5, color: '#65676b' }} />
                             Thu hồi
@@ -1074,10 +1085,14 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                             placeholder={editingMessageId ? "Nhập nội dung mới..." : "Aa"}
                             value={editingMessageId ? editContent : newMessage}
                             onChange={(e) => editingMessageId ? setEditContent(e.target.value) : setNewMessage(e.target.value)}
-                            onKeyPress={(e) => {
+                            onKeyDown={(e) => {
                                 if (e.key === 'Enter' && !e.shiftKey) {
                                     e.preventDefault();
-                                    editingMessageId ? handleSaveEdit() : handleSendMessage();
+                                    if (editingMessageId) {
+                                        handleSaveEdit();
+                                    } else {
+                                        handleSendMessage();
+                                    }
                                 }
                             }}
                             variant="standard"
@@ -1157,6 +1172,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                 userFullName={userFullName}
                 userAvatar={userAvatar}
                 socketChat={socketChat}
+                socketRelationship={socketRelationship}
                 isMuted={selectedConversation.isMuted}
             />
         </Box>

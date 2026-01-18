@@ -18,6 +18,7 @@ import { Model } from 'mongoose';
 import { ReactMessageDto } from './dto/react-message.dto';
 import { EditMessageDto } from './dto/edit-message.dto';
 import { ChangeQuickReactionDto } from './dto/change-quick-reaction';
+import { RecallMessageDto, RecallType } from './dto/recall-message.dto';
 import {
   UpdateNicknameDto,
   MuteConversationDto,
@@ -155,21 +156,27 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
 
     try {
+      // Check if conversation is blocked
+      const conversations = await this.conversationService.findConversationByUserId(userId);
+      const conversation = conversations.find(
+        (c) => c._id.toString() === data.conversationId.toString()
+      );
+
+      if (conversation?.isBlocked) {
+        return {
+          success: false,
+          error: 'Cuộc trò chuyện đã bị chặn, không thể gửi tin nhắn',
+          isBlocked: true,
+        };
+      }
+
       const savedMessage = await this.chatService.sendMessage(data);
 
       this.server.to(`room:${data.conversationId.toString()}`).emit('message:new', savedMessage);
 
       await this.conversationService.updateLastMessage(
         data.conversationId.toString(),
-        data.type === 'IMAGE'
-          ? 'Đã gửi một ảnh'
-          : data.type === 'VIDEO'
-            ? 'Đã gửi một video'
-            : data.type === 'FILE'
-              ? 'Đã gửi một tập tin'
-              : data.type === 'EMOJI'
-                ? data.content // Emoji content itself
-                : data.content
+        savedMessage._id.toString()
       );
 
       // Auto mark read for sender
@@ -387,6 +394,56 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     } catch (err) {
       this.logger.error('Failed to mute conversation', err);
       return { success: false, error: 'Failed to mute conversation' };
+    }
+  }
+
+  // ==================== RECALL MESSAGE ====================
+
+  @SubscribeMessage('message:recall')
+  async handleRecallMessage(
+    @MessageBody() data: RecallMessageDto,
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      if (data.recallType === RecallType.EVERYONE) {
+        // Thu hồi với mọi người
+        const updatedMessage = await this.chatService.recallMessageForEveryone(
+          data.messageId,
+          userId
+        );
+
+        // Emit tới tất cả người trong room
+        this.server.to(`room:${data.conversationId}`).emit('message:recalled', {
+          messageId: data.messageId,
+          recallType: 'EVERYONE',
+          isRecalled: true,
+          content: 'Tin nhắn đã được thu hồi',
+          recalledBy: userId,
+          recalledAt: updatedMessage.recalledAt,
+        });
+
+        return { success: true, message: updatedMessage };
+      } else {
+        // Thu hồi phía mình (SELF)
+        const updatedMessage = await this.chatService.recallMessageForSelf(data.messageId, userId);
+
+        // Chỉ emit cho người gửi (các devices của họ)
+        this.server.to(`user:${userId}`).emit('message:hidden', {
+          messageId: data.messageId,
+          recallType: 'SELF',
+          hiddenFor: userId,
+        });
+
+        return { success: true, message: updatedMessage };
+      }
+    } catch (err) {
+      this.logger.error('Failed to recall message', err);
+      return { success: false, error: err.message };
     }
   }
 }
