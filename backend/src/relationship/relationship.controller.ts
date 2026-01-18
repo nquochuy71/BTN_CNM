@@ -11,6 +11,7 @@ import {
 import { RelationshipService } from './relationship.service';
 import { CreateRelationshipDto } from './dto/create-relationship.dto';
 import { UpdateRelationshipDto } from './dto/update-relationship.dto';
+import { BlockUserDto, UnblockUserDto } from './dto/block-user.dto';
 import { RelationshipStatus } from 'src/relationship/entities/relationship.entity';
 import { UserInfo } from 'decorators/customize';
 
@@ -77,61 +78,36 @@ export class RelationshipController {
     return this.relationshipService.getFriendsList(user._id);
   }
 
-  // Lấy danh sách bạn bè của một người dùng cụ thể (theo userId)
-  @Get('/friends/:userId')
-  getFriendsByUserId(@Param('userId') userId: string) {
-    return this.relationshipService.getFriendsList(userId);
+  // ==================== BLOCK USER ENDPOINTS ====================
+
+  // Block một user
+  @Post('/block')
+  blockUser(@Body() blockUserDto: BlockUserDto) {
+    return this.relationshipService.blockUser(
+      blockUserDto.userId,
+      blockUserDto.blockedUserId,
+      blockUserDto.blockType || 'MESSAGE_ONLY'
+    );
   }
 
-  // Kiểm tra xem 2 người dùng có phải là bạn bè không
-  @Get('/check-friendship/:targetUserId')
-  checkFriendship(@UserInfo() user: any, @Param('targetUserId') targetUserId: string) {
-    return this.relationshipService.checkFriendship(user._id, targetUserId);
+  // Bỏ chặn user
+  @Patch('/unblock')
+  unblockUser(@Body() unblockUserDto: UnblockUserDto) {
+    return this.relationshipService.unblockUser(
+      unblockUserDto.userId,
+      unblockUserDto.unblockedUserId
+    );
   }
 
-  // ==================== BLOCKING ====================
-
-  // Block a user
-  @Post('/block/:targetUserId')
-  blockUser(@UserInfo() user: any, @Param('targetUserId') targetUserId: string) {
-    return this.relationshipService.blockUser(user._id, targetUserId);
-  }
-
-  // Unblock a user
-  @Delete('/block/:targetUserId')
-  unblockUser(@UserInfo() user: any, @Param('targetUserId') targetUserId: string) {
-    return this.relationshipService.unblockUser(user._id, targetUserId);
-  }
-
-  // Get blocked users list
-  @Get('/blocked')
+  // Lấy danh sách users mà mình đã block
+  @Get('/blocked-users')
   getBlockedUsers(@UserInfo() user: any) {
     return this.relationshipService.getBlockedUsers(user._id);
   }
 
-  // Check if a user is blocked
-  @Get('/is-blocked/:targetUserId')
-  isUserBlocked(@UserInfo() user: any, @Param('targetUserId') targetUserId: string) {
-    return this.relationshipService.isUserBlocked(user._id, targetUserId);
-  }
-
-  // ==================== RESTRICT ====================
-
-  // Restrict a user
-  @Post('/restrict/:targetUserId')
-  restrictUser(@UserInfo() user: any, @Param('targetUserId') targetUserId: string) {
-    return this.relationshipService.restrictUser(user._id, targetUserId);
-  }
-
-  // Unrestrict a user
-  @Delete('/unrestrict/:targetUserId')
-  unrestrictUser(@UserInfo() user: any, @Param('targetUserId') targetUserId: string) {
-    return this.relationshipService.unrestrictUser(user._id, targetUserId);
-  }
-
-  // Get restricted users list
-  @Get('/restricted')
-  getRestrictedUsers(@UserInfo() user: any) {
-    return this.relationshipService.getRestrictedUsers(user._id);
+  // Kiểm tra xem có bị block bởi user nào đó không
+  @Get('/check-blocked/:targetUserId')
+  checkBlocked(@UserInfo() user: any, @Param('targetUserId') targetUserId: string) {
+    return this.relationshipService.checkBlocked(user._id, targetUserId);
   }
 }

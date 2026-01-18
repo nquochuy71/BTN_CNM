@@ -1,4 +1,4 @@
-import { MessageType } from "@/types/chat";
+import { AttachmentData, MessageType } from "@/types/chat";
 
 export type ConversationTypeEnum = "DIRECT" | "GROUP";
 
@@ -30,25 +30,31 @@ export interface ConversationResponseData {
   _id: string;
   type: ConversationTypeEnum;
   isBlocked: boolean;
-  blockedByMe?: boolean; // Current user has blocked the other user (DIRECT only)
-  isDeleted?: boolean; // Nhóm đã bị giải tán
-  deletedAt?: Date; // Thời điểm giải tán
+  blockedByMe?: boolean;
+  isDeleted?: boolean;
   creator: string; // ID của người tạo nhóm
   nickname?: string; // Tên nhóm
   avatar?: string; // Avatar nhóm
+  deletedAt?: Date; // Thời điểm giải tán
   quickReaction: string;
-  theme?: string; // Theme color for chat background
-  unreadCount?: Record<string, number>; // Map userId -> unread count
+  unreadCount?: number; // Record<string, number>; // Map userId -> unread count
   settings?: ConversationSettings; // Group settings
   mutedBy?: string[]; // Array of userIds who muted this conversation
-  participants: ConversationParticipant[];
+  theme?: string; // Theme color for chat background
+  participants: Array<{
+    user: ConversationParticipantUser;
+    joinedAt: Date;
+    isAdmin: boolean;
+    nickname: string;
+    isMuted?: boolean;
+  }>;
   lastMessage?: {
     _id: string;
     type: MessageType;
     content: string;
     createdAt: Date;
     senderId?: string;
-    attachments?: string[];
+    attachments?: AttachmentData[];
   };
   lastMessageAt?: Date;
 }

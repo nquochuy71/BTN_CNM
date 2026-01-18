@@ -11,6 +11,7 @@ export enum MessageType {
   FILE = 'FILE',
   SYSTEM = 'SYSTEM', // Thông báo hệ thống (vd: X đã tham gia nhóm)
   POST = 'POST', // Bài viết được chia sẻ
+  EMOJI = 'EMOJI', // Quick reaction emoji
 }
 
 export enum MessageStatus {
@@ -41,11 +42,11 @@ export class Message {
   @Prop({ type: String, required: true, maxlength: 5000 })
   content: string; // Nội dung text hoặc URL của file/image (max 5000 chars)
 
-  @Prop({ type: { userId: Types.ObjectId, emotionType: String } })
+  @Prop({ type: [{ userId: Types.ObjectId, emotionType: String }], default: [] })
   emotions?: {
     userId: Types.ObjectId;
     emotionType: EmotionType; // Loại cảm xúc, ví dụ: 'LIKE', 'LOVE', 'FUNNY', 'SAD', 'ANGRY'
-  };
+  }[];
 
   @Prop({ type: [String] })
   attachments?: string[]; // Danh sách file đính kèm
@@ -74,6 +75,22 @@ export class Message {
   // Tự check bên backend giới hạn thời gian được phép chỉnh sửa tin nhắn (ví dụ: 15 phút)
   @Prop({ type: Boolean, default: false })
   isEdited: boolean;
+
+  @Prop({ type: Number })
+  emojiSize?: number; // Size của emoji (24-64px) tính từ thời gian hold
+
+  // Thu hồi tin nhắn
+  @Prop({ type: [Types.ObjectId], ref: 'Account', default: [] })
+  hiddenFor?: Types.ObjectId[]; // Danh sách user đã ẩn tin nhắn này (thu hồi phía mình)
+
+  @Prop({ type: Boolean, default: false })
+  isRecalled: boolean; // Tin nhắn đã bị thu hồi với mọi người
+
+  @Prop({ type: Types.ObjectId, ref: 'Account' })
+  recalledBy?: Types.ObjectId; // Ai đã thu hồi tin nhắn
+
+  @Prop({ type: Date })
+  recalledAt?: Date; // Thời gian thu hồi
 
   @Prop({ type: Date })
   deletedAt?: Date;

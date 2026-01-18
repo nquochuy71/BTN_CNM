@@ -7,6 +7,7 @@ export type MessageType =
   | "FILE"
   | "POST"
   | "SYSTEM"
+  | "EMOJI"
   | "STORY_REPLY"
   | "CHATBOT";
 
@@ -31,9 +32,9 @@ export interface MessageResponse {
   content: string;
 
   emotions?: {
-    userId: Types.ObjectId;
-    emotionType: EmotionType; // Loại cảm xúc, ví dụ: 'LIKE', 'LOVE', 'FUNNY', 'SAD', 'ANGRY'
-  };
+    userId: string;
+    emotionType: EmotionType;
+  }[];
 
   attachments?: AttachmentData[]; // Danh sách file đính kèm
 
@@ -47,6 +48,10 @@ export interface MessageResponse {
 
   readBy?: Types.ObjectId[];
 
+  isEdited?: boolean;
+
+  emojiSize?: number; // Size của emoji (24-64px) tính từ thời gian hold
+
   createdAt: Date;
 }
 
@@ -58,10 +63,34 @@ export interface SendMessagePayload {
   attachments?: AttachmentData[];
   replyTo?: string;
   postId?: string;
+  emojiSize?: number; // Size của emoji khi type = EMOJI
 }
 
 export interface PaginatedMessagesResponse {
   messages: MessageResponse[];
   hasMore: boolean;
   nextCursor: string | null;
+}
+export interface ReactMessagePayload {
+  messageId: string;
+  conversationId: string;
+  emotionType: EmotionType;
+}
+export interface MessageReactedEvent {
+  messageId: string;
+  emotions: {
+    userId: string;
+    emotionType: EmotionType;
+  }[];
+}
+
+export interface EditMessagePayload {
+  messageId: string;
+  conversationId: string;
+  content: string;
+}
+export interface MessageEditedEvent {
+  messageId: string;
+  content: string;
+  isEdited: boolean;
 }
