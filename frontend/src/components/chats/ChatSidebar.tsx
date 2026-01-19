@@ -49,6 +49,7 @@ interface ChatSidebarProps {
         nickname?: string;
         myNickname?: string;
         isMuted?: boolean;
+        theme?: string;
     }) => void;
 }
 
@@ -107,12 +108,19 @@ export default function ChatSidebar({
         }
     };
 
-    const filteredConversations = conversations.filter((conversation) => {
-        if (conversation.type !== 'DIRECT') return false;
-        const chatUser = conversation.participants.find((p) => p.user._id !== user?.id)?.user;
-        const fullName = `${chatUser?.firstName || ''} ${chatUser?.lastName || ''}`.toLowerCase();
-        return fullName.includes(searchQuery.toLowerCase());
-    });
+    const filteredConversations = conversations
+        .filter((conversation) => {
+            if (conversation.type !== 'DIRECT') return false;
+            const chatUser = conversation.participants.find((p) => p.user._id !== user?.id)?.user;
+            const fullName = `${chatUser?.firstName || ''} ${chatUser?.lastName || ''}`.toLowerCase();
+            return fullName.includes(searchQuery.toLowerCase());
+        })
+        // Sort by lastMessageAt (most recent first)
+        .sort((a, b) => {
+            const timeA = a.lastMessageAt ? new Date(a.lastMessageAt).getTime() : 0;
+            const timeB = b.lastMessageAt ? new Date(b.lastMessageAt).getTime() : 0;
+            return timeB - timeA;
+        });
 
     // Get real-time status for a user
     const getUserStatus = (userId: string, originalStatus?: string, originalLastActive?: string) => {
@@ -349,6 +357,7 @@ export default function ChatSidebar({
                                             nickname: otherNickname,
                                             myNickname: myNickname,
                                             isMuted: myParticipant?.isMuted,
+                                            theme: conversation.theme,
                                         });
                                     }}
                                     sx={{

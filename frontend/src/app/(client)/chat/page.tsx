@@ -14,6 +14,7 @@ import { playNotificationSound } from "@/utils/sound";
 import { useWebRTC } from "../../../../hooks/useWebRTC";
 import IncomingCallModal from "@/components/call/IncomingCallModal";
 import VideoCallDialog from "@/components/call/VideoCallDialog";
+import { useRouter } from "next/navigation";
 
 interface SelectedConversation {
     _id: string;
@@ -26,10 +27,12 @@ interface SelectedConversation {
     nickname?: string;
     myNickname?: string;
     isMuted?: boolean;
+    theme?: string;
 }
 
 export default function ChatPage() {
     const user = useAuthStore((state) => state.user);
+    const router = useRouter();
     const [selectedConversation, setSelectConversation] = useState<SelectedConversation | null>(null);
     const { socketChat, socketCall } = useSocket();
     const queryClient = useQueryClient();
@@ -397,7 +400,10 @@ export default function ChatPage() {
                 conversations={listConversation?.data || []}
                 isLoading={isLoadingConversations}
                 selectedConversationId={selectedConversation?._id}
-                onSelectConversation={setSelectConversation}
+                onSelectConversation={(conv) => {
+                    setSelectConversation(conv);
+                    router.push(`/chat/${conv._id}`);
+                }}
             />
 
             {/* Main Chat Area */}

@@ -48,6 +48,7 @@ import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
 import { MessagesResponse } from "@/services/chat.service";
 import { useOnlineStatusStore, formatLastActiveDetailed } from "@/stores/useOnlineStatusStore";
 import ChatInfoSidebar from "./ChatInfoSidebar";
+import { getThemeById, ChatTheme } from "@/constants/chatThemes";
 
 
 interface SelectedConversation {
@@ -61,6 +62,7 @@ interface SelectedConversation {
     nickname?: string;
     myNickname?: string;
     isMuted?: boolean;
+    theme?: string;
 }
 
 const EMOJI_MAP: Record<EmotionType, string> = {
@@ -85,6 +87,8 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
     const [editContent, setEditContent] = useState<string>('');
     const [sidebarOpen, setSidebarOpen] = useState(false);
     const [quickReaction, setQuickReaction] = useState(selectedConversation.quickReaction || '👍');
+    const [chatThemeId, setChatThemeId] = useState(selectedConversation.theme || 'default');
+    const chatTheme = getThemeById(chatThemeId);
     const [reactionAnchor, setReactionAnchor] = useState<{
         element: HTMLElement | null;
         messageId: string | null;
@@ -187,6 +191,13 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
             // No leave event in backend, just clean up
         };
     }, [socketChat, selectedConversation._id]);
+
+    // Sync state when switching conversations
+    useEffect(() => {
+        setChatThemeId(selectedConversation.theme || 'default');
+        setQuickReaction(selectedConversation.quickReaction || '👍');
+    }, [selectedConversation._id, selectedConversation.theme, selectedConversation.quickReaction]);
+
     const handleCloseReactions = () => {
         setReactionAnchor({ element: null, messageId: null });
     };
@@ -322,16 +333,25 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
             }
         };
 
+        // Listen for theme updates
+        const handleThemeUpdated = (data: { conversationId: string; themeId: string }) => {
+            if (data.conversationId === selectedConversation._id) {
+                setChatThemeId(data.themeId);
+            }
+        };
+
         socketChat.on("message:new", handleNewMessage);
         socketChat.on("message:reacted", handleMessageReacted);
         socketChat.on("message:edited", handleMessageEdited);
         socketChat.on("conversation:quickReactionUpdated", handleQuickReactionUpdated);
+        socketChat.on("conversation:themeUpdated", handleThemeUpdated);
 
         return () => {
             socketChat.off("message:new", handleNewMessage);
             socketChat.off("message:reacted", handleMessageReacted);
             socketChat.off("message:edited", handleMessageEdited);
             socketChat.off("conversation:quickReactionUpdated", handleQuickReactionUpdated);
+            socketChat.off("conversation:themeUpdated", handleThemeUpdated);
         };
     }, [socketChat, selectedConversation._id, queryClient, handleMessageReacted, handleMessageEdited]);
 
@@ -405,6 +425,16 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
             quickReactionEmoji: emoji,
         });
         setQuickReaction(emoji);
+    };
+
+    // Handler for theme change
+    const handleThemeChange = (themeId: string) => {
+        if (!socketChat) return;
+        socketChat.emit('conversation:changeTheme', {
+            conversationId: selectedConversation._id,
+            themeId: themeId,
+        });
+        setChatThemeId(themeId);
     };
 
     // Press-hold handlers for quick reaction button
@@ -527,7 +557,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                         </Badge>
                         <Box>
                             <Typography fontWeight={600} fontSize={15} color="#050505">
-                                {selectedConversation.fullName}
+                                {selectedConversation.nickname || selectedConversation.fullName}
                             </Typography>
                             <Typography
                                 variant="body2"
@@ -576,7 +606,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                 </Box>
 
                 {/* Messages Area with Virtuoso */}
-                <Box sx={{ flex: 1, overflow: "hidden", bgcolor: "white" }}>
+                <Box sx={{ flex: 1, overflow: "hidden", background: chatTheme.background }}>
                     {isLoading ? (
                         <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
                             <CircularProgress />
@@ -779,7 +809,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                         <Paper
                                                             sx={{
                                                                 p: 1.5,
-                                                                bgcolor: isOwn ? "#1877f2" : "#f0f2f5",
+                                                                bgcolor: isOwn ? chatTheme.messageBgOwn : chatTheme.messageBgOther,
                                                                 color: isOwn ? "white" : "#050505",
                                                                 borderRadius: 4,
                                                                 wordBreak: "break-word",
@@ -1168,6 +1198,8 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                 conversation={selectedConversation}
                 currentQuickReaction={quickReaction}
                 onQuickReactionChange={handleQuickReactionChange}
+                currentTheme={chatThemeId}
+                onThemeChange={handleThemeChange}
                 userId={userId}
                 userFullName={userFullName}
                 userAvatar={userAvatar}
