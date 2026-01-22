@@ -2,27 +2,17 @@
 import React, { useState } from "react";
 import {
   Box,
-  Container,
-  Paper,
   Typography,
   TextField,
   Button,
-  Divider,
   Stack,
   IconButton,
   InputAdornment,
   CircularProgress,
-  Fade,
-  Zoom,
 } from "@mui/material";
 import {
   Visibility,
   VisibilityOff,
-  ChatBubble,
-  Google as GoogleIcon,
-  Facebook as FacebookIcon,
-  Lock,
-  Person,
 } from "@mui/icons-material";
 import { authService } from "@/services/auth.service";
 import { useAuthStore } from "@/stores/useAuthStore";
@@ -56,23 +46,21 @@ export default function SigninPage() {
       const response = await authService.signup({ username, password, firstName, lastName });
 
       if (response.data?.payload) {
-        // Map backend response to User type and save to Zustand store
         const userData = {
-          id: response.data.payload._id, // Using username as ID
+          id: response.data.payload._id,
           username: response.data.payload.username,
           fullName: response.data.payload.fullname,
           role: response.data.payload.role,
           gender: response.data.payload.gender,
-          email: undefined, // Backend doesn't provide email in login response
-          avatar: undefined, // Backend doesn't provide avatar in login response
+          email: undefined,
+          avatar: undefined,
         };
-
 
         setAccessToken(response.data.access_token);
         setUser(userData);
 
         toast.success(`Xin chào ${response.data.payload.fullname}! Đăng ký thành công!`);
-        router.push(CLIENT_PATH.HOME)
+        router.push(CLIENT_PATH.HOME);
       }
     } catch {
       const errorMessage = "Đăng ký thất bại. Vui lòng kiểm tra lại thông tin.";
@@ -82,360 +70,322 @@ export default function SigninPage() {
     }
   };
 
+  const isFormValid = username && password && firstName && lastName;
+
   return (
     <Box
       sx={{
-        display: "flex",
         minHeight: "100vh",
-        background: "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
-        position: "relative",
-        overflow: "hidden",
-        "&::before": {
-          content: '""',
-          position: "absolute",
-          width: "150%",
-          height: "150%",
-          background: "radial-gradient(circle, rgba(255,255,255,0.1) 1px, transparent 1px)",
-          backgroundSize: "50px 50px",
-          animation: "moveBackground 20s linear infinite",
-          opacity: 0.3,
-        },
-        "@keyframes moveBackground": {
-          "0%": { transform: "translate(0, 0)" },
-          "100%": { transform: "translate(50px, 50px)" },
-        },
+        background: "#f0f2f5",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        padding: 2,
       }}
     >
-      {/* Left Side - Branding */}
+      {/* Main Container */}
       <Box
         sx={{
-          display: { xs: "none", md: "flex" },
-          width: "50%",
-          alignItems: "center",
-          justifyContent: "center",
-          position: "relative",
-          zIndex: 1,
+          width: "100%",
+          maxWidth: 420,
+          background: "white",
+          borderRadius: "8px",
+          border: "1px solid #0068FF",
+          boxShadow: "0 2px 8px rgba(0,104,255,0.08)",
+          overflow: "hidden",
         }}
       >
-        <Fade in timeout={1000}>
-          <Box sx={{ textAlign: "center", color: "white", px: 6 }}>
-            <Zoom in timeout={1200}>
-              <Box
+        {/* Header */}
+        <Box
+          sx={{
+            background: "white",
+            borderBottom: "1px solid #e5e7eb",
+            py: 3,
+            px: 4,
+            textAlign: "center",
+          }}
+        >
+          {/* Zalo Logo */}
+          <Typography
+            sx={{
+              fontSize: "40px",
+              fontWeight: 700,
+              color: "#0068FF",
+              fontFamily: "'Helvetica Neue', Arial, sans-serif",
+              letterSpacing: "-1px",
+              mb: 1,
+            }}
+          >
+            Zalo
+          </Typography>
+          <Typography
+            sx={{
+              fontSize: "14px",
+              color: "#333",
+            }}
+          >
+            Đăng ký tài khoản Zalo
+          </Typography>
+          <Typography
+            sx={{
+              fontSize: "13px",
+              color: "#666",
+              mt: 0.5,
+            }}
+          >
+            để kết nối với bạn bè và gia đình
+          </Typography>
+        </Box>
+
+        {/* Form */}
+        <Box sx={{ p: 4 }}>
+          <form onSubmit={handleSign}>
+            <Stack spacing={2.5}>
+              {/* Name Fields */}
+              <Stack direction="row" spacing={2}>
+                <TextField
+                  placeholder="Họ"
+                  value={firstName}
+                  onChange={(e) => setFirstName(e.target.value)}
+                  fullWidth
+                  variant="outlined"
+                  size="small"
+                  disabled={loading}
+                  sx={{
+                    "& .MuiOutlinedInput-root": {
+                      borderRadius: "6px",
+                      background: "#fff",
+                      "& fieldset": {
+                        borderColor: "#ddd",
+                      },
+                      "&:hover fieldset": {
+                        borderColor: "#0068FF",
+                      },
+                      "&.Mui-focused fieldset": {
+                        borderColor: "#0068FF",
+                        borderWidth: "1px",
+                      },
+                    },
+                    "& .MuiInputBase-input": {
+                      py: 1.5,
+                      px: 1.5,
+                      fontSize: "14px",
+                      color: "#333",
+                      "&::placeholder": {
+                        color: "#999",
+                        opacity: 1,
+                      },
+                    },
+                  }}
+                />
+
+                <TextField
+                  placeholder="Tên"
+                  value={lastName}
+                  onChange={(e) => setLastName(e.target.value)}
+                  fullWidth
+                  variant="outlined"
+                  size="small"
+                  disabled={loading}
+                  sx={{
+                    "& .MuiOutlinedInput-root": {
+                      borderRadius: "6px",
+                      background: "#fff",
+                      "& fieldset": {
+                        borderColor: "#ddd",
+                      },
+                      "&:hover fieldset": {
+                        borderColor: "#0068FF",
+                      },
+                      "&.Mui-focused fieldset": {
+                        borderColor: "#0068FF",
+                        borderWidth: "1px",
+                      },
+                    },
+                    "& .MuiInputBase-input": {
+                      py: 1.5,
+                      px: 1.5,
+                      fontSize: "14px",
+                      color: "#333",
+                      "&::placeholder": {
+                        color: "#999",
+                        opacity: 1,
+                      },
+                    },
+                  }}
+                />
+              </Stack>
+
+              {/* Username Input */}
+              <TextField
+                placeholder="Tên đăng nhập"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                fullWidth
+                variant="outlined"
+                size="small"
+                disabled={loading}
                 sx={{
-                  mb: 4,
-                  display: "inline-flex",
-                  p: 3,
-                  borderRadius: "50%",
-                  background: "rgba(255,255,255,0.2)",
-                  backdropFilter: "blur(10px)",
-                  boxShadow: "0 8px 32px 0 rgba(31, 38, 135, 0.37)",
+                  "& .MuiOutlinedInput-root": {
+                    borderRadius: "6px",
+                    background: "#fff",
+                    "& fieldset": {
+                      borderColor: "#ddd",
+                    },
+                    "&:hover fieldset": {
+                      borderColor: "#0068FF",
+                    },
+                    "&.Mui-focused fieldset": {
+                      borderColor: "#0068FF",
+                      borderWidth: "1px",
+                    },
+                  },
+                  "& .MuiInputBase-input": {
+                    py: 1.5,
+                    px: 1.5,
+                    fontSize: "14px",
+                    color: "#333",
+                    "&::placeholder": {
+                      color: "#999",
+                      opacity: 1,
+                    },
+                  },
+                }}
+              />
+
+              {/* Password Input */}
+              <TextField
+                type={showPassword ? "text" : "password"}
+                placeholder="Mật khẩu"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                fullWidth
+                variant="outlined"
+                size="small"
+                disabled={loading}
+                InputProps={{
+                  endAdornment: (
+                    <InputAdornment position="end">
+                      <IconButton
+                        onClick={() => setShowPassword(!showPassword)}
+                        edge="end"
+                        disabled={loading}
+                        size="small"
+                        sx={{ color: "#666" }}
+                      >
+                        {showPassword ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}
+                      </IconButton>
+                    </InputAdornment>
+                  ),
+                }}
+                sx={{
+                  "& .MuiOutlinedInput-root": {
+                    borderRadius: "6px",
+                    background: "#fff",
+                    "& fieldset": {
+                      borderColor: "#ddd",
+                    },
+                    "&:hover fieldset": {
+                      borderColor: "#0068FF",
+                    },
+                    "&.Mui-focused fieldset": {
+                      borderColor: "#0068FF",
+                      borderWidth: "1px",
+                    },
+                  },
+                  "& .MuiInputBase-input": {
+                    py: 1.5,
+                    px: 1.5,
+                    fontSize: "14px",
+                    color: "#333",
+                    "&::placeholder": {
+                      color: "#999",
+                      opacity: 1,
+                    },
+                  },
+                }}
+              />
+
+              {/* Terms */}
+              <Typography
+                sx={{
+                  fontSize: "12px",
+                  color: "#666",
+                  textAlign: "center",
+                  lineHeight: 1.5,
                 }}
               >
-                <ChatBubble sx={{ fontSize: 80, color: "white" }} />
-              </Box>
-            </Zoom>
-            <Typography
-              variant="h2"
-              fontWeight={900}
-              mb={2}
-              sx={{
-                textShadow: "0 2px 10px rgba(0,0,0,0.2)",
-                background: "linear-gradient(45deg, #fff, #e0e0e0)",
-                WebkitBackgroundClip: "text",
-                WebkitTextFillColor: "transparent",
+                Bằng việc đăng ký, bạn đã đồng ý với{" "}
+                <Link href="#" style={{ color: "#0068FF", textDecoration: "none" }}>
+                  Điều khoản sử dụng
+                </Link>{" "}
+                của Zalo
+              </Typography>
+
+              {/* Register Button */}
+              <Button
+                type="submit"
+                variant="contained"
+                fullWidth
+                disabled={loading || !isFormValid}
+                sx={{
+                  py: 1.3,
+                  fontSize: "14px",
+                  fontWeight: 600,
+                  textTransform: "none",
+                  borderRadius: "6px",
+                  background: "#0068FF",
+                  color: "white",
+                  boxShadow: "none",
+                  "&:hover": {
+                    background: "#0057d4",
+                    boxShadow: "none",
+                  },
+                  "&:disabled": {
+                    background: "#cce0ff",
+                    color: "white",
+                  },
+                }}
+              >
+                {loading ? (
+                  <CircularProgress size={20} sx={{ color: "white" }} />
+                ) : (
+                  "Đăng ký"
+                )}
+              </Button>
+            </Stack>
+          </form>
+        </Box>
+
+        {/* Footer */}
+        <Box
+          sx={{
+            borderTop: "1px solid #e5e7eb",
+            py: 2.5,
+            px: 4,
+            textAlign: "center",
+            background: "#fafafa",
+          }}
+        >
+          <Typography
+            sx={{
+              fontSize: "13px",
+              color: "#333",
+            }}
+          >
+            Đã có tài khoản?{" "}
+            <Link
+              href={CLIENT_PATH.LOGIN}
+              style={{
+                color: "#0068FF",
+                textDecoration: "none",
+                fontWeight: 600,
               }}
             >
-              Social Chat
-            </Typography>
-            <Typography
-              variant="h5"
-              sx={{
-                color: "rgba(255,255,255,0.9)",
-                fontWeight: 300,
-                mb: 4,
-                textShadow: "0 2px 10px rgba(0,0,0,0.1)",
-              }}
-            >
-              Kết nối mọi người, mọi nơi
-            </Typography>
-            <Box
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 4,
-                mt: 6,
-              }}
-            >
-              {[
-                { number: "1M+", label: "Người dùng" },
-                { number: "50M+", label: "Tin nhắn" },
-                { number: "24/7", label: "Hỗ trợ" },
-              ].map((stat, index) => (
-                <Fade key={index} in timeout={1500 + index * 200}>
-                  <Box sx={{ textAlign: "center" }}>
-                    <Typography variant="h4" fontWeight={800} color="white">
-                      {stat.number}
-                    </Typography>
-                    <Typography variant="body2" sx={{ color: "rgba(255,255,255,0.8)" }}>
-                      {stat.label}
-                    </Typography>
-                  </Box>
-                </Fade>
-              ))}
-            </Box>
-          </Box>
-        </Fade>
-      </Box>
-
-      {/* Right Side - Login Form */}
-      <Box
-        sx={{
-          width: { xs: "100%", md: "50%" },
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          p: 3,
-          position: "relative",
-          zIndex: 1,
-        }}
-      >
-        <Container maxWidth="sm">
-          <Zoom in timeout={800}>
-            <Paper
-              elevation={24}
-              sx={{
-                p: 5,
-                borderRadius: 4,
-                background: "rgba(255, 255, 255, 0.95)",
-                backdropFilter: "blur(20px)",
-                boxShadow: "0 8px 32px 0 rgba(31, 38, 135, 0.37)",
-              }}
-            >
-              <form onSubmit={handleSign}>
-                <Stack spacing={3}>
-                  {/* Header */}
-                  <Box sx={{ textAlign: "center", mb: 2 }}>
-                    <Typography variant="h4" fontWeight={800} color="primary" mb={1}>
-                      Đăng ký tài khoản
-                    </Typography>
-                    <Typography variant="body2" color="text.secondary">
-                      Đã có tài khoản?{" "}
-                      <Link href={CLIENT_PATH.LOGIN} className="hover:underline cursor-pointer text-blue-600" >
-                        Đăng nhập
-                      </Link>
-                    </Typography>
-                  </Box>
-
-                  {/* Username Field */}
-                  <TextField
-                    label="Họ"
-                    placeholder="Nhập họ"
-                    value={firstName}
-                    onChange={(e) => setFirstName(e.target.value)}
-                    fullWidth
-                    variant="outlined"
-                    disabled={loading}
-                    InputProps={{
-                      startAdornment: (
-                        <InputAdornment position="start">
-                          <Person color="action" />
-                        </InputAdornment>
-                      ),
-                    }}
-                    sx={{
-                      "& .MuiOutlinedInput-root": {
-                        borderRadius: 2,
-                        transition: "all 0.3s",
-                        "&:hover": {
-                          transform: "translateY(-2px)",
-                          boxShadow: "0 4px 12px rgba(102, 126, 234, 0.2)",
-                        },
-                      },
-                    }}
-                  />
-
-                  <TextField
-                    label="Tên"
-                    placeholder="Nhập tên"
-                    value={lastName}
-                    onChange={(e) => setLastName(e.target.value)}
-                    fullWidth
-                    variant="outlined"
-                    disabled={loading}
-                    InputProps={{
-                      startAdornment: (
-                        <InputAdornment position="start">
-                          <Person color="action" />
-                        </InputAdornment>
-                      ),
-                    }}
-                    sx={{
-                      "& .MuiOutlinedInput-root": {
-                        borderRadius: 2,
-                        transition: "all 0.3s",
-                        "&:hover": {
-                          transform: "translateY(-2px)",
-                          boxShadow: "0 4px 12px rgba(102, 126, 234, 0.2)",
-                        },
-                      },
-                    }}
-                  />
-
-                  <TextField
-                    label="Tên đăng nhập"
-                    placeholder="Nhập tên đăng nhập"
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    fullWidth
-                    variant="outlined"
-                    disabled={loading}
-                    InputProps={{
-                      startAdornment: (
-                        <InputAdornment position="start">
-                          <Person color="action" />
-                        </InputAdornment>
-                      ),
-                    }}
-                    sx={{
-                      "& .MuiOutlinedInput-root": {
-                        borderRadius: 2,
-                        transition: "all 0.3s",
-                        "&:hover": {
-                          transform: "translateY(-2px)",
-                          boxShadow: "0 4px 12px rgba(102, 126, 234, 0.2)",
-                        },
-                      },
-                    }}
-                  />
-
-                  {/* Password Field */}
-                  <TextField
-                    label="Mật khẩu"
-                    type={showPassword ? "text" : "password"}
-                    placeholder="Nhập mật khẩu"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    fullWidth
-                    variant="outlined"
-                    disabled={loading}
-                    InputProps={{
-                      startAdornment: (
-                        <InputAdornment position="start">
-                          <Lock color="action" />
-                        </InputAdornment>
-                      ),
-                      endAdornment: (
-                        <InputAdornment position="end">
-                          <IconButton
-                            onClick={() => setShowPassword(!showPassword)}
-                            edge="end"
-                            disabled={loading}
-                          >
-                            {showPassword ? <VisibilityOff /> : <Visibility />}
-                          </IconButton>
-                        </InputAdornment>
-                      ),
-                    }}
-                    sx={{
-                      "& .MuiOutlinedInput-root": {
-                        borderRadius: 2,
-                        transition: "all 0.3s",
-                        "&:hover": {
-                          transform: "translateY(-2px)",
-                          boxShadow: "0 4px 12px rgba(102, 126, 234, 0.2)",
-                        },
-                      },
-                    }}
-                  />
-
-
-                  {/* Sign in Button */}
-                  <Button
-                    type="submit"
-                    variant="contained"
-                    size="large"
-                    fullWidth
-                    disabled={loading}
-                    sx={{
-                      borderRadius: 2,
-                      py: 1.5,
-                      fontSize: "1.1rem",
-                      fontWeight: 700,
-                      textTransform: "none",
-                      background: "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
-                      boxShadow: "0 4px 15px 0 rgba(102, 126, 234, 0.4)",
-                      transition: "all 0.3s",
-                      "&:hover": {
-                        transform: "translateY(-2px)",
-                        boxShadow: "0 6px 20px 0 rgba(102, 126, 234, 0.6)",
-                        background: "linear-gradient(135deg, #764ba2 0%, #667eea 100%)",
-                      },
-                      "&:active": {
-                        transform: "translateY(0)",
-                      },
-                    }}
-                  >
-                    {loading ? (
-                      <CircularProgress size={24} sx={{ color: "white" }} />
-                    ) : (
-                      "Đăng ký"
-                    )}
-                  </Button>
-
-                  {/* Divider */}
-                  <Divider sx={{ my: 2 }}>
-                    <Typography variant="body2" color="text.secondary">
-                      Hoặc tiếp tục với
-                    </Typography>
-                  </Divider>
-
-                  {/* Social Login Buttons */}
-                  <Stack direction="row" spacing={2}>
-                    <Button
-                      variant="outlined"
-                      fullWidth
-                      startIcon={<GoogleIcon />}
-                      disabled={loading}
-                      sx={{
-                        borderRadius: 2,
-                        py: 1.2,
-                        textTransform: "none",
-                        fontWeight: 600,
-                        transition: "all 0.3s",
-                        "&:hover": {
-                          transform: "translateY(-2px)",
-                          boxShadow: "0 4px 12px rgba(0,0,0,0.1)",
-                        },
-                      }}
-                    >
-                      Google
-                    </Button>
-                    <Button
-                      variant="outlined"
-                      fullWidth
-                      startIcon={<FacebookIcon />}
-                      disabled={loading}
-                      sx={{
-                        borderRadius: 2,
-                        py: 1.2,
-                        textTransform: "none",
-                        fontWeight: 600,
-                        transition: "all 0.3s",
-                        "&:hover": {
-                          transform: "translateY(-2px)",
-                          boxShadow: "0 4px 12px rgba(0,0,0,0.1)",
-                        },
-                      }}
-                    >
-                      Facebook
-                    </Button>
-                  </Stack>
-                </Stack>
-              </form>
-            </Paper>
-          </Zoom>
-        </Container>
+              Đăng nhập ngay
+            </Link>
+          </Typography>
+        </Box>
       </Box>
     </Box>
   );
