@@ -36,6 +36,7 @@ export interface FriendType {
   time: Date;
   avatar?: string;
   lastActive?: string;
+  mutualFriends?: number;
 }
 
 export interface AccountType {

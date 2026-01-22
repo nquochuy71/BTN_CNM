@@ -37,7 +37,7 @@ export interface ConversationResponseData {
   avatar?: string; // Avatar nhóm
   deletedAt?: Date; // Thời điểm giải tán
   quickReaction: string;
-  unreadCount?: number; // Record<string, number>; // Map userId -> unread count
+  unreadCount?: Record<string, number>; // Record<string, number>; // Map userId -> unread count
   settings?: ConversationSettings; // Group settings
   mutedBy?: string[]; // Array of userIds who muted this conversation
   theme?: string; // Theme color for chat background
