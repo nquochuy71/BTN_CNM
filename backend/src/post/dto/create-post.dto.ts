@@ -1,6 +1,6 @@
 import { IsArray, IsEnum, IsNotEmpty, IsOptional, IsString, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
-import { MediaType, PostPrivacy } from '../entities/post.entity';
+import { MediaType, PostPrivacy, PostType } from '../entities/post.entity';
 
 export class MediaItemDto {
   @IsEnum(MediaType)
@@ -53,10 +53,6 @@ export class CreatePostDto {
   sharedPostId?: string | null;
 
   @IsOptional()
-  @IsString()
-  groupId?: string | null;
-
-  @IsOptional()
   isAnonymous?: boolean;
 
   @IsOptional()
@@ -67,4 +63,8 @@ export class CreatePostDto {
 
   @IsOptional()
   allowReactions?: boolean;
+
+  @IsOptional()
+  @IsEnum(PostType)
+  type?: PostType;
 }

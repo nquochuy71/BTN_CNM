@@ -1,21 +1,21 @@
 'use client';
 import {
-    Box, Card, CardContent, Avatar, Typography, IconButton, Divider,
-    Modal, Menu, Skeleton
+    Box, Card, CardContent, Avatar, Typography, Divider,
+    Modal, Menu, Skeleton, CircularProgress, useTheme, Chip
 } from '@mui/material';
 import {
     VideoCall as VideoIcon,
     PhotoLibrary as PhotoIcon,
     Mood as MoodIcon,
-    Add as AddIcon,
-    ArrowForward as ArrowForwardIcon,
-    ArrowBack as ArrowBackIcon,
-    PlayArrow as PlayIcon,
+    PlayCircle as PlayIcon,
 } from '@mui/icons-material';
 import { useAuthStore } from '@/stores/useAuthStore';
-import { useState, useRef, useMemo } from 'react';
-import { useGetNewsFeed, useDeletePost } from '@/queries/usePostQueries';
+import { usePostStore } from '@/stores/usePostStore';
+import { useState, useMemo, useEffect, useRef } from 'react';
+import { useSearchParams, useRouter } from 'next/navigation';
+import { useGetNewsFeedInfinite, useDeletePost } from '@/queries/usePostQueries';
 import { PostType, PostPrivacy, MediaItem } from '@/types/post';
+import { postService } from '@/services/post.service';
 import CreatePostModal from '../posts/CreatePostModal';
 import EditPostModal from '../posts/EditPostModal';
 import ImageViewer from '../posts/ImageViewer';
@@ -25,28 +25,41 @@ import { getPrivacyIcon } from '@/utils/formatPost';
 import CommentContentModal from '@/components/posts/CommentContentModal';
 import ShareContentModal from '@/components/posts/ShareContentModal';
 import PostOptionContentMenu from '@/components/posts/PostOptionContentMenu';
-
-
-const stories = [
-    { name: 'Tạo tin', isCreate: true },
-    { name: 'Đức Khoa Quach', avatar: '/avatar1.jpg' },
-    { name: '28Tech', avatar: '/avatar2.jpg' },
-    { name: 'Anime - My Heart', avatar: '/avatar3.jpg' },
-    { name: 'Trường Đại học Khoa học...', avatar: '/avatar4.jpg' },
-    { name: 'VTV24', avatar: '/avatar5.jpg' },
-    { name: 'F8 - Học Lập Trình', avatar: '/avatar6.jpg' },
-];
+import StoriesBar from '@/components/story/StoriesBar';
 
 
 export default function HomeFeed() {
     const { user } = useAuthStore();
-    const storiesRef = useRef<HTMLDivElement>(null);
-    const [showLeftArrow, setShowLeftArrow] = useState(false);
-    const [showRightArrow, setShowRightArrow] = useState(true);
+    const { posts: storePosts, setPosts: setStorePosts } = usePostStore();
+    const searchParams = useSearchParams();
+    const router = useRouter();
+    const highlightedPostRef = useRef<HTMLDivElement>(null);
 
-    // Fetch posts from API
-    const { data: postsData, isLoading: isLoadingPosts } = useGetNewsFeed({ page: 1, limit: 20 });
+    // Get highlighted post ID from URL query
+    const highlightedPostIdFromUrl = searchParams.get('postId');
+
+    // Store highlighted post ID in ref to persist even after URL change
+    const persistedHighlightedPostId = useRef<string | null>(null);
+
+    // Update persisted ID when URL has postId
+    useEffect(() => {
+        if (highlightedPostIdFromUrl) {
+            persistedHighlightedPostId.current = highlightedPostIdFromUrl;
+        }
+    }, [highlightedPostIdFromUrl]);
+
+    // Fetch posts from API with infinite scroll
+    const {
+        data: postsData,
+        isLoading: isLoadingPosts,
+        fetchNextPage,
+        hasNextPage,
+        isFetchingNextPage,
+    } = useGetNewsFeedInfinite(10);
     const deletePostMutation = useDeletePost();
+
+    // Ref for infinite scroll observer
+    const loadMoreRef = useRef<HTMLDivElement>(null);
 
     // Create Post Modal
     const [openCreatePost, setOpenCreatePost] = useState(false);
@@ -78,24 +91,176 @@ export default function HomeFeed() {
     // Emoji Picker
     const [showEmojiPicker, setShowEmojiPicker] = useState(false);
 
-    // Get posts from API data
-    const posts = useMemo(() => postsData?.data || [], [postsData]);
+    // Livestream
+    const [openLiveStudio, setOpenLiveStudio] = useState(false);
+    const [viewingLivePost, setViewingLivePost] = useState<PostType | null>(null);
 
-    const scrollStories = (direction: 'left' | 'right') => {
-        if (storiesRef.current) {
-            const scrollAmount = 300;
-            const newScrollLeft = direction === 'left'
-                ? storiesRef.current.scrollLeft - scrollAmount
-                : storiesRef.current.scrollLeft + scrollAmount;
-            storiesRef.current.scrollTo({ left: newScrollLeft, behavior: 'smooth' });
-            setTimeout(() => {
-                if (storiesRef.current) {
-                    setShowLeftArrow(storiesRef.current.scrollLeft > 0);
-                    setShowRightArrow(storiesRef.current.scrollLeft < storiesRef.current.scrollWidth - storiesRef.current.clientWidth - 10);
-                }
-            }, 300);
+    // Highlight animation state (separate from URL so we can turn it off after timeout)
+    const [showHighlightAnimation, setShowHighlightAnimation] = useState<string | null>(null);
+
+    // Flatten all pages into single array
+    const allApiPosts = useMemo(() => {
+        if (!postsData?.pages) return [];
+        return postsData.pages.flatMap((page) => page.data || []);
+    }, [postsData]);
+
+    // State for fetched highlighted post (if not in newsfeed)
+    const [fetchedHighlightedPost, setFetchedHighlightedPost] = useState<PostType | null>(null);
+    const fetchedPostIdRef = useRef<string | null>(null);
+
+    // Fetch highlighted post if not in current list
+    useEffect(() => {
+        if (!highlightedPostIdFromUrl) return;
+        if (isLoadingPosts) return;
+
+        // Check if already fetched this post
+        if (fetchedPostIdRef.current === highlightedPostIdFromUrl) return;
+
+        // Check if post exists in API posts
+        const existsInApiPosts = allApiPosts.some(p => p._id === highlightedPostIdFromUrl);
+        const existsInStorePosts = storePosts.some((p: PostType) => p._id === highlightedPostIdFromUrl);
+
+        if (!existsInApiPosts && !existsInStorePosts) {
+            fetchedPostIdRef.current = highlightedPostIdFromUrl;
+
+            postService.getPostById(highlightedPostIdFromUrl)
+                .then((post) => {
+                    setFetchedHighlightedPost(post);
+                })
+                .catch((err) => {
+                    console.log('❌ Failed to fetch highlighted post:', err);
+                });
         }
-    };
+    }, [highlightedPostIdFromUrl, isLoadingPosts, allApiPosts, storePosts]);
+
+    // Sync API data with store - only when API data actually changes
+    useEffect(() => {
+        if (allApiPosts.length > 0) {
+            // Only update if posts actually differ
+            const currentIds = storePosts.map((p: PostType) => p._id).join(',');
+            const newIds = allApiPosts.map((p: PostType) => p._id).join(',');
+            if (currentIds !== newIds) {
+                setStorePosts(allApiPosts);
+            }
+        }
+    }, [allApiPosts]); // Remove setStorePosts from deps to avoid loops
+
+    // Get posts from store - sort to put highlighted post first (use persisted ID)
+    const posts = useMemo(() => {
+        // Merge store posts with API data (store posts take precedence for new posts)
+        const apiPosts = allApiPosts;
+        const apiPostIds = new Set(apiPosts.map((p: PostType) => p._id));
+
+        // Get new posts from store that aren't in API yet
+        const newStorePosts = storePosts.filter((p: PostType) => !apiPostIds.has(p._id));
+
+        // Merge: new store posts + API posts (using store version if exists)
+        const allPosts: PostType[] = [
+            ...newStorePosts,
+            ...apiPosts.map((apiPost: PostType) => {
+                const storePost = storePosts.find((sp: PostType) => sp._id === apiPost._id);
+                return storePost || apiPost;
+            })
+        ];
+
+        // Use URL param directly for sorting (more reliable)
+        const postIdToHighlight = highlightedPostIdFromUrl || persistedHighlightedPostId.current;
+
+        if (!postIdToHighlight) return allPosts;
+
+        // First, check if highlighted post exists in list
+        let highlightedPost = allPosts.find((p: PostType) => p._id === postIdToHighlight);
+
+        // If not found, use fetched post (if available)
+        if (!highlightedPost && fetchedHighlightedPost && fetchedHighlightedPost._id === postIdToHighlight) {
+            highlightedPost = fetchedHighlightedPost;
+        }
+
+        if (!highlightedPost) {
+            return allPosts;
+        }
+
+        const otherPosts = allPosts.filter((p: PostType) => p._id !== postIdToHighlight);
+        return [highlightedPost, ...otherPosts];
+    }, [allApiPosts, storePosts, highlightedPostIdFromUrl, fetchedHighlightedPost]);
+
+    // Track if we've already handled the highlight for current postId
+    const highlightHandledRef = useRef<string | null>(null);
+
+    // Scroll to highlighted post and clear URL after viewing
+    useEffect(() => {
+        // Only proceed if we have a postId from URL
+        if (!highlightedPostIdFromUrl) return;
+        if (isLoadingPosts) {
+            return;
+        }
+
+        // Check if already handled
+        if (highlightHandledRef.current === highlightedPostIdFromUrl) {
+            return;
+        }
+
+        // Check if the highlighted post actually exists in our posts
+        const postExists = posts.find(p => p._id === highlightedPostIdFromUrl);
+        if (!postExists) {
+            return;
+        }
+
+        // Mark as handled to prevent re-running
+        highlightHandledRef.current = highlightedPostIdFromUrl;
+        // Also persist for sorting
+        persistedHighlightedPostId.current = highlightedPostIdFromUrl;
+
+        // Start highlight animation
+        setShowHighlightAnimation(highlightedPostIdFromUrl);
+
+        // Wait for render then scroll
+        const scrollTimer = setTimeout(() => {
+            if (highlightedPostRef.current) {
+                highlightedPostRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            } else {
+                console.log('⚠️ Ref not attached to element');
+            }
+        }, 500);
+
+        // Turn off highlight animation after 4 seconds
+        const highlightTimer = setTimeout(() => {
+            setShowHighlightAnimation(null);
+        }, 4000);
+
+        // Clear the postId from URL after animation done (5 seconds)
+        const clearTimer = setTimeout(() => {
+            window.history.replaceState(null, '', '/');
+        }, 5000);
+
+        return () => {
+            clearTimeout(scrollTimer);
+            clearTimeout(highlightTimer);
+            clearTimeout(clearTimer);
+        };
+    }, [highlightedPostIdFromUrl, isLoadingPosts, posts]);
+
+    // Infinite scroll: Intersection Observer to load more when reaching bottom
+    useEffect(() => {
+        const element = loadMoreRef.current;
+        if (!element) return;
+
+        const observer = new IntersectionObserver(
+            (entries) => {
+                const first = entries[0];
+                if (first.isIntersecting && hasNextPage && !isFetchingNextPage) {
+                    fetchNextPage();
+                }
+            },
+            { threshold: 0.1, rootMargin: '100px' }
+        );
+
+        observer.observe(element);
+
+        return () => {
+            observer.disconnect();
+        };
+    }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
 
     const handleOpenMenu = (event: React.MouseEvent<HTMLElement>, post: PostType) => {
         setMenuAnchor(event.currentTarget);
@@ -152,7 +317,20 @@ export default function HomeFeed() {
         setOpenImageViewer(true);
     };
 
+    // Open video in Reels
+    const handleOpenVideoReel = (post: PostType) => {
+        router.push(`/reels/${post._id}`);
+    };
+
     const handleOpenComments = (post: PostType) => {
+        // If post has video, open in Reels view
+        console.log('Opening comments for post:', post);
+        const hasVideo = post.media?.some(m => m.mediaType === 'VIDEO');
+        if (hasVideo) {
+            handleOpenVideoReel(post);
+            return;
+        }
+        console.log('Opening comments for post:', post);
         setCommentingPost(post);
         setOpenCommentModal(true);
     };
@@ -176,8 +354,182 @@ export default function HomeFeed() {
         setShareCaption(prev => prev + emoji.native);
     };
 
+    // Toggle post settings handlers
+    const handleToggleComments = async (allow: boolean) => {
+        if (!menuPost) return;
+        try {
+            await postService.updatePost(menuPost._id, { allowComments: allow });
+            // Update local state
+            const updatedPost = { ...menuPost, allowComments: allow };
+            usePostStore.getState().updatePost(menuPost._id, updatedPost);
+            setMenuPost(updatedPost);
+        } catch (error) {
+            console.error('Error toggling comments:', error);
+        }
+    };
+
+    const handleToggleShares = async (allow: boolean) => {
+        if (!menuPost) return;
+        try {
+            await postService.updatePost(menuPost._id, { allowShares: allow });
+            const updatedPost = { ...menuPost, allowShares: allow };
+            usePostStore.getState().updatePost(menuPost._id, updatedPost);
+            setMenuPost(updatedPost);
+        } catch (error) {
+            console.error('Error toggling shares:', error);
+        }
+    };
+
+    const handleToggleReactions = async (allow: boolean) => {
+        if (!menuPost) return;
+        try {
+            await postService.updatePost(menuPost._id, { allowReactions: allow });
+            const updatedPost = { ...menuPost, allowReactions: allow };
+            usePostStore.getState().updatePost(menuPost._id, updatedPost);
+            setMenuPost(updatedPost);
+        } catch (error) {
+            console.error('Error toggling reactions:', error);
+        }
+    };
+
     // Render media grid for post
     const renderPostMedia = (post: PostType) => {
+        // Handle Livestream Post
+        if (post.type === 'LIVESTREAM') {
+            const isLive = post.livestreamStatus === 'LIVE';
+            const isEnded = post.livestreamStatus === 'ENDED';
+            const hasVideo = post.media && post.media.length > 0 && post.media[0].url;
+            const userAvatar = typeof post.userId !== 'string' ? post.userId?.avatar : '';
+
+            // If ended and has recorded video - show video player
+            if (isEnded && hasVideo) {
+                return (
+                    <Box sx={{ mb: 2, position: 'relative' }}>
+                        <video
+                            src={post.media[0].url}
+                            controls
+                            poster={userAvatar}
+                            style={{
+                                width: '100%',
+                                maxHeight: 500,
+                                objectFit: 'contain',
+                                borderRadius: 8
+                            }}
+                        />
+                        <Chip
+                            label="📺 Phát lại"
+                            size="small"
+                            sx={{
+                                position: 'absolute',
+                                top: 12,
+                                left: 12,
+                                bgcolor: 'rgba(0,0,0,0.7)',
+                                color: 'white',
+                                fontWeight: 600
+                            }}
+                        />
+                    </Box>
+                );
+            }
+
+            // Live or ended without video
+            return (
+                <Box
+                    sx={{
+                        mb: 2,
+                        position: 'relative',
+                        cursor: isLive ? 'pointer' : 'default',
+                        height: 260,
+                        bgcolor: isDark ? '#1c1e21' : '#e4e6eb',
+                        borderRadius: 2,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        overflow: 'hidden'
+                    }}
+                    onClick={() => {
+                        if (isLive) setViewingLivePost(post);
+                    }}
+                >
+                    {userAvatar && (
+                        <Box
+                            component="img"
+                            src={userAvatar}
+                            sx={{
+                                position: 'absolute',
+                                inset: 0,
+                                width: '100%',
+                                height: '100%',
+                                objectFit: 'cover',
+                                filter: 'blur(30px) brightness(0.4)',
+                                opacity: 0.8
+                            }}
+                        />
+                    )}
+
+                    <Box sx={{ position: 'relative', textAlign: 'center', zIndex: 1 }}>
+                        {isLive ? (
+                            <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                                <Box sx={{
+                                    position: 'relative',
+                                    mb: 2,
+                                    animation: 'pulse 1.5s infinite ease-in-out',
+                                    '@keyframes pulse': {
+                                        '0%': { transform: 'scale(1)' },
+                                        '50%': { transform: 'scale(1.05)' },
+                                        '100%': { transform: 'scale(1)' },
+                                    }
+                                }}>
+                                    <Chip
+                                        icon={<Box sx={{ width: 8, height: 8, bgcolor: 'white', borderRadius: '50%', ml: 0.5 }} />}
+                                        label="TRỰC TIẾP"
+                                        sx={{
+                                            bgcolor: '#e41e3f',
+                                            color: 'white',
+                                            fontWeight: 800,
+                                            fontSize: 14,
+                                            px: 1,
+                                            boxShadow: '0 0 15px rgba(228, 30, 63, 0.6)',
+                                            '& .MuiChip-label': { px: 1 }
+                                        }}
+                                    />
+                                </Box>
+                                <Typography variant="h5" sx={{ color: 'white', fontWeight: 700, mb: 1, textShadow: '0 2px 8px rgba(0,0,0,0.5)' }}>
+                                    {post.userId?.firstName + " " + post.userId?.lastName} đang phát trực tiếp
+                                </Typography>
+                                <Box sx={{
+                                    mt: 1,
+                                    bgcolor: 'rgba(255,255,255,0.2)',
+                                    px: 2, py: 0.8,
+                                    borderRadius: 50,
+                                    backdropFilter: 'blur(10px)',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 1,
+                                    transition: 'all 0.2s',
+                                    '&:hover': { bgcolor: 'rgba(255,255,255,0.3)', transform: 'scale(1.05)' }
+                                }}>
+                                    <Typography sx={{ color: 'white', fontWeight: 600, fontSize: 13 }}>
+                                        Bấm để tham gia ngay ▶
+                                    </Typography>
+                                </Box>
+                            </Box>
+                        ) : (
+                            <>
+                                <Typography sx={{ fontSize: 48, mb: 1 }}>📺</Typography>
+                                <Typography variant="body1" sx={{ color: textSecondary, fontWeight: 500 }}>
+                                    Video trực tiếp đã kết thúc
+                                </Typography>
+                                <Typography variant="body2" sx={{ color: textSecondary, mt: 0.5 }}>
+                                    Video không được lưu
+                                </Typography>
+                            </>
+                        )}
+                    </Box>
+                </Box>
+            );
+        }
+
         if (!post.media || post.media.length === 0) return null;
 
         const mediaCount = post.media.length;
@@ -187,12 +539,25 @@ export default function HomeFeed() {
             return (
                 <Box sx={{ mb: 2, position: 'relative' }}>
                     {media.mediaType === 'VIDEO' ? (
-                        <Box sx={{ position: 'relative' }} onClick={() => handleOpenImageViewer(post.media, 0)}>
+                        <Box
+                            sx={{ position: 'relative', cursor: 'pointer' }}
+                            onClick={() => handleOpenVideoReel(post)}
+                        >
                             <video
                                 src={media.url}
-                                controls
                                 style={{ width: '100%', maxHeight: 500, objectFit: 'cover', borderRadius: 4 }}
                             />
+                            <Box sx={{
+                                position: 'absolute',
+                                top: '50%',
+                                left: '50%',
+                                transform: 'translate(-50%, -50%)',
+                                bgcolor: 'rgba(0,0,0,0.6)',
+                                borderRadius: '50%',
+                                p: 1.5
+                            }}>
+                                <PlayIcon sx={{ color: 'white', fontSize: 48 }} />
+                            </Box>
                         </Box>
                     ) : (
                         <Box
@@ -213,7 +578,13 @@ export default function HomeFeed() {
                 {post.media.slice(0, 4).map((media, index) => (
                     <Box
                         key={index}
-                        onClick={() => handleOpenImageViewer(post.media, index)}
+                        onClick={() => {
+                            if (media.mediaType === 'VIDEO') {
+                                handleOpenVideoReel(post);
+                            } else {
+                                handleOpenImageViewer(post.media, index);
+                            }
+                        }}
                         sx={{
                             position: 'relative',
                             height: mediaCount === 2 ? 300 : 200,
@@ -250,74 +621,39 @@ export default function HomeFeed() {
         );
     };
 
+    const theme = useTheme();
+    const isDark = theme.palette.mode === 'dark';
+    const hoverBg = isDark ? 'rgba(255,255,255,0.1)' : '#f0f2f5';
+    const inputBg = isDark ? 'rgba(255,255,255,0.1)' : '#f0f2f5';
+    const textSecondary = isDark ? '#b0b3b8' : '#65676b';
+
     return (
         <Box sx={{ maxWidth: 680, mx: 'auto', py: 2, px: { xs: 1, sm: 2 } }}>
             {/* Stories Section */}
-            <Card sx={{ mb: 2, borderRadius: 2, boxShadow: '0 1px 2px rgba(0,0,0,0.1)', position: 'relative' }}>
-                <Box sx={{ position: 'relative' }}>
-                    <Box ref={storiesRef} sx={{ p: 2, display: 'flex', gap: 1, overflowX: 'hidden', scrollBehavior: 'smooth', '&::-webkit-scrollbar': { display: 'none' } }}>
-                        {stories.map((story, index) => (
-                            <Box key={index} sx={{
-                                minWidth: 110, height: 190, borderRadius: 2, overflow: 'hidden', position: 'relative', cursor: 'pointer',
-                                border: story.isCreate ? '1px solid #e4e6eb' : 'none',
-                                bgcolor: story.isCreate ? 'white' : '#1877f2',
-                                backgroundImage: story.isCreate ? 'none' : 'linear-gradient(135deg, #1877f2 0%, #1a2a6c 100%)',
-                                '&:hover': { opacity: 0.9 },
-                            }}>
-                                {story.isCreate ? (
-                                    <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-                                        <Box sx={{ flex: 1, bgcolor: '#f0f2f5', position: 'relative' }}>
-                                            <Avatar sx={{ width: '100%', height: '100%', borderRadius: 0 }} src={user?.avatar} />
-                                        </Box>
-                                        <Box sx={{ position: 'absolute', bottom: 30, left: '50%', transform: 'translateX(-50%)', bgcolor: '#1877f2', borderRadius: '50%', width: 36, height: 36, display: 'flex', alignItems: 'center', justifyContent: 'center', border: '4px solid white' }}>
-                                            <AddIcon sx={{ color: 'white', fontSize: 20 }} />
-                                        </Box>
-                                        <Typography sx={{ fontSize: '13px', fontWeight: 600, textAlign: 'center', py: 1, color: '#050505' }}>Tạo tin</Typography>
-                                    </Box>
-                                ) : (
-                                    <>
-                                        <Avatar sx={{ width: 40, height: 40, position: 'absolute', top: 12, left: 12, border: '4px solid #1877f2' }} />
-                                        <Typography sx={{ position: 'absolute', bottom: 12, left: 12, right: 12, color: 'white', fontSize: '13px', fontWeight: 600, textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}>{story.name}</Typography>
-                                    </>
-                                )}
-                            </Box>
-                        ))}
-                    </Box>
-                    {showLeftArrow && (
-                        <IconButton onClick={() => scrollStories('left')} sx={{ position: 'absolute', left: 8, top: '50%', transform: 'translateY(-50%)', bgcolor: 'white', boxShadow: '0 2px 4px rgba(0,0,0,0.2)', width: 48, height: 48, zIndex: 1, '&:hover': { bgcolor: '#f0f2f5' } }}>
-                            <ArrowBackIcon />
-                        </IconButton>
-                    )}
-                    {showRightArrow && (
-                        <IconButton onClick={() => scrollStories('right')} sx={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', bgcolor: 'white', boxShadow: '0 2px 4px rgba(0,0,0,0.2)', width: 48, height: 48, zIndex: 1, '&:hover': { bgcolor: '#f0f2f5' } }}>
-                            <ArrowForwardIcon />
-                        </IconButton>
-                    )}
-                </Box>
-            </Card>
+            {user && <StoriesBar currentUser={user} />}
 
             {/* Create Post */}
-            <Card sx={{ mb: 2, borderRadius: 2, boxShadow: '0 1px 2px rgba(0,0,0,0.1)' }}>
+            <Card sx={{ mb: 2, borderRadius: 2, boxShadow: isDark ? 'none' : '0 1px 2px rgba(0,0,0,0.1)' }}>
                 <CardContent sx={{ p: 2 }}>
                     <Box sx={{ display: 'flex', gap: 2, mb: 2 }}>
                         <Avatar sx={{ width: 40, height: 40 }} src={user?.avatar} />
-                        <Box onClick={() => setOpenCreatePost(true)} sx={{ flex: 1, bgcolor: '#f0f2f5', borderRadius: '50px', display: 'flex', alignItems: 'center', px: 2, py: 1.5, cursor: 'pointer', '&:hover': { bgcolor: '#e4e6eb' } }}>
-                            <Typography sx={{ color: '#65676b', fontSize: 17 }}>{user?.fullName || user?.username || 'Bạn'} ơi, bạn đang nghĩ gì thế?</Typography>
+                        <Box onClick={() => setOpenCreatePost(true)} sx={{ flex: 1, bgcolor: inputBg, borderRadius: '50px', display: 'flex', alignItems: 'center', px: 2, py: 1.5, cursor: 'pointer', '&:hover': { bgcolor: hoverBg } }}>
+                            <Typography sx={{ color: 'text.secondary', fontSize: 17 }}>{user?.fullName || user?.username || 'Bạn'} ơi, bạn đang nghĩ gì thế?</Typography>
                         </Box>
                     </Box>
                     <Divider sx={{ mb: 1 }} />
                     <Box sx={{ display: 'flex', justifyContent: 'space-around' }}>
-                        <Box onClick={() => setOpenCreatePost(true)} sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 1, px: 2, cursor: 'pointer', borderRadius: 2, '&:hover': { bgcolor: '#f0f2f5' } }}>
+                        <Box onClick={() => setOpenLiveStudio(true)} sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 1, px: 2, cursor: 'pointer', borderRadius: 2, '&:hover': { bgcolor: hoverBg } }}>
                             <VideoIcon sx={{ color: '#f3425f' }} />
-                            <Typography sx={{ fontSize: '15px', fontWeight: 600, color: '#65676b' }}>Video trực tiếp</Typography>
+                            <Typography sx={{ fontSize: '15px', fontWeight: 600, color: 'text.secondary' }}>Video trực tiếp</Typography>
                         </Box>
-                        <Box onClick={() => setOpenCreatePost(true)} sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 1, px: 2, cursor: 'pointer', borderRadius: 2, '&:hover': { bgcolor: '#f0f2f5' } }}>
+                        <Box onClick={() => setOpenCreatePost(true)} sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 1, px: 2, cursor: 'pointer', borderRadius: 2, '&:hover': { bgcolor: hoverBg } }}>
                             <PhotoIcon sx={{ color: '#45bd62' }} />
-                            <Typography sx={{ fontSize: '15px', fontWeight: 600, color: '#65676b' }}>Ảnh/video</Typography>
+                            <Typography sx={{ fontSize: '15px', fontWeight: 600, color: 'text.secondary' }}>Ảnh/video</Typography>
                         </Box>
-                        <Box onClick={() => setOpenCreatePost(true)} sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 1, px: 2, cursor: 'pointer', borderRadius: 2, '&:hover': { bgcolor: '#f0f2f5' } }}>
+                        <Box onClick={() => setOpenCreatePost(true)} sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 1, px: 2, cursor: 'pointer', borderRadius: 2, '&:hover': { bgcolor: hoverBg } }}>
                             <MoodIcon sx={{ color: '#f7b928' }} />
-                            <Typography sx={{ fontSize: '15px', fontWeight: 600, color: '#65676b' }}>Cảm xúc</Typography>
+                            <Typography sx={{ fontSize: '15px', fontWeight: 600, color: 'text.secondary' }}>Cảm xúc</Typography>
                         </Box>
                     </Box>
                 </CardContent>
@@ -340,7 +676,7 @@ export default function HomeFeed() {
             {/* Empty State */}
             {!isLoadingPosts && posts.length === 0 && (
                 <Card sx={{ mb: 2, borderRadius: 2, p: 4, textAlign: 'center' }}>
-                    <Typography sx={{ color: '#65676b', fontSize: 16 }}>
+                    <Typography sx={{ color: 'text.secondary', fontSize: 16 }}>
                         Chưa có bài viết nào. Hãy đăng bài viết đầu tiên của bạn!
                     </Typography>
                 </Card>
@@ -349,21 +685,57 @@ export default function HomeFeed() {
             {/* Posts */}
             {posts.map((post) => {
                 const PrivacyIconComponent = getPrivacyIcon(post.privacy);
+                const isHighlighted = post._id === showHighlightAnimation; // Use animation state (auto turns off)
+                const isTargetPost = post._id === highlightedPostIdFromUrl; // Same as isHighlighted for ref
+
+                // Check if post belongs to a group
+                const groupInfo = post.groupId && typeof post.groupId === 'object' ? post.groupId : null;
+                const isGroupPost = !!groupInfo;
+
                 return (
                     <PostItem
                         key={post._id}
+                        ref={isTargetPost ? highlightedPostRef : undefined}
                         post={post}
+                        userId={user?.id || ''}
                         handleOpenMenu={handleOpenMenu}
                         handleOpenComments={handleOpenComments}
                         handleOpenShare={handleOpenShare}
                         renderPostMedia={renderPostMedia}
                         PrivacyIconComponent={PrivacyIconComponent}
+                        isHighlighted={isHighlighted}
+                        isGroupPost={isGroupPost}
+                        groupName={groupInfo?.name}
+                        groupAvatar={groupInfo?.avatar}
+                        groupId={groupInfo?._id}
                     />
                 );
             })}
 
+            {/* Load More Trigger & Indicator */}
+            <Box ref={loadMoreRef} sx={{ py: 3, display: 'flex', justifyContent: 'center', alignItems: 'center', flexDirection: 'column', gap: 1 }}>
+                {isFetchingNextPage && (
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+                        <CircularProgress size={24} sx={{ color: 'primary.main' }} />
+                        <Typography sx={{ color: 'text.secondary', fontSize: 14 }}>Đang tải thêm bài viết...</Typography>
+                    </Box>
+                )}
+                {!hasNextPage && posts.length > 0 && !isFetchingNextPage && (
+                    <Typography sx={{ color: 'text.secondary', fontSize: 14, textAlign: 'center' }}>
+                        🎉 Đã hết bài viết. Bạn đã xem tất cả!
+                    </Typography>
+                )}
+            </Box>
+
             {/* Create Post Modal */}
-            <CreatePostModal open={openCreatePost} onClose={handleCloseCreatePost} />
+            <CreatePostModal
+                open={openCreatePost}
+                onClose={handleCloseCreatePost}
+                onPostCreated={(newPost) => {
+                    // Add new post to store for instant update
+                    usePostStore.getState().addPost(newPost);
+                }}
+            />
 
             {/* Edit Post Modal */}
             {editingPost && (
@@ -374,6 +746,10 @@ export default function HomeFeed() {
                         setEditingPost(null);
                     }}
                     post={editingPost}
+                    onPostUpdated={(updatedPost) => {
+                        // Update global post store
+                        usePostStore.getState().updatePost(updatedPost._id, updatedPost);
+                    }}
                 />
             )}
 
@@ -393,6 +769,9 @@ export default function HomeFeed() {
                     isDeleting={isDeleting}
                     menuPost={menuPost}
                     user={user}
+                    onToggleComments={handleToggleComments}
+                    onToggleShares={handleToggleShares}
+                    onToggleReactions={handleToggleReactions}
                 />
             </Menu>
 
@@ -417,8 +796,10 @@ export default function HomeFeed() {
                     sharePrivacy={sharePrivacy}
                     showEmojiPicker={showEmojiPicker}
                     user={user}
+                    sharingPost={sharingPost}
                 />
             </Modal>
+
         </Box >
     );
 }

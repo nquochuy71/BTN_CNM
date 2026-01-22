@@ -3,20 +3,34 @@ import { APIResponse } from "@/types/common";
 import { ConversationResponseData } from "@/types/conversation";
 
 class ConversationService {
-    async getConversationByUserId(
-        userId: string
-    ): Promise<APIResponse<ConversationResponseData[]>> {
-        const response = await axios.get<
-            APIResponse<ConversationResponseData[]>
-        >("/conversation/" + userId);
-        return response.data;
-    }
-    async updateQuickReaction(conversationId: string, emoji: string) {
-        const response = await axios.patch(`/conversation/${conversationId}`, {
-            quickReaction: emoji,
-        });
-        return response.data;
-    }
+  async getConversationByUserId(
+    userId: string,
+  ): Promise<APIResponse<ConversationResponseData[]>> {
+    const response = await axios.get<APIResponse<ConversationResponseData[]>>(
+      "/conversation/" + userId,
+    );
+    return response.data;
+  }
+  async updateQuickReaction(conversationId: string, emoji: string) {
+    const response = await axios.patch(`/conversation/${conversationId}`, {
+      quickReaction: emoji,
+    });
+    return response.data;
+  }
+
+  async getAllConversations(): Promise<
+    APIResponse<ConversationResponseData[]>
+  > {
+    const response =
+      await axios.get<APIResponse<ConversationResponseData[]>>("/conversation");
+    return response.data;
+  }
+  async createChatbotConversation(): Promise<ConversationResponseData> {
+    const response = await axios.post<APIResponse<ConversationResponseData>>(
+      "/conversation/chatbot",
+    );
+    return response.data.data;
+  }
 }
 
 export const conversationService = new ConversationService();

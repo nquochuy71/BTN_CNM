@@ -6,24 +6,61 @@ import { UpdatePostDto } from './dto/update-post.dto';
 import { Post, PostDocument, PostPrivacy } from './entities/post.entity';
 import { HashtagService } from 'src/hashtag/hashtag.service';
 import { HashtagEntityType } from 'src/hashtag/entities/hashtag-mapping.entity';
+import { CloudinaryService } from 'src/cloudinary/cloudinary.service';
+import { ReactionService } from 'src/reaction/reaction.service';
+
+interface ReactInfo {
+  isReact: boolean;
+  type: string | null;
+}
+
+export interface PostWithReactInfo extends Post {
+  reactInfo?: ReactInfo;
+}
 
 @Injectable()
 export class PostService {
+  private readonly aiServerUrl: string;
+
   constructor(
     @InjectModel(Post.name)
     private postModel: Model<PostDocument>,
     private hashtagService: HashtagService,
-  ) { }
+    private reactionService: ReactionService,
+    private cloudinaryService: CloudinaryService
+  ) {}
 
-  async create(createPostDto: CreatePostDto): Promise<Post> {
-    // Validate: phải có content hoặc media
-    if (!createPostDto.content && (!createPostDto.media || createPostDto.media.length === 0)) {
-      throw new BadRequestException('Post must have content or media');
+  async create(createPostDto: CreatePostDto, user: any): Promise<Post> {
+    // Validate: phải có content hoặc media hoặc sharedPostId
+    if (
+      !createPostDto.content &&
+      (!createPostDto.media || createPostDto.media.length === 0) &&
+      !createPostDto.sharedPostId
+    ) {
+      throw new BadRequestException('Post must have content, media, or be a shared post');
+    }
+
+    // If sharing a post, check if sharing is allowed and increment share count
+    if (createPostDto.sharedPostId) {
+      const originalPost = await this.postModel.findById(createPostDto.sharedPostId);
+      if (!originalPost) {
+        throw new NotFoundException('Bài viết gốc không tồn tại');
+      }
+      if (originalPost.allowShares === false) {
+        throw new BadRequestException('Chia sẻ đã bị tắt cho bài viết này');
+      }
+      await this.postModel.findByIdAndUpdate(createPostDto.sharedPostId, {
+        $inc: { totalShares: 1 },
+      });
     }
 
     const newPost = new this.postModel({
       ...createPostDto,
       userId: new Types.ObjectId(createPostDto.userId),
+      sharedPostId: createPostDto.sharedPostId
+        ? new Types.ObjectId(createPostDto.sharedPostId)
+        : null,
+      isAnonymous: createPostDto.isAnonymous || false,
       privacy: createPostDto.privacy || PostPrivacy.PUBLIC,
       isActive: true,
     });
@@ -36,9 +73,15 @@ export class PostService {
         createPostDto.content,
         savedPost._id.toString(),
         HashtagEntityType.POST,
-        createPostDto.userId,
+        createPostDto.userId
       );
     }
+    await (
+      await savedPost.populate('userId', 'firstName lastName avatar username')
+    ).populate({
+      path: 'sharedPostId',
+      populate: { path: 'userId', select: 'firstName lastName avatar username' },
+    });
 
     return savedPost;
   }
@@ -65,6 +108,10 @@ export class PostService {
       this.postModel
         .find(filter)
         .populate('userId', 'firstName lastName avatar username')
+        .populate({
+          path: 'sharedPostId',
+          populate: { path: 'userId', select: 'firstName lastName avatar username' },
+        })
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(limit)
@@ -85,19 +132,108 @@ export class PostService {
     page = 1,
     limit = 10,
     friendIds: string[] = []
-  ): Promise<{ data: Post[]; total: number; page: number; totalPages: number }> {
-    const skip = (page - 1) * limit;
-
-    // Build query for news feed:
-    // 1. PUBLIC posts from anyone
-    // 2. FRIEND posts from friends
-    // 3. Own posts (any privacy)
+  ): Promise<{ data: PostWithReactInfo[]; total: number; page: number; totalPages: number }> {
     const currentUserObjId = new Types.ObjectId(currentUserId);
     const friendObjIds = friendIds.map((id) => new Types.ObjectId(id));
+
+    console.log('Fetching News Feed for user:', currentUserId, 'Friends:', friendIds);
+    console.log('Page:', page, 'Limit:', limit);
+
+    const skip = (page - 1) * limit;
+    const filter = {
+      isDeleted: false,
+      isActive: true,
+      $or: [
+        { privacy: PostPrivacy.PUBLIC },
+        { privacy: PostPrivacy.FRIEND, userId: { $in: friendObjIds } },
+        { userId: currentUserObjId },
+      ],
+    };
+
+    try {
+      const [data, total] = await Promise.all([
+        this.postModel
+          .find(filter)
+          .populate('userId', 'firstName lastName avatar username')
+          .populate({
+            path: 'sharedPostId',
+            populate: { path: 'userId', select: 'firstName lastName avatar username' },
+          })
+          .sort({ createdAt: -1 })
+          .skip(skip)
+          .limit(limit + 20)
+          .lean()
+          .exec(),
+        this.postModel.countDocuments(filter),
+      ]);
+
+      console.log('Fetched News Feed Posts:', data);
+
+      const filteredData = data
+        .filter((post) => {
+          return post.userId && (post.userId as any)._id?.toString() === currentUserId;
+        })
+        .slice(0, limit);
+
+      const postIds = filteredData.map((p) => p._id);
+      const postIdStrings = postIds.map((id) => id.toString());
+
+      const [userReactions, reactionsSummary] = await Promise.all([
+        this.reactionService.userReactions(postIds, currentUserId),
+        this.reactionService.getPostsReactionsSummary(postIdStrings, currentUserId),
+      ]);
+
+      const reactionMap = new Map(userReactions.map((r) => [r.factorId.toString(), r]));
+
+      (filteredData as PostWithReactInfo[]).forEach((post) => {
+        const postIdStr = post._id.toString();
+        const r = reactionMap.get(postIdStr) as any;
+        const summary = reactionsSummary[postIdStr];
+
+        post.reactInfo = { isReact: !!r, type: r ? r.type : null };
+        (post as any).topReactions = summary?.topReactions || [];
+      });
+
+      return {
+        data: filteredData,
+        total,
+        page,
+        totalPages: Math.ceil(total / limit),
+      };
+    } catch (error) {
+      console.log(error);
+      return {
+        data: [],
+        total: 0,
+        page,
+        totalPages: 0,
+      };
+    }
+  }
+
+  /**
+   * Get video reels - posts that contain VIDEO media type
+   */
+  /**
+   * Get video reels - posts that contain VIDEO media type
+   * Enhanced with AI recommendations
+   */
+  async findVideoReels(
+    currentUserId: string,
+    page = 1,
+    limit = 10,
+    friendIds: string[] = []
+  ): Promise<{ data: PostWithReactInfo[]; total: number; page: number; totalPages: number }> {
+    const currentUserObjId = new Types.ObjectId(currentUserId);
+    const friendObjIds = friendIds.map((id) => new Types.ObjectId(id));
+
+    // Fallback: Chronological Video Feed
+    const skip = (page - 1) * limit;
 
     const filter = {
       isDeleted: false,
       isActive: true,
+      'media.mediaType': 'VIDEO',
       $or: [
         { privacy: PostPrivacy.PUBLIC },
         { privacy: PostPrivacy.FRIEND, userId: { $in: friendObjIds } },
@@ -109,14 +245,48 @@ export class PostService {
       this.postModel
         .find(filter)
         .populate('userId', 'firstName lastName avatar username')
+        .populate({
+          path: 'sharedPostId',
+          populate: { path: 'userId', select: 'firstName lastName avatar username' },
+        })
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(limit)
+        .lean()
         .exec(),
       this.postModel.countDocuments(filter),
     ]);
+
+    // Filter out private group posts where user is not the author
+    const filteredData = data.filter((post) => {
+      return post.userId && (post.userId as any)._id?.toString() === currentUserId;
+    });
+
+    const postIds = filteredData.map((p) => p._id);
+    const postIdStrings = postIds.map((id) => id.toString());
+
+    // Get user reactions and top reactions summary in parallel
+    const [userReactions, reactionsSummary] = await Promise.all([
+      this.reactionService.userReactions(postIds, currentUserId),
+      this.reactionService.getPostsReactionsSummary(postIdStrings, currentUserId),
+    ]);
+
+    const reactionMap = new Map(userReactions.map((r) => [r.factorId.toString(), r]));
+
+    (filteredData as PostWithReactInfo[]).forEach((post) => {
+      const postIdStr = post._id.toString();
+      const r = reactionMap.get(postIdStr) as any;
+      const summary = reactionsSummary[postIdStr];
+
+      post.reactInfo = {
+        isReact: !!r,
+        type: r ? r.type : null,
+      };
+      (post as any).topReactions = summary?.topReactions || [];
+    });
+
     return {
-      data,
+      data: filteredData as PostWithReactInfo[],
       total,
       page,
       totalPages: Math.ceil(total / limit),
@@ -127,6 +297,10 @@ export class PostService {
     const post = await this.postModel
       .findOne({ _id: new Types.ObjectId(id), isDeleted: false })
       .populate('userId', 'firstName lastName avatar username')
+      .populate({
+        path: 'sharedPostId',
+        populate: { path: 'userId', select: 'firstName lastName avatar username' },
+      })
       .exec();
 
     if (!post) {
@@ -139,26 +313,81 @@ export class PostService {
   async findByUserId(
     userId: string,
     page = 1,
-    limit = 10
+    limit = 10,
+    currentUserId?: string,
+    friendIds: string[] = []
   ): Promise<{ data: Post[]; total: number; page: number; totalPages: number }> {
     const skip = (page - 1) * limit;
+    const targetUserObjId = new Types.ObjectId(userId);
 
-    const filter = {
-      userId: new Types.ObjectId(userId),
-      isDeleted: false,
-      isActive: true,
-    };
+    // Build privacy filter based on viewer:
+    // 1. Own profile: see all posts
+    // 2. Friend viewing: see PUBLIC + FRIEND posts
+    // 3. Non-friend viewing: see PUBLIC posts only
+    let privacyFilter: Record<string, unknown>;
+
+    const isOwnProfile = currentUserId === userId;
+    const isFriend = currentUserId && friendIds.includes(userId);
+
+    if (isOwnProfile) {
+      // Own profile - see all posts
+      privacyFilter = {
+        userId: targetUserObjId,
+        isDeleted: false,
+        isActive: true,
+      };
+    } else if (isFriend) {
+      // Friend - see PUBLIC and FRIEND posts
+      privacyFilter = {
+        userId: targetUserObjId,
+        isDeleted: false,
+        isActive: true,
+        privacy: { $in: [PostPrivacy.PUBLIC, PostPrivacy.FRIEND] },
+      };
+    } else {
+      // Non-friend/Guest - see PUBLIC posts only
+      privacyFilter = {
+        userId: targetUserObjId,
+        isDeleted: false,
+        isActive: true,
+        privacy: PostPrivacy.PUBLIC,
+      };
+    }
 
     const [data, total] = await Promise.all([
       this.postModel
-        .find(filter)
+        .find(privacyFilter)
         .populate('userId', 'firstName lastName avatar username')
+        .populate({
+          path: 'sharedPostId',
+          populate: { path: 'userId', select: 'firstName lastName avatar username' },
+        })
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(limit)
+        .lean()
         .exec(),
-      this.postModel.countDocuments(filter),
+      this.postModel.countDocuments(privacyFilter),
     ]);
+
+    const postIds = data.map((p) => p._id);
+    const postIdStrings = postIds.map((id) => id.toString());
+
+    const [userReactions, reactionsSummary] = await Promise.all([
+      this.reactionService.userReactions(postIds, userId),
+      this.reactionService.getPostsReactionsSummary(postIdStrings, userId),
+    ]);
+
+    const reactionMap = new Map(userReactions.map((r) => [r.factorId.toString(), r]));
+
+    (data as PostWithReactInfo[]).forEach((post) => {
+      const postIdStr = post._id.toString();
+      const r = reactionMap.get(postIdStr) as any;
+      const summary = reactionsSummary[postIdStr];
+
+      post.reactInfo = { isReact: !!r, type: r ? r.type : null };
+      (post as any).topReactions = summary?.topReactions || [];
+    });
 
     return {
       data,
@@ -188,6 +417,24 @@ export class PostService {
       throw new BadRequestException('You can only edit your own posts');
     }
 
+    // Xóa media cũ không còn trong danh sách mới
+    if (updatePostDto.media !== undefined && post.media && post.media.length > 0) {
+      const newPublicIds = new Set((updatePostDto.media || []).map((m) => m.publicId));
+      const mediaToDelete = post.media
+        .filter((oldMedia) => oldMedia.publicId && !newPublicIds.has(oldMedia.publicId))
+        .map((media) => ({
+          publicId: media.publicId,
+          mediaType: media.mediaType === 'VIDEO' ? ('VIDEO' as const) : ('IMAGE' as const),
+        }));
+
+      if (mediaToDelete.length > 0) {
+        // Xóa async, không block response
+        this.cloudinaryService.deleteMultipleMedia(mediaToDelete).catch((err) => {
+          console.error('Failed to delete old media from Cloudinary:', err);
+        });
+      }
+    }
+
     const updatedPost = await this.postModel
       .findByIdAndUpdate(id, { $set: updatePostDto }, { new: true })
       .populate('userId', 'firstName lastName avatar username')
@@ -199,7 +446,7 @@ export class PostService {
         updatePostDto.content || '',
         id,
         HashtagEntityType.POST,
-        currentUserId,
+        currentUserId
       );
     }
 
@@ -218,6 +465,23 @@ export class PostService {
 
     if (post.userId.toString() !== currentUserId) {
       throw new BadRequestException('You can only delete your own posts');
+    }
+
+    // Xóa media trên Cloudinary nếu có
+    if (post.media && post.media.length > 0) {
+      const mediaToDelete = post.media
+        .filter((media) => media.publicId)
+        .map((media) => ({
+          publicId: media.publicId,
+          mediaType: media.mediaType === 'VIDEO' ? ('VIDEO' as const) : ('IMAGE' as const),
+        }));
+
+      if (mediaToDelete.length > 0) {
+        // Xóa async, không block response
+        this.cloudinaryService.deleteMultipleMedia(mediaToDelete).catch((err) => {
+          console.error('Failed to delete post media from Cloudinary:', err);
+        });
+      }
     }
 
     // Remove hashtag mappings
@@ -247,5 +511,68 @@ export class PostService {
 
   async incrementShares(id: string): Promise<void> {
     await this.postModel.findByIdAndUpdate(id, { $inc: { totalShares: 1 } });
+  }
+
+  // Get posts by group
+  async findByGroupId(
+    groupId: string,
+    currentUserId: string,
+    page = 1,
+    limit = 10
+  ): Promise<{ data: PostWithReactInfo[]; total: number; page: number; totalPages: number }> {
+    const skip = (page - 1) * limit;
+
+    const filter = {
+      isDeleted: false,
+      isActive: true,
+      groupId: new Types.ObjectId(groupId),
+    };
+
+    const [data, total] = await Promise.all([
+      this.postModel
+        .find(filter)
+        .populate('userId', 'firstName lastName avatar username')
+        .populate('groupId', 'name avatar privacy')
+        .populate({
+          path: 'sharedPostId',
+          populate: { path: 'userId', select: 'firstName lastName avatar username' },
+        })
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean()
+        .exec(),
+      this.postModel.countDocuments(filter),
+    ]);
+
+    const postIds = data.map((p) => p._id);
+    const postIdStrings = postIds.map((id) => id.toString());
+
+    // Get user reactions and top reactions summary in parallel
+    const [userReactions, reactionsSummary] = await Promise.all([
+      this.reactionService.userReactions(postIds, currentUserId),
+      this.reactionService.getPostsReactionsSummary(postIdStrings, currentUserId),
+    ]);
+
+    const reactionMap = new Map(userReactions.map((r) => [r.factorId.toString(), r]));
+
+    (data as PostWithReactInfo[]).forEach((post) => {
+      const postIdStr = post._id.toString();
+      const r = reactionMap.get(postIdStr) as any;
+      const summary = reactionsSummary[postIdStr];
+
+      post.reactInfo = {
+        isReact: !!r,
+        type: r ? r.type : null,
+      };
+      (post as any).topReactions = summary?.topReactions || [];
+    });
+
+    return {
+      data,
+      total,
+      page,
+      totalPages: Math.ceil(total / limit),
+    };
   }
 }

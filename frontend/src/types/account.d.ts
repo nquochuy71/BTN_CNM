@@ -2,7 +2,7 @@ export type RoleEnum = "USER" | "ADMIN";
 
 export type GenderEnum = "MALE" | "FEMALE" | "OTHER";
 
-export type StatusEnum = "ACTIVE" | "DEACTIVE";
+export type StatusEnum = "ACTIVE" | "DEACTIVE" | "HIDDEN";
 
 export interface UserLoginType {
   id: string;
