@@ -27,7 +27,7 @@ export class CloudinaryController {
   @Post('upload')
   @UseGuards(JwtAuthGuard)
   @UseInterceptors(FilesInterceptor('files', 10))
-  async uploadMedia(@UploadedFiles() files: Express.Multer.File[]) {
+  async uploadMedia(@UploadedFiles() files) {
     if (!files || files.length === 0) {
       return { success: false, error: 'No files provided', results: [] };
     }
