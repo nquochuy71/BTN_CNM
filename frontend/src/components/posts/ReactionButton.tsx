@@ -3,7 +3,6 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { Box, Typography, Tooltip, Grow, ClickAwayListener, useTheme } from "@mui/material";
 import { ThumbUpOutlined as ThumbUpOutlinedIcon } from "@mui/icons-material";
-import { useGetUserReaction } from "@/queries/useReactionQueries";
 import { ReactionType } from "@/types/reaction";
 import { useSocket } from "@/contexts/SocketContext";
 import { useReactionStore, ReactionType as StoreReactionType } from "@/stores/useReactionStore";
@@ -31,6 +30,8 @@ export default function ReactionButton({ post, initialTotalReacts = 0, variant =
     const theme = useTheme();
     const isDark = theme.palette.mode === 'dark';
     const hoverBg = isDark ? 'rgba(255,255,255,0.1)' : '#f0f2f5';
+
+    console.log('Rendering ReactionButton for post:', post);
 
     // Use selectors to get specific post reaction state - ensures re-render on change
     const userReaction = useReactionStore(state => state.postReactions[post._id]?.userReaction);

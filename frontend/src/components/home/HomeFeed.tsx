@@ -10,7 +10,8 @@ import {
     PlayCircle as PlayIcon,
 } from '@mui/icons-material';
 import { useAuthStore } from '@/stores/useAuthStore';
-import { useState, useMemo, useEffect, useRef, useCallback, memo } from 'react';
+import { usePostStore } from '@/stores/usePostStore';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { useGetNewsFeedInfinite, useDeletePost } from '@/queries/usePostQueries';
 import { PostType, PostPrivacy, MediaItem } from '@/types/post';
@@ -25,7 +26,6 @@ import CommentContentModal from '@/components/posts/CommentContentModal';
 import ShareContentModal from '@/components/posts/ShareContentModal';
 import PostOptionContentMenu from '@/components/posts/PostOptionContentMenu';
 import StoriesBar from '@/components/story/StoriesBar';
-import { usePostStore } from '@/stores/usePostStore';
 
 
 export default function HomeFeed() {
@@ -90,6 +90,10 @@ export default function HomeFeed() {
 
     // Emoji Picker
     const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+
+    // Livestream
+    const [openLiveStudio, setOpenLiveStudio] = useState(false);
+    const [viewingLivePost, setViewingLivePost] = useState<PostType | null>(null);
 
     // Highlight animation state (separate from URL so we can turn it off after timeout)
     const [showHighlightAnimation, setShowHighlightAnimation] = useState<string | null>(null);
@@ -320,11 +324,13 @@ export default function HomeFeed() {
 
     const handleOpenComments = (post: PostType) => {
         // If post has video, open in Reels view
+        console.log('Opening comments for post:', post);
         const hasVideo = post.media?.some(m => m.mediaType === 'VIDEO');
         if (hasVideo) {
             handleOpenVideoReel(post);
             return;
         }
+        console.log('Opening comments for post:', post);
         setCommentingPost(post);
         setOpenCommentModal(true);
     };
@@ -388,6 +394,142 @@ export default function HomeFeed() {
 
     // Render media grid for post
     const renderPostMedia = (post: PostType) => {
+        // Handle Livestream Post
+        if (post.type === 'LIVESTREAM') {
+            const isLive = post.livestreamStatus === 'LIVE';
+            const isEnded = post.livestreamStatus === 'ENDED';
+            const hasVideo = post.media && post.media.length > 0 && post.media[0].url;
+            const userAvatar = typeof post.userId !== 'string' ? post.userId?.avatar : '';
+
+            // If ended and has recorded video - show video player
+            if (isEnded && hasVideo) {
+                return (
+                    <Box sx={{ mb: 2, position: 'relative' }}>
+                        <video
+                            src={post.media[0].url}
+                            controls
+                            poster={userAvatar}
+                            style={{
+                                width: '100%',
+                                maxHeight: 500,
+                                objectFit: 'contain',
+                                borderRadius: 8
+                            }}
+                        />
+                        <Chip
+                            label="📺 Phát lại"
+                            size="small"
+                            sx={{
+                                position: 'absolute',
+                                top: 12,
+                                left: 12,
+                                bgcolor: 'rgba(0,0,0,0.7)',
+                                color: 'white',
+                                fontWeight: 600
+                            }}
+                        />
+                    </Box>
+                );
+            }
+
+            // Live or ended without video
+            return (
+                <Box
+                    sx={{
+                        mb: 2,
+                        position: 'relative',
+                        cursor: isLive ? 'pointer' : 'default',
+                        height: 260,
+                        bgcolor: isDark ? '#1c1e21' : '#e4e6eb',
+                        borderRadius: 2,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        overflow: 'hidden'
+                    }}
+                    onClick={() => {
+                        if (isLive) setViewingLivePost(post);
+                    }}
+                >
+                    {userAvatar && (
+                        <Box
+                            component="img"
+                            src={userAvatar}
+                            sx={{
+                                position: 'absolute',
+                                inset: 0,
+                                width: '100%',
+                                height: '100%',
+                                objectFit: 'cover',
+                                filter: 'blur(30px) brightness(0.4)',
+                                opacity: 0.8
+                            }}
+                        />
+                    )}
+
+                    <Box sx={{ position: 'relative', textAlign: 'center', zIndex: 1 }}>
+                        {isLive ? (
+                            <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                                <Box sx={{
+                                    position: 'relative',
+                                    mb: 2,
+                                    animation: 'pulse 1.5s infinite ease-in-out',
+                                    '@keyframes pulse': {
+                                        '0%': { transform: 'scale(1)' },
+                                        '50%': { transform: 'scale(1.05)' },
+                                        '100%': { transform: 'scale(1)' },
+                                    }
+                                }}>
+                                    <Chip
+                                        icon={<Box sx={{ width: 8, height: 8, bgcolor: 'white', borderRadius: '50%', ml: 0.5 }} />}
+                                        label="TRỰC TIẾP"
+                                        sx={{
+                                            bgcolor: '#e41e3f',
+                                            color: 'white',
+                                            fontWeight: 800,
+                                            fontSize: 14,
+                                            px: 1,
+                                            boxShadow: '0 0 15px rgba(228, 30, 63, 0.6)',
+                                            '& .MuiChip-label': { px: 1 }
+                                        }}
+                                    />
+                                </Box>
+                                <Typography variant="h5" sx={{ color: 'white', fontWeight: 700, mb: 1, textShadow: '0 2px 8px rgba(0,0,0,0.5)' }}>
+                                    {post.userId?.firstName + " " + post.userId?.lastName} đang phát trực tiếp
+                                </Typography>
+                                <Box sx={{
+                                    mt: 1,
+                                    bgcolor: 'rgba(255,255,255,0.2)',
+                                    px: 2, py: 0.8,
+                                    borderRadius: 50,
+                                    backdropFilter: 'blur(10px)',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 1,
+                                    transition: 'all 0.2s',
+                                    '&:hover': { bgcolor: 'rgba(255,255,255,0.3)', transform: 'scale(1.05)' }
+                                }}>
+                                    <Typography sx={{ color: 'white', fontWeight: 600, fontSize: 13 }}>
+                                        Bấm để tham gia ngay ▶
+                                    </Typography>
+                                </Box>
+                            </Box>
+                        ) : (
+                            <>
+                                <Typography sx={{ fontSize: 48, mb: 1 }}>📺</Typography>
+                                <Typography variant="body1" sx={{ color: textSecondary, fontWeight: 500 }}>
+                                    Video trực tiếp đã kết thúc
+                                </Typography>
+                                <Typography variant="body2" sx={{ color: textSecondary, mt: 0.5 }}>
+                                    Video không được lưu
+                                </Typography>
+                            </>
+                        )}
+                    </Box>
+                </Box>
+            );
+        }
+
         if (!post.media || post.media.length === 0) return null;
 
         const mediaCount = post.media.length;
@@ -501,7 +643,7 @@ export default function HomeFeed() {
                     </Box>
                     <Divider sx={{ mb: 1 }} />
                     <Box sx={{ display: 'flex', justifyContent: 'space-around' }}>
-                        <Box onClick={() => setOpenCreatePost(true)} sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 1, px: 2, cursor: 'pointer', borderRadius: 2, '&:hover': { bgcolor: hoverBg } }}>
+                        <Box onClick={() => setOpenLiveStudio(true)} sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 1, px: 2, cursor: 'pointer', borderRadius: 2, '&:hover': { bgcolor: hoverBg } }}>
                             <VideoIcon sx={{ color: '#f3425f' }} />
                             <Typography sx={{ fontSize: '15px', fontWeight: 600, color: 'text.secondary' }}>Video trực tiếp</Typography>
                         </Box>
@@ -657,6 +799,7 @@ export default function HomeFeed() {
                     sharingPost={sharingPost}
                 />
             </Modal>
+
         </Box >
     );
 }

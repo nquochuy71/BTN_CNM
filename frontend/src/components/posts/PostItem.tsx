@@ -67,6 +67,8 @@ const PostItem = forwardRef<HTMLDivElement, PostItemProps>(function PostItem({
     // Get totalReacts from global store, fallback to post data
     const displayTotalReacts = totalReacts ?? post.totalReacts;
 
+    console.log('Rendering PostItem for post:', post);
+
     // Initialize store with post data on mount
     useEffect(() => {
         initPostReaction(post._id, post.totalReacts);
