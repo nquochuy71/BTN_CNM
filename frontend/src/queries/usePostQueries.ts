@@ -1,4 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { postService } from "@/services/post.service";
 import { QUERY_KEYS } from "@/constants/query-keys";
 import { CreatePostRequest, UpdatePostRequest } from "@/types/post";
@@ -33,11 +38,29 @@ export const useGetNewsFeed = (params?: {
 };
 
 /**
+ * Hook to fetch news feed posts with infinite scroll
+ */
+export const useGetNewsFeedInfinite = (limit: number = 10) => {
+  return useInfiniteQuery({
+    queryKey: [QUERY_KEYS.NEWS_FEED, "infinite", limit],
+    queryFn: ({ pageParam = 1 }) =>
+      postService.getNewsFeed({ page: pageParam, limit }),
+    getNextPageParam: (lastPage) => {
+      if (lastPage.page >= lastPage.totalPages) {
+        return undefined;
+      }
+      return lastPage.page + 1;
+    },
+    initialPageParam: 1,
+  });
+};
+
+/**
  * Hook to fetch posts by user ID
  */
 export const useGetUserPosts = (
   userId: string,
-  params?: { page?: number; limit?: number }
+  params?: { page?: number; limit?: number },
 ) => {
   return useQuery({
     queryKey: [QUERY_KEYS.USER_POSTS, userId, params],

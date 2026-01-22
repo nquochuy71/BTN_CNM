@@ -1,12 +1,13 @@
 "use client";
 
 import { useState, useRef, useEffect, useCallback } from "react";
-import { Box, Typography, Tooltip, Grow, ClickAwayListener } from "@mui/material";
+import { Box, Typography, Tooltip, Grow, ClickAwayListener, useTheme } from "@mui/material";
 import { ThumbUpOutlined as ThumbUpOutlinedIcon } from "@mui/icons-material";
 import { useGetUserReaction } from "@/queries/useReactionQueries";
 import { ReactionType } from "@/types/reaction";
 import { useSocket } from "@/contexts/SocketContext";
 import { useReactionStore, ReactionType as StoreReactionType } from "@/stores/useReactionStore";
+import { PostType } from "@/types/post";
 
 // Reaction data with emoji, label, and color
 const REACTIONS = [
@@ -19,39 +20,44 @@ const REACTIONS = [
 ];
 
 interface ReactionButtonProps {
-    postId: string;
+    post: PostType;
     initialTotalReacts?: number;
+    variant?: 'default' | 'reels';
 }
 
-export default function ReactionButton({ postId, initialTotalReacts = 0 }: ReactionButtonProps) {
+export default function ReactionButton({ post, initialTotalReacts = 0, variant = 'default' }: ReactionButtonProps) {
     const [showReactions, setShowReactions] = useState(false);
-
     const { socketReaction } = useSocket();
+    const theme = useTheme();
+    const isDark = theme.palette.mode === 'dark';
+    const hoverBg = isDark ? 'rgba(255,255,255,0.1)' : '#f0f2f5';
 
-    // Use global store for reaction state
-    const { postReactions, setPostReaction, initPostReaction, setFromApi, setFromServer } = useReactionStore();
-    const reactionState = postReactions[postId];
+    // Use selectors to get specific post reaction state - ensures re-render on change
+    const userReaction = useReactionStore(state => state.postReactions[post._id]?.userReaction);
+    const totalReacts = useReactionStore(state => state.postReactions[post._id]?.totalReacts);
+    const setPostReaction = useReactionStore(state => state.setPostReaction);
+    const initPostReaction = useReactionStore(state => state.initPostReaction);
+    const setFromApi = useReactionStore(state => state.setFromApi);
+    const setFromServer = useReactionStore(state => state.setFromServer);
 
     // Local state derived from global store
-    const localReaction = reactionState?.userReaction ?? null;
-    const localTotalReacts = reactionState?.totalReacts ?? initialTotalReacts;
+    const localReaction = userReaction ?? null;
+    const localTotalReacts = totalReacts ?? initialTotalReacts;
 
-    // Fetch user's reaction for this post (initial load)
-    const { data: userReactionData, isLoading } = useGetUserReaction(postId);
     const hoverTimeout = useRef<NodeJS.Timeout | null>(null);
     const leaveTimeout = useRef<NodeJS.Timeout | null>(null);
     const debounceRef = useRef<NodeJS.Timeout | null>(null);
 
     // Initialize store with post data
     useEffect(() => {
-        initPostReaction(postId, initialTotalReacts);
-    }, [postId, initialTotalReacts, initPostReaction]);
+        initPostReaction(post._id, initialTotalReacts);
+    }, [post._id, initialTotalReacts, initPostReaction]);
 
     // Subscribe to post updates when component mounts
     useEffect(() => {
-        if (!socketReaction || !postId) return;
+        if (!socketReaction || !post._id) return;
 
-        socketReaction.emit('post:subscribe', { postId });
+        socketReaction.emit('post:subscribe', { postId: post._id });
 
         // Listen for reaction updates from server (authoritative)
         const handleReactionUpdated = (data: {
@@ -61,9 +67,9 @@ export default function ReactionButton({ postId, initialTotalReacts = 0 }: React
             type: ReactionType;
             totalReacts: number;
         }) => {
-            if (data.postId === postId) {
+            if (data.postId === post._id) {
                 // Server is authoritative for totalReacts
-                setFromServer(postId, data.totalReacts);
+                setFromServer(post._id, data.totalReacts);
             }
         };
 
@@ -74,9 +80,9 @@ export default function ReactionButton({ postId, initialTotalReacts = 0 }: React
             action: string;
             totalReacts: number;
         }) => {
-            if (data.postId === postId && data.success) {
+            if (data.postId === post._id && data.success) {
                 // Server confirmed - use authoritative count
-                setFromServer(postId, data.totalReacts);
+                setFromServer(post._id, data.totalReacts);
             }
         };
 
@@ -84,19 +90,19 @@ export default function ReactionButton({ postId, initialTotalReacts = 0 }: React
         socketReaction.on('reaction:result', handleReactionResult);
 
         return () => {
-            socketReaction.emit('post:unsubscribe', { postId });
+            socketReaction.emit('post:unsubscribe', { postId: post._id });
             socketReaction.off('reaction:updated', handleReactionUpdated);
             socketReaction.off('reaction:result', handleReactionResult);
         };
-    }, [socketReaction, postId, setFromServer]);
+    }, [socketReaction, post._id, setFromServer]);
 
     // Set initial reaction from API (ONLY if no local updates)
     useEffect(() => {
-        if (!isLoading && userReactionData) {
+        if (post && post.reactInfo) {
             // Use setFromApi which won't overwrite if hasLocalUpdate is true
-            setFromApi(postId, userReactionData.type as StoreReactionType);
+            setFromApi(post._id, post.reactInfo.type as StoreReactionType);
         }
-    }, [userReactionData, isLoading, postId, setFromApi]);
+    }, [post._id, setFromApi, post, post.reactInfo]);
 
     const handleMouseEnter = () => {
         if (leaveTimeout.current) {
@@ -122,7 +128,7 @@ export default function ReactionButton({ postId, initialTotalReacts = 0 }: React
         setShowReactions(false);
 
         // Get current state from store (always up to date)
-        const currentState = useReactionStore.getState().postReactions[postId];
+        const currentState = useReactionStore.getState().postReactions[post._id];
         const currentReaction = currentState?.userReaction;
         const currentTotal = currentState?.totalReacts ?? initialTotalReacts;
 
@@ -145,7 +151,7 @@ export default function ReactionButton({ postId, initialTotalReacts = 0 }: React
         }
 
         // Update global store immediately (optimistic) - marks hasLocalUpdate = true
-        setPostReaction(postId, {
+        setPostReaction(post._id, {
             userReaction: newReaction,
             totalReacts: newTotal
         });
@@ -158,10 +164,10 @@ export default function ReactionButton({ postId, initialTotalReacts = 0 }: React
         // Debounce - only send the FINAL state after user stops clicking
         debounceRef.current = setTimeout(() => {
             if (socketReaction?.connected) {
-                socketReaction.emit('reaction:toggle', { postId, type });
+                socketReaction.emit('reaction:toggle', { postId: post._id, type });
             }
         }, 400);
-    }, [postId, socketReaction, setPostReaction, initialTotalReacts]);
+    }, [post._id, socketReaction, setPostReaction, initialTotalReacts]);
 
     const handleClick = () => {
         handleReactionSelect("LIKE");
@@ -169,6 +175,93 @@ export default function ReactionButton({ postId, initialTotalReacts = 0 }: React
 
     const currentReactionData = REACTIONS.find((r) => r.type === localReaction);
 
+    // Reels variant
+    if (variant === 'reels') {
+        return (
+            <ClickAwayListener onClickAway={() => setShowReactions(false)}>
+                <Box
+                    sx={{ position: "relative", display: 'flex', flexDirection: 'column', alignItems: 'center', zIndex: 999 }}
+                    onMouseEnter={handleMouseEnter}
+                    onMouseLeave={handleMouseLeave}
+                >
+                    {/* Reaction Picker Popup for Reels */}
+                    <Grow in={showReactions}>
+                        <Box
+                            sx={{
+                                position: "absolute",
+                                bottom: "100%",
+                                left: "50%",
+                                transform: "translateX(-50%)",
+                                mb: 1,
+                                display: "flex",
+                                gap: 1,
+                                bgcolor: "background.paper",
+                                borderRadius: 5,
+                                px: 1,
+                                py: 0.5,
+                                boxShadow: isDark ? "0 2px 12px rgba(0,0,0,0.5)" : "0 2px 12px rgba(0,0,0,0.15)",
+                                zIndex: 1000,
+                            }}
+                            onMouseEnter={() => {
+                                if (leaveTimeout.current) {
+                                    clearTimeout(leaveTimeout.current);
+                                    leaveTimeout.current = null;
+                                }
+                            }}
+                            onMouseLeave={handleMouseLeave}
+                        >
+                            {REACTIONS.map((reaction) => (
+                                <Tooltip key={reaction.type} title={reaction.label} placement="top">
+                                    <Box
+                                        onClick={() => handleReactionSelect(reaction.type)}
+                                        sx={{
+                                            fontSize: 28,
+                                            cursor: "pointer",
+                                            transition: "transform 0.2s",
+                                            "&:hover": {
+                                                transform: "scale(1.3)",
+                                            },
+                                        }}
+                                    >
+                                        {reaction.emoji}
+                                    </Box>
+                                </Tooltip>
+                            ))}
+                        </Box>
+                    </Grow>
+
+                    {/* Reels Icon Button */}
+                    <Box
+                        onClick={handleClick}
+                        sx={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            bgcolor: 'rgba(255,255,255,0.15)',
+                            color: 'white',
+                            width: 48,
+                            height: 48,
+                            borderRadius: '50%',
+                            cursor: "pointer",
+                            '&:hover': { bgcolor: 'rgba(255,255,255,0.25)' },
+                            userSelect: "none",
+                        }}
+                    >
+                        {localReaction ? (
+                            <Typography sx={{ fontSize: 24 }}>{currentReactionData?.emoji}</Typography>
+                        ) : (
+                            <ThumbUpOutlinedIcon sx={{ fontSize: 24, color: 'white' }} />
+                        )}
+                    </Box>
+                    <Typography sx={{ color: 'white', fontSize: 13, mt: 0.5 }}>
+                        {localTotalReacts > 0 ? localTotalReacts.toLocaleString() : ''}
+                    </Typography>
+                </Box>
+            </ClickAwayListener>
+        );
+    }
+
+    // Default variant
     return (
         <ClickAwayListener onClickAway={() => setShowReactions(false)}>
             <Box
@@ -187,11 +280,11 @@ export default function ReactionButton({ postId, initialTotalReacts = 0 }: React
                             mb: 1,
                             display: "flex",
                             gap: 2,
-                            bgcolor: "white",
+                            bgcolor: "background.paper",
                             borderRadius: 5,
                             px: 1,
                             py: 0.5,
-                            boxShadow: "0 2px 12px rgba(0,0,0,0.15)",
+                            boxShadow: isDark ? "0 2px 12px rgba(0,0,0,0.5)" : "0 2px 12px rgba(0,0,0,0.15)",
                             zIndex: 999,
                         }}
                         onMouseEnter={() => {
@@ -234,8 +327,8 @@ export default function ReactionButton({ postId, initialTotalReacts = 0 }: React
                         px: 2,
                         borderRadius: 2,
                         cursor: "pointer",
-                        color: currentReactionData?.color || "#65676b",
-                        "&:hover": { bgcolor: "#f0f2f5" },
+                        color: currentReactionData?.color || (isDark ? 'text.secondary' : '#65676b'),
+                        "&:hover": { bgcolor: hoverBg },
                         userSelect: "none",
                     }}
                 >
@@ -248,7 +341,7 @@ export default function ReactionButton({ postId, initialTotalReacts = 0 }: React
                         sx={{
                             fontWeight: 600,
                             fontSize: 15,
-                            color: currentReactionData?.color || "#65676b",
+                            color: currentReactionData?.color || (isDark ? 'text.secondary' : '#65676b'),
                         }}
                     >
                         {currentReactionData?.label || "Thích"}

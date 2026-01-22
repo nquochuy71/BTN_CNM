@@ -27,6 +27,16 @@ export interface CreateReactionPayload {
   type: ReactionType;
 }
 
+export interface ReactionUser {
+  _id: string;
+  firstName: string;
+  lastName: string;
+  avatar?: string;
+  reactionType: ReactionType;
+  isFriend: boolean;
+  hasSentRequest?: boolean;
+}
+
 // Legacy payloads for backward compatibility
 export interface CreatePostReactionPayload {
   postId: string;
