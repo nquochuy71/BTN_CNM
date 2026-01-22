@@ -78,6 +78,12 @@ export class RelationshipController {
     return this.relationshipService.getFriendsList(user._id);
   }
 
+  // Lấy danh sách bạn bè của một người dùng cụ thể (theo userId)
+  @Get('/friends/:userId')
+  getFriendsByUserId(@Param('userId') userId: string) {
+    return this.relationshipService.getFriendsList(userId);
+  }
+
   // ==================== BLOCK USER ENDPOINTS ====================
 
   // Block một user

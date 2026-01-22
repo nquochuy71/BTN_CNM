@@ -1,6 +1,16 @@
-import { Controller, Post, Body, UseGuards, HttpCode, HttpStatus } from '@nestjs/common';
 import { CloudinaryService, DeleteMediaDto } from './cloudinary.service';
 import { JwtAuthGuard } from 'src/auth/jwt-auth.guard';
+import { FilesInterceptor } from '@nestjs/platform-express';
+import {
+  Controller,
+  Post,
+  Body,
+  UseGuards,
+  HttpCode,
+  HttpStatus,
+  UseInterceptors,
+  UploadedFiles,
+} from '@nestjs/common';
 
 class DeleteMediaRequestDto {
   media: DeleteMediaDto[];
@@ -9,6 +19,34 @@ class DeleteMediaRequestDto {
 @Controller('cloudinary')
 export class CloudinaryController {
   constructor(private readonly cloudinaryService: CloudinaryService) {}
+
+  /**
+   * Upload multiple media files to Cloudinary
+   * Protected route - requires authentication
+   */
+  @Post('upload')
+  @UseGuards(JwtAuthGuard)
+  @UseInterceptors(FilesInterceptor('files', 10))
+  async uploadMedia(@UploadedFiles() files) {
+    if (!files || files.length === 0) {
+      return { success: false, error: 'No files provided', results: [] };
+    }
+
+    try {
+      const results = await this.cloudinaryService.uploadMultipleMedia(files);
+      return {
+        success: true,
+        message: `Successfully uploaded ${results.length} files`,
+        results,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: 'Upload failed',
+        results: [],
+      };
+    }
+  }
 
   /**
    * Delete multiple media files from Cloudinary

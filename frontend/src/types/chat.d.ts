@@ -23,6 +23,10 @@ export interface AttachmentData {
 export interface MessageResponse {
   _id: string;
 
+  isMuted?: boolean;
+
+  isRestricted?: boolean;
+
   conversationId: Types.ObjectId;
 
   senderId: Types.ObjectId;

@@ -136,9 +136,6 @@ export class PostService {
     const currentUserObjId = new Types.ObjectId(currentUserId);
     const friendObjIds = friendIds.map((id) => new Types.ObjectId(id));
 
-    console.log('Fetching News Feed for user:', currentUserId, 'Friends:', friendIds);
-    console.log('Page:', page, 'Limit:', limit);
-
     const skip = (page - 1) * limit;
     const filter = {
       isDeleted: false,
@@ -169,13 +166,7 @@ export class PostService {
 
       console.log('Fetched News Feed Posts:', data);
 
-      const filteredData = data
-        .filter((post) => {
-          return post.userId && (post.userId as any)._id?.toString() === currentUserId;
-        })
-        .slice(0, limit);
-
-      const postIds = filteredData.map((p) => p._id);
+      const postIds = data.map((p) => p._id);
       const postIdStrings = postIds.map((id) => id.toString());
 
       const [userReactions, reactionsSummary] = await Promise.all([
@@ -185,7 +176,7 @@ export class PostService {
 
       const reactionMap = new Map(userReactions.map((r) => [r.factorId.toString(), r]));
 
-      (filteredData as PostWithReactInfo[]).forEach((post) => {
+      (data as PostWithReactInfo[]).forEach((post) => {
         const postIdStr = post._id.toString();
         const r = reactionMap.get(postIdStr) as any;
         const summary = reactionsSummary[postIdStr];
@@ -195,7 +186,7 @@ export class PostService {
       });
 
       return {
-        data: filteredData,
+        data: data as PostWithReactInfo[],
         total,
         page,
         totalPages: Math.ceil(total / limit),
@@ -257,12 +248,7 @@ export class PostService {
       this.postModel.countDocuments(filter),
     ]);
 
-    // Filter out private group posts where user is not the author
-    const filteredData = data.filter((post) => {
-      return post.userId && (post.userId as any)._id?.toString() === currentUserId;
-    });
-
-    const postIds = filteredData.map((p) => p._id);
+    const postIds = data.map((p) => p._id);
     const postIdStrings = postIds.map((id) => id.toString());
 
     // Get user reactions and top reactions summary in parallel
@@ -273,7 +259,7 @@ export class PostService {
 
     const reactionMap = new Map(userReactions.map((r) => [r.factorId.toString(), r]));
 
-    (filteredData as PostWithReactInfo[]).forEach((post) => {
+    (data as PostWithReactInfo[]).forEach((post) => {
       const postIdStr = post._id.toString();
       const r = reactionMap.get(postIdStr) as any;
       const summary = reactionsSummary[postIdStr];
@@ -286,7 +272,7 @@ export class PostService {
     });
 
     return {
-      data: filteredData as PostWithReactInfo[],
+      data: data as PostWithReactInfo[],
       total,
       page,
       totalPages: Math.ceil(total / limit),

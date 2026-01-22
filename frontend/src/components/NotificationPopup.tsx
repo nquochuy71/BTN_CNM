@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
     Box,
     Paper,
@@ -11,24 +11,27 @@ import {
     ListItemAvatar,
     Avatar,
     ListItemText,
-    Badge,
-    Button,
-    CircularProgress,
     Skeleton,
     useTheme,
+    alpha,
+    Button,
+    CircularProgress,
 } from '@mui/material';
 import {
-    MoreHoriz as MoreIcon,
+    Visibility as DoneAllIcon,
+    Done as ReadDoneIcon,
     Groups as GroupsIcon,
+    Comment as CommentIcon,
+    ReplyOutlined as ReplyIcon,
 } from '@mui/icons-material';
-import { Notification, NotificationType, NotificationStatus } from '@/types/notification';
+import { notificationService } from '@/services/notification.service';
 
 import { toast } from 'sonner';
 import { useRouter } from 'next/navigation';
 import { io, Socket } from 'socket.io-client';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { timeAgo } from '@/utils/formatDate';
-import { notificationService } from '@/services/notification.service';
+import { Notification } from '@/types/notification';
 
 interface NotificationPopupProps {
     onUnreadCountChange?: (count: number) => void;
@@ -41,22 +44,40 @@ export default function NotificationPopup({ onUnreadCountChange }: NotificationP
     const { user, accessToken } = useAuthStore();
     const [notifications, setNotifications] = useState<Notification[]>([]);
     const [isLoading, setIsLoading] = useState(true);
+    const [isLoadingMore, setIsLoadingMore] = useState(false);
     const [unreadCount, setUnreadCount] = useState(0);
-    const [activeTab, setActiveTab] = useState<'all' | 'unread'>('all');
-    const [respondingId, setRespondingId] = useState<string | null>(null);
-    const [socket, setSocket] = useState<Socket | null>(null);
+    const [activeTab, setActiveTab] = useState<'all' | 'unread' | 'invitations'>('all');
+    // Pagination state for each tab
+    const [paginationState, setPaginationState] = useState<{
+        all: { currentPage: number; totalPages: number; hasMore: boolean };
+        unread: { currentPage: number; totalPages: number; hasMore: boolean };
+        invitations: { currentPage: number; totalPages: number; hasMore: boolean };
+    }>({
+        all: { currentPage: 1, totalPages: 1, hasMore: false },
+        unread: { currentPage: 1, totalPages: 1, hasMore: false },
+        invitations: { currentPage: 1, totalPages: 1, hasMore: false },
+    });
+    const socketRef = useRef<Socket | null>(null);
+    const listRef = useRef<HTMLDivElement | null>(null);
 
-    const hoverBg = isDark ? 'rgba(255,255,255,0.1)' : '#f0f2f5';
-    const selectedBg = isDark ? 'rgba(66, 133, 244, 0.3)' : '#e7f3ff';
+
+    const hoverBg = isDark ? 'rgba(255,255,255,0.1)' : 'action.hover';
+    const selectedBg = isDark ? alpha(theme.palette.primary.main, 0.3) : alpha(theme.palette.primary.main, 0.1);
 
     // Connect to notification socket
     useEffect(() => {
         if (user?.id && accessToken) {
-            const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8080';
+            if (socketRef.current) return; // đã connect rồi thì thôi
+
+            const backendUrl = process.env.NEXT_PUBLIC_SOCKET_URL;
             const newSocket = io(`${backendUrl}/notifications`, {
                 query: { userId: user.id },
                 transports: ['websocket'],
+                reconnection: true,
             });
+
+            socketRef.current = newSocket;
+
 
             newSocket.on('connect', () => {
                 console.log('Connected to notification socket');
@@ -69,9 +90,6 @@ export default function NotificationPopup({ onUnreadCountChange }: NotificationP
                     onUnreadCountChange?.(newCount);
                     return newCount;
                 });
-                toast.info(notification.title, {
-                    description: notification.message,
-                });
             });
 
             newSocket.on('unreadCountUpdate', ({ count }: { count: number }) => {
@@ -79,99 +97,128 @@ export default function NotificationPopup({ onUnreadCountChange }: NotificationP
                 onUnreadCountChange?.(count);
             });
 
-            setSocket(newSocket);
 
             return () => {
                 newSocket.disconnect();
+                socketRef.current = null;
+
             };
         }
     }, [user?.id, accessToken, onUnreadCountChange]);
 
-    // Load notifications
-    // const loadNotifications = useCallback(async () => {
-    //     try {
-    //         setIsLoading(true);
-    //         const response = await notificationService.getNotifications(1, 20);
-    //         setNotifications(response.notifications);
-    //         setUnreadCount(response.unreadCount);
-    //         onUnreadCountChange?.(response.unreadCount);
-    //     } catch (error) {
-    //         console.error('Failed to load notifications:', error);
-    //     } finally {
-    //         setIsLoading(false);
-    //     }
-    // }, [onUnreadCountChange]);
-
-    // useEffect(() => {
-    //     loadNotifications();
-    // }, [loadNotifications]);
-
-    // Handle group invitation response
-    const handleRespondToInvitation = async (notificationId: string, action: 'ACCEPT' | 'REJECT') => {
-        setRespondingId(notificationId);
+    // Load notifications - now respects activeTab
+    const loadNotifications = useCallback(async (tab: 'all' | 'unread' | 'invitations' = 'all') => {
         try {
-            await notificationService.respondToGroupInvitation(notificationId, action);
-            setNotifications(prev =>
-                prev.map(n =>
-                    n._id === notificationId
-                        ? { ...n, actionStatus: action === 'ACCEPT' ? 'ACCEPTED' : 'REJECTED', status: NotificationStatus.READ }
-                        : n
-                )
-            );
-            toast.success(action === 'ACCEPT' ? 'Đã tham gia nhóm' : 'Đã từ chối lời mời');
+            setIsLoading(true);
 
-            // Refresh to update unread count
-            const countResponse = await notificationService.getUnreadCount();
-            setUnreadCount(countResponse.unreadCount);
-            onUnreadCountChange?.(countResponse.unreadCount);
-        } catch {
-            toast.error('Không thể xử lý lời mời');
+            // Determine filter params based on tab
+            const status = tab === 'unread' ? 'UNREAD' : undefined;
+            const type = tab === 'invitations' ? 'GROUP_INVITATION' : undefined;
+
+            // const response = await notificationService.getNotifications(1, 8, status, type);
+            // setNotifications(response.notifications);
+            // setUnreadCount(response.unreadCount);
+            // setPaginationState(prev => ({
+            //     ...prev,
+            //     [tab]: {
+            //         currentPage: response.page,
+            //         totalPages: response.totalPages,
+            //         hasMore: response.page < response.totalPages,
+            //     },
+            // }));
+            // onUnreadCountChange?.(response.unreadCount);
+        } catch (error) {
+            console.error('Failed to load notifications:', error);
         } finally {
-            setRespondingId(null);
+            setIsLoading(false);
+        }
+    }, [onUnreadCountChange]);
+
+    // Load on mount and when tab changes
+    useEffect(() => {
+        loadNotifications(activeTab);
+    }, [activeTab]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    // Get current tab pagination
+    const currentPagination = paginationState[activeTab];
+
+    // Load more notifications (infinite scroll)
+    const loadMoreNotifications = useCallback(async () => {
+        if (isLoadingMore || !currentPagination.hasMore) return;
+
+        try {
+            setIsLoadingMore(true);
+            const nextPage = currentPagination.currentPage + 1;
+
+            // Determine filter params based on activeTab
+            const status = activeTab === 'unread' ? 'UNREAD' : undefined;
+            const type = activeTab === 'invitations' ? 'GROUP_INVITATION' : undefined;
+
+            // const response = await notificationService.getNotifications(nextPage, 8, status, type);
+
+            // setNotifications(prev => [...prev, ...response.notifications]);
+            // setPaginationState(prev => ({
+            //     ...prev,
+            //     [activeTab]: {
+            //         currentPage: response.page,
+            //         totalPages: response.totalPages,
+            //         hasMore: response.page < response.totalPages,
+            //     },
+            // }));
+        } catch (error) {
+            console.error('Failed to load more notifications:', error);
+        } finally {
+            setIsLoadingMore(false);
+        }
+    }, [activeTab, currentPagination.currentPage, currentPagination.hasMore, isLoadingMore]);
+
+
+    // Mark as read
+    const handleMarkAsRead = async (notificationId: string) => {
+        try {
+            await notificationService.markAsRead(notificationId);
+            // setNotifications(prev =>
+            //     prev.map(n =>
+            //         n._id === notificationId ? { ...n, status: "READ" } : n
+            //     )
+            // );
+            setUnreadCount(prev => Math.max(0, prev - 1));
+            onUnreadCountChange?.(Math.max(0, unreadCount - 1));
+        } catch (error) {
+            console.error('Failed to mark as read:', error);
         }
     };
 
-    // Mark as read
-    // const handleMarkAsRead = async (notificationId: string) => {
-    //     try {
-    //         await notificationService.markAsRead(notificationId);
-    //         setNotifications(prev =>
-    //             prev.map(n =>
-    //                 n._id === notificationId ? { ...n, status: NotificationStatus.READ } : n
-    //             )
-    //         );
-    //         setUnreadCount(prev => Math.max(0, prev - 1));
-    //         onUnreadCountChange?.(Math.max(0, unreadCount - 1));
-    //     } catch (error) {
-    //         console.error('Failed to mark as read:', error);
-    //     }
-    // };
-
     // Mark all as read
-    // const handleMarkAllAsRead = async () => {
-    //     try {
-    //         await notificationService.markAllAsRead();
-    //         setNotifications(prev => prev.map(n => ({ ...n, status: NotificationStatus.READ })));
-    //         setUnreadCount(0);
-    //         onUnreadCountChange?.(0);
-    //         toast.success('Đã đánh dấu tất cả là đã đọc');
-    //     } catch (error) {
-    //         console.error('Failed to mark all as read:', error);
-    //     }
-    // };
+    const handleMarkAllAsRead = async () => {
+        try {
+            await notificationService.markAllAsRead();
+            // setNotifications(prev => prev.map(n => ({ ...n, status: "READ" })));
+            setUnreadCount(0);
+            onUnreadCountChange?.(0);
+            toast.success('Đã đánh dấu tất cả là đã đọc');
+        } catch (error) {
+            console.error('Failed to mark all as read:', error);
+        }
+    };
 
-    // // Navigate to related content
-    // const handleNotificationClick = (notification: Notification) => {
-    //     // Mark as read first
-    //     if (notification.status === NotificationStatus.UNREAD) {
-    //         handleMarkAsRead(notification._id);
-    //     }
+    // Navigate to related content
+    const handleNotificationClick = (notification: Notification) => {
+        // Mark as read first
+        if (notification.status === "UNREAD") {
+            handleMarkAsRead(notification._id);
+        }
 
-    //     // Navigate based on notification type
-    //     if (notification.groupId && notification.type !== NotificationType.GROUP_INVITATION) {
-    //         router.push(`/groups/${notification.groupId._id}`);
-    //     }
-    // };
+        // Navigate based on notification type
+        if (notification.groupId) {
+            router.push(`/groups/${notification.groupId._id}`);
+        }
+
+        // Navigate to post if postId exists
+        if (notification.postId) {
+            router.push(`/?postId=${notification.postId}`);
+        }
+    };
 
     // Format time
     const formatTime = (date: string) => {
@@ -183,21 +230,35 @@ export default function NotificationPopup({ onUnreadCountChange }: NotificationP
     };
 
     // Get notification icon
-    const getNotificationIcon = (type: NotificationType) => {
-        switch (type) {
-            case NotificationType.GROUP_INVITATION:
-            case NotificationType.GROUP_ROLE_CHANGED:
-            case NotificationType.GROUP_OWNERSHIP_TRANSFERRED:
-                return <GroupsIcon sx={{ color: 'white', fontSize: 14 }} />;
-            default:
-                return null;
-        }
-    };
+    // const getNotificationIcon = (type: NotificationEnum, reactionType?: string) => {
+    //     switch (type) {
+    //         case "COMMENT_REPLIED":
+    //             return <CommentIcon sx={{ color: 'white', fontSize: 14 }} />;
+    //         case "POST_COMMENTED":
+    //             return <CommentIcon sx={{ color: 'white', fontSize: 14 }} />;
+    //         case "POST_REACTED":
+    //             return reactionType;
+    //         case "COMMENT_REACTED":
+    //             return reactionType;
+    //         case "POST_SHARED":
+    //             return <ReplyIcon sx={{ color: 'white', fontSize: 14 }} />;
 
-    // Filter notifications
-    const filteredNotifications = activeTab === 'unread'
-        ? notifications.filter(n => n.status === NotificationStatus.UNREAD)
-        : notifications;
+    //         case "GROUP_INVITATION":
+    //         case "GROUP_ROLE_CHANGED":
+    //         case "GROUP_OWNERSHIP_TRANSFERRED":
+    //             return <GroupsIcon sx={{ color: 'white', fontSize: 14 }} />;
+    //         default:
+    //             return null;
+    //     }
+    // };
+
+    // No client-side filtering needed - backend already returns filtered data
+    // Just use notifications directly
+
+    // Calculate hasMore for current tab
+    const getTabHasMore = () => {
+        return currentPagination.hasMore;
+    };
 
     // Group notifications by time
     const groupNotificationsByTime = () => {
@@ -205,7 +266,7 @@ export default function NotificationPopup({ onUnreadCountChange }: NotificationP
         const today: Notification[] = [];
         const earlier: Notification[] = [];
 
-        filteredNotifications.forEach(n => {
+        notifications.forEach(n => {
             const notifDate = new Date(n.createdAt);
             const diffHours = (now.getTime() - notifDate.getTime()) / (1000 * 60 * 60);
             if (diffHours < 24) {
@@ -219,20 +280,40 @@ export default function NotificationPopup({ onUnreadCountChange }: NotificationP
     };
 
     const { today, earlier } = groupNotificationsByTime();
+    // // Handle accept/decline group invitation
+    // const handleAcceptInvitedGroup = async (accept: boolean, notificationId: string) => {
+    //     try {
+    //         await notificationService.respondToGroupInvitation(notificationId, accept ? "ACCEPT" : "REJECT");
+    //         setNotifications(prev => prev.map(n => n._id === notificationId
+    //             ? {
+    //                 ...n,
+    //                 actionStatus: accept ? 'ACCEPTED' : 'REJECTED',
+    //                 status: "READ",
+    //                 message: accept ? 'Bạn đã chấp nhận lời mời tham gia nhóm.' : 'Bạn đã từ chối lời mời tham gia nhóm.'
+    //             }
+    //             : n
+    //         ));
+    //     } catch {
+    //         toast.error('Đã có lỗi xảy ra. Vui lòng thử lại sau.');
+    //     }
+
+
+    // }
 
     // Render notification item
     const renderNotificationItem = (notification: Notification) => (
         <ListItemButton
             key={notification._id}
-            // onClick={() => handleNotificationClick(notification)}
+            onClick={() => handleNotificationClick(notification)}
             sx={{
                 py: 1.5,
                 px: 1.5,
                 mx: 1,
+                gap: 1.5,
                 borderRadius: '8px',
-                bgcolor: notification.status === NotificationStatus.UNREAD ? (isDark ? 'rgba(24, 119, 242, 0.15)' : 'rgba(24, 119, 242, 0.08)') : 'transparent',
+                bgcolor: notification.status === "UNREAD" ? (isDark ? alpha(theme.palette.primary.main, 0.15) : alpha(theme.palette.primary.main, 0.08)) : 'transparent',
                 '&:hover': {
-                    bgcolor: notification.status === NotificationStatus.UNREAD ? (isDark ? 'rgba(24, 119, 242, 0.2)' : 'rgba(24, 119, 242, 0.12)') : hoverBg,
+                    bgcolor: notification.status === "UNREAD" ? (isDark ? alpha(theme.palette.primary.main, 0.2) : alpha(theme.palette.primary.main, 0.12)) : 'action.hover',
                 },
             }}
         >
@@ -242,19 +323,21 @@ export default function NotificationPopup({ onUnreadCountChange }: NotificationP
                         src={
                             notification.groupId?.avatar ||
                             notification.senderId?.avatar ||
-                            `https://ui-avatars.com/api/?name=${encodeURIComponent(
-                                notification.senderId?.firstName || 'U'
-                            )}&background=1877f2&color=fff`
+                            ""
                         }
                         sx={{ width: 60, height: 60 }}
                     />
-                    {getNotificationIcon(notification.type) && (
+                    {/* {getNotificationIcon(notification.type, notification.typeReaction) && (
                         <Box
                             sx={{
                                 position: 'absolute',
                                 bottom: -2,
                                 right: -2,
-                                bgcolor: 'primary.main',
+                                bgcolor:
+                                    notification.type === "COMMENT_REPLIED" ? 'green' :
+                                        notification.type === "POST_REACTED" ? theme.palette.background.paper :
+                                            notification.type === "COMMENT_REACTED" ? theme.palette.background.paper :
+                                                notification.type === "POST_COMMENTED" ? 'green' : 'primary.main',
                                 borderRadius: '50%',
                                 width: 24,
                                 height: 24,
@@ -264,9 +347,9 @@ export default function NotificationPopup({ onUnreadCountChange }: NotificationP
                                 border: `2px solid ${theme.palette.background.paper}`,
                             }}
                         >
-                            {getNotificationIcon(notification.type)}
+                            {getNotificationIcon(notification.type, notification.typeReaction)}
                         </Box>
-                    )}
+                    )} */}
                 </Box>
             </ListItemAvatar>
             <ListItemText
@@ -274,7 +357,7 @@ export default function NotificationPopup({ onUnreadCountChange }: NotificationP
                     <Typography
                         sx={{
                             fontSize: 15,
-                            fontWeight: notification.status === NotificationStatus.UNREAD ? 600 : 400,
+                            fontWeight: notification.status === "UNREAD" ? 600 : 400,
                             color: 'text.primary',
                             display: '-webkit-box',
                             WebkitLineClamp: 3,
@@ -288,37 +371,98 @@ export default function NotificationPopup({ onUnreadCountChange }: NotificationP
                 }
                 secondary={
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mt: 0.5 }}>
-                        <Typography
-                            sx={{
-                                fontSize: 13,
-                                color: notification.status === NotificationStatus.UNREAD ? 'primary.main' : 'text.secondary',
-                                fontWeight: notification.status === NotificationStatus.UNREAD ? 600 : 400,
-                            }}
-                        >
-                            {formatTime(notification.createdAt)}
-                        </Typography>
-                        {notification.type === NotificationType.GROUP_INVITATION && notification.actionStatus === 'PENDING' && (
+                        {notification.type === "GROUP_INVITATION" && notification.actionStatus === 'PENDING' ? (
                             <>
-                                <Typography sx={{ color: 'text.secondary', fontSize: 13 }}>·</Typography>
-                                <Typography sx={{ color: 'text.secondary', fontSize: 13 }}>
-                                    {/* {notification.totalReacts || 0} cảm xúc */}
-                                </Typography>
-                                <Typography sx={{ color: 'text.secondary', fontSize: 13 }}>·</Typography>
-                                <Typography sx={{ color: 'text.secondary', fontSize: 13 }}>
-                                    {/* {notification.totalComments || 0} bình luận */}
+
+                                {/* Chấp nhận */}
+                                <Button
+                                    size="small"
+                                    variant="outlined"
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        // handleAcceptInvitedGroup(true, notification._id);
+                                    }}
+                                    sx={{
+                                        textTransform: 'none',
+                                        fontSize: 12,
+                                        borderRadius: 1,
+                                        px: 1,
+                                        color: 'primary.main',
+                                        borderColor: 'primary.main',
+                                        backgroundColor: 'transparent',
+                                        boxShadow: 'none',
+                                        '&:hover': {
+                                            backgroundColor: 'primary.main',
+                                            color: '#fff',
+                                            borderColor: 'primary.main',
+                                            boxShadow: 'none',
+                                        },
+                                    }}
+                                >
+                                    Chấp nhận
+                                </Button>
+
+
+                                {/* Từ chối */}
+                                <Button
+                                    size="small"
+                                    variant="outlined"
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        // handleAcceptInvitedGroup(false, notification._id);
+                                    }}
+                                    sx={{
+                                        textTransform: 'none',
+                                        fontSize: 12,
+                                        borderRadius: 1,
+                                        px: 1,
+                                        color: 'error.main',
+                                        borderColor: 'error.main',
+                                        backgroundColor: 'transparent',
+                                        boxShadow: 'none',
+                                        '&:hover': {
+                                            backgroundColor: 'error.main',
+                                            color: '#fff',
+                                            borderColor: 'error.main',
+                                            boxShadow: 'none',
+                                        },
+                                    }}
+                                >
+                                    Từ chối
+                                </Button>
+
+
+                                <Typography
+                                    sx={{
+                                        fontSize: 13,
+                                        color: notification.status === "UNREAD" ? 'primary.main' : 'text.secondary',
+                                        fontWeight: notification.status === "UNREAD" ? 600 : 400,
+                                    }}
+                                >
+                                    {formatTime(notification.createdAt)}
                                 </Typography>
                             </>
-                        )}
+                        ) :
+                            <Typography
+                                sx={{
+                                    fontSize: 13,
+                                    color: notification.status === "UNREAD" ? 'primary.main' : 'text.secondary',
+                                    fontWeight: notification.status === "UNREAD" ? 600 : 400,
+                                }}
+                            >
+                                {formatTime(notification.createdAt)}
+                            </Typography>
+                        }
                     </Box>
                 }
             />
-            {notification.status === NotificationStatus.UNREAD && (
+            {notification.status === "UNREAD" && (
                 <Box
                     sx={{
                         width: 12,
                         height: 12,
                         borderRadius: '50%',
-                        bgcolor: '#1877f2',
+                        bgcolor: 'primary.main',
                         ml: 1,
                         flexShrink: 0,
                     }}
@@ -335,7 +479,7 @@ export default function NotificationPopup({ onUnreadCountChange }: NotificationP
                 top: 56,
                 right: 0,
                 width: 400,
-                maxHeight: 'calc(100vh - 70px)',
+                maxHeight: '70vh',
                 borderRadius: '8px',
                 display: 'flex',
                 flexDirection: 'column',
@@ -349,30 +493,36 @@ export default function NotificationPopup({ onUnreadCountChange }: NotificationP
                     <Typography sx={{ fontSize: 24, fontWeight: 700, color: 'text.primary' }}>
                         Thông báo
                     </Typography>
-                    <IconButton
-                        size="small"
-                        // onClick={handleMarkAllAsRead}
-                        sx={{
-                            width: 36,
-                            height: 36,
-                            bgcolor: hoverBg,
-                        }}
-                    >
-                        <MoreIcon sx={{ fontSize: 20, color: 'text.primary' }} />
-                    </IconButton>
+                    {!isLoading &&
+                        <IconButton
+                            size="small"
+                            onClick={unreadCount > 0 ? handleMarkAllAsRead : () => { }}
+                            sx={{
+                                width: 36,
+                                height: 36,
+                                bgcolor: 'action.hover',
+                            }}
+                        >
+                            {unreadCount > 0 ?
+                                <DoneAllIcon sx={{ fontSize: 20, color: 'text.primary' }} />
+                                :
+                                <ReadDoneIcon sx={{ fontSize: 20, color: 'text.primary' }} />
+                            }
+                        </IconButton>
+                    }
                 </Box>
 
                 {/* Tabs */}
-                <Box sx={{ display: 'flex', gap: 1.5 }}>
+                <Box sx={{ display: 'flex', gap: 1 }}>
                     <Box
                         onClick={() => setActiveTab('all')}
                         sx={{
-                            px: 2,
-                            py: 1,
+                            px: 1.5,
+                            py: 0.75,
                             borderRadius: '20px',
                             bgcolor: activeTab === 'all' ? selectedBg : 'transparent',
                             color: activeTab === 'all' ? 'primary.main' : 'text.secondary',
-                            fontSize: 15,
+                            fontSize: 14,
                             fontWeight: 600,
                             cursor: 'pointer',
                             transition: 'all 0.15s ease',
@@ -384,12 +534,12 @@ export default function NotificationPopup({ onUnreadCountChange }: NotificationP
                     <Box
                         onClick={() => setActiveTab('unread')}
                         sx={{
-                            px: 2,
-                            py: 1,
+                            px: 1.5,
+                            py: 0.75,
                             borderRadius: '20px',
                             bgcolor: activeTab === 'unread' ? selectedBg : 'transparent',
                             color: activeTab === 'unread' ? 'primary.main' : 'text.secondary',
-                            fontSize: 15,
+                            fontSize: 14,
                             fontWeight: 600,
                             cursor: 'pointer',
                             transition: 'all 0.15s ease',
@@ -398,14 +548,33 @@ export default function NotificationPopup({ onUnreadCountChange }: NotificationP
                     >
                         Chưa đọc
                     </Box>
+                    <Box
+                        onClick={() => setActiveTab('invitations')}
+                        sx={{
+                            px: 1.5,
+                            py: 0.75,
+                            borderRadius: '20px',
+                            bgcolor: activeTab === 'invitations' ? selectedBg : 'transparent',
+                            color: activeTab === 'invitations' ? 'primary.main' : 'text.secondary',
+                            fontSize: 14,
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            transition: 'all 0.15s ease',
+                            '&:hover': { bgcolor: activeTab === 'invitations' ? selectedBg : hoverBg },
+                        }}
+                    >
+                        Lời mời
+                    </Box>
                 </Box>
             </Box>
 
             {/* Notification List */}
             <Box
+                ref={listRef}
                 sx={{
                     flex: 1,
-                    overflow: 'auto',
+                    overflowY: 'auto',
+                    maxHeight: 'calc(100vh - 250px)',
                     '&::-webkit-scrollbar': { width: 8 },
                     '&::-webkit-scrollbar-thumb': {
                         backgroundColor: 'rgba(0,0,0,0.2)',
@@ -426,10 +595,14 @@ export default function NotificationPopup({ onUnreadCountChange }: NotificationP
                             </Box>
                         ))}
                     </Box>
-                ) : filteredNotifications.length === 0 ? (
+                ) : notifications.length === 0 ? (
                     <Box sx={{ p: 4, textAlign: 'center' }}>
                         <Typography sx={{ color: 'text.secondary', fontSize: 15 }}>
-                            {activeTab === 'unread' ? 'Không có thông báo chưa đọc' : 'Chưa có thông báo nào'}
+                            {activeTab === 'unread'
+                                ? 'Không có thông báo chưa đọc'
+                                : activeTab === 'invitations'
+                                    ? 'Không có lời mời nào'
+                                    : 'Chưa có thông báo nào'}
                         </Typography>
                     </Box>
                 ) : (
@@ -440,17 +613,6 @@ export default function NotificationPopup({ onUnreadCountChange }: NotificationP
                                 <Box sx={{ px: 2, py: 1, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                                     <Typography sx={{ fontWeight: 600, fontSize: 17, color: 'text.primary' }}>
                                         Mới
-                                    </Typography>
-                                    <Typography
-                                        onClick={() => router.push('/notifications')}
-                                        sx={{
-                                            color: '#1877f2',
-                                            fontSize: 15,
-                                            cursor: 'pointer',
-                                            '&:hover': { textDecoration: 'underline' }
-                                        }}
-                                    >
-                                        Xem tất cả
                                     </Typography>
                                 </Box>
                                 {today.map(notification => renderNotificationItem(notification))}
@@ -469,28 +631,46 @@ export default function NotificationPopup({ onUnreadCountChange }: NotificationP
                             </>
                         )}
 
-                        {/* If no today notifications but has earlier */}
-                        {today.length === 0 && earlier.length > 0 && (
-                            <Box sx={{ px: 2, py: 1, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                                <Typography sx={{ fontWeight: 600, fontSize: 17, color: '#050505' }}>
-                                    Tất cả thông báo
-                                </Typography>
-                                <Typography
-                                    onClick={() => router.push('/notifications')}
-                                    sx={{
-                                        color: '#1877f2',
-                                        fontSize: 15,
-                                        cursor: 'pointer',
-                                        '&:hover': { textDecoration: 'underline' }
-                                    }}
-                                >
-                                    Xem tất cả
-                                </Typography>
-                            </Box>
-                        )}
                     </List>
                 )}
             </Box>
+
+            {/* Load more button - inside scrollable area */}
+            {getTabHasMore() && (
+                <Box
+                    onClick={loadMoreNotifications}
+                    sx={{
+                        px: 2,
+                        py: 1.5,
+                        mt: 1,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: isLoadingMore ? 'not-allowed' : 'pointer',
+                        borderTop: `1px solid ${alpha(theme.palette.divider, 0.1)}`,
+                        '&:hover': {
+                            bgcolor: isLoadingMore ? 'transparent' : 'action.hover',
+                        },
+                    }}
+                >
+                    {isLoadingMore ? (
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                            <CircularProgress color='primary' size={25} />
+                        </Box>
+                    ) : (
+                        <Typography
+                            sx={{
+                                fontSize: 14,
+                                fontWeight: 500,
+                                color: 'primary.main',
+
+                            }}
+                        >
+                            Xem thông báo trước đó
+                        </Typography>
+                    )}
+                </Box>
+            )}
         </Paper>
     );
 }

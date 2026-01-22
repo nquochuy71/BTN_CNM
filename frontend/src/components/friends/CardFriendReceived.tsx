@@ -94,7 +94,7 @@ export default function CardFriendReceivedComponent({ friend }: { friend: Friend
                     </Typography>
 
                     <Typography variant="body2" color="text.secondary" fontSize={13} sx={{ mb: 1.5 }}>
-                        {0} bạn chung
+                        {friend.mutualFriends || 0} bạn chung
                     </Typography>
 
                     {/* Buttons */}
