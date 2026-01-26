@@ -1544,4 +1544,26 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       return { success: false, viewerCount: 0 };
     }
   }
+
+  // ==================== MESSAGE SOCKET EVENTS ====================
+
+  @SubscribeMessage('message:delete')
+  async handleDeleteMessage(
+    @MessageBody() data: { messageId: string; conversationId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      const deletedMessage = await this.chatService.deleteMessage(data.messageId, userId);
+      this.server.to(`room:${data.conversationId}`).emit('message:deleted', deletedMessage);
+      return { success: true, message: deletedMessage };
+    } catch (err) {
+      this.logger.error('Failed to delete message', err);
+      return { success: false, error: err.message };
+    }
+  }
 }
