@@ -394,4 +394,30 @@ export class ChatService {
       }
     );
   }
+
+  // Create system message (for notifications like theme change, etc.)
+  async createMessage(data: {
+    conversationId: string;
+    senderId: string;
+    type: string;
+    content: string;
+  }) {
+    const messageData: any = {
+      conversationId: new Types.ObjectId(data.conversationId),
+      type: data.type,
+      content: data.content,
+    };
+
+    if (data.senderId === 'system' || data.type === 'SYSTEM') {
+      const conversation = await this.conversationModel.findById(data.conversationId);
+      if (conversation && conversation.participants.length > 0) {
+        messageData.senderId = conversation.participants[0].user;
+      }
+    } else {
+      messageData.senderId = new Types.ObjectId(data.senderId);
+    }
+
+    const message = await this.messageModel.create(messageData);
+    return message;
+  }
 }
