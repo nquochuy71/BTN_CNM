@@ -280,4 +280,36 @@ async isUserAdmin(conversationId: string, userId: string): Promise<boolean> {
   );
   return participant?.isAdmin ?? false;
 }
+// Kick thành viên khỏi nhóm
+async removeMember(conversationId: string, adminUserId: string, targetUserId: string) {
+  const conversation = await this.conversationModel.findById(conversationId);
+  if (!conversation) {
+    throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+  }
+
+  if (conversation.type !== 'GROUP') {
+    throw new BadRequestException('Chỉ có thể kick thành viên từ nhóm chat');
+  }
+
+  const isAdmin = await this.isUserAdmin(conversationId, adminUserId);
+  if (!isAdmin) {
+    throw new ForbiddenException('Chỉ admin mới có thể kick thành viên');
+  }
+
+  // Cannot kick creator
+  if (conversation.creator?.toString() === targetUserId) {
+    throw new ForbiddenException('Không thể kick người tạo nhóm');
+  }
+
+  const kickedAt = new Date();
+
+  return await this.conversationModel
+    .findOneAndUpdate(
+      { _id: conversationId, 'participants.user': new Types.ObjectId(targetUserId) },
+      { $set: { 'participants.$.kickedAt': kickedAt } },
+      { new: true }
+    )
+    .populate('participants.user', 'firstName lastName username avatar')
+    .exec();
+}
 }

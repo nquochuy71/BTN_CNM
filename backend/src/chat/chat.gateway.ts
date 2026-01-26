@@ -633,4 +633,59 @@ async handleAddMember(
     return { success: false, error: err.message };
   }
 }
+@SubscribeMessage('conversation:member:remove')
+async handleRemoveMember(
+  @MessageBody() data: { conversationId: string; targetUserId: string },
+  @ConnectedSocket() client: Socket
+) {
+  const userId = client.data.userId;
+  if (!userId) {
+    return { success: false, error: 'User not authenticated' };
+  }
+
+  try {
+    const kicker = await this.accountModel.findById(userId);
+    const kicked = await this.accountModel.findById(data.targetUserId);
+    const kickerName = kicker ? `${kicker.firstName} ${kicker.lastName}` : 'Ai đó';
+    const kickedName = kicked ? `${kicked.firstName} ${kicked.lastName}` : 'Ai đó';
+
+    const updated = await this.conversationService.removeMember(
+      data.conversationId,
+      userId,
+      data.targetUserId
+    );
+
+    const systemMsg = await this.chatService.sendSystemMessage(
+      data.conversationId,
+      `${kickerName} đã xóa ${kickedName} khỏi nhóm`
+    );
+    this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+
+    this.server.to(`room:${data.conversationId}`).emit('conversation:member:removed', {
+      conversation: updated,
+      removedUserId: data.targetUserId,
+      removedByUserId: userId,
+    });
+
+    // Remove kicked member from room
+    const kickedUserSockets = userSockets.get(data.targetUserId);
+    if (kickedUserSockets && kickedUserSockets.size > 0) {
+      kickedUserSockets.forEach((socketId) => {
+        const socket = this.server.sockets.sockets?.get(socketId);
+        if (socket) {
+          socket.leave(`room:${data.conversationId}`);
+          socket.emit('conversation:kicked', {
+            conversationId: data.conversationId,
+            kickedByUserId: userId,
+            kickedByName: kickerName,
+          });
+        }
+      });
+    }
+
+    return { success: true, conversation: updated };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
 }
