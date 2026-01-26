@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { CreateConversationDto } from './dto/create-conversation.dto';
 import {
   UpdateConversationDto,
@@ -147,4 +147,31 @@ export class ConversationService {
   const saved = await group.save();
   return this.findById(saved._id.toString());
   }
+  async isUserInConversation(conversationId: string, userId: string): Promise<boolean> {
+  const conversation = await this.conversationModel.findById(conversationId);
+  if (!conversation) return false;
+
+  return conversation.participants.some(
+    (p) => p.user.toString() === userId && !p.kickedAt && !p.leftAt
+  );
+}
+  async updateGroupName(conversationId: string, userId: string, name: string) {
+  const conversation = await this.conversationModel.findById(conversationId);
+  if (!conversation) {
+    throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+  }
+
+  if (conversation.type !== 'GROUP') {
+    throw new BadRequestException('Chỉ có thể đổi tên cho nhóm chat');
+  }
+
+  const isInConversation = await this.isUserInConversation(conversationId, userId);
+  if (!isInConversation) {
+    throw new ForbiddenException('Bạn không phải thành viên của nhóm này');
+  }
+
+  return await this.conversationModel
+    .findByIdAndUpdate(conversationId, { $set: { nickname: name } }, { new: true })
+    .exec();
+}
 }

@@ -514,4 +514,40 @@ async handleTypingStop(
     userId,
   });
 }
+@SubscribeMessage('conversation:name')
+async handleGroupNameChange(
+  @MessageBody() data: { conversationId: string; name: string },
+  @ConnectedSocket() client: Socket
+) {
+  const userId = client.data.userId;
+  if (!userId) {
+    return { success: false, error: 'User not authenticated' };
+  }
+
+  try {
+    const updated = await this.conversationService.updateGroupName(
+      data.conversationId,
+      userId,
+      data.name
+    );
+
+    this.server.to(`room:${data.conversationId}`).emit('conversation:name:updated', {
+      conversation: updated,
+      name: data.name,
+    });
+
+    // Send system message
+    const user = await this.accountModel.findById(userId);
+    const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
+    const systemMsg = await this.chatService.sendSystemMessage(
+      data.conversationId,
+      `${userName} đã đổi tên nhóm thành "${data.name}"`
+    );
+    this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+
+    return { success: true, conversation: updated };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
 }
