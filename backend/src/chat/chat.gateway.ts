@@ -1530,4 +1530,18 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.livestreamBroadcasters.delete(data.postId);
     this.livestreamViewers.delete(data.postId);
   }
+
+  @SubscribeMessage('livestream:viewer-count')
+  async handleLivestreamViewerCount(
+    @MessageBody() data: { postId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    try {
+      const viewerCount = this.livestreamViewers.get(data.postId)?.size || 0;
+      return { success: true, viewerCount };
+    } catch (err) {
+      this.logger.error('[Livestream] Error in viewer-count:', err);
+      return { success: false, viewerCount: 0 };
+    }
+  }
 }
