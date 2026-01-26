@@ -1105,4 +1105,22 @@ async handleCallAnswer(@MessageBody() data: AnswerPayload, @ConnectedSocket() cl
     });
   }
 }
+
+@SubscribeMessage('call:ice-candidate')
+async handleIceCandidate(
+  @MessageBody() data: IceCandidatePayload,
+  @ConnectedSocket() client: Socket
+) {
+  const fromUserId = client.data.userId;
+  const targetSockets = userSockets.get(data.toUserId);
+
+  if (targetSockets) {
+    targetSockets.forEach((socketId) => {
+      this.server.to(socketId).emit('call:ice-candidate', {
+        fromUserId,
+        candidate: data.candidate,
+      });
+    });
+  }
+}
 }
