@@ -152,6 +152,25 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         client.join(`room:${conv._id.toString()}`);
         console.log(`User ${userId} joined room: room:${conv._id.toString()}`);
       });
+
+      // CHECK PENDING CALLS (Persistence)
+      const pendingCall = pendingCalls.get(userId);
+      if (pendingCall) {
+        // Check expiry (e.g. 45 seconds)
+        if (Date.now() - pendingCall.timestamp < 45000) {
+          const callerProfile = await this.getSenderProfile(pendingCall.fromUserId);
+          client.emit('call:incoming', {
+            fromUserId: pendingCall.fromUserId,
+            callerName: callerProfile.name,
+            callerAvatar: callerProfile.avatar,
+            offer: pendingCall.offer,
+            conversationId: pendingCall.conversationId,
+          });
+          this.logger.log(`Re-emitted pending call to ${userId}`);
+        } else {
+          pendingCalls.delete(userId);
+        }
+      }
     } catch (error) {
       this.logger.error('Connection error:', error);
     }
