@@ -1087,4 +1087,22 @@ async handleCallStart(@MessageBody() data: CallPayload, @ConnectedSocket() clien
     return { success: false, reason: 'User offline (Calling...)' };
   }
 }
+
+@SubscribeMessage('call:answer')
+async handleCallAnswer(@MessageBody() data: AnswerPayload, @ConnectedSocket() client: Socket) {
+  const fromUserId = client.data.userId;
+
+  // Call accepted, remove pending
+  pendingCalls.delete(fromUserId);
+
+  const callerSockets = userSockets.get(data.toUserId);
+  if (callerSockets) {
+    callerSockets.forEach((socketId) => {
+      this.server.to(socketId).emit('call:accepted', {
+        fromUserId,
+        answer: data.answer,
+      });
+    });
+  }
+}
 }
