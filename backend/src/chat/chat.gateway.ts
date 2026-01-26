@@ -584,4 +584,53 @@ async handleGroupAvatarChange(
     return { success: false, error: err.message };
   }
 }
+@SubscribeMessage('conversation:member:add')
+async handleAddMember(
+  @MessageBody() data: { conversationId: string; newUserId: string },
+  @ConnectedSocket() client: Socket
+) {
+  const userId = client.data.userId;
+  if (!userId) {
+    return { success: false, error: 'User not authenticated' };
+  }
+
+  try {
+    const updated = await this.conversationService.addMember(
+      data.conversationId,
+      userId,
+      data.newUserId
+    );
+
+    const adder = await this.accountModel.findById(userId);
+    const added = await this.accountModel.findById(data.newUserId);
+    const adderName = adder ? `${adder.firstName} ${adder.lastName}` : 'Ai đó';
+    const addedName = added ? `${added.firstName} ${added.lastName}` : 'Ai đó';
+
+    const systemMsg = await this.chatService.sendSystemMessage(
+      data.conversationId,
+      `${adderName} đã thêm ${addedName} vào nhóm`
+    );
+    this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+
+    this.server.to(`room:${data.conversationId}`).emit('conversation:member:added', {
+      conversation: updated,
+      newUserId: data.newUserId,
+    });
+
+    // Join new member to room
+    const newUserSockets = userSockets.get(data.newUserId);
+    if (newUserSockets && newUserSockets.size > 0) {
+      newUserSockets.forEach((socketId) => {
+        const socket = this.server.sockets.sockets?.get(socketId);
+        if (socket) {
+          socket.join(`room:${data.conversationId}`);
+        }
+      });
+    }
+
+    return { success: true, conversation: updated };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
 }

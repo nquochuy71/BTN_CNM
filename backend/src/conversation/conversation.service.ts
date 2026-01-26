@@ -193,4 +193,91 @@ async updateGroupAvatar(conversationId: string, userId: string, avatarUrl: strin
     .findByIdAndUpdate(conversationId, { $set: { avatar: avatarUrl } }, { new: true })
     .exec();
 }
+async addMember(conversationId: string, requestUserId: string, newUserId: string) {
+  if (!Types.ObjectId.isValid(newUserId)) {
+    throw new BadRequestException('ID người dùng không hợp lệ');
+  }
+
+  const conversation = await this.conversationModel.findById(conversationId);
+  if (!conversation) {
+    throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+  }
+
+  if (conversation.type !== 'GROUP') {
+    throw new BadRequestException('Chỉ có thể thêm thành viên vào nhóm chat');
+  }
+
+  const isAdmin = await this.isUserAdmin(conversationId, requestUserId);
+  const allowMembersToAdd = conversation.settings?.allowMembersToAdd ?? true;
+
+  if (!allowMembersToAdd && !isAdmin) {
+    throw new ForbiddenException('Chỉ quản trị viên mới có thể thêm thành viên');
+  }
+
+  const isMember = conversation.participants.some(
+    (p) => p.user.toString() === requestUserId && !p.kickedAt && !p.leftAt
+  );
+  if (!isMember) {
+    throw new ForbiddenException('Bạn không phải thành viên của nhóm này');
+  }
+
+  const existingMember = conversation.participants.find((p) => p.user.toString() === newUserId);
+
+  if (existingMember && !existingMember.kickedAt && !existingMember.leftAt) {
+    throw new BadRequestException('Người dùng đã là thành viên của nhóm');
+  }
+
+  const newUserObjectId = new Types.ObjectId(newUserId);
+
+  // Re-add if previously kicked or left
+  if (existingMember && (existingMember.kickedAt || existingMember.leftAt)) {
+    return await this.conversationModel
+      .findByIdAndUpdate(
+        conversationId,
+        {
+          $set: {
+            'participants.$[elem].kickedAt': null,
+            'participants.$[elem].leftAt': null,
+            'participants.$[elem].joinedAt': new Date(),
+          },
+        },
+        {
+          new: true,
+          arrayFilters: [{ 'elem.user': newUserObjectId }],
+        }
+      )
+      .populate('participants.user', 'firstName lastName username avatar')
+      .exec();
+  }
+
+  // Add new member
+  return await this.conversationModel
+    .findByIdAndUpdate(
+      conversationId,
+      {
+        $push: {
+          participants: {
+            user: newUserObjectId,
+            joinedAt: new Date(),
+            isAdmin: false,
+            nickname: '',
+          },
+        },
+      },
+      { new: true }
+    )
+    .populate('participants.user', 'firstName lastName username avatar')
+    .exec();
+}
+
+// Helper method
+async isUserAdmin(conversationId: string, userId: string): Promise<boolean> {
+  const conversation = await this.conversationModel.findById(conversationId);
+  if (!conversation) return false;
+
+  const participant = conversation.participants.find(
+    (p) => p.user.toString() === userId && !p.kickedAt && !p.leftAt
+  );
+  return participant?.isAdmin ?? false;
+}
 }
