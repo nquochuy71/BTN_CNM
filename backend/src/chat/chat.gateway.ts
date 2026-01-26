@@ -904,4 +904,34 @@ async handleCreateGroup(
     return { success: false, error: err.message };
   }
 }
+
+// Toggle mute notification for a conversation
+@SubscribeMessage('conversation:toggle-mute')
+async handleToggleMute(
+  @MessageBody() data: { conversationId: string },
+  @ConnectedSocket() client: Socket
+) {
+  const userId = client.data.userId;
+  if (!userId) {
+    return { success: false, error: 'User not authenticated' };
+  }
+
+  try {
+    const result = await this.conversationService.toggleMuteNotification(
+      data.conversationId,
+      userId
+    );
+
+    this.server.to(`user:${userId}`).emit('conversation:mute:updated', {
+      conversationId: data.conversationId,
+      userId,
+      isMuted: result.isMuted,
+    });
+
+    return { success: true, isMuted: result.isMuted };
+  } catch (err) {
+    this.logger.error('Failed to toggle mute', err);
+    return { success: false, error: err.message };
+  }
+}
 }

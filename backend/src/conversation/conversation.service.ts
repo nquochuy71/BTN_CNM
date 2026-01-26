@@ -439,4 +439,43 @@ async updateSettings(conversationId: string, userId: string, settings: Record<st
     .findByIdAndUpdate(conversationId, { $set: { settings: { ...settings } } }, { new: true })
     .exec();
 }
+
+// Toggle mute notification
+async toggleMuteNotification(
+  conversationId: string,
+  userId: string
+): Promise<{ isMuted: boolean }> {
+  const userObjectId = new Types.ObjectId(userId);
+  const conversation = await this.conversationModel.findById(conversationId);
+
+  if (!conversation) {
+    throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+  }
+
+  const isInConversation = await this.isUserInConversation(conversationId, userId);
+  if (!isInConversation) {
+    throw new ForbiddenException('Bạn không phải thành viên của cuộc trò chuyện này');
+  }
+
+  const isMuted = conversation.mutedBy?.some((id) => id.toString() === userId);
+
+  if (isMuted) {
+    await this.conversationModel.findByIdAndUpdate(conversationId, {
+      $pull: { mutedBy: userObjectId },
+    });
+    return { isMuted: false };
+  } else {
+    await this.conversationModel.findByIdAndUpdate(conversationId, {
+      $addToSet: { mutedBy: userObjectId },
+    });
+    return { isMuted: true };
+  }
+}
+
+// Check if conversation is muted
+async isConversationMuted(conversationId: string, userId: string): Promise<boolean> {
+  const conversation = await this.conversationModel.findById(conversationId);
+  if (!conversation) return false;
+  return conversation.mutedBy?.some((id) => id.toString() === userId) ?? false;
+}
 }
