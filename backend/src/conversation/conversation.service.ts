@@ -405,4 +405,26 @@ async updateAdminStatus(
     .populate('participants.user', 'firstName lastName username avatar')
     .exec();
 }
+
+// Đổi nickname của member
+async updateMemberNickname(
+  conversationId: string,
+  userId: string,
+  targetUserId: string,
+  nickname: string
+) {
+  const isInConversation = await this.isUserInConversation(conversationId, userId);
+  if (!isInConversation) {
+    throw new ForbiddenException('Bạn không phải thành viên của cuộc trò chuyện này');
+  }
+
+  return await this.conversationModel
+    .findOneAndUpdate(
+      { _id: conversationId, 'participants.user': targetUserId },
+      { $set: { 'participants.$.nickname': nickname } },
+      { new: true }
+    )
+    .populate('participants.user', 'firstName lastName username avatar')
+    .exec();
+}
 }

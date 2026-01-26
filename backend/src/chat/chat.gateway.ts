@@ -747,4 +747,47 @@ async handleAdminChange(
     return { success: false, error: err.message };
   }
 }
+
+// Thay đổi nickname của member
+@SubscribeMessage('conversation:nickname')
+async handleNicknameChange(
+  @MessageBody() data: { conversationId: string; targetUserId: string; nickname: string },
+  @ConnectedSocket() client: Socket
+) {
+  const userId = client.data.userId;
+  if (!userId) {
+    return { success: false, error: 'User not authenticated' };
+  }
+
+  try {
+    const updated = await this.conversationService.updateMemberNickname(
+      data.conversationId,
+      userId,
+      data.targetUserId,
+      data.nickname
+    );
+
+    this.server.to(`room:${data.conversationId}`).emit('conversation:nickname:updated', {
+      conversation: updated,
+      targetUserId: data.targetUserId,
+      nickname: data.nickname,
+    });
+
+    const user = await this.accountModel.findById(userId);
+    const target = await this.accountModel.findById(data.targetUserId);
+    const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
+    const targetName = target ? `${target.firstName} ${target.lastName}` : 'Ai đó';
+    const nicknameText = data.nickname ? `thành "${data.nickname}"` : '(đã xóa biệt danh)';
+
+    const systemMsg = await this.chatService.sendSystemMessage(
+      data.conversationId,
+      `${userName} đã đổi biệt danh của ${targetName} ${nicknameText}`
+    );
+    this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+
+    return { success: true, conversation: updated };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
 }
