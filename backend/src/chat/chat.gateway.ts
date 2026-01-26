@@ -844,4 +844,64 @@ async handleUpdateSettings(
     return { success: false, error: err.message };
   }
 }
+
+// Tạo nhóm với nhiều thành viên (tối thiểu 3 người)
+@SubscribeMessage('conversation:create-group')
+async handleCreateGroup(
+  @MessageBody() data: { memberIds: string[]; groupName?: string },
+  @ConnectedSocket() client: Socket
+) {
+  const userId = client.data.userId;
+  if (!userId) {
+    return { success: false, error: 'User not authenticated' };
+  }
+
+  if (!data.memberIds || !Array.isArray(data.memberIds) || data.memberIds.length < 2) {
+    return { success: false, error: 'Cần ít nhất 2 thành viên khác để tạo nhóm' };
+  }
+
+  try {
+    const newGroup = await this.conversationService.createGroup(
+      userId,
+      data.memberIds,
+      data.groupName
+    );
+
+    if (!newGroup) {
+      return { success: false, error: 'Không thể tạo nhóm' };
+    }
+
+    // Join creator to room
+    client.join(`room:${newGroup._id.toString()}`);
+
+    // Join all members to room if online
+    for (const memberId of data.memberIds) {
+      const memberSockets = userSockets.get(memberId);
+      if (memberSockets && memberSockets.size > 0) {
+        memberSockets.forEach((socketId) => {
+          const socket = this.server.sockets.sockets?.get(socketId);
+          if (socket) {
+            socket.join(`room:${newGroup._id.toString()}`);
+          }
+        });
+      }
+      this.server.to(`user:${memberId}`).emit('conversation:created', newGroup);
+    }
+
+    this.server.to(`user:${userId}`).emit('conversation:created', newGroup);
+
+    const user = await this.accountModel.findById(userId);
+    const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
+    const systemMsg = await this.chatService.sendSystemMessage(
+      newGroup._id.toString(),
+      `${userName} đã tạo nhóm`
+    );
+    this.server.to(`room:${newGroup._id.toString()}`).emit('message:new', systemMsg);
+
+    return { success: true, conversation: newGroup };
+  } catch (err) {
+    this.logger.error('Failed to create group:', err);
+    return { success: false, error: err.message };
+  }
+}
 }
