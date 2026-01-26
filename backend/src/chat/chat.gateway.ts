@@ -1454,4 +1454,43 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       }
     }
   }
+
+  @SubscribeMessage('livestream:leave')
+  async handleLivestreamLeave(
+    @MessageBody() data: { postId: string; broadcasterId?: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    const roomName = `livestream:${data.postId}`;
+    client.leave(roomName);
+
+    this.logger.log(`[Livestream] User ${userId} left room ${data.postId}`);
+
+    // Remove viewer from Set
+    if (this.livestreamViewers.has(data.postId)) {
+      this.livestreamViewers.get(data.postId)!.delete(userId);
+    }
+
+    const viewerCount = this.livestreamViewers.get(data.postId)?.size || 0;
+
+    // Emit to entire room
+    this.server.to(roomName).emit('livestream:viewers', {
+      postId: data.postId,
+      count: viewerCount,
+    });
+
+    // Also emit directly to broadcaster
+    const broadcasterId = this.livestreamBroadcasters.get(data.postId);
+    if (broadcasterId) {
+      const broadcasterSockets = userSockets.get(broadcasterId);
+      if (broadcasterSockets) {
+        broadcasterSockets.forEach((socketId) => {
+          this.server.to(socketId).emit('livestream:viewers', {
+            postId: data.postId,
+            count: viewerCount,
+          });
+        });
+      }
+    }
+  }
 }
