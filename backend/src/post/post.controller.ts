@@ -21,8 +21,8 @@ export class PostController {
   constructor(private readonly postService: PostService) {}
 
   @Post()
-  create(@Body() createPostDto: CreatePostDto) {
-    return this.postService.create(createPostDto);
+  create(@Body() createPostDto: CreatePostDto, @UserInfo() user: any) {
+    return this.postService.create(createPostDto, user);
   }
 
   @Get()
@@ -56,12 +56,48 @@ export class PostController {
 
   @Get('user/:userId')
   findByUserId(
+    @UserInfo() user: any,
     @Param('userId') userId: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Query('friendIds') friendIds?: string
+  ) {
+    const friends = friendIds ? friendIds.split(',') : [];
+    return this.postService.findByUserId(
+      userId,
+      page ? parseInt(page) : 1,
+      limit ? parseInt(limit) : 10,
+      user?._id,
+      friends
+    );
+  }
+
+  @Get('reels')
+  getReels(
+    @UserInfo() user: any,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Query('friendIds') friendIds?: string
+  ) {
+    const friends = friendIds ? friendIds.split(',') : [];
+    return this.postService.findVideoReels(
+      user._id,
+      page ? parseInt(page) : 1,
+      limit ? parseInt(limit) : 10,
+      friends
+    );
+  }
+
+  @Get('group/:groupId')
+  findByGroupId(
+    @UserInfo() user: any,
+    @Param('groupId') groupId: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string
   ) {
-    return this.postService.findByUserId(
-      userId,
+    return this.postService.findByGroupId(
+      groupId,
+      user._id,
       page ? parseInt(page) : 1,
       limit ? parseInt(limit) : 10
     );

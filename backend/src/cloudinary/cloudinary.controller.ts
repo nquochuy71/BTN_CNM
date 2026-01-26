@@ -22,6 +22,34 @@ export class CloudinaryController {
   constructor(private readonly cloudinaryService: CloudinaryService) {}
 
   /**
+   * Upload multiple media files to Cloudinary
+   * Protected route - requires authentication
+   */
+  @Post('upload')
+  @UseGuards(JwtAuthGuard)
+  @UseInterceptors(FilesInterceptor('files', 10))
+  async uploadMedia(@UploadedFiles() files) {
+    if (!files || files.length === 0) {
+      return { success: false, error: 'No files provided', results: [] };
+    }
+
+    try {
+      const results = await this.cloudinaryService.uploadMultipleMedia(files);
+      return {
+        success: true,
+        message: `Successfully uploaded ${results.length} files`,
+        results,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: 'Upload failed',
+        results: [],
+      };
+    }
+  }
+
+  /**
    * Delete multiple media files from Cloudinary
    * Protected route - requires authentication
    */

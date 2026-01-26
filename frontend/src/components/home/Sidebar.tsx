@@ -1,33 +1,65 @@
 'use client';
 
-import { Box, List, ListItemButton, ListItemIcon, ListItemText, Avatar, Divider } from '@mui/material';
+import { useState } from 'react';
+import { Box, List, ListItemButton, ListItemIcon, ListItemText, Avatar, Divider, Collapse, Typography, useTheme } from '@mui/material';
 import {
-    Person as PersonIcon,
-    Group as GroupIcon,
-    Storefront as StorefrontIcon,
+    Groups as GroupsIcon,
+    People as PeopleIcon,
     OndemandVideo as VideoIcon,
-    Schedule as ScheduleIcon,
     Bookmark as BookmarkIcon,
-    Flag as FlagIcon,
-    CalendarMonth as CalendarIcon,
-    KeyboardArrowDown as ArrowDownIcon
+    KeyboardArrowDown as ArrowDownIcon,
+    KeyboardArrowUp as ArrowUpIcon,
+    SmartToy as AIIcon,
+    Message as MessageIcon,
+    Gamepad as GamepadIcon,
 } from '@mui/icons-material';
 import { useAuthStore } from '@/stores/useAuthStore';
+import { useRouter } from 'next/navigation';
+import { CLIENT_PATH } from '@/constants/paths';
 
 export default function Sidebar() {
     const { user } = useAuthStore();
+    const router = useRouter();
+    const theme = useTheme();
+    const isDark = theme.palette.mode === 'dark';
+    const [expanded, setExpanded] = useState(false);
 
-    const menuItems = [
-        { icon: <PersonIcon />, label: user?.fullName || user?.username || 'User', avatar: true, avatarSrc: user?.avatar },
-        { icon: <GroupIcon />, label: 'Bạn bè' },
-        { icon: <GroupIcon />, label: 'Nhóm' },
-        { icon: <StorefrontIcon />, label: 'Marketplace' },
-        { icon: <VideoIcon />, label: 'Watch' },
-        { icon: <ScheduleIcon />, label: 'Kỷ niệm' },
-        { icon: <BookmarkIcon />, label: 'Đã lưu' },
-        { icon: <FlagIcon />, label: 'Trang' },
-        { icon: <CalendarIcon />, label: 'Sự kiện' },
+    const mainMenuItems = [
+        {
+            icon: null,
+            label: user?.fullName || user?.username || 'User',
+            avatar: true,
+            avatarSrc: user?.avatar,
+            path: user?.username ? CLIENT_PATH.PROFILE_BY_USERNAME(user.username) : '/'
+        },
+        { icon: <PeopleIcon sx={{ fontSize: 28 }} />, label: 'Bạn bè', path: '/friends', color: '#1877f2' },
+        { icon: <GroupsIcon sx={{ fontSize: 28 }} />, label: 'Nhóm', path: '/groups', color: '#1e9f1cff' },
+        { icon: <VideoIcon sx={{ fontSize: 28 }} />, label: 'Watch', path: '/reels', color: '#1877f2' },
+        { icon: <BookmarkIcon sx={{ fontSize: 28 }} />, label: 'Đã lưu', path: '/saved', color: '#a333c8' },
     ];
+
+    const expandedItems = [
+        { icon: <AIIcon sx={{ fontSize: 28 }} />, label: 'Chat với AI', path: '/ai-chat', color: '#00a67e' },
+        { icon: <MessageIcon sx={{ fontSize: 28 }} />, label: 'Messenger', path: '/chat', color: '#0084ff' },
+        { icon: <GamepadIcon sx={{ fontSize: 28 }} />, label: 'Gamestore', path: '/games', color: '#f44336' },
+    ];
+
+    const handleItemClick = async (path: string) => {
+        // if (path === '/ai-chat') {
+        //     try {
+        //         const conversation = await conversationService.createChatbotConversation();
+        //         router.push(`/chat/${conversation._id}`);
+        //     } catch (error) {
+        //         console.error("Failed to create chatbot conversation", error);
+        //     }
+        // } else {
+        //     router.push(path);
+        // }
+        router.push(path);
+    };
+
+    const hoverBgColor = isDark ? 'rgba(255,255,255,0.1)' : '#e4e6eb';
+    const iconBgColor = isDark ? 'rgba(255,255,255,0.1)' : '#e4e6eb';
 
     return (
         <Box
@@ -38,37 +70,43 @@ export default function Sidebar() {
                 left: 0,
                 top: 56,
                 overflowY: 'auto',
-                pt: 2,
+                pt: 1,
                 px: 1,
-                display: { xs: 'none', lg: 'block' },
+                display: { xs: 'none', md: 'block' },
                 '&::-webkit-scrollbar': {
                     width: '8px',
                 },
                 '&::-webkit-scrollbar-thumb': {
-                    backgroundColor: '#b8b8b8',
+                    backgroundColor: 'transparent',
                     borderRadius: '4px',
+                },
+                '&:hover::-webkit-scrollbar-thumb': {
+                    backgroundColor: isDark ? 'rgba(255,255,255,0.2)' : '#bcc0c4',
                 },
             }}
         >
             <List sx={{ p: 0 }}>
-                {menuItems.map((item, index) => (
+                {mainMenuItems.map((item, index) => (
                     <ListItemButton
                         key={index}
+                        onClick={() => handleItemClick(item.path)}
                         sx={{
                             borderRadius: 2,
-                            mb: 0.5,
-                            py: 1.5,
+                            py: 1,
                             '&:hover': {
-                                bgcolor: '#f0f2f5',
+                                bgcolor: hoverBgColor,
                             },
                         }}
                     >
                         {item.avatar ? (
-                            <ListItemIcon sx={{ minWidth: 40 }}>
-                                <Avatar sx={{ width: 36, height: 36 }} src={item.avatarSrc || '/avatar-placeholder.jpg'} />
+                            <ListItemIcon sx={{ minWidth: 44 }}>
+                                <Avatar
+                                    sx={{ width: 36, height: 36 }}
+                                    src={item.avatarSrc || '/avatar-placeholder.jpg'}
+                                />
                             </ListItemIcon>
                         ) : (
-                            <ListItemIcon sx={{ minWidth: 40 }}>
+                            <ListItemIcon sx={{ minWidth: 44 }}>
                                 <Box
                                     sx={{
                                         width: 36,
@@ -76,7 +114,7 @@ export default function Sidebar() {
                                         display: 'flex',
                                         alignItems: 'center',
                                         justifyContent: 'center',
-                                        color: '#1877f2',
+                                        color: item.color || 'primary.main',
                                     }}
                                 >
                                     {item.icon}
@@ -88,23 +126,24 @@ export default function Sidebar() {
                             primaryTypographyProps={{
                                 fontSize: '15px',
                                 fontWeight: 500,
-                                color: '#050505',
+                                color: 'text.primary',
                             }}
                         />
                     </ListItemButton>
                 ))}
 
+                {/* See More / See Less Toggle */}
                 <ListItemButton
+                    onClick={() => setExpanded(!expanded)}
                     sx={{
                         borderRadius: 2,
-                        mb: 0.5,
-                        py: 1.5,
+                        py: 1,
                         '&:hover': {
-                            bgcolor: '#f0f2f5',
+                            bgcolor: hoverBgColor,
                         },
                     }}
                 >
-                    <ListItemIcon sx={{ minWidth: 40 }}>
+                    <ListItemIcon sx={{ minWidth: 44 }}>
                         <Box
                             sx={{
                                 width: 36,
@@ -112,37 +151,86 @@ export default function Sidebar() {
                                 display: 'flex',
                                 alignItems: 'center',
                                 justifyContent: 'center',
-                                bgcolor: '#e4e6eb',
+                                bgcolor: iconBgColor,
                                 borderRadius: '50%',
                             }}
                         >
-                            <ArrowDownIcon />
+                            {expanded ? <ArrowUpIcon sx={{ color: 'text.primary' }} /> : <ArrowDownIcon sx={{ color: 'text.primary' }} />}
                         </Box>
                     </ListItemIcon>
                     <ListItemText
-                        primary="Xem thêm"
+                        primary={expanded ? "Thu gọn" : "Xem thêm"}
                         primaryTypographyProps={{
                             fontSize: '15px',
                             fontWeight: 500,
-                            color: '#050505',
+                            color: 'text.primary',
                         }}
                     />
                 </ListItemButton>
+
+                {/* Expanded Items */}
+                <Collapse in={expanded} timeout="auto" unmountOnExit>
+                    {expandedItems.map((item, index) => (
+                        <ListItemButton
+                            key={index}
+                            onClick={() => handleItemClick(item.path)}
+                            sx={{
+                                borderRadius: 2,
+                                py: 1,
+                                '&:hover': {
+                                    bgcolor: hoverBgColor,
+                                },
+                            }}
+                        >
+                            <ListItemIcon sx={{ minWidth: 44 }}>
+                                <Box
+                                    sx={{
+                                        width: 36,
+                                        height: 36,
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        color: item.color || '#1877f2',
+                                    }}
+                                >
+                                    {item.icon}
+                                </Box>
+                            </ListItemIcon>
+                            <ListItemText
+                                primary={item.label}
+                                primaryTypographyProps={{
+                                    fontSize: '15px',
+                                    fontWeight: 500,
+                                    color: 'text.primary',
+                                }}
+                            />
+                        </ListItemButton>
+                    ))}
+                </Collapse>
             </List>
 
-            <Divider sx={{ my: 2 }} />
+            <Divider sx={{ my: 1.5, mx: 1 }} />
 
-            <Box sx={{ px: 2, py: 1 }}>
-                <Box
-                    sx={{
-                        fontSize: '17px',
-                        fontWeight: 600,
-                        color: '#65676b',
-                        mb: 1,
-                    }}
-                >
-                    Lối tắt của bạn
+            {/* Your Groups Section */}
+            <Box sx={{ px: 1 }}>
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1, px: 1 }}>
+                    <Typography
+                        sx={{
+                            fontSize: '17px',
+                            fontWeight: 600,
+                            color: 'text.secondary',
+                        }}
+                    >
+                        Lối tắt của bạn
+                    </Typography>
                 </Box>
+            </Box>
+
+            {/* Footer */}
+            <Box sx={{ px: 2, py: 2, mt: 2 }}>
+                <Typography sx={{ fontSize: 12, color: 'text.secondary', lineHeight: 1.5 }}>
+                    Quyền riêng tư · Điều khoản · Quảng cáo · Lựa chọn quảng cáo · Cookie · Xem thêm · Meta © 2024
+                </Typography>
             </Box>
         </Box>
     );

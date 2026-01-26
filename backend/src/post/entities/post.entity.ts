@@ -8,12 +8,17 @@ export enum PostPrivacy {
   PRIVATE = 'PRIVATE',
   PUBLIC = 'PUBLIC',
   FRIEND = 'FRIEND',
-  GROUP = 'GROUP', // Group posts
 }
 
 export enum MediaType {
   IMAGE = 'IMAGE',
   VIDEO = 'VIDEO',
+}
+
+export enum PostType {
+  POST = 'POST',
+  LIVESTREAM = 'LIVESTREAM',
+  SHARE = 'SHARE',
 }
 
 export interface MediaItem {
@@ -32,15 +37,14 @@ export class Post {
   @Prop({ enum: PostPrivacy, default: PostPrivacy.PUBLIC })
   privacy: PostPrivacy;
 
+  @Prop({ enum: PostType, default: PostType.POST })
+  type: PostType;
+
   @Prop()
   content: string;
 
   @Prop({ type: mongoose.Schema.Types.ObjectId, ref: Account.name, required: true })
   userId: mongoose.Schema.Types.ObjectId;
-
-  // Group post reference
-  @Prop({ type: mongoose.Schema.Types.ObjectId, ref: 'Group', default: null })
-  groupId: mongoose.Schema.Types.ObjectId | null;
 
   // Anonymous post in group
   @Prop({ type: Boolean, default: false })
