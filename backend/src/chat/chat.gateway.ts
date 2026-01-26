@@ -157,13 +157,26 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
 
     try {
-      // Check if conversation is blocked
-      const conversations = await this.conversationService.findConversationByUserId(userId);
-      const conversation = conversations.find(
-        (c) => c._id.toString() === data.conversationId.toString()
+      const conversation = await this.conversationService.findById(data.conversationId.toString());
+
+      if (!conversation) {
+        return { success: false, error: 'Conversation not found' };
+      }
+
+      // Check if user is kicked or left
+      const senderParticipant = conversation.participants.find(
+        (p: any) => p.user._id.toString() === userId.toString()
       );
 
-      if (conversation?.isBlocked) {
+      if (!senderParticipant || senderParticipant.kickedAt || senderParticipant.leftAt) {
+        client.leave(`room:${data.conversationId.toString()}`);
+        return {
+          success: false,
+          error: 'You are not allowed to send messages in this conversation',
+        };
+      }
+
+      if (conversation.isBlocked) {
         return {
           success: false,
           error: 'Cuộc trò chuyện đã bị chặn, không thể gửi tin nhắn',
@@ -173,15 +186,44 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
       const savedMessage = await this.chatService.sendMessage(data);
 
-      this.server.to(`room:${data.conversationId.toString()}`).emit('message:new', savedMessage);
+      // Increment unread count BEFORE emitting
+      const updatedUnreadCount = await this.conversationService.incrementUnreadCount(
+        data.conversationId.toString(),
+        userId
+      );
+
+      const messageToEmit = {
+        ...savedMessage.toObject(),
+        conversationId: data.conversationId.toString(),
+        _unreadCount: updatedUnreadCount?.unreadCount,
+      };
+
+      // Only emit to active participants
+      const activeParticipants = conversation.participants.filter(
+        (p: any) => !p.kickedAt && !p.leftAt
+      );
+
+      activeParticipants.forEach((participant: any) => {
+        const participantId = participant.user._id.toString();
+        const participantSockets = userSockets.get(participantId);
+        const isMuted = conversation.mutedBy?.some((id: any) => id.toString() === participantId);
+
+        const messageWithMuted = {
+          ...messageToEmit,
+          isMuted: isMuted ? true : false
+        };
+
+        if (participantSockets && participantSockets.size > 0) {
+          participantSockets.forEach((socketId) => {
+            this.server.to(socketId).emit('message:new', messageWithMuted);
+          });
+        }
+      });
 
       await this.conversationService.updateLastMessage(
         data.conversationId.toString(),
         savedMessage._id.toString()
       );
-
-      // Auto mark read for sender
-      await this.conversationService.markAsRead(data.conversationId.toString(), userId);
 
       return { success: true, message: savedMessage };
     } catch (err) {
