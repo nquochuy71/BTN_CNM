@@ -312,4 +312,55 @@ async removeMember(conversationId: string, adminUserId: string, targetUserId: st
     .populate('participants.user', 'firstName lastName username avatar')
     .exec();
 }
+async leaveGroup(conversationId: string, userId: string) {
+  const conversation = await this.conversationModel.findById(conversationId);
+  if (!conversation) {
+    throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+  }
+
+  if (conversation.type !== 'GROUP') {
+    throw new BadRequestException('Chỉ có thể rời khỏi nhóm chat');
+  }
+
+  const participant = conversation.participants.find(
+    (p) => p.user.toString() === userId && !p.kickedAt && !p.leftAt
+  );
+  if (!participant) {
+    throw new BadRequestException('Bạn không phải thành viên của nhóm này');
+  }
+
+  const userObjectId = new Types.ObjectId(userId);
+  const leftAt = new Date();
+
+  // If is creator, transfer to another admin or member
+  if (conversation.creator?.toString() === userId) {
+    const activeMembers = conversation.participants.filter(
+      (p) => !p.kickedAt && !p.leftAt && p.user.toString() !== userId
+    );
+
+    if (activeMembers.length > 0) {
+      const otherAdmins = activeMembers.filter((p) => p.isAdmin);
+      const newCreator = otherAdmins.length > 0 ? otherAdmins[0] : activeMembers[0];
+
+      await this.conversationModel.findOneAndUpdate(
+        { _id: conversationId, 'participants.user': newCreator.user },
+        {
+          $set: {
+            creator: newCreator.user,
+            'participants.$.isAdmin': true,
+          },
+        }
+      );
+    }
+  }
+
+  return await this.conversationModel
+    .findOneAndUpdate(
+      { _id: conversationId, 'participants.user': userObjectId },
+      { $set: { 'participants.$.leftAt': leftAt } },
+      { new: true }
+    )
+    .populate('participants.user', 'firstName lastName username avatar')
+    .exec();
+}
 }

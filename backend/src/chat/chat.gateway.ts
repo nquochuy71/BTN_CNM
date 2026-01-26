@@ -688,4 +688,38 @@ async handleRemoveMember(
     return { success: false, error: err.message };
   }
 }
+@SubscribeMessage('conversation:leave')
+async handleLeaveGroup(
+  @MessageBody() data: { conversationId: string },
+  @ConnectedSocket() client: Socket
+) {
+  const userId = client.data.userId;
+  if (!userId) {
+    return { success: false, error: 'User not authenticated' };
+  }
+
+  try {
+    const user = await this.accountModel.findById(userId);
+    const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
+
+    const updated = await this.conversationService.leaveGroup(data.conversationId, userId);
+
+    const systemMsg = await this.chatService.sendSystemMessage(
+      data.conversationId,
+      `${userName} đã rời khỏi nhóm`
+    );
+    this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+
+    this.server.to(`room:${data.conversationId}`).emit('conversation:member:left', {
+      conversation: updated,
+      leftUserId: userId,
+    });
+
+    client.leave(`room:${data.conversationId}`);
+
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
 }
