@@ -363,4 +363,46 @@ async leaveGroup(conversationId: string, userId: string) {
     .populate('participants.user', 'firstName lastName username avatar')
     .exec();
 }
+
+// Phân quyền admin (tối đa 3 người)
+async updateAdminStatus(
+  conversationId: string,
+  adminUserId: string,
+  targetUserId: string,
+  isAdmin: boolean
+) {
+  const conversation = await this.conversationModel.findById(conversationId);
+  if (!conversation) {
+    throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+  }
+
+  if (conversation.type !== 'GROUP') {
+    throw new BadRequestException('Chỉ có thể phân quyền trong nhóm chat');
+  }
+
+  const currentUserIsAdmin = await this.isUserAdmin(conversationId, adminUserId);
+  if (!currentUserIsAdmin) {
+    throw new ForbiddenException('Chỉ admin mới có thể phân quyền');
+  }
+
+  if (isAdmin) {
+    const currentAdminCount = conversation.participants.filter((p) => p.isAdmin).length;
+    if (currentAdminCount >= 3) {
+      throw new BadRequestException('Đã đạt giới hạn tối đa 3 admin');
+    }
+  }
+
+  if (!isAdmin && conversation.creator?.toString() === targetUserId) {
+    throw new ForbiddenException('Không thể bỏ quyền admin của người tạo nhóm');
+  }
+
+  return await this.conversationModel
+    .findOneAndUpdate(
+      { _id: conversationId, 'participants.user': targetUserId },
+      { $set: { 'participants.$.isAdmin': isAdmin } },
+      { new: true }
+    )
+    .populate('participants.user', 'firstName lastName username avatar')
+    .exec();
+}
 }

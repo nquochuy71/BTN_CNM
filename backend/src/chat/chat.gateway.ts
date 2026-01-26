@@ -722,4 +722,29 @@ async handleLeaveGroup(
     return { success: false, error: err.message };
   }
 }
+
+// Phân quyền admin
+@SubscribeMessage('conversation:admin')
+async handleAdminChange(
+  @MessageBody() data: { conversationId: string; targetUserId: string; isAdmin: boolean },
+  @ConnectedSocket() client: Socket
+) {
+  const userId = client.data.userId;
+  if (!userId) {
+    return { success: false, error: 'User not authenticated' };
+  }
+
+  try {
+    const updated = await this.conversationService.updateAdminStatus(
+      data.conversationId,
+      userId,
+      data.targetUserId,
+      data.isAdmin
+    );
+    this.server.to(`room:${data.conversationId}`).emit('conversation:admin:updated', updated);
+    return { success: true, conversation: updated };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
 }
