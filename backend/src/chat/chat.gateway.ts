@@ -271,7 +271,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       );
       this.server.to(`room:${data.conversationId}`).emit('message:edited', {
         messageId: data.messageId,
-        content: updatedMessage.content,
+        content: updatedMessage?.content || '',
         isEdited: true,
       });
       return { success: true, message: updatedMessage };
@@ -486,4 +486,32 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       return { success: false, error: 'Failed to change theme' };
     }
   }
+
+  @SubscribeMessage('typing:start')
+  async handleTypingStart(
+    @MessageBody() data: {conversationId:string},
+    @ConnectedSocket() client: Socket
+  ){
+    const userId = client.data.userId;
+    if(!userId){
+      return;
+    }
+    client.to(`room:${data.conversationId}`).emit('typing:start', {
+    conversationId: data.conversationId,
+    userId,
+  });
+  }
+  @SubscribeMessage('typing:stop')
+async handleTypingStop(
+  @MessageBody() data: { conversationId: string },
+  @ConnectedSocket() client: Socket
+) {
+  const userId = client.data.userId;
+  if (!userId) return;
+
+  client.to(`room:${data.conversationId}`).emit('typing:stop', {
+    conversationId: data.conversationId,
+    userId,
+  });
+}
 }
