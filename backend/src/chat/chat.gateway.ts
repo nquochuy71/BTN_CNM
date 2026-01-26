@@ -976,4 +976,42 @@ async handleToggleMute(
     return { success: false, error: err.message };
   }
 }
+
+// ============ ACTIVITY STATUS TOGGLE ============
+@SubscribeMessage('activity:toggle')
+async handleActivityToggle(
+  @MessageBody() data: { showActivityStatus: boolean },
+  @ConnectedSocket() client: Socket
+) {
+  const userId = client.data.userId;
+  if (!userId) return;
+
+  const account = await this.accountModel.findById(userId).select('status lastActive lastLogin');
+  if (!account) return;
+
+  if (data.showActivityStatus) {
+    if (account.status === 'ACTIVE') {
+      this.server.emit('user:online', {
+        userId,
+        status: 'ACTIVE',
+        lastLogin: account.lastLogin,
+      });
+    } else {
+      this.server.emit('user:offline', {
+        userId,
+        status: 'DEACTIVE',
+        lastActive: account.lastActive,
+      });
+    }
+  } else {
+    this.server.emit('user:offline', {
+      userId,
+      status: 'HIDDEN',
+      lastActive: null,
+    });
+  }
+
+  this.logger.log(`User ${userId} toggled activity status to ${data.showActivityStatus}`);
+  return { success: true };
+}
 }
