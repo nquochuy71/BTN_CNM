@@ -174,4 +174,23 @@ export class ConversationService {
     .findByIdAndUpdate(conversationId, { $set: { nickname: name } }, { new: true })
     .exec();
 }
+async updateGroupAvatar(conversationId: string, userId: string, avatarUrl: string) {
+  const conversation = await this.conversationModel.findById(conversationId);
+  if (!conversation) {
+    throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+  }
+
+  if (conversation.type !== 'GROUP') {
+    throw new BadRequestException('Chỉ có thể đổi avatar cho nhóm chat');
+  }
+
+  const isInConversation = await this.isUserInConversation(conversationId, userId);
+  if (!isInConversation) {
+    throw new ForbiddenException('Bạn không phải thành viên của nhóm này');
+  }
+
+  return await this.conversationModel
+    .findByIdAndUpdate(conversationId, { $set: { avatar: avatarUrl } }, { new: true })
+    .exec();
+}
 }

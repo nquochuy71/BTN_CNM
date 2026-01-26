@@ -550,4 +550,38 @@ async handleGroupNameChange(
     return { success: false, error: err.message };
   }
 }
+@SubscribeMessage('conversation:avatar')
+async handleGroupAvatarChange(
+  @MessageBody() data: { conversationId: string; avatar: string },
+  @ConnectedSocket() client: Socket
+) {
+  const userId = client.data.userId;
+  if (!userId) {
+    return { success: false, error: 'User not authenticated' };
+  }
+
+  try {
+    const updated = await this.conversationService.updateGroupAvatar(
+      data.conversationId,
+      userId,
+      data.avatar
+    );
+
+    const user = await this.accountModel.findById(userId);
+    const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
+    const systemMsg = await this.chatService.sendSystemMessage(
+      data.conversationId,
+      `${userName} đã thay đổi ảnh đại diện nhóm`
+    );
+    this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+
+    this.server.to(`room:${data.conversationId}`).emit('conversation:avatar:updated', {
+      conversation: updated,
+      updatedBy: userId,
+    });
+    return { success: true, conversation: updated };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
 }
