@@ -69,6 +69,11 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   server: Server;
   private logger = new Logger('ChatGateway');
 
+  // Map to store broadcaster ID for each livestream
+  private livestreamBroadcasters = new Map<string, string>(); // postId -> broadcasterId
+  // Map to store viewer IDs for each livestream
+  private livestreamViewers = new Map<string, Set<string>>(); // postId -> Set of viewer userIds
+
   constructor(
     private readonly conversationService: ConversationService,
     private readonly chatService: ChatService,
@@ -89,6 +94,12 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       this.logger.error('Failed to get user profile:', err);
     }
     return { name: 'Người dùng', avatar: '' };
+  }
+
+  // Helper: Get user display name
+  private async getUserDisplayName(userId: string): Promise<string> {
+    const profile = await this.getSenderProfile(userId);
+    return profile.name;
   }
 
   async handleConnection(client: Socket) {
@@ -254,7 +265,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
         const messageWithMuted = {
           ...messageToEmit,
-          isMuted: isMuted ? true : false
+          isMuted: isMuted ? true : false,
         };
 
         if (participantSockets && participantSockets.size > 0) {
@@ -282,19 +293,51 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @MessageBody() data: { userId: string },
     @ConnectedSocket() client: Socket
   ) {
+    let user;
+    try {
+      user = await this.accountModel
+        .findById(data.userId)
+        .select('lastActive showActivityStatus')
+        .lean();
+    } catch (e) {
+      this.logger.error('Failed to get user', e);
+    }
+
+    // If user has hidden activity status, return as HIDDEN
+    if (user?.showActivityStatus === false) {
+      return {
+        userId: data.userId,
+        isOnline: false,
+        status: 'HIDDEN',
+        lastActive: null,
+      };
+    }
+
     const isOnline = userSockets.has(data.userId) && userSockets.get(data.userId)!.size > 0;
+
     return {
       userId: data.userId,
       isOnline,
       status: isOnline ? 'ACTIVE' : 'DEACTIVE',
+      lastActive: isOnline ? null : user?.lastActive || null,
     };
   }
 
-  // Get list of online users
+  // Get list of online users (excludes users who hide activity status)
   @SubscribeMessage('users:online')
   async handleGetOnlineUsers(@ConnectedSocket() client: Socket) {
     const onlineUserIds = Array.from(userSockets.keys());
-    return { onlineUsers: onlineUserIds };
+
+    const users = await this.accountModel
+      .find({
+        _id: { $in: onlineUserIds },
+        showActivityStatus: { $ne: false },
+      })
+      .select('_id')
+      .lean();
+
+    const visibleOnlineUsers = users.map((u) => u._id.toString());
+    return { onlineUsers: visibleOnlineUsers };
   }
   @SubscribeMessage('message:react')
   async handleReactMessage(
@@ -484,6 +527,86 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
   }
 
+  // ==================== MESSAGE READ STATUS ====================
+
+  // Mark messages as read when user views conversation
+  @SubscribeMessage('message:read')
+  async handleMessageRead(@MessageBody() rawData: any, @ConnectedSocket() client: Socket) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    const data = {
+      conversationId: rawData?.conversationId || rawData?.[0]?.conversationId,
+      messageId: rawData?.messageId || rawData?.[0]?.messageId || undefined,
+    };
+
+    if (!data.conversationId) {
+      return { success: false, error: 'conversationId is required' };
+    }
+
+    try {
+      const result = await this.chatService.markAsRead(data.conversationId, userId, data.messageId);
+
+      const conversationUpdated = await this.conversationService.resetUnreadCount(
+        data.conversationId,
+        userId
+      );
+
+      const readerUser = await this.accountModel
+        .findById(userId)
+        .select('firstName lastName _id avatar');
+      const readByUser = readerUser
+        ? {
+            _id: readerUser._id.toString(),
+            firstName: readerUser.firstName,
+            lastName: readerUser.lastName,
+            avatar: readerUser.avatar,
+          }
+        : null;
+
+      // Emit to OTHER users in the conversation
+      this.server.to(`room:${data.conversationId}`).except(client.id).emit('message:read:updated', {
+        conversationId: data.conversationId,
+        readBy: readByUser,
+        readByUserId: userId,
+        modifiedCount: result.modifiedCount,
+        lastReadMessageId: result.lastReadMessageId,
+        readStatus: result.readStatus,
+      });
+
+      this.server.to(`room:${data.conversationId}`).emit('conversation:unread:reset', {
+        conversationId: data.conversationId,
+        unreadCount: conversationUpdated.unreadCount,
+      });
+
+      return { success: true, ...result };
+    } catch (err) {
+      this.logger.error('Failed to mark as read', err);
+      return { success: false, error: err.message };
+    }
+  }
+
+  // Get read status for conversation
+  @SubscribeMessage('message:read:status')
+  async handleGetReadStatus(
+    @MessageBody() data: { conversationId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      const result = await this.chatService.getReadStatus(data.conversationId);
+      return { success: true, lastMessage: result };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
   // ==================== RECALL MESSAGE ====================
 
   @SubscribeMessage('message:recall')
@@ -575,691 +698,691 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   @SubscribeMessage('typing:start')
   async handleTypingStart(
-    @MessageBody() data: {conversationId:string},
+    @MessageBody() data: { conversationId: string },
     @ConnectedSocket() client: Socket
-  ){
+  ) {
     const userId = client.data.userId;
-    if(!userId){
+    if (!userId) {
       return;
     }
     client.to(`room:${data.conversationId}`).emit('typing:start', {
-    conversationId: data.conversationId,
-    userId,
-  });
+      conversationId: data.conversationId,
+      userId,
+    });
   }
   @SubscribeMessage('typing:stop')
-async handleTypingStop(
-  @MessageBody() data: { conversationId: string },
-  @ConnectedSocket() client: Socket
-) {
-  const userId = client.data.userId;
-  if (!userId) return;
+  async handleTypingStop(
+    @MessageBody() data: { conversationId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) return;
 
-  client.to(`room:${data.conversationId}`).emit('typing:stop', {
-    conversationId: data.conversationId,
-    userId,
-  });
-}
-@SubscribeMessage('conversation:name')
-async handleGroupNameChange(
-  @MessageBody() data: { conversationId: string; name: string },
-  @ConnectedSocket() client: Socket
-) {
-  const userId = client.data.userId;
-  if (!userId) {
-    return { success: false, error: 'User not authenticated' };
-  }
-
-  try {
-    const updated = await this.conversationService.updateGroupName(
-      data.conversationId,
+    client.to(`room:${data.conversationId}`).emit('typing:stop', {
+      conversationId: data.conversationId,
       userId,
-      data.name
-    );
-
-    this.server.to(`room:${data.conversationId}`).emit('conversation:name:updated', {
-      conversation: updated,
-      name: data.name,
     });
-
-    // Send system message
-    const user = await this.accountModel.findById(userId);
-    const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
-    const systemMsg = await this.chatService.sendSystemMessage(
-      data.conversationId,
-      `${userName} đã đổi tên nhóm thành "${data.name}"`
-    );
-    this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
-
-    return { success: true, conversation: updated };
-  } catch (err) {
-    return { success: false, error: err.message };
   }
-}
-@SubscribeMessage('conversation:avatar')
-async handleGroupAvatarChange(
-  @MessageBody() data: { conversationId: string; avatar: string },
-  @ConnectedSocket() client: Socket
-) {
-  const userId = client.data.userId;
-  if (!userId) {
-    return { success: false, error: 'User not authenticated' };
-  }
-
-  try {
-    const updated = await this.conversationService.updateGroupAvatar(
-      data.conversationId,
-      userId,
-      data.avatar
-    );
-
-    const user = await this.accountModel.findById(userId);
-    const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
-    const systemMsg = await this.chatService.sendSystemMessage(
-      data.conversationId,
-      `${userName} đã thay đổi ảnh đại diện nhóm`
-    );
-    this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
-
-    this.server.to(`room:${data.conversationId}`).emit('conversation:avatar:updated', {
-      conversation: updated,
-      updatedBy: userId,
-    });
-    return { success: true, conversation: updated };
-  } catch (err) {
-    return { success: false, error: err.message };
-  }
-}
-@SubscribeMessage('conversation:member:add')
-async handleAddMember(
-  @MessageBody() data: { conversationId: string; newUserId: string },
-  @ConnectedSocket() client: Socket
-) {
-  const userId = client.data.userId;
-  if (!userId) {
-    return { success: false, error: 'User not authenticated' };
-  }
-
-  try {
-    const updated = await this.conversationService.addMember(
-      data.conversationId,
-      userId,
-      data.newUserId
-    );
-
-    const adder = await this.accountModel.findById(userId);
-    const added = await this.accountModel.findById(data.newUserId);
-    const adderName = adder ? `${adder.firstName} ${adder.lastName}` : 'Ai đó';
-    const addedName = added ? `${added.firstName} ${added.lastName}` : 'Ai đó';
-
-    const systemMsg = await this.chatService.sendSystemMessage(
-      data.conversationId,
-      `${adderName} đã thêm ${addedName} vào nhóm`
-    );
-    this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
-
-    this.server.to(`room:${data.conversationId}`).emit('conversation:member:added', {
-      conversation: updated,
-      newUserId: data.newUserId,
-    });
-
-    // Join new member to room
-    const newUserSockets = userSockets.get(data.newUserId);
-    if (newUserSockets && newUserSockets.size > 0) {
-      newUserSockets.forEach((socketId) => {
-        const socket = this.server.sockets.sockets?.get(socketId);
-        if (socket) {
-          socket.join(`room:${data.conversationId}`);
-        }
-      });
+  @SubscribeMessage('conversation:name')
+  async handleGroupNameChange(
+    @MessageBody() data: { conversationId: string; name: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
     }
 
-    return { success: true, conversation: updated };
-  } catch (err) {
-    return { success: false, error: err.message };
-  }
-}
-@SubscribeMessage('conversation:member:remove')
-async handleRemoveMember(
-  @MessageBody() data: { conversationId: string; targetUserId: string },
-  @ConnectedSocket() client: Socket
-) {
-  const userId = client.data.userId;
-  if (!userId) {
-    return { success: false, error: 'User not authenticated' };
-  }
+    try {
+      const updated = await this.conversationService.updateGroupName(
+        data.conversationId,
+        userId,
+        data.name
+      );
 
-  try {
-    const kicker = await this.accountModel.findById(userId);
-    const kicked = await this.accountModel.findById(data.targetUserId);
-    const kickerName = kicker ? `${kicker.firstName} ${kicker.lastName}` : 'Ai đó';
-    const kickedName = kicked ? `${kicked.firstName} ${kicked.lastName}` : 'Ai đó';
-
-    const updated = await this.conversationService.removeMember(
-      data.conversationId,
-      userId,
-      data.targetUserId
-    );
-
-    const systemMsg = await this.chatService.sendSystemMessage(
-      data.conversationId,
-      `${kickerName} đã xóa ${kickedName} khỏi nhóm`
-    );
-    this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
-
-    this.server.to(`room:${data.conversationId}`).emit('conversation:member:removed', {
-      conversation: updated,
-      removedUserId: data.targetUserId,
-      removedByUserId: userId,
-    });
-
-    // Remove kicked member from room
-    const kickedUserSockets = userSockets.get(data.targetUserId);
-    if (kickedUserSockets && kickedUserSockets.size > 0) {
-      kickedUserSockets.forEach((socketId) => {
-        const socket = this.server.sockets.sockets?.get(socketId);
-        if (socket) {
-          socket.leave(`room:${data.conversationId}`);
-          socket.emit('conversation:kicked', {
-            conversationId: data.conversationId,
-            kickedByUserId: userId,
-            kickedByName: kickerName,
-          });
-        }
+      this.server.to(`room:${data.conversationId}`).emit('conversation:name:updated', {
+        conversation: updated,
+        name: data.name,
       });
-    }
 
-    return { success: true, conversation: updated };
-  } catch (err) {
-    return { success: false, error: err.message };
-  }
-}
-@SubscribeMessage('conversation:leave')
-async handleLeaveGroup(
-  @MessageBody() data: { conversationId: string },
-  @ConnectedSocket() client: Socket
-) {
-  const userId = client.data.userId;
-  if (!userId) {
-    return { success: false, error: 'User not authenticated' };
-  }
-
-  try {
-    const user = await this.accountModel.findById(userId);
-    const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
-
-    const updated = await this.conversationService.leaveGroup(data.conversationId, userId);
-
-    const systemMsg = await this.chatService.sendSystemMessage(
-      data.conversationId,
-      `${userName} đã rời khỏi nhóm`
-    );
-    this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
-
-    this.server.to(`room:${data.conversationId}`).emit('conversation:member:left', {
-      conversation: updated,
-      leftUserId: userId,
-    });
-
-    client.leave(`room:${data.conversationId}`);
-
-    return { success: true };
-  } catch (err) {
-    return { success: false, error: err.message };
-  }
-}
-
-// Phân quyền admin
-@SubscribeMessage('conversation:admin')
-async handleAdminChange(
-  @MessageBody() data: { conversationId: string; targetUserId: string; isAdmin: boolean },
-  @ConnectedSocket() client: Socket
-) {
-  const userId = client.data.userId;
-  if (!userId) {
-    return { success: false, error: 'User not authenticated' };
-  }
-
-  try {
-    const updated = await this.conversationService.updateAdminStatus(
-      data.conversationId,
-      userId,
-      data.targetUserId,
-      data.isAdmin
-    );
-    this.server.to(`room:${data.conversationId}`).emit('conversation:admin:updated', updated);
-    return { success: true, conversation: updated };
-  } catch (err) {
-    return { success: false, error: err.message };
-  }
-}
-
-// Thay đổi nickname của member
-@SubscribeMessage('conversation:nickname')
-async handleNicknameChange(
-  @MessageBody() data: { conversationId: string; targetUserId: string; nickname: string },
-  @ConnectedSocket() client: Socket
-) {
-  const userId = client.data.userId;
-  if (!userId) {
-    return { success: false, error: 'User not authenticated' };
-  }
-
-  try {
-    const updated = await this.conversationService.updateMemberNickname(
-      data.conversationId,
-      userId,
-      data.targetUserId,
-      data.nickname
-    );
-
-    this.server.to(`room:${data.conversationId}`).emit('conversation:nickname:updated', {
-      conversation: updated,
-      targetUserId: data.targetUserId,
-      nickname: data.nickname,
-    });
-
-    const user = await this.accountModel.findById(userId);
-    const target = await this.accountModel.findById(data.targetUserId);
-    const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
-    const targetName = target ? `${target.firstName} ${target.lastName}` : 'Ai đó';
-    const nicknameText = data.nickname ? `thành "${data.nickname}"` : '(đã xóa biệt danh)';
-
-    const systemMsg = await this.chatService.sendSystemMessage(
-      data.conversationId,
-      `${userName} đã đổi biệt danh của ${targetName} ${nicknameText}`
-    );
-    this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
-
-    return { success: true, conversation: updated };
-  } catch (err) {
-    return { success: false, error: err.message };
-  }
-}
-
-// Cập nhật settings nhóm
-@SubscribeMessage('conversation:settings')
-async handleUpdateSettings(
-  @MessageBody()
-  data: {
-    conversationId: string;
-    settings: { allowMembersToAdd?: boolean; onlyAdminCanChat?: boolean };
-  },
-  @ConnectedSocket() client: Socket
-) {
-  const userId = client.data.userId;
-  if (!userId) {
-    return { success: false, error: 'User not authenticated' };
-  }
-
-  try {
-    const updated = await this.conversationService.updateSettings(
-      data.conversationId,
-      userId,
-      data.settings
-    );
-
-    const user = await this.accountModel.findById(userId);
-    const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
-
-    if (data.settings.allowMembersToAdd !== undefined) {
-      const status = data.settings.allowMembersToAdd ? 'cho phép' : 'không cho phép';
+      // Send system message
+      const user = await this.accountModel.findById(userId);
+      const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
       const systemMsg = await this.chatService.sendSystemMessage(
         data.conversationId,
-        `${userName} đã ${status} thành viên thêm người mới`
+        `${userName} đã đổi tên nhóm thành "${data.name}"`
       );
       this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+
+      return { success: true, conversation: updated };
+    } catch (err) {
+      return { success: false, error: err.message };
     }
-    
-    if (data.settings.onlyAdminCanChat !== undefined) {
-      const status = data.settings.onlyAdminCanChat ? 'bật' : 'tắt';
+  }
+  @SubscribeMessage('conversation:avatar')
+  async handleGroupAvatarChange(
+    @MessageBody() data: { conversationId: string; avatar: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      const updated = await this.conversationService.updateGroupAvatar(
+        data.conversationId,
+        userId,
+        data.avatar
+      );
+
+      const user = await this.accountModel.findById(userId);
+      const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
       const systemMsg = await this.chatService.sendSystemMessage(
         data.conversationId,
-        `${userName} đã ${status} chế độ chỉ quản trị viên được nhắn tin`
+        `${userName} đã thay đổi ảnh đại diện nhóm`
       );
       this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+
+      this.server.to(`room:${data.conversationId}`).emit('conversation:avatar:updated', {
+        conversation: updated,
+        updatedBy: userId,
+      });
+      return { success: true, conversation: updated };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+  @SubscribeMessage('conversation:member:add')
+  async handleAddMember(
+    @MessageBody() data: { conversationId: string; newUserId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
     }
 
-    this.server.to(`room:${data.conversationId}`).emit('conversation:settings:updated', {
-      conversation: updated,
-      settings: data.settings,
-    });
+    try {
+      const updated = await this.conversationService.addMember(
+        data.conversationId,
+        userId,
+        data.newUserId
+      );
 
-    return { success: true, conversation: updated };
-  } catch (err) {
-    return { success: false, error: err.message };
-  }
-}
+      const adder = await this.accountModel.findById(userId);
+      const added = await this.accountModel.findById(data.newUserId);
+      const adderName = adder ? `${adder.firstName} ${adder.lastName}` : 'Ai đó';
+      const addedName = added ? `${added.firstName} ${added.lastName}` : 'Ai đó';
 
-// Tạo nhóm với nhiều thành viên (tối thiểu 3 người)
-@SubscribeMessage('conversation:create-group')
-async handleCreateGroup(
-  @MessageBody() data: { memberIds: string[]; groupName?: string },
-  @ConnectedSocket() client: Socket
-) {
-  const userId = client.data.userId;
-  if (!userId) {
-    return { success: false, error: 'User not authenticated' };
-  }
+      const systemMsg = await this.chatService.sendSystemMessage(
+        data.conversationId,
+        `${adderName} đã thêm ${addedName} vào nhóm`
+      );
+      this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
 
-  if (!data.memberIds || !Array.isArray(data.memberIds) || data.memberIds.length < 2) {
-    return { success: false, error: 'Cần ít nhất 2 thành viên khác để tạo nhóm' };
-  }
+      this.server.to(`room:${data.conversationId}`).emit('conversation:member:added', {
+        conversation: updated,
+        newUserId: data.newUserId,
+      });
 
-  try {
-    const newGroup = await this.conversationService.createGroup(
-      userId,
-      data.memberIds,
-      data.groupName
-    );
-
-    if (!newGroup) {
-      return { success: false, error: 'Không thể tạo nhóm' };
-    }
-
-    // Join creator to room
-    client.join(`room:${newGroup._id.toString()}`);
-
-    // Join all members to room if online
-    for (const memberId of data.memberIds) {
-      const memberSockets = userSockets.get(memberId);
-      if (memberSockets && memberSockets.size > 0) {
-        memberSockets.forEach((socketId) => {
+      // Join new member to room
+      const newUserSockets = userSockets.get(data.newUserId);
+      if (newUserSockets && newUserSockets.size > 0) {
+        newUserSockets.forEach((socketId) => {
           const socket = this.server.sockets.sockets?.get(socketId);
           if (socket) {
-            socket.join(`room:${newGroup._id.toString()}`);
+            socket.join(`room:${data.conversationId}`);
           }
         });
       }
-      this.server.to(`user:${memberId}`).emit('conversation:created', newGroup);
+
+      return { success: true, conversation: updated };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+  @SubscribeMessage('conversation:member:remove')
+  async handleRemoveMember(
+    @MessageBody() data: { conversationId: string; targetUserId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
     }
 
-    this.server.to(`user:${userId}`).emit('conversation:created', newGroup);
+    try {
+      const kicker = await this.accountModel.findById(userId);
+      const kicked = await this.accountModel.findById(data.targetUserId);
+      const kickerName = kicker ? `${kicker.firstName} ${kicker.lastName}` : 'Ai đó';
+      const kickedName = kicked ? `${kicked.firstName} ${kicked.lastName}` : 'Ai đó';
 
-    const user = await this.accountModel.findById(userId);
-    const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
-    const systemMsg = await this.chatService.sendSystemMessage(
-      newGroup._id.toString(),
-      `${userName} đã tạo nhóm`
-    );
-    this.server.to(`room:${newGroup._id.toString()}`).emit('message:new', systemMsg);
-
-    return { success: true, conversation: newGroup };
-  } catch (err) {
-    this.logger.error('Failed to create group:', err);
-    return { success: false, error: err.message };
-  }
-}
-
-// Toggle mute notification for a conversation
-@SubscribeMessage('conversation:toggle-mute')
-async handleToggleMute(
-  @MessageBody() data: { conversationId: string },
-  @ConnectedSocket() client: Socket
-) {
-  const userId = client.data.userId;
-  if (!userId) {
-    return { success: false, error: 'User not authenticated' };
-  }
-
-  try {
-    const result = await this.conversationService.toggleMuteNotification(
-      data.conversationId,
-      userId
-    );
-
-    this.server.to(`user:${userId}`).emit('conversation:mute:updated', {
-      conversationId: data.conversationId,
-      userId,
-      isMuted: result.isMuted,
-    });
-
-    return { success: true, isMuted: result.isMuted };
-  } catch (err) {
-    this.logger.error('Failed to toggle mute', err);
-    return { success: false, error: err.message };
-  }
-}
-
-// ============ ACTIVITY STATUS TOGGLE ============
-@SubscribeMessage('activity:toggle')
-async handleActivityToggle(
-  @MessageBody() data: { showActivityStatus: boolean },
-  @ConnectedSocket() client: Socket
-) {
-  const userId = client.data.userId;
-  if (!userId) return;
-
-  const account = await this.accountModel.findById(userId).select('status lastActive lastLogin');
-  if (!account) return;
-
-  if (data.showActivityStatus) {
-    if (account.status === 'ACTIVE') {
-      this.server.emit('user:online', {
+      const updated = await this.conversationService.removeMember(
+        data.conversationId,
         userId,
-        status: 'ACTIVE',
-        lastLogin: account.lastLogin,
+        data.targetUserId
+      );
+
+      const systemMsg = await this.chatService.sendSystemMessage(
+        data.conversationId,
+        `${kickerName} đã xóa ${kickedName} khỏi nhóm`
+      );
+      this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+
+      this.server.to(`room:${data.conversationId}`).emit('conversation:member:removed', {
+        conversation: updated,
+        removedUserId: data.targetUserId,
+        removedByUserId: userId,
       });
+
+      // Remove kicked member from room
+      const kickedUserSockets = userSockets.get(data.targetUserId);
+      if (kickedUserSockets && kickedUserSockets.size > 0) {
+        kickedUserSockets.forEach((socketId) => {
+          const socket = this.server.sockets.sockets?.get(socketId);
+          if (socket) {
+            socket.leave(`room:${data.conversationId}`);
+            socket.emit('conversation:kicked', {
+              conversationId: data.conversationId,
+              kickedByUserId: userId,
+              kickedByName: kickerName,
+            });
+          }
+        });
+      }
+
+      return { success: true, conversation: updated };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+  @SubscribeMessage('conversation:leave')
+  async handleLeaveGroup(
+    @MessageBody() data: { conversationId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      const user = await this.accountModel.findById(userId);
+      const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
+
+      const updated = await this.conversationService.leaveGroup(data.conversationId, userId);
+
+      const systemMsg = await this.chatService.sendSystemMessage(
+        data.conversationId,
+        `${userName} đã rời khỏi nhóm`
+      );
+      this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+
+      this.server.to(`room:${data.conversationId}`).emit('conversation:member:left', {
+        conversation: updated,
+        leftUserId: userId,
+      });
+
+      client.leave(`room:${data.conversationId}`);
+
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  // Phân quyền admin
+  @SubscribeMessage('conversation:admin')
+  async handleAdminChange(
+    @MessageBody() data: { conversationId: string; targetUserId: string; isAdmin: boolean },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      const updated = await this.conversationService.updateAdminStatus(
+        data.conversationId,
+        userId,
+        data.targetUserId,
+        data.isAdmin
+      );
+      this.server.to(`room:${data.conversationId}`).emit('conversation:admin:updated', updated);
+      return { success: true, conversation: updated };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  // Thay đổi nickname của member
+  @SubscribeMessage('conversation:nickname')
+  async handleNicknameChange(
+    @MessageBody() data: { conversationId: string; targetUserId: string; nickname: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      const updated = await this.conversationService.updateMemberNickname(
+        data.conversationId,
+        userId,
+        data.targetUserId,
+        data.nickname
+      );
+
+      this.server.to(`room:${data.conversationId}`).emit('conversation:nickname:updated', {
+        conversation: updated,
+        targetUserId: data.targetUserId,
+        nickname: data.nickname,
+      });
+
+      const user = await this.accountModel.findById(userId);
+      const target = await this.accountModel.findById(data.targetUserId);
+      const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
+      const targetName = target ? `${target.firstName} ${target.lastName}` : 'Ai đó';
+      const nicknameText = data.nickname ? `thành "${data.nickname}"` : '(đã xóa biệt danh)';
+
+      const systemMsg = await this.chatService.sendSystemMessage(
+        data.conversationId,
+        `${userName} đã đổi biệt danh của ${targetName} ${nicknameText}`
+      );
+      this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+
+      return { success: true, conversation: updated };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  // Cập nhật settings nhóm
+  @SubscribeMessage('conversation:settings')
+  async handleUpdateSettings(
+    @MessageBody()
+    data: {
+      conversationId: string;
+      settings: { allowMembersToAdd?: boolean; onlyAdminCanChat?: boolean };
+    },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      const updated = await this.conversationService.updateSettings(
+        data.conversationId,
+        userId,
+        data.settings
+      );
+
+      const user = await this.accountModel.findById(userId);
+      const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
+
+      if (data.settings.allowMembersToAdd !== undefined) {
+        const status = data.settings.allowMembersToAdd ? 'cho phép' : 'không cho phép';
+        const systemMsg = await this.chatService.sendSystemMessage(
+          data.conversationId,
+          `${userName} đã ${status} thành viên thêm người mới`
+        );
+        this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+      }
+
+      if (data.settings.onlyAdminCanChat !== undefined) {
+        const status = data.settings.onlyAdminCanChat ? 'bật' : 'tắt';
+        const systemMsg = await this.chatService.sendSystemMessage(
+          data.conversationId,
+          `${userName} đã ${status} chế độ chỉ quản trị viên được nhắn tin`
+        );
+        this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+      }
+
+      this.server.to(`room:${data.conversationId}`).emit('conversation:settings:updated', {
+        conversation: updated,
+        settings: data.settings,
+      });
+
+      return { success: true, conversation: updated };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  // Tạo nhóm với nhiều thành viên (tối thiểu 3 người)
+  @SubscribeMessage('conversation:create-group')
+  async handleCreateGroup(
+    @MessageBody() data: { memberIds: string[]; groupName?: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    if (!data.memberIds || !Array.isArray(data.memberIds) || data.memberIds.length < 2) {
+      return { success: false, error: 'Cần ít nhất 2 thành viên khác để tạo nhóm' };
+    }
+
+    try {
+      const newGroup = await this.conversationService.createGroup(
+        userId,
+        data.memberIds,
+        data.groupName
+      );
+
+      if (!newGroup) {
+        return { success: false, error: 'Không thể tạo nhóm' };
+      }
+
+      // Join creator to room
+      client.join(`room:${newGroup._id.toString()}`);
+
+      // Join all members to room if online
+      for (const memberId of data.memberIds) {
+        const memberSockets = userSockets.get(memberId);
+        if (memberSockets && memberSockets.size > 0) {
+          memberSockets.forEach((socketId) => {
+            const socket = this.server.sockets.sockets?.get(socketId);
+            if (socket) {
+              socket.join(`room:${newGroup._id.toString()}`);
+            }
+          });
+        }
+        this.server.to(`user:${memberId}`).emit('conversation:created', newGroup);
+      }
+
+      this.server.to(`user:${userId}`).emit('conversation:created', newGroup);
+
+      const user = await this.accountModel.findById(userId);
+      const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
+      const systemMsg = await this.chatService.sendSystemMessage(
+        newGroup._id.toString(),
+        `${userName} đã tạo nhóm`
+      );
+      this.server.to(`room:${newGroup._id.toString()}`).emit('message:new', systemMsg);
+
+      return { success: true, conversation: newGroup };
+    } catch (err) {
+      this.logger.error('Failed to create group:', err);
+      return { success: false, error: err.message };
+    }
+  }
+
+  // Toggle mute notification for a conversation
+  @SubscribeMessage('conversation:toggle-mute')
+  async handleToggleMute(
+    @MessageBody() data: { conversationId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      const result = await this.conversationService.toggleMuteNotification(
+        data.conversationId,
+        userId
+      );
+
+      this.server.to(`user:${userId}`).emit('conversation:mute:updated', {
+        conversationId: data.conversationId,
+        userId,
+        isMuted: result.isMuted,
+      });
+
+      return { success: true, isMuted: result.isMuted };
+    } catch (err) {
+      this.logger.error('Failed to toggle mute', err);
+      return { success: false, error: err.message };
+    }
+  }
+
+  // ============ ACTIVITY STATUS TOGGLE ============
+  @SubscribeMessage('activity:toggle')
+  async handleActivityToggle(
+    @MessageBody() data: { showActivityStatus: boolean },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) return;
+
+    const account = await this.accountModel.findById(userId).select('status lastActive lastLogin');
+    if (!account) return;
+
+    if (data.showActivityStatus) {
+      if (account.status === 'ACTIVE') {
+        this.server.emit('user:online', {
+          userId,
+          status: 'ACTIVE',
+          lastLogin: account.lastLogin,
+        });
+      } else {
+        this.server.emit('user:offline', {
+          userId,
+          status: 'DEACTIVE',
+          lastActive: account.lastActive,
+        });
+      }
     } else {
       this.server.emit('user:offline', {
         userId,
-        status: 'DEACTIVE',
-        lastActive: account.lastActive,
+        status: 'HIDDEN',
+        lastActive: null,
       });
     }
-  } else {
-    this.server.emit('user:offline', {
-      userId,
-      status: 'HIDDEN',
-      lastActive: null,
-    });
-  }
 
-  this.logger.log(`User ${userId} toggled activity status to ${data.showActivityStatus}`);
-  return { success: true };
-}
-
-// ============ VIDEO CALL EVENTS ============
-
-@SubscribeMessage('call:start')
-async handleCallStart(@MessageBody() data: CallPayload, @ConnectedSocket() client: Socket) {
-  const fromUserId = client.data.userId;
-  const recipientSockets = userSockets.get(data.toUserId);
-  const callerProfile = await this.getSenderProfile(fromUserId);
-
-  // Save pending call for reliability/refresh
-  pendingCalls.set(data.toUserId, {
-    fromUserId,
-    offer: data.offer,
-    conversationId: data.conversationId,
-    timestamp: Date.now(),
-  });
-
-  if (recipientSockets && recipientSockets.size > 0) {
-    recipientSockets.forEach((socketId) => {
-      this.server.to(socketId).emit('call:incoming', {
-        fromUserId,
-        callerName: callerProfile.name,
-        callerAvatar: callerProfile.avatar,
-        offer: data.offer,
-        conversationId: data.conversationId,
-      });
-    });
+    this.logger.log(`User ${userId} toggled activity status to ${data.showActivityStatus}`);
     return { success: true };
-  } else {
-    return { success: false, reason: 'User offline (Calling...)' };
   }
-}
 
-@SubscribeMessage('call:answer')
-async handleCallAnswer(@MessageBody() data: AnswerPayload, @ConnectedSocket() client: Socket) {
-  const fromUserId = client.data.userId;
+  // ============ VIDEO CALL EVENTS ============
 
-  // Call accepted, remove pending
-  pendingCalls.delete(fromUserId);
+  @SubscribeMessage('call:start')
+  async handleCallStart(@MessageBody() data: CallPayload, @ConnectedSocket() client: Socket) {
+    const fromUserId = client.data.userId;
+    const recipientSockets = userSockets.get(data.toUserId);
+    const callerProfile = await this.getSenderProfile(fromUserId);
 
-  const callerSockets = userSockets.get(data.toUserId);
-  if (callerSockets) {
-    callerSockets.forEach((socketId) => {
-      this.server.to(socketId).emit('call:accepted', {
-        fromUserId,
-        answer: data.answer,
-      });
+    // Save pending call for reliability/refresh
+    pendingCalls.set(data.toUserId, {
+      fromUserId,
+      offer: data.offer,
+      conversationId: data.conversationId,
+      timestamp: Date.now(),
     });
-  }
-}
 
-@SubscribeMessage('call:ice-candidate')
-async handleIceCandidate(
-  @MessageBody() data: IceCandidatePayload,
-  @ConnectedSocket() client: Socket
-) {
-  const fromUserId = client.data.userId;
-  const targetSockets = userSockets.get(data.toUserId);
-
-  if (targetSockets) {
-    targetSockets.forEach((socketId) => {
-      this.server.to(socketId).emit('call:ice-candidate', {
-        fromUserId,
-        candidate: data.candidate,
-      });
-    });
-  }
-}
-
-@SubscribeMessage('call:end')
-async handleCallEnd(
-  @MessageBody() data: { toUserId: string },
-  @ConnectedSocket() client: Socket
-) {
-  const fromUserId = client.data.userId;
-  const targetSockets = userSockets.get(data.toUserId);
-
-  // Remove pending call if exists
-  pendingCalls.delete(data.toUserId);
-  pendingCalls.delete(fromUserId);
-
-  if (targetSockets) {
-    targetSockets.forEach((socketId) => {
-      this.server.to(socketId).emit('call:ended', { fromUserId });
-    });
-  }
-}
-
-// ============ GROUP CALL EVENTS ============
-
-@SubscribeMessage('group-call:start')
-async handleGroupCallStart(
-  @MessageBody() data: { conversationId: string },
-  @ConnectedSocket() client: Socket
-) {
-  const userId = client.data.userId;
-  const conversation = await this.conversationService.findById(data.conversationId);
-  
-  if (!conversation) {
-    return { success: false, error: 'Conversation not found' };
-  }
-
-  const callerProfile = await this.getSenderProfile(userId);
-
-  // Notify all participants in the group
-  conversation.participants.forEach((p: any) => {
-    const pId = p.user._id.toString();
-    if (pId === userId) return;
-
-    const sockets = userSockets.get(pId);
-    if (sockets) {
-      sockets.forEach((sId) => {
-        this.server.to(sId).emit('group-call:incoming', {
-          conversationId: data.conversationId,
+    if (recipientSockets && recipientSockets.size > 0) {
+      recipientSockets.forEach((socketId) => {
+        this.server.to(socketId).emit('call:incoming', {
+          fromUserId,
           callerName: callerProfile.name,
           callerAvatar: callerProfile.avatar,
-          fromUserId: userId,
-          isGroup: true,
+          offer: data.offer,
+          conversationId: data.conversationId,
+        });
+      });
+      return { success: true };
+    } else {
+      return { success: false, reason: 'User offline (Calling...)' };
+    }
+  }
+
+  @SubscribeMessage('call:answer')
+  async handleCallAnswer(@MessageBody() data: AnswerPayload, @ConnectedSocket() client: Socket) {
+    const fromUserId = client.data.userId;
+
+    // Call accepted, remove pending
+    pendingCalls.delete(fromUserId);
+
+    const callerSockets = userSockets.get(data.toUserId);
+    if (callerSockets) {
+      callerSockets.forEach((socketId) => {
+        this.server.to(socketId).emit('call:accepted', {
+          fromUserId,
+          answer: data.answer,
         });
       });
     }
-  });
-
-  return { success: true };
-}
-
-@SubscribeMessage('group-call:join')
-async handleGroupCallJoin(
-  @MessageBody() data: { conversationId: string },
-  @ConnectedSocket() client: Socket
-) {
-  const userId = client.data.userId;
-  if (!activeGroupCalls.has(data.conversationId)) {
-    activeGroupCalls.set(data.conversationId, new Set());
   }
 
-  const currentParticipants = activeGroupCalls.get(data.conversationId);
+  @SubscribeMessage('call:ice-candidate')
+  async handleIceCandidate(
+    @MessageBody() data: IceCandidatePayload,
+    @ConnectedSocket() client: Socket
+  ) {
+    const fromUserId = client.data.userId;
+    const targetSockets = userSockets.get(data.toUserId);
 
-  if (currentParticipants) {
-    // Notify existing participants that a new user joined
-    currentParticipants.forEach((pId) => {
+    if (targetSockets) {
+      targetSockets.forEach((socketId) => {
+        this.server.to(socketId).emit('call:ice-candidate', {
+          fromUserId,
+          candidate: data.candidate,
+        });
+      });
+    }
+  }
+
+  @SubscribeMessage('call:end')
+  async handleCallEnd(
+    @MessageBody() data: { toUserId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const fromUserId = client.data.userId;
+    const targetSockets = userSockets.get(data.toUserId);
+
+    // Remove pending call if exists
+    pendingCalls.delete(data.toUserId);
+    pendingCalls.delete(fromUserId);
+
+    if (targetSockets) {
+      targetSockets.forEach((socketId) => {
+        this.server.to(socketId).emit('call:ended', { fromUserId });
+      });
+    }
+  }
+
+  // ============ GROUP CALL EVENTS ============
+
+  @SubscribeMessage('group-call:start')
+  async handleGroupCallStart(
+    @MessageBody() data: { conversationId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    const conversation = await this.conversationService.findById(data.conversationId);
+
+    if (!conversation) {
+      return { success: false, error: 'Conversation not found' };
+    }
+
+    const callerProfile = await this.getSenderProfile(userId);
+
+    // Notify all participants in the group
+    conversation.participants.forEach((p: any) => {
+      const pId = p.user._id.toString();
       if (pId === userId) return;
+
       const sockets = userSockets.get(pId);
       if (sockets) {
         sockets.forEach((sId) => {
-          this.server.to(sId).emit('group-call:user-joined', { userId });
+          this.server.to(sId).emit('group-call:incoming', {
+            conversationId: data.conversationId,
+            callerName: callerProfile.name,
+            callerAvatar: callerProfile.avatar,
+            fromUserId: userId,
+            isGroup: true,
+          });
         });
       }
     });
 
-    currentParticipants.add(userId);
-
-    const participantsList = Array.from(currentParticipants).filter((id) => id !== userId);
-    return { success: true, users: participantsList };
+    return { success: true };
   }
 
-  return { success: false, users: [] };
-}
+  @SubscribeMessage('group-call:join')
+  async handleGroupCallJoin(
+    @MessageBody() data: { conversationId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!activeGroupCalls.has(data.conversationId)) {
+      activeGroupCalls.set(data.conversationId, new Set());
+    }
 
-@SubscribeMessage('group-call:leave')
-async handleGroupCallLeave(
-  @MessageBody() data: { conversationId: string },
-  @ConnectedSocket() client: Socket
-) {
-  const userId = client.data.userId;
-  if (activeGroupCalls.has(data.conversationId)) {
     const currentParticipants = activeGroupCalls.get(data.conversationId);
 
     if (currentParticipants) {
-      currentParticipants.delete(userId);
-
+      // Notify existing participants that a new user joined
       currentParticipants.forEach((pId) => {
+        if (pId === userId) return;
         const sockets = userSockets.get(pId);
         if (sockets) {
           sockets.forEach((sId) => {
-            this.server.to(sId).emit('group-call:user-left', { userId });
+            this.server.to(sId).emit('group-call:user-joined', { userId });
           });
         }
       });
 
-      if (currentParticipants.size === 0) {
-        activeGroupCalls.delete(data.conversationId);
+      currentParticipants.add(userId);
+
+      const participantsList = Array.from(currentParticipants).filter((id) => id !== userId);
+      return { success: true, users: participantsList };
+    }
+
+    return { success: false, users: [] };
+  }
+
+  @SubscribeMessage('group-call:leave')
+  async handleGroupCallLeave(
+    @MessageBody() data: { conversationId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (activeGroupCalls.has(data.conversationId)) {
+      const currentParticipants = activeGroupCalls.get(data.conversationId);
+
+      if (currentParticipants) {
+        currentParticipants.delete(userId);
+
+        currentParticipants.forEach((pId) => {
+          const sockets = userSockets.get(pId);
+          if (sockets) {
+            sockets.forEach((sId) => {
+              this.server.to(sId).emit('group-call:user-left', { userId });
+            });
+          }
+        });
+
+        if (currentParticipants.size === 0) {
+          activeGroupCalls.delete(data.conversationId);
+        }
       }
     }
   }
-}
 
-@SubscribeMessage('call:signal')
-async handleCallSignal(
-  @MessageBody() data: { toUserId: string; signal: any; conversationId: string },
-  @ConnectedSocket() client: Socket
-) {
-  const fromUserId = client.data.userId;
-  const targetSockets = userSockets.get(data.toUserId);
-  if (targetSockets) {
-    targetSockets.forEach((sId) => {
-      this.server.to(sId).emit('call:signal', {
-        fromUserId,
-        signal: data.signal,
-        conversationId: data.conversationId,
+  @SubscribeMessage('call:signal')
+  async handleCallSignal(
+    @MessageBody() data: { toUserId: string; signal: any; conversationId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const fromUserId = client.data.userId;
+    const targetSockets = userSockets.get(data.toUserId);
+    if (targetSockets) {
+      targetSockets.forEach((sId) => {
+        this.server.to(sId).emit('call:signal', {
+          fromUserId,
+          signal: data.signal,
+          conversationId: data.conversationId,
+        });
       });
-    });
+    }
   }
-}
 }
