@@ -364,4 +364,34 @@ export class ChatService {
       },
     };
   }
+
+  // Get recent messages for AI chat context
+  async getRecentMessagesForContext(conversationId: string, limit: number = 15) {
+    return await this.messageModel
+      .find({
+        conversationId,
+        isDeleted: { $ne: true },
+      })
+      .sort({ createdAt: -1 })
+      .limit(limit)
+      .populate('senderId', 'firstName lastName')
+      .lean();
+  }
+
+  // Update message status to delivered when user connects
+  async markAsDelivered(conversationId: string, userId: string) {
+    const userObjectId = new Types.ObjectId(userId);
+
+    await this.messageModel.updateMany(
+      {
+        conversationId: new Types.ObjectId(conversationId),
+        senderId: { $ne: userObjectId },
+        status: 'SENT',
+        isDeleted: { $ne: true },
+      },
+      {
+        $set: { status: 'DELIVERED' },
+      }
+    );
+  }
 }
