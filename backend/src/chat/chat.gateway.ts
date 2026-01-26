@@ -1493,4 +1493,23 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       }
     }
   }
+
+  @SubscribeMessage('livestream:signal')
+  async handleLivestreamSignal(
+    @MessageBody() data: { toUserId: string; signal: any; postId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const fromUserId = client.data.userId;
+    const targetSockets = userSockets.get(data.toUserId);
+
+    if (targetSockets) {
+      targetSockets.forEach((sId) => {
+        this.server.to(sId).emit('livestream:signal', {
+          fromUserId,
+          signal: data.signal,
+          postId: data.postId,
+        });
+      });
+    }
+  }
 }
