@@ -8,13 +8,15 @@ import { ChatGateway } from 'src/chat/chat.gateway';
 import { AuthModule } from 'src/auth/auth.module';
 import { ConversationModule } from 'src/conversation/conversation.module';
 import { Account, AccountSchema } from 'src/account/entities/account.entity';
+import { ConversationReadStatus, ConversationReadStatusSchema } from './entities/conversation-read-status.entity';
 
 @Module({
   imports: [
     MongooseModule.forFeature([
       { name: Conversation.name, schema: ConversationSchema },
       { name: Message.name, schema: MessageSchema },
-      { name: Account.name, schema: AccountSchema }
+      { name: Account.name, schema: AccountSchema },
+      {name: ConversationReadStatus.name, schema: ConversationReadStatusSchema}
     ]),
     AuthModule,
     ConversationModule

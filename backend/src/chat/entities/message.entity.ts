@@ -113,6 +113,20 @@ export class Message {
 
   @Prop({ type: Date })
   deletedAt?: Date;
+
+  // Thu hồi tin nhắn (recall) - khác với xóa (delete)
+  @Prop({ type: Boolean, default: false })
+  isRecalled: boolean;
+
+  @Prop({ type: Types.ObjectId, ref: 'Account' })
+  recalledBy?: Types.ObjectId; // Người thu hồi tin nhắn
+
+  @Prop({ type: Date })
+  recalledAt?: Date; // Thời điểm thu hồi
+
+  // Ẩn tin nhắn với những user cụ thể (thu hồi phía mình)
+  @Prop({ type: [{ type: Types.ObjectId, ref: 'Account' }], default: [] })
+  hiddenFor?: Types.ObjectId[]; // Danh sách userId đã ẩn tin nhắn này
 }
 
 export const MessageSchema = SchemaFactory.createForClass(Message);

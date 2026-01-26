@@ -12,12 +12,14 @@ import { Model, Types } from 'mongoose';
 import { Message } from 'src/chat/entities/message.entity';
 import { ReactMessageDto } from './dto/react-message.dto';
 import { EditMessageDto } from './dto/edit-message.dto';
+import { ConversationReadStatus, ConversationReadStatusDocument } from './entities/conversation-read-status.entity';
 
 @Injectable()
 export class ChatService {
   constructor(
     @InjectModel(Conversation.name) private readonly conversationModel: Model<ConversationDocument>,
-    @InjectModel(Message.name) private readonly messageModel: Model<Message>
+    @InjectModel(Message.name) private readonly messageModel: Model<Message>,
+    @InjectModel(ConversationReadStatus.name) private readonly conversationReadStatusModel: Model<ConversationReadStatusDocument>,
   ) {}
 
   async sendMessage(createMessageDto: CreateMessageDto) {
@@ -234,4 +236,60 @@ export class ChatService {
 
     return this.messageModel.findById(messageId).lean();
   }
+  async markAsRead(conversationId: string, userId: string, messageId?: string) {
+  if (!Types.ObjectId.isValid(conversationId) || !Types.ObjectId.isValid(userId)) {
+    throw new BadRequestException('Invalid ID');
+  }
+
+  const userObjectId = new Types.ObjectId(userId);
+  const convObjectId = new Types.ObjectId(conversationId);
+
+  let targetMessageId: Types.ObjectId | undefined;
+
+  if (messageId && Types.ObjectId.isValid(messageId)) {
+    const messageExists = await this.messageModel.findOne({
+      _id: new Types.ObjectId(messageId),
+      conversationId: convObjectId,
+      isDeleted: { $ne: true },
+    });
+    if (messageExists) {
+      targetMessageId = messageExists._id;
+    }
+  }
+
+  if (!targetMessageId) {
+    return { modifiedCount: 0 };
+  }
+
+  const result = await this.conversationReadStatusModel
+    .findOneAndUpdate(
+      { conversationId: convObjectId, userId: userObjectId },
+      {
+        $set: {
+          lastReadMessageId: targetMessageId,
+          lastReadAt: new Date(),
+        },
+      },
+      { upsert: true, new: true }
+    )
+    .populate('userId', 'firstName lastName _id avatar')
+    .lean();
+
+  return {
+    modifiedCount: 1,
+    conversationId,
+    readBy: userId,
+    lastReadMessageId: targetMessageId,
+    readStatus: result,
+  };
+}
+
+// Get read status for conversation
+async getReadStatus(conversationId: string) {
+  return await this.conversationReadStatusModel
+    .find({ conversationId: new Types.ObjectId(conversationId) })
+    .populate('userId', 'firstName lastName _id avatar')
+    .populate('lastReadMessageId', 'createdAt')
+    .lean();
+}
 }
