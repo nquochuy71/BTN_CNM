@@ -19,6 +19,11 @@ export class ConversationController {
     return this.conversationService.findConversationByUserId(user._id.toString());
   }
 
+  @Post('chatbot')
+  createChatbotConversation(@UserInfo() user: Account) {
+    return this.conversationService.findOrCreateChatbotConversation(user._id.toString());
+  }
+
   @Get(':id')
   findConversationByUserId(@Param('id') userId: string) {
     return this.conversationService.findConversationByUserId(userId);

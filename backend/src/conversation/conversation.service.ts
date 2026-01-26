@@ -1,4 +1,9 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { CreateConversationDto } from './dto/create-conversation.dto';
 import {
   UpdateConversationDto,
@@ -10,12 +15,14 @@ import { Model, Types } from 'mongoose';
 import { Conversation, ConversationDocument } from 'src/conversation/entities/conversation.entity';
 import { InjectModel } from '@nestjs/mongoose';
 import { Message } from 'src/chat/entities/message.entity';
+import { Account, AccountDocument } from 'src/account/entities/account.entity';
 
 @Injectable()
 export class ConversationService {
   constructor(
     @InjectModel(Conversation.name) private readonly conversationModel: Model<ConversationDocument>,
-    @InjectModel(Message.name) private readonly messageModel: Model<Message>
+    @InjectModel(Message.name) private readonly messageModel: Model<Message>,
+    @InjectModel(Account.name) private readonly accountModel: Model<AccountDocument>
   ) {}
 
   async create(createConversationDto: CreateConversationDto) {
@@ -114,462 +121,517 @@ export class ConversationService {
       .exec();
   }
 
-  async createGroup(
-     creatorId: string,
-     memberIds: string[],
-  groupName?: string,
-  ){
- if (!memberIds || memberIds.length < 2) {
-    throw new BadRequestException('Nhóm cần ít nhất 3 thành viên (bao gồm bạn)');
-  }
+  async createGroup(creatorId: string, memberIds: string[], groupName?: string) {
+    if (!memberIds || memberIds.length < 2) {
+      throw new BadRequestException('Nhóm cần ít nhất 3 thành viên (bao gồm bạn)');
+    }
 
-  const participants = [
-    {
-      user: new Types.ObjectId(creatorId),
-      joinedAt: new Date(),
-      isAdmin: true,
-      nickname: '',
-    },
-    ...memberIds.map((memberId) => ({
-      user: new Types.ObjectId(memberId),
-      joinedAt: new Date(),
-      isAdmin: false,
-      nickname: '',
-    })),
-  ];
-   const group = new this.conversationModel({
-    type: 'GROUP',
-    nickname: groupName || 'Nhóm mới',
-    creator: new Types.ObjectId(creatorId),
-    participants,
-  });
+    const participants = [
+      {
+        user: new Types.ObjectId(creatorId),
+        joinedAt: new Date(),
+        isAdmin: true,
+        nickname: '',
+      },
+      ...memberIds.map((memberId) => ({
+        user: new Types.ObjectId(memberId),
+        joinedAt: new Date(),
+        isAdmin: false,
+        nickname: '',
+      })),
+    ];
+    const group = new this.conversationModel({
+      type: 'GROUP',
+      nickname: groupName || 'Nhóm mới',
+      creator: new Types.ObjectId(creatorId),
+      participants,
+    });
 
-  const saved = await group.save();
-  return this.findById(saved._id.toString());
+    const saved = await group.save();
+    return this.findById(saved._id.toString());
   }
   async isUserInConversation(conversationId: string, userId: string): Promise<boolean> {
-  const conversation = await this.conversationModel.findById(conversationId);
-  if (!conversation) return false;
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) return false;
 
-  return conversation.participants.some(
-    (p) => p.user.toString() === userId && !p.kickedAt && !p.leftAt
-  );
-}
+    return conversation.participants.some(
+      (p) => p.user.toString() === userId && !p.kickedAt && !p.leftAt
+    );
+  }
   async updateGroupName(conversationId: string, userId: string, name: string) {
-  const conversation = await this.conversationModel.findById(conversationId);
-  if (!conversation) {
-    throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) {
+      throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+    }
+
+    if (conversation.type !== 'GROUP') {
+      throw new BadRequestException('Chỉ có thể đổi tên cho nhóm chat');
+    }
+
+    const isInConversation = await this.isUserInConversation(conversationId, userId);
+    if (!isInConversation) {
+      throw new ForbiddenException('Bạn không phải thành viên của nhóm này');
+    }
+
+    return await this.conversationModel
+      .findByIdAndUpdate(conversationId, { $set: { nickname: name } }, { new: true })
+      .exec();
   }
+  async updateGroupAvatar(conversationId: string, userId: string, avatarUrl: string) {
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) {
+      throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+    }
 
-  if (conversation.type !== 'GROUP') {
-    throw new BadRequestException('Chỉ có thể đổi tên cho nhóm chat');
+    if (conversation.type !== 'GROUP') {
+      throw new BadRequestException('Chỉ có thể đổi avatar cho nhóm chat');
+    }
+
+    const isInConversation = await this.isUserInConversation(conversationId, userId);
+    if (!isInConversation) {
+      throw new ForbiddenException('Bạn không phải thành viên của nhóm này');
+    }
+
+    return await this.conversationModel
+      .findByIdAndUpdate(conversationId, { $set: { avatar: avatarUrl } }, { new: true })
+      .exec();
   }
+  async addMember(conversationId: string, requestUserId: string, newUserId: string) {
+    if (!Types.ObjectId.isValid(newUserId)) {
+      throw new BadRequestException('ID người dùng không hợp lệ');
+    }
 
-  const isInConversation = await this.isUserInConversation(conversationId, userId);
-  if (!isInConversation) {
-    throw new ForbiddenException('Bạn không phải thành viên của nhóm này');
-  }
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) {
+      throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+    }
 
-  return await this.conversationModel
-    .findByIdAndUpdate(conversationId, { $set: { nickname: name } }, { new: true })
-    .exec();
-}
-async updateGroupAvatar(conversationId: string, userId: string, avatarUrl: string) {
-  const conversation = await this.conversationModel.findById(conversationId);
-  if (!conversation) {
-    throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
-  }
+    if (conversation.type !== 'GROUP') {
+      throw new BadRequestException('Chỉ có thể thêm thành viên vào nhóm chat');
+    }
 
-  if (conversation.type !== 'GROUP') {
-    throw new BadRequestException('Chỉ có thể đổi avatar cho nhóm chat');
-  }
+    const isAdmin = await this.isUserAdmin(conversationId, requestUserId);
+    const allowMembersToAdd = conversation.settings?.allowMembersToAdd ?? true;
 
-  const isInConversation = await this.isUserInConversation(conversationId, userId);
-  if (!isInConversation) {
-    throw new ForbiddenException('Bạn không phải thành viên của nhóm này');
-  }
+    if (!allowMembersToAdd && !isAdmin) {
+      throw new ForbiddenException('Chỉ quản trị viên mới có thể thêm thành viên');
+    }
 
-  return await this.conversationModel
-    .findByIdAndUpdate(conversationId, { $set: { avatar: avatarUrl } }, { new: true })
-    .exec();
-}
-async addMember(conversationId: string, requestUserId: string, newUserId: string) {
-  if (!Types.ObjectId.isValid(newUserId)) {
-    throw new BadRequestException('ID người dùng không hợp lệ');
-  }
+    const isMember = conversation.participants.some(
+      (p) => p.user.toString() === requestUserId && !p.kickedAt && !p.leftAt
+    );
+    if (!isMember) {
+      throw new ForbiddenException('Bạn không phải thành viên của nhóm này');
+    }
 
-  const conversation = await this.conversationModel.findById(conversationId);
-  if (!conversation) {
-    throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
-  }
+    const existingMember = conversation.participants.find((p) => p.user.toString() === newUserId);
 
-  if (conversation.type !== 'GROUP') {
-    throw new BadRequestException('Chỉ có thể thêm thành viên vào nhóm chat');
-  }
+    if (existingMember && !existingMember.kickedAt && !existingMember.leftAt) {
+      throw new BadRequestException('Người dùng đã là thành viên của nhóm');
+    }
 
-  const isAdmin = await this.isUserAdmin(conversationId, requestUserId);
-  const allowMembersToAdd = conversation.settings?.allowMembersToAdd ?? true;
+    const newUserObjectId = new Types.ObjectId(newUserId);
 
-  if (!allowMembersToAdd && !isAdmin) {
-    throw new ForbiddenException('Chỉ quản trị viên mới có thể thêm thành viên');
-  }
+    // Re-add if previously kicked or left
+    if (existingMember && (existingMember.kickedAt || existingMember.leftAt)) {
+      return await this.conversationModel
+        .findByIdAndUpdate(
+          conversationId,
+          {
+            $set: {
+              'participants.$[elem].kickedAt': null,
+              'participants.$[elem].leftAt': null,
+              'participants.$[elem].joinedAt': new Date(),
+            },
+          },
+          {
+            new: true,
+            arrayFilters: [{ 'elem.user': newUserObjectId }],
+          }
+        )
+        .populate('participants.user', 'firstName lastName username avatar')
+        .exec();
+    }
 
-  const isMember = conversation.participants.some(
-    (p) => p.user.toString() === requestUserId && !p.kickedAt && !p.leftAt
-  );
-  if (!isMember) {
-    throw new ForbiddenException('Bạn không phải thành viên của nhóm này');
-  }
-
-  const existingMember = conversation.participants.find((p) => p.user.toString() === newUserId);
-
-  if (existingMember && !existingMember.kickedAt && !existingMember.leftAt) {
-    throw new BadRequestException('Người dùng đã là thành viên của nhóm');
-  }
-
-  const newUserObjectId = new Types.ObjectId(newUserId);
-
-  // Re-add if previously kicked or left
-  if (existingMember && (existingMember.kickedAt || existingMember.leftAt)) {
+    // Add new member
     return await this.conversationModel
       .findByIdAndUpdate(
         conversationId,
         {
-          $set: {
-            'participants.$[elem].kickedAt': null,
-            'participants.$[elem].leftAt': null,
-            'participants.$[elem].joinedAt': new Date(),
+          $push: {
+            participants: {
+              user: newUserObjectId,
+              joinedAt: new Date(),
+              isAdmin: false,
+              nickname: '',
+            },
           },
         },
-        {
-          new: true,
-          arrayFilters: [{ 'elem.user': newUserObjectId }],
-        }
+        { new: true }
       )
       .populate('participants.user', 'firstName lastName username avatar')
       .exec();
   }
 
-  // Add new member
-  return await this.conversationModel
-    .findByIdAndUpdate(
-      conversationId,
-      {
-        $push: {
-          participants: {
-            user: newUserObjectId,
-            joinedAt: new Date(),
-            isAdmin: false,
-            nickname: '',
-          },
-        },
-      },
-      { new: true }
-    )
-    .populate('participants.user', 'firstName lastName username avatar')
-    .exec();
-}
+  // Helper method
+  async isUserAdmin(conversationId: string, userId: string): Promise<boolean> {
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) return false;
 
-// Helper method
-async isUserAdmin(conversationId: string, userId: string): Promise<boolean> {
-  const conversation = await this.conversationModel.findById(conversationId);
-  if (!conversation) return false;
-
-  const participant = conversation.participants.find(
-    (p) => p.user.toString() === userId && !p.kickedAt && !p.leftAt
-  );
-  return participant?.isAdmin ?? false;
-}
-// Kick thành viên khỏi nhóm
-async removeMember(conversationId: string, adminUserId: string, targetUserId: string) {
-  const conversation = await this.conversationModel.findById(conversationId);
-  if (!conversation) {
-    throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
-  }
-
-  if (conversation.type !== 'GROUP') {
-    throw new BadRequestException('Chỉ có thể kick thành viên từ nhóm chat');
-  }
-
-  const isAdmin = await this.isUserAdmin(conversationId, adminUserId);
-  if (!isAdmin) {
-    throw new ForbiddenException('Chỉ admin mới có thể kick thành viên');
-  }
-
-  // Cannot kick creator
-  if (conversation.creator?.toString() === targetUserId) {
-    throw new ForbiddenException('Không thể kick người tạo nhóm');
-  }
-
-  const kickedAt = new Date();
-
-  return await this.conversationModel
-    .findOneAndUpdate(
-      { _id: conversationId, 'participants.user': new Types.ObjectId(targetUserId) },
-      { $set: { 'participants.$.kickedAt': kickedAt } },
-      { new: true }
-    )
-    .populate('participants.user', 'firstName lastName username avatar')
-    .exec();
-}
-async leaveGroup(conversationId: string, userId: string) {
-  const conversation = await this.conversationModel.findById(conversationId);
-  if (!conversation) {
-    throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
-  }
-
-  if (conversation.type !== 'GROUP') {
-    throw new BadRequestException('Chỉ có thể rời khỏi nhóm chat');
-  }
-
-  const participant = conversation.participants.find(
-    (p) => p.user.toString() === userId && !p.kickedAt && !p.leftAt
-  );
-  if (!participant) {
-    throw new BadRequestException('Bạn không phải thành viên của nhóm này');
-  }
-
-  const userObjectId = new Types.ObjectId(userId);
-  const leftAt = new Date();
-
-  // If is creator, transfer to another admin or member
-  if (conversation.creator?.toString() === userId) {
-    const activeMembers = conversation.participants.filter(
-      (p) => !p.kickedAt && !p.leftAt && p.user.toString() !== userId
+    const participant = conversation.participants.find(
+      (p) => p.user.toString() === userId && !p.kickedAt && !p.leftAt
     );
+    return participant?.isAdmin ?? false;
+  }
+  // Kick thành viên khỏi nhóm
+  async removeMember(conversationId: string, adminUserId: string, targetUserId: string) {
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) {
+      throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+    }
 
-    if (activeMembers.length > 0) {
-      const otherAdmins = activeMembers.filter((p) => p.isAdmin);
-      const newCreator = otherAdmins.length > 0 ? otherAdmins[0] : activeMembers[0];
+    if (conversation.type !== 'GROUP') {
+      throw new BadRequestException('Chỉ có thể kick thành viên từ nhóm chat');
+    }
 
-      await this.conversationModel.findOneAndUpdate(
-        { _id: conversationId, 'participants.user': newCreator.user },
-        {
-          $set: {
-            creator: newCreator.user,
-            'participants.$.isAdmin': true,
-          },
-        }
+    const isAdmin = await this.isUserAdmin(conversationId, adminUserId);
+    if (!isAdmin) {
+      throw new ForbiddenException('Chỉ admin mới có thể kick thành viên');
+    }
+
+    // Cannot kick creator
+    if (conversation.creator?.toString() === targetUserId) {
+      throw new ForbiddenException('Không thể kick người tạo nhóm');
+    }
+
+    const kickedAt = new Date();
+
+    return await this.conversationModel
+      .findOneAndUpdate(
+        { _id: conversationId, 'participants.user': new Types.ObjectId(targetUserId) },
+        { $set: { 'participants.$.kickedAt': kickedAt } },
+        { new: true }
+      )
+      .populate('participants.user', 'firstName lastName username avatar')
+      .exec();
+  }
+  async leaveGroup(conversationId: string, userId: string) {
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) {
+      throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+    }
+
+    if (conversation.type !== 'GROUP') {
+      throw new BadRequestException('Chỉ có thể rời khỏi nhóm chat');
+    }
+
+    const participant = conversation.participants.find(
+      (p) => p.user.toString() === userId && !p.kickedAt && !p.leftAt
+    );
+    if (!participant) {
+      throw new BadRequestException('Bạn không phải thành viên của nhóm này');
+    }
+
+    const userObjectId = new Types.ObjectId(userId);
+    const leftAt = new Date();
+
+    // If is creator, transfer to another admin or member
+    if (conversation.creator?.toString() === userId) {
+      const activeMembers = conversation.participants.filter(
+        (p) => !p.kickedAt && !p.leftAt && p.user.toString() !== userId
       );
+
+      if (activeMembers.length > 0) {
+        const otherAdmins = activeMembers.filter((p) => p.isAdmin);
+        const newCreator = otherAdmins.length > 0 ? otherAdmins[0] : activeMembers[0];
+
+        await this.conversationModel.findOneAndUpdate(
+          { _id: conversationId, 'participants.user': newCreator.user },
+          {
+            $set: {
+              creator: newCreator.user,
+              'participants.$.isAdmin': true,
+            },
+          }
+        );
+      }
+    }
+
+    return await this.conversationModel
+      .findOneAndUpdate(
+        { _id: conversationId, 'participants.user': userObjectId },
+        { $set: { 'participants.$.leftAt': leftAt } },
+        { new: true }
+      )
+      .populate('participants.user', 'firstName lastName username avatar')
+      .exec();
+  }
+
+  // Phân quyền admin (tối đa 3 người)
+  async updateAdminStatus(
+    conversationId: string,
+    adminUserId: string,
+    targetUserId: string,
+    isAdmin: boolean
+  ) {
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) {
+      throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+    }
+
+    if (conversation.type !== 'GROUP') {
+      throw new BadRequestException('Chỉ có thể phân quyền trong nhóm chat');
+    }
+
+    const currentUserIsAdmin = await this.isUserAdmin(conversationId, adminUserId);
+    if (!currentUserIsAdmin) {
+      throw new ForbiddenException('Chỉ admin mới có thể phân quyền');
+    }
+
+    if (isAdmin) {
+      const currentAdminCount = conversation.participants.filter((p) => p.isAdmin).length;
+      if (currentAdminCount >= 3) {
+        throw new BadRequestException('Đã đạt giới hạn tối đa 3 admin');
+      }
+    }
+
+    if (!isAdmin && conversation.creator?.toString() === targetUserId) {
+      throw new ForbiddenException('Không thể bỏ quyền admin của người tạo nhóm');
+    }
+
+    return await this.conversationModel
+      .findOneAndUpdate(
+        { _id: conversationId, 'participants.user': targetUserId },
+        { $set: { 'participants.$.isAdmin': isAdmin } },
+        { new: true }
+      )
+      .populate('participants.user', 'firstName lastName username avatar')
+      .exec();
+  }
+
+  // Đổi nickname của member
+  async updateMemberNickname(
+    conversationId: string,
+    userId: string,
+    targetUserId: string,
+    nickname: string
+  ) {
+    const isInConversation = await this.isUserInConversation(conversationId, userId);
+    if (!isInConversation) {
+      throw new ForbiddenException('Bạn không phải thành viên của cuộc trò chuyện này');
+    }
+
+    return await this.conversationModel
+      .findOneAndUpdate(
+        { _id: conversationId, 'participants.user': targetUserId },
+        { $set: { 'participants.$.nickname': nickname } },
+        { new: true }
+      )
+      .populate('participants.user', 'firstName lastName username avatar')
+      .exec();
+  }
+
+  // Cập nhật settings nhóm
+  async updateSettings(conversationId: string, userId: string, settings: Record<string, any>) {
+    const isInConversation = await this.isUserInConversation(conversationId, userId);
+    if (!isInConversation) {
+      throw new ForbiddenException('Bạn không phải thành viên của cuộc trò chuyện này');
+    }
+
+    return await this.conversationModel
+      .findByIdAndUpdate(conversationId, { $set: { settings: { ...settings } } }, { new: true })
+      .exec();
+  }
+
+  // Toggle mute notification
+  async toggleMuteNotification(
+    conversationId: string,
+    userId: string
+  ): Promise<{ isMuted: boolean }> {
+    const userObjectId = new Types.ObjectId(userId);
+    const conversation = await this.conversationModel.findById(conversationId);
+
+    if (!conversation) {
+      throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+    }
+
+    const isInConversation = await this.isUserInConversation(conversationId, userId);
+    if (!isInConversation) {
+      throw new ForbiddenException('Bạn không phải thành viên của cuộc trò chuyện này');
+    }
+
+    const isMuted = conversation.mutedBy?.some((id) => id.toString() === userId);
+
+    if (isMuted) {
+      await this.conversationModel.findByIdAndUpdate(conversationId, {
+        $pull: { mutedBy: userObjectId },
+      });
+      return { isMuted: false };
+    } else {
+      await this.conversationModel.findByIdAndUpdate(conversationId, {
+        $addToSet: { mutedBy: userObjectId },
+      });
+      return { isMuted: true };
     }
   }
 
-  return await this.conversationModel
-    .findOneAndUpdate(
-      { _id: conversationId, 'participants.user': userObjectId },
-      { $set: { 'participants.$.leftAt': leftAt } },
-      { new: true }
-    )
-    .populate('participants.user', 'firstName lastName username avatar')
-    .exec();
-}
-
-// Phân quyền admin (tối đa 3 người)
-async updateAdminStatus(
-  conversationId: string,
-  adminUserId: string,
-  targetUserId: string,
-  isAdmin: boolean
-) {
-  const conversation = await this.conversationModel.findById(conversationId);
-  if (!conversation) {
-    throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+  // Check if conversation is muted
+  async isConversationMuted(conversationId: string, userId: string): Promise<boolean> {
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) return false;
+    return conversation.mutedBy?.some((id) => id.toString() === userId) ?? false;
   }
 
-  if (conversation.type !== 'GROUP') {
-    throw new BadRequestException('Chỉ có thể phân quyền trong nhóm chat');
-  }
+  // Increment unread count for all participants except sender
+  async incrementUnreadCount(conversationId: string, senderId: string): Promise<any> {
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) return null;
 
-  const currentUserIsAdmin = await this.isUserAdmin(conversationId, adminUserId);
-  if (!currentUserIsAdmin) {
-    throw new ForbiddenException('Chỉ admin mới có thể phân quyền');
-  }
-
-  if (isAdmin) {
-    const currentAdminCount = conversation.participants.filter((p) => p.isAdmin).length;
-    if (currentAdminCount >= 3) {
-      throw new BadRequestException('Đã đạt giới hạn tối đa 3 admin');
-    }
-  }
-
-  if (!isAdmin && conversation.creator?.toString() === targetUserId) {
-    throw new ForbiddenException('Không thể bỏ quyền admin của người tạo nhóm');
-  }
-
-  return await this.conversationModel
-    .findOneAndUpdate(
-      { _id: conversationId, 'participants.user': targetUserId },
-      { $set: { 'participants.$.isAdmin': isAdmin } },
-      { new: true }
-    )
-    .populate('participants.user', 'firstName lastName username avatar')
-    .exec();
-}
-
-// Đổi nickname của member
-async updateMemberNickname(
-  conversationId: string,
-  userId: string,
-  targetUserId: string,
-  nickname: string
-) {
-  const isInConversation = await this.isUserInConversation(conversationId, userId);
-  if (!isInConversation) {
-    throw new ForbiddenException('Bạn không phải thành viên của cuộc trò chuyện này');
-  }
-
-  return await this.conversationModel
-    .findOneAndUpdate(
-      { _id: conversationId, 'participants.user': targetUserId },
-      { $set: { 'participants.$.nickname': nickname } },
-      { new: true }
-    )
-    .populate('participants.user', 'firstName lastName username avatar')
-    .exec();
-}
-
-// Cập nhật settings nhóm
-async updateSettings(conversationId: string, userId: string, settings: Record<string, any>) {
-  const isInConversation = await this.isUserInConversation(conversationId, userId);
-  if (!isInConversation) {
-    throw new ForbiddenException('Bạn không phải thành viên của cuộc trò chuyện này');
-  }
-  
-  return await this.conversationModel
-    .findByIdAndUpdate(conversationId, { $set: { settings: { ...settings } } }, { new: true })
-    .exec();
-}
-
-// Toggle mute notification
-async toggleMuteNotification(
-  conversationId: string,
-  userId: string
-): Promise<{ isMuted: boolean }> {
-  const userObjectId = new Types.ObjectId(userId);
-  const conversation = await this.conversationModel.findById(conversationId);
-
-  if (!conversation) {
-    throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
-  }
-
-  const isInConversation = await this.isUserInConversation(conversationId, userId);
-  if (!isInConversation) {
-    throw new ForbiddenException('Bạn không phải thành viên của cuộc trò chuyện này');
-  }
-
-  const isMuted = conversation.mutedBy?.some((id) => id.toString() === userId);
-
-  if (isMuted) {
-    await this.conversationModel.findByIdAndUpdate(conversationId, {
-      $pull: { mutedBy: userObjectId },
+    const updateObj: Record<string, number> = {};
+    conversation.participants.forEach((p) => {
+      const participantId = p.user.toString();
+      if (participantId !== senderId) {
+        updateObj[`unreadCount.${participantId}`] = 1;
+      }
     });
-    return { isMuted: false };
-  } else {
-    await this.conversationModel.findByIdAndUpdate(conversationId, {
-      $addToSet: { mutedBy: userObjectId },
-    });
-    return { isMuted: true };
-  }
-}
 
-// Check if conversation is muted
-async isConversationMuted(conversationId: string, userId: string): Promise<boolean> {
-  const conversation = await this.conversationModel.findById(conversationId);
-  if (!conversation) return false;
-  return conversation.mutedBy?.some((id) => id.toString() === userId) ?? false;
-}
+    if (Object.keys(updateObj).length > 0) {
+      await this.conversationModel.updateOne({ _id: conversationId }, { $inc: updateObj });
 
-// Increment unread count for all participants except sender
-async incrementUnreadCount(conversationId: string, senderId: string): Promise<any> {
-  const conversation = await this.conversationModel.findById(conversationId);
-  if (!conversation) return null;
-
-  const updateObj: Record<string, number> = {};
-  conversation.participants.forEach((p) => {
-    const participantId = p.user.toString();
-    if (participantId !== senderId) {
-      updateObj[`unreadCount.${participantId}`] = 1;
+      const updated = await this.conversationModel.findById(conversationId).lean();
+      return updated;
     }
-  });
 
-  if (Object.keys(updateObj).length > 0) {
+    return null;
+  }
+
+  // Reset unread count for a specific user
+  async resetUnreadCount(conversationId: string, userId: string): Promise<any> {
     await this.conversationModel.updateOne(
       { _id: conversationId },
-      { $inc: updateObj }
+      { $set: { [`unreadCount.${userId}`]: 0 } }
     );
 
-    const updated = await this.conversationModel.findById(conversationId).lean();
-    return updated;
+    return await this.conversationModel.findById(conversationId).lean();
   }
 
-  return null;
-}
-
-// Reset unread count for a specific user
-async resetUnreadCount(conversationId: string, userId: string): Promise<any> {
-  await this.conversationModel.updateOne(
-    { _id: conversationId },
-    { $set: { [`unreadCount.${userId}`]: 0 } }
-  );
-
-  return await this.conversationModel.findById(conversationId).lean();
-}
-
-// Get total unread count for user
-async unreadCountAllConversationByUserId(userId: string) {
-  const result = await this.conversationModel.aggregate([
-    {
-      $match: {
-        $and: [
-          { 'participants.user': new Types.ObjectId(userId) },
-          { mutedBy: { $ne: new Types.ObjectId(userId) } }
-        ]
-      },
-    },
-    {
-      $project: {
-        unread: {
-          $ifNull: [
-            { $getField: { field: userId, input: '$unreadCount' } },
-            0,
+  // Get total unread count for user
+  async unreadCountAllConversationByUserId(userId: string) {
+    const result = await this.conversationModel.aggregate([
+      {
+        $match: {
+          $and: [
+            { 'participants.user': new Types.ObjectId(userId) },
+            { mutedBy: { $ne: new Types.ObjectId(userId) } },
           ],
         },
       },
-    },
-    {
-      $group: {
-        _id: null,
-        totalUnread: { $sum: '$unread' },
+      {
+        $project: {
+          unread: {
+            $ifNull: [{ $getField: { field: userId, input: '$unreadCount' } }, 0],
+          },
+        },
       },
-    },
-  ]);
+      {
+        $group: {
+          _id: null,
+          totalUnread: { $sum: '$unread' },
+        },
+      },
+    ]);
 
-  return {
-    unreadCount: result[0]?.totalUnread ?? 0,
-  };
-}
-
-// Thay đổi Quick Reaction
-async updateQuickReaction(conversationId: string, userId: string, emoji: string) {
-  const isInConversation = await this.isUserInConversation(conversationId, userId);
-  if (!isInConversation) {
-    throw new ForbiddenException('Bạn không phải thành viên của cuộc trò chuyện này');
+    return {
+      unreadCount: result[0]?.totalUnread ?? 0,
+    };
   }
 
-  return await this.conversationModel
-    .findByIdAndUpdate(conversationId, { $set: { quickReaction: emoji } }, { new: true })
-    .exec();
-}
+  // Thay đổi Quick Reaction
+  async updateQuickReaction(conversationId: string, userId: string, emoji: string) {
+    const isInConversation = await this.isUserInConversation(conversationId, userId);
+    if (!isInConversation) {
+      throw new ForbiddenException('Bạn không phải thành viên của cuộc trò chuyện này');
+    }
 
-// Thay đổi Theme Color
-async updateTheme(conversationId: string, userId: string, theme: string) {
-  const isInConversation = await this.isUserInConversation(conversationId, userId);
-  if (!isInConversation) {
-    throw new ForbiddenException('Bạn không phải thành viên của cuộc trò chuyện này');
+    return await this.conversationModel
+      .findByIdAndUpdate(conversationId, { $set: { quickReaction: emoji } }, { new: true })
+      .exec();
   }
 
-  return await this.conversationModel
-    .findByIdAndUpdate(conversationId, { $set: { theme } }, { new: true })
-    .exec();
-}
+  // Thay đổi Theme Color
+  async updateTheme(conversationId: string, userId: string, theme: string) {
+    const isInConversation = await this.isUserInConversation(conversationId, userId);
+    if (!isInConversation) {
+      throw new ForbiddenException('Bạn không phải thành viên của cuộc trò chuyện này');
+    }
+
+    return await this.conversationModel
+      .findByIdAndUpdate(conversationId, { $set: { theme } }, { new: true })
+      .exec();
+  }
+
+  // Tạo hoặc tìm conversation với AI Chatbot
+  async findOrCreateChatbotConversation(userId: string): Promise<any> {
+    const BOT_USERNAME = 'ai_assistant';
+
+    // 1. Find or Create Bot Account
+    let botUser = await this.accountModel.findOne({ username: BOT_USERNAME });
+
+    if (!botUser) {
+      botUser = new this.accountModel({
+        username: BOT_USERNAME,
+        firstName: 'Cố vấn',
+        lastName: 'AI',
+        email: 'ai@system.local',
+        password: '$2b$10$SomethingRandomHashForBotSecurity',
+        role: 'USER',
+        status: 'ACTIVE',
+        avatar: 'https://cdn-icons-png.flaticon.com/512/4712/4712027.png',
+        isActive: true,
+      });
+      await botUser.save();
+    }
+
+    // 2. Find existing CHATBOT conversation
+    const existing = await this.conversationModel.findOne({
+      type: 'CHATBOT',
+      'participants.user': new Types.ObjectId(userId),
+    });
+
+    if (existing) {
+      return this.findById(existing._id.toString());
+    }
+
+    // 3. Create new conversation
+    const participants = [
+      {
+        user: new Types.ObjectId(userId),
+        joinedAt: new Date(),
+        isAdmin: true,
+        nickname: '',
+      },
+      {
+        user: botUser._id,
+        joinedAt: new Date(),
+        isAdmin: false,
+        nickname: 'Cố vấn AI',
+      },
+    ];
+
+    const newConv = new this.conversationModel({
+      type: 'CHATBOT',
+      participants,
+      settings: {
+        allowMembersToAdd: false,
+        onlyAdminCanChat: false,
+      },
+      unreadCount: {
+        [userId]: 0,
+        [botUser._id.toString()]: 0,
+      },
+    });
+
+    const saved = await newConv.save();
+    return this.findById(saved._id.toString());
+  }
 }
