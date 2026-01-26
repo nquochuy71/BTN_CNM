@@ -548,4 +548,28 @@ async unreadCountAllConversationByUserId(userId: string) {
     unreadCount: result[0]?.totalUnread ?? 0,
   };
 }
+
+// Thay đổi Quick Reaction
+async updateQuickReaction(conversationId: string, userId: string, emoji: string) {
+  const isInConversation = await this.isUserInConversation(conversationId, userId);
+  if (!isInConversation) {
+    throw new ForbiddenException('Bạn không phải thành viên của cuộc trò chuyện này');
+  }
+
+  return await this.conversationModel
+    .findByIdAndUpdate(conversationId, { $set: { quickReaction: emoji } }, { new: true })
+    .exec();
+}
+
+// Thay đổi Theme Color
+async updateTheme(conversationId: string, userId: string, theme: string) {
+  const isInConversation = await this.isUserInConversation(conversationId, userId);
+  if (!isInConversation) {
+    throw new ForbiddenException('Bạn không phải thành viên của cuộc trò chuyện này');
+  }
+
+  return await this.conversationModel
+    .findByIdAndUpdate(conversationId, { $set: { theme } }, { new: true })
+    .exec();
+}
 }
