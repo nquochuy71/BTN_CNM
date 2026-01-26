@@ -54,6 +54,9 @@ const pendingCalls = new Map<
   { fromUserId: string; offer: any; conversationId: string; timestamp: number }
 >();
 
+// Map conversationId -> Set<userId> for active group calls
+const activeGroupCalls = new Map<string, Set<string>>();
+
 @WebSocketGateway({
   cors: {
     origin: '*',
@@ -1141,5 +1144,43 @@ async handleCallEnd(
       this.server.to(socketId).emit('call:ended', { fromUserId });
     });
   }
+}
+
+// ============ GROUP CALL EVENTS ============
+
+@SubscribeMessage('group-call:start')
+async handleGroupCallStart(
+  @MessageBody() data: { conversationId: string },
+  @ConnectedSocket() client: Socket
+) {
+  const userId = client.data.userId;
+  const conversation = await this.conversationService.findById(data.conversationId);
+  
+  if (!conversation) {
+    return { success: false, error: 'Conversation not found' };
+  }
+
+  const callerProfile = await this.getSenderProfile(userId);
+
+  // Notify all participants in the group
+  conversation.participants.forEach((p: any) => {
+    const pId = p.user._id.toString();
+    if (pId === userId) return;
+
+    const sockets = userSockets.get(pId);
+    if (sockets) {
+      sockets.forEach((sId) => {
+        this.server.to(sId).emit('group-call:incoming', {
+          conversationId: data.conversationId,
+          callerName: callerProfile.name,
+          callerAvatar: callerProfile.avatar,
+          fromUserId: userId,
+          isGroup: true,
+        });
+      });
+    }
+  });
+
+  return { success: true };
 }
 }
