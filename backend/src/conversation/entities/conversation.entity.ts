@@ -1,15 +1,14 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import mongoose, { HydratedDocument } from 'mongoose';
 import { Account } from 'src/account/entities/account.entity';
-import { Message } from 'src/chat/entities/message.entity';
 export type ConversationDocument = HydratedDocument<Conversation>;
 
 @Schema({ timestamps: true })
 export class Conversation {
   _id: mongoose.Schema.Types.ObjectId;
 
-  @Prop({ enum: ['GROUP', 'DIRECT'], required: true })
-  type: string; // 'GROUP' | 'DIRECT'
+  @Prop({ enum: ['GROUP', 'DIRECT', 'CHATBOT'], required: true })
+  type: string; // 'GROUP' | 'DIRECT' | 'CHATBOT'
 
   @Prop({ default: false })
   isBlocked: boolean;
@@ -23,14 +22,9 @@ export class Conversation {
   @Prop({ type: String })
   theme?: string;
 
-  @Prop({
-    type: { userId: mongoose.Schema.Types.ObjectId, count: Number },
-    default: {},
-  })
-  unreadCount?: {
-    userId: mongoose.Schema.Types.ObjectId;
-    count: number;
-  };
+  // UnreadCount cho từng user: Map<userId, count>
+  @Prop({ type: Map, of: Number, default: {} })
+  unreadCount: Map<string, number>;
 
   @Prop({ type: String })
   avatar?: string; // Dành cho nhóm
@@ -44,8 +38,8 @@ export class Conversation {
         fullName: String,
         avatar: String,
         nickname: String,
-        lastReadAt: Date,
-        isMuted: { type: Boolean, default: false },
+        kickedAt: Date, // Thời điểm thành viên bị kick (null nếu chưa bị kick)
+        leftAt: Date, // Thời điểm thành viên tự rời nhóm (null nếu chưa rời)
       },
     ],
   })
@@ -55,8 +49,8 @@ export class Conversation {
       nickname?: string;
       joinedAt: Date;
       isAdmin: boolean;
-      lastReadAt?: Date;
-      isMuted?: boolean;
+      kickedAt?: Date; // Thời điểm thành viên bị kick
+      leftAt?: Date; // Thời điểm thành viên tự rời nhóm
     },
   ];
 
@@ -67,7 +61,7 @@ export class Conversation {
   creator?: mongoose.Schema.Types.ObjectId; // Người tạo nhóm (admin đầu tiên)
 
   @Prop({ type: mongoose.Schema.Types.ObjectId, ref: 'Message' })
-  lastMessage?: any; // Tin nhắn cuối cùng
+  lastMessage?: mongoose.Schema.Types.ObjectId; // Tin nhắn cuối cùng
 
   @Prop({ type: Date })
   lastMessageAt?: Date; // Thời gian tin nhắn cuối cùng
@@ -86,6 +80,26 @@ export class Conversation {
 
   @Prop()
   deletedAt: Date;
+
+  // Group settings
+  @Prop({
+    type: {
+      allowMembersToAdd: { type: Boolean, default: true }, // Cho phép thành viên thêm người mới
+      onlyAdminCanChat: { type: Boolean, default: false }, // Chỉ admin mới được nhắn tin
+    },
+    default: {
+      allowMembersToAdd: true,
+      onlyAdminCanChat: false,
+    },
+  })
+  settings: {
+    allowMembersToAdd: boolean;
+    onlyAdminCanChat: boolean;
+  };
+
+  // Danh sách user đã tắt thông báo cho conversation này
+  @Prop({ type: [{ type: mongoose.Schema.Types.ObjectId, ref: Account.name }], default: [] })
+  mutedBy: mongoose.Schema.Types.ObjectId[];
 }
 
 export const ConversationSchema = SchemaFactory.createForClass(Conversation);
