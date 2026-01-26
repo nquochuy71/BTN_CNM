@@ -1512,4 +1512,22 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       });
     }
   }
+
+  @SubscribeMessage('livestream:end')
+  async handleLivestreamEnd(
+    @MessageBody() data: { postId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    this.logger.log(`[Livestream] Ending livestream ${data.postId}`);
+
+    // Notify all viewers in the room
+    this.server.to(`livestream:${data.postId}`).emit('livestream:ended', { postId: data.postId });
+
+    // Clear room
+    this.server.in(`livestream:${data.postId}`).socketsLeave(`livestream:${data.postId}`);
+
+    // Cleanup broadcaster mapping
+    this.livestreamBroadcasters.delete(data.postId);
+    this.livestreamViewers.delete(data.postId);
+  }
 }
