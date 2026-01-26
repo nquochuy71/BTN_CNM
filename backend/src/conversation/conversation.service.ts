@@ -478,4 +478,74 @@ async isConversationMuted(conversationId: string, userId: string): Promise<boole
   if (!conversation) return false;
   return conversation.mutedBy?.some((id) => id.toString() === userId) ?? false;
 }
+
+// Increment unread count for all participants except sender
+async incrementUnreadCount(conversationId: string, senderId: string): Promise<any> {
+  const conversation = await this.conversationModel.findById(conversationId);
+  if (!conversation) return null;
+
+  const updateObj: Record<string, number> = {};
+  conversation.participants.forEach((p) => {
+    const participantId = p.user.toString();
+    if (participantId !== senderId) {
+      updateObj[`unreadCount.${participantId}`] = 1;
+    }
+  });
+
+  if (Object.keys(updateObj).length > 0) {
+    await this.conversationModel.updateOne(
+      { _id: conversationId },
+      { $inc: updateObj }
+    );
+
+    const updated = await this.conversationModel.findById(conversationId).lean();
+    return updated;
+  }
+
+  return null;
+}
+
+// Reset unread count for a specific user
+async resetUnreadCount(conversationId: string, userId: string): Promise<any> {
+  await this.conversationModel.updateOne(
+    { _id: conversationId },
+    { $set: { [`unreadCount.${userId}`]: 0 } }
+  );
+
+  return await this.conversationModel.findById(conversationId).lean();
+}
+
+// Get total unread count for user
+async unreadCountAllConversationByUserId(userId: string) {
+  const result = await this.conversationModel.aggregate([
+    {
+      $match: {
+        $and: [
+          { 'participants.user': new Types.ObjectId(userId) },
+          { mutedBy: { $ne: new Types.ObjectId(userId) } }
+        ]
+      },
+    },
+    {
+      $project: {
+        unread: {
+          $ifNull: [
+            { $getField: { field: userId, input: '$unreadCount' } },
+            0,
+          ],
+        },
+      },
+    },
+    {
+      $group: {
+        _id: null,
+        totalUnread: { $sum: '$unread' },
+      },
+    },
+  ]);
+
+  return {
+    unreadCount: result[0]?.totalUnread ?? 0,
+  };
+}
 }
