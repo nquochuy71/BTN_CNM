@@ -1123,4 +1123,23 @@ async handleIceCandidate(
     });
   }
 }
+
+@SubscribeMessage('call:end')
+async handleCallEnd(
+  @MessageBody() data: { toUserId: string },
+  @ConnectedSocket() client: Socket
+) {
+  const fromUserId = client.data.userId;
+  const targetSockets = userSockets.get(data.toUserId);
+
+  // Remove pending call if exists
+  pendingCalls.delete(data.toUserId);
+  pendingCalls.delete(fromUserId);
+
+  if (targetSockets) {
+    targetSockets.forEach((socketId) => {
+      this.server.to(socketId).emit('call:ended', { fromUserId });
+    });
+  }
+}
 }
