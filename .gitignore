@@ -3,3 +3,6 @@
 #redis_data
 
 /redis_data
+
+*.md
+/docs

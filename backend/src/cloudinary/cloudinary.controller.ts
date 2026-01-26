@@ -1,6 +1,3 @@
-import { CloudinaryService, DeleteMediaDto } from './cloudinary.service';
-import { JwtAuthGuard } from 'src/auth/jwt-auth.guard';
-import { FilesInterceptor } from '@nestjs/platform-express';
 import {
   Controller,
   Post,
@@ -9,8 +6,12 @@ import {
   HttpCode,
   HttpStatus,
   UseInterceptors,
+  UploadedFile,
   UploadedFiles,
 } from '@nestjs/common';
+import { CloudinaryService, DeleteMediaDto } from './cloudinary.service';
+import { JwtAuthGuard } from 'src/auth/jwt-auth.guard';
+import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
 
 class DeleteMediaRequestDto {
   media: DeleteMediaDto[];
@@ -72,5 +73,18 @@ export class CloudinaryController {
         : `Deleted ${results.length - failedCount} files, ${failedCount} failed`,
       results,
     };
+  }
+
+  // Thêm endpoint (trong CloudinaryController class)
+  @Post('upload')
+  @UseInterceptors(FileInterceptor('file'))
+  async uploadFile(@UploadedFile() file: Express.Multer.File) {
+    return this.cloudinaryService.uploadFile(file);
+  }
+  @Post('upload-multiple')
+  @UseInterceptors(FilesInterceptor('files', 10)) // max 10 files
+  async uploadMultiple(@UploadedFiles() files: Express.Multer.File[]) {
+    const results = await Promise.all(files.map((file) => this.cloudinaryService.uploadFile(file)));
+    return results;
   }
 }

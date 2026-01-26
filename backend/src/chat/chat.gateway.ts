@@ -18,6 +18,7 @@ import { Model } from 'mongoose';
 import { ReactMessageDto } from './dto/react-message.dto';
 import { EditMessageDto } from './dto/edit-message.dto';
 import { ChangeQuickReactionDto } from './dto/change-quick-reaction';
+import { ChangeThemeDto } from './dto/change-theme.dto';
 import { RecallMessageDto, RecallType } from './dto/recall-message.dto';
 import {
   UpdateNicknameDto,
@@ -444,6 +445,45 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     } catch (err) {
       this.logger.error('Failed to recall message', err);
       return { success: false, error: err.message };
+    }
+  }
+
+  // ==================== CHANGE THEME ====================
+
+  @SubscribeMessage('conversation:changeTheme')
+  async handleChangeTheme(@MessageBody() data: ChangeThemeDto, @ConnectedSocket() client: Socket) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      // Update theme in database
+      await this.conversationService.update(data.conversationId, {
+        theme: data.themeId,
+      } as any);
+
+      // Broadcast theme update to all users in the room
+      this.server.to(`room:${data.conversationId}`).emit('conversation:themeUpdated', {
+        conversationId: data.conversationId,
+        themeId: data.themeId,
+      });
+
+      // Get user info for system message
+      const user = await this.accountModel.findById(userId);
+      const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
+
+      // Create + broadcast system message
+      const systemMsg = await this.chatService.sendSystemMessage(
+        data.conversationId,
+        `${userName} đã đổi chủ đề cuộc trò chuyện`
+      );
+      this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+
+      return { success: true };
+    } catch (err) {
+      this.logger.error('Failed to change theme', err);
+      return { success: false, error: 'Failed to change theme' };
     }
   }
 }

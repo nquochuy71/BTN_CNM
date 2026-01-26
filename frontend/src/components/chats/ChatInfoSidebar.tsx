@@ -32,6 +32,7 @@ import NotificationsOffIcon from "@mui/icons-material/NotificationsOff";
 import BlockIcon from "@mui/icons-material/Block";
 import { Socket } from "socket.io-client";
 import BlockUserModal from "./BlockUserModal";
+import ThemePickerDialog from "./ThemePickerDialog";
 
 interface SelectedConversation {
   _id: string;
@@ -58,6 +59,8 @@ interface ChatInfoSidebarProps {
   conversation: SelectedConversation;
   currentQuickReaction: string;
   onQuickReactionChange: (emoji: string) => void;
+  currentTheme: string;
+  onThemeChange: (themeId: string) => void;
   userId: string;
   userFullName: string;
   userAvatar: string;
@@ -84,6 +87,8 @@ export default function ChatInfoSidebar({
   conversation,
   currentQuickReaction,
   onQuickReactionChange,
+  currentTheme,
+  onThemeChange,
   userId,
   userFullName,
   userAvatar,
@@ -95,6 +100,7 @@ export default function ChatInfoSidebar({
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [blockModalOpen, setBlockModalOpen] = useState(false);
   const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
+  const [themePickerOpen, setThemePickerOpen] = useState(false);
   const [nicknameDialogOpen, setNicknameDialogOpen] = useState(false);
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [editNicknameValue, setEditNicknameValue] = useState("");
@@ -327,6 +333,7 @@ export default function ChatInfoSidebar({
             <List component="div" disablePadding sx={{ pl: 2 }}>
               {/* Đổi chủ đề */}
               <ListItemButton
+                onClick={() => setThemePickerOpen(true)}
                 sx={{
                   borderRadius: 2,
                   py: 1,
@@ -696,6 +703,14 @@ export default function ChatInfoSidebar({
         targetUserId={conversation.otherId}
         currentUserId={userId}
         socketRelationship={socketRelationship || null}
+      />
+
+      {/* Theme Picker Dialog */}
+      <ThemePickerDialog
+        open={themePickerOpen}
+        onClose={() => setThemePickerOpen(false)}
+        currentThemeId={currentTheme}
+        onSelectTheme={onThemeChange}
       />
     </>
   );

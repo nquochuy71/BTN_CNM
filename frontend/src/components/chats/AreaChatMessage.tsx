@@ -48,6 +48,8 @@ import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
 import { MessagesResponse } from "@/services/chat.service";
 import { useOnlineStatusStore, formatLastActiveDetailed } from "@/stores/useOnlineStatusStore";
 import ChatInfoSidebar from "./ChatInfoSidebar";
+import { getThemeById, ChatTheme } from "@/constants/chatThemes";
+import { uploadService } from "@/services/upload.service";
 
 
 interface SelectedConversation {
@@ -61,6 +63,7 @@ interface SelectedConversation {
     nickname?: string;
     myNickname?: string;
     isMuted?: boolean;
+    theme?: string;
 }
 
 const EMOJI_MAP: Record<EmotionType, string> = {
@@ -69,8 +72,9 @@ const EMOJI_MAP: Record<EmotionType, string> = {
     FUNNY: '😆',
     SAD: '😢',
     ANGRY: '😠',
+    WOW: '😮',
 };
-const EMOJI_LIST: EmotionType[] = ['LIKE', 'LOVE', 'FUNNY', 'SAD', 'ANGRY'];
+const EMOJI_LIST: EmotionType[] = ['LIKE', 'LOVE', 'FUNNY', 'SAD', 'ANGRY', 'WOW'];
 
 export default function AreaChatMessages({ selectedConversation, userId, userFullName, userAvatar, onVideoCall, onVoiceCall }: {
     selectedConversation: SelectedConversation,
@@ -85,6 +89,8 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
     const [editContent, setEditContent] = useState<string>('');
     const [sidebarOpen, setSidebarOpen] = useState(false);
     const [quickReaction, setQuickReaction] = useState(selectedConversation.quickReaction || '👍');
+    const [chatThemeId, setChatThemeId] = useState(selectedConversation.theme || 'default');
+    const chatTheme = getThemeById(chatThemeId);
     const [reactionAnchor, setReactionAnchor] = useState<{
         element: HTMLElement | null;
         messageId: string | null;
@@ -97,7 +103,10 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         emotions: { userId: string; emotionType: EmotionType }[];
     } | null>(null);
     const [activeTab, setActiveTab] = useState<'ALL' | EmotionType>('ALL');
-
+    const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+    const [isUploading, setIsUploading] = useState(false);
+    const fileInputRef = useRef<HTMLInputElement>(null);
+    const imageInputRef = useRef<HTMLInputElement>(null);
     // State cho menu 3 chấm
     const [menuAnchor, setMenuAnchor] = useState<{
         element: HTMLElement | null;
@@ -173,6 +182,47 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
             .reduce((sum, page) => sum + page.data.length, 0);
         return 10000 - totalOlderMessages;
     }, [pages]);
+    const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>, isImage: boolean) => {
+        const files = e.target.files;
+        if (files) {
+            setSelectedFiles(Array.from(files));
+        }
+    }
+
+    const handleSendWithFile = async () => {
+        if (!socketChat || selectedFiles.length === 0) return;
+
+        setIsUploading(true);
+        try {
+            // Upload files to Cloudinary
+            const uploadResults = await uploadService.uploadMultiple(selectedFiles);
+
+            // Determine message type
+            const type = uploadResults[0].mediaType === 'IMAGE' ? 'IMAGE' : 'FILE';
+
+            // Send message with attachments
+            const payload: SendMessagePayload = {
+                conversationId: selectedConversation._id,
+                senderId: userId,
+                type,
+                content: newMessage || (type === 'IMAGE' ? '📷 Hình ảnh' : '📎 File đính kèm'),
+                attachments: uploadResults.map(r => ({
+                    url: r.url,
+                    fileName: r.fileName,
+                    fileSize: r.fileSize,
+                    mediaType: r.mediaType,
+                })),
+            };
+
+            socketChat.emit("message", payload);
+            setNewMessage("");
+            setSelectedFiles([]);
+        } catch (error) {
+            console.error('Upload failed:', error);
+        } finally {
+            setIsUploading(false);
+        }
+    };
 
     // Join conversation room and mark as read
     useEffect(() => {
@@ -187,6 +237,13 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
             // No leave event in backend, just clean up
         };
     }, [socketChat, selectedConversation._id]);
+
+    // Sync state when switching conversations
+    useEffect(() => {
+        setChatThemeId(selectedConversation.theme || 'default');
+        setQuickReaction(selectedConversation.quickReaction || '👍');
+    }, [selectedConversation._id, selectedConversation.theme, selectedConversation.quickReaction]);
+
     const handleCloseReactions = () => {
         setReactionAnchor({ element: null, messageId: null });
     };
@@ -322,16 +379,25 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
             }
         };
 
+        // Listen for theme updates
+        const handleThemeUpdated = (data: { conversationId: string; themeId: string }) => {
+            if (data.conversationId === selectedConversation._id) {
+                setChatThemeId(data.themeId);
+            }
+        };
+
         socketChat.on("message:new", handleNewMessage);
         socketChat.on("message:reacted", handleMessageReacted);
         socketChat.on("message:edited", handleMessageEdited);
         socketChat.on("conversation:quickReactionUpdated", handleQuickReactionUpdated);
+        socketChat.on("conversation:themeUpdated", handleThemeUpdated);
 
         return () => {
             socketChat.off("message:new", handleNewMessage);
             socketChat.off("message:reacted", handleMessageReacted);
             socketChat.off("message:edited", handleMessageEdited);
             socketChat.off("conversation:quickReactionUpdated", handleQuickReactionUpdated);
+            socketChat.off("conversation:themeUpdated", handleThemeUpdated);
         };
     }, [socketChat, selectedConversation._id, queryClient, handleMessageReacted, handleMessageEdited]);
 
@@ -405,6 +471,16 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
             quickReactionEmoji: emoji,
         });
         setQuickReaction(emoji);
+    };
+
+    // Handler for theme change
+    const handleThemeChange = (themeId: string) => {
+        if (!socketChat) return;
+        socketChat.emit('conversation:changeTheme', {
+            conversationId: selectedConversation._id,
+            themeId: themeId,
+        });
+        setChatThemeId(themeId);
     };
 
     // Press-hold handlers for quick reaction button
@@ -527,7 +603,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                         </Badge>
                         <Box>
                             <Typography fontWeight={600} fontSize={15} color="#050505">
-                                {selectedConversation.fullName}
+                                {selectedConversation.nickname || selectedConversation.fullName}
                             </Typography>
                             <Typography
                                 variant="body2"
@@ -576,7 +652,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                 </Box>
 
                 {/* Messages Area with Virtuoso */}
-                <Box sx={{ flex: 1, overflow: "hidden", bgcolor: "white" }}>
+                <Box sx={{ flex: 1, overflow: "hidden", background: chatTheme.background }}>
                     {isLoading ? (
                         <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
                             <CircularProgress />
@@ -623,6 +699,23 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                             </Typography>
                                         </Box>
                                     );
+                                }
+                                {
+                                    message.type === 'IMAGE' && message.attachments?.map((att, idx) => (
+                                        <Box key={idx} sx={{ maxWidth: 300, borderRadius: 2, overflow: 'hidden' }}>
+                                            <img src={att.url} alt={att.fileName} style={{ width: '100%' }} />
+                                        </Box>
+                                    ))
+                                }
+                                {
+                                    message.type === 'FILE' && message.attachments?.map((att, idx) => (
+                                        <Box key={idx} sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                            {/* <AttachFileIcon /> */}
+                                            <a href={att.url} target="_blank" rel="noopener noreferrer">
+                                                {att.fileName} ({(att.fileSize / 1024).toFixed(1)} KB)
+                                            </a>
+                                        </Box>
+                                    ))
                                 }
 
                                 return (
@@ -779,7 +872,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                         <Paper
                                                             sx={{
                                                                 p: 1.5,
-                                                                bgcolor: isOwn ? "#1877f2" : "#f0f2f5",
+                                                                bgcolor: isOwn ? chatTheme.messageBgOwn : chatTheme.messageBgOther,
                                                                 color: isOwn ? "white" : "#050505",
                                                                 borderRadius: 4,
                                                                 wordBreak: "break-word",
@@ -1033,6 +1126,36 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                         borderTop: "1px solid #e4e6eb",
                     }}
                 >
+                    {/* Input ẩn cho file và ảnh */}
+                    <input
+                        type="file"
+                        ref={fileInputRef}
+                        hidden
+                        multiple
+                        onChange={(e) => handleFileSelect(e, false)}
+                    />
+                    <input
+                        type="file"
+                        ref={imageInputRef}
+                        hidden
+                        multiple
+                        accept="image/*"
+                        onChange={(e) => handleFileSelect(e, true)}
+                    />
+                    <IconButton
+                        size="small"
+                        sx={{ color: "#1877f2" }}
+                        onClick={() => fileInputRef.current?.click()}
+                    >
+                        <AddCircleIcon fontSize="small" />
+                    </IconButton>
+                    <IconButton
+                        size="small"
+                        sx={{ color: "#1877f2" }}
+                        onClick={() => imageInputRef.current?.click()}
+                    >
+                        <InsertPhotoIcon fontSize="small" />
+                    </IconButton>
                     {/* Edit mode header */}
                     {editingMessageId && (
                         <Box sx={{
@@ -1168,6 +1291,8 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                 conversation={selectedConversation}
                 currentQuickReaction={quickReaction}
                 onQuickReactionChange={handleQuickReactionChange}
+                currentTheme={chatThemeId}
+                onThemeChange={handleThemeChange}
                 userId={userId}
                 userFullName={userFullName}
                 userAvatar={userAvatar}
