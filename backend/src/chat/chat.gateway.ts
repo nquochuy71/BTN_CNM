@@ -29,6 +29,31 @@ import { MarkReadDto } from './dto/mark-read.dto';
 // Map để lưu userId -> Set<socketId> (support multiple connections per user)
 const userSockets = new Map<string, Set<string>>();
 
+// ============ VIDEO CALL INTERFACES ============
+interface CallPayload {
+  toUserId: string;
+  offer: any;
+  conversationId: string;
+}
+
+interface AnswerPayload {
+  toUserId: string;
+  answer: any;
+  conversationId: string;
+}
+
+interface IceCandidatePayload {
+  toUserId: string;
+  candidate: any;
+  conversationId: string;
+}
+
+// Store pending calls for persistence on reload
+const pendingCalls = new Map<
+  string,
+  { fromUserId: string; offer: any; conversationId: string; timestamp: number }
+>();
+
 @WebSocketGateway({
   cors: {
     origin: '*',
@@ -46,6 +71,22 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     private readonly chatService: ChatService,
     @InjectModel(Account.name) private accountModel: Model<AccountDocument>
   ) {}
+
+  // Helper: Get user profile (name + avatar) for call notifications
+  private async getSenderProfile(userId: string): Promise<{ name: string; avatar: string }> {
+    try {
+      const user = await this.accountModel.findById(userId).select('firstName lastName avatar');
+      if (user) {
+        return {
+          name: `${user.firstName} ${user.lastName}`.trim(),
+          avatar: user.avatar || '',
+        };
+      }
+    } catch (err) {
+      this.logger.error('Failed to get user profile:', err);
+    }
+    return { name: 'Người dùng', avatar: '' };
+  }
 
   async handleConnection(client: Socket) {
     try {
@@ -1013,5 +1054,37 @@ async handleActivityToggle(
 
   this.logger.log(`User ${userId} toggled activity status to ${data.showActivityStatus}`);
   return { success: true };
+}
+
+// ============ VIDEO CALL EVENTS ============
+
+@SubscribeMessage('call:start')
+async handleCallStart(@MessageBody() data: CallPayload, @ConnectedSocket() client: Socket) {
+  const fromUserId = client.data.userId;
+  const recipientSockets = userSockets.get(data.toUserId);
+  const callerProfile = await this.getSenderProfile(fromUserId);
+
+  // Save pending call for reliability/refresh
+  pendingCalls.set(data.toUserId, {
+    fromUserId,
+    offer: data.offer,
+    conversationId: data.conversationId,
+    timestamp: Date.now(),
+  });
+
+  if (recipientSockets && recipientSockets.size > 0) {
+    recipientSockets.forEach((socketId) => {
+      this.server.to(socketId).emit('call:incoming', {
+        fromUserId,
+        callerName: callerProfile.name,
+        callerAvatar: callerProfile.avatar,
+        offer: data.offer,
+        conversationId: data.conversationId,
+      });
+    });
+    return { success: true };
+  } else {
+    return { success: false, reason: 'User offline (Calling...)' };
+  }
 }
 }
