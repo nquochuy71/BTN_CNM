@@ -32,6 +32,32 @@ export class ChatController {
     );
   }
 
+  @Get('/messages/:id/media')
+  findMediaMessages(
+    @Param('id') conversationId: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string
+  ) {
+    return this.chatService.findMediaMessages(
+      conversationId,
+      page ? parseInt(page) : 1,
+      limit ? parseInt(limit) : 20
+    );
+  }
+
+  @Get('/messages/:id/files')
+  findFileMessages(
+    @Param('id') conversationId: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string
+  ) {
+    return this.chatService.findFileMessages(
+      conversationId,
+      page ? parseInt(page) : 1,
+      limit ? parseInt(limit) : 20
+    );
+  }
+
   @Get('/:id')
   findONe(@Param('id') id: string) {
     return this.chatService.findOne(id);
@@ -40,10 +66,5 @@ export class ChatController {
   @Patch(':id')
   update(@Param('id') id: string, @Body() updateMessageDto: UpdateMessageDto) {
     return this.chatService.update(+id, updateMessageDto);
-  }
-
-  @Delete(':id')
-  remove(@Param('id') id: string) {
-    return this.chatService.remove(+id);
   }
 }

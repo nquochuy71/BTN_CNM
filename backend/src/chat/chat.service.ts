@@ -12,14 +12,18 @@ import { Model, Types } from 'mongoose';
 import { Message } from 'src/chat/entities/message.entity';
 import { ReactMessageDto } from './dto/react-message.dto';
 import { EditMessageDto } from './dto/edit-message.dto';
-import { ConversationReadStatus, ConversationReadStatusDocument } from './entities/conversation-read-status.entity';
+import {
+  ConversationReadStatus,
+  ConversationReadStatusDocument,
+} from './entities/conversation-read-status.entity';
 
 @Injectable()
 export class ChatService {
   constructor(
     @InjectModel(Conversation.name) private readonly conversationModel: Model<ConversationDocument>,
     @InjectModel(Message.name) private readonly messageModel: Model<Message>,
-    @InjectModel(ConversationReadStatus.name) private readonly conversationReadStatusModel: Model<ConversationReadStatusDocument>,
+    @InjectModel(ConversationReadStatus.name)
+    private readonly conversationReadStatusModel: Model<ConversationReadStatusDocument>
   ) {}
 
   async sendMessage(createMessageDto: CreateMessageDto) {
@@ -78,33 +82,33 @@ export class ChatService {
     return `This action updates a #${id} chat`;
   }
 
- async deleteMessage(messageId: string, userId: string) {
-  const message = await this.messageModel.findById(messageId);
-  if (!message) {
-    throw new NotFoundException('Không tìm thấy tin nhắn');
-  }
+  async deleteMessage(messageId: string, userId: string) {
+    const message = await this.messageModel.findById(messageId);
+    if (!message) {
+      throw new NotFoundException('Không tìm thấy tin nhắn');
+    }
 
-  // Kiểm tra người gửi
-  if (message.senderId && message.senderId.toString() !== userId) {
-    throw new ForbiddenException('Bạn chỉ có thể xóa tin nhắn của mình');
-  }
+    // Kiểm tra người gửi
+    if (message.senderId && message.senderId.toString() !== userId) {
+      throw new ForbiddenException('Bạn chỉ có thể xóa tin nhắn của mình');
+    }
 
-  return await this.messageModel
-    .findByIdAndUpdate(
-      messageId,
-      {
-        $set: {
-          isDeleted: true,
-          deletedAt: new Date(),
-          content: 'Tin nhắn đã bị xóa',
-          attachments: [],
+    return await this.messageModel
+      .findByIdAndUpdate(
+        messageId,
+        {
+          $set: {
+            isDeleted: true,
+            deletedAt: new Date(),
+            content: 'Tin nhắn đã bị xóa',
+            attachments: [],
+          },
         },
-      },
-      { new: true }
-    )
-    .populate('senderId', 'firstName lastName _id avatar')
-    .exec();
-}
+        { new: true }
+      )
+      .populate('senderId', 'firstName lastName _id avatar')
+      .exec();
+  }
 
   async reactToMessage(reactMessageDto: ReactMessageDto) {
     const { messageId, userId, emotionType } = reactMessageDto;
@@ -147,42 +151,42 @@ export class ChatService {
     );
     return this.messageModel.findById(messageId).lean();
   }
- async editMessage(messageId: string, userId: string, newContent: string) {
-  const message = await this.messageModel.findById(messageId);
-  if (!message) {
-    throw new NotFoundException('Không tìm thấy tin nhắn');
-  }
+  async editMessage(messageId: string, userId: string, newContent: string) {
+    const message = await this.messageModel.findById(messageId);
+    if (!message) {
+      throw new NotFoundException('Không tìm thấy tin nhắn');
+    }
 
-  // Kiểm tra người gửi
-  if (message.senderId && message.senderId.toString() !== userId) {
-    throw new ForbiddenException('Bạn chỉ có thể chỉnh sửa tin nhắn của mình');
-  }
+    // Kiểm tra người gửi
+    if (message.senderId && message.senderId.toString() !== userId) {
+      throw new ForbiddenException('Bạn chỉ có thể chỉnh sửa tin nhắn của mình');
+    }
 
-  // Kiểm tra thời gian (15 phút)
-  const fifteenMinutesAgo = new Date(Date.now() - 15 * 60 * 1000);
-  if (message.createdAt < fifteenMinutesAgo) {
-    throw new BadRequestException('Chỉ có thể chỉnh sửa tin nhắn trong vòng 15 phút');
-  }
+    // Kiểm tra thời gian (15 phút)
+    const fifteenMinutesAgo = new Date(Date.now() - 15 * 60 * 1000);
+    if (message.createdAt < fifteenMinutesAgo) {
+      throw new BadRequestException('Chỉ có thể chỉnh sửa tin nhắn trong vòng 15 phút');
+    }
 
-  // Kiểm tra tin nhắn đã bị xóa chưa
-  if (message.isDeleted) {
-    throw new BadRequestException('Tin nhắn đã bị xóa');
-  }
+    // Kiểm tra tin nhắn đã bị xóa chưa
+    if (message.isDeleted) {
+      throw new BadRequestException('Tin nhắn đã bị xóa');
+    }
 
-  return await this.messageModel
-    .findByIdAndUpdate(
-      messageId,
-      {
-        $set: {
-          content: newContent,
-          isEdited: true,
+    return await this.messageModel
+      .findByIdAndUpdate(
+        messageId,
+        {
+          $set: {
+            content: newContent,
+            isEdited: true,
+          },
         },
-      },
-      { new: true }
-    )
-    .populate('senderId', 'firstName lastName _id avatar')
-    .exec();
-}
+        { new: true }
+      )
+      .populate('senderId', 'firstName lastName _id avatar')
+      .exec();
+  }
 
   /**
    * Thu hồi tin nhắn với mọi người
@@ -237,59 +241,127 @@ export class ChatService {
     return this.messageModel.findById(messageId).lean();
   }
   async markAsRead(conversationId: string, userId: string, messageId?: string) {
-  if (!Types.ObjectId.isValid(conversationId) || !Types.ObjectId.isValid(userId)) {
-    throw new BadRequestException('Invalid ID');
-  }
-
-  const userObjectId = new Types.ObjectId(userId);
-  const convObjectId = new Types.ObjectId(conversationId);
-
-  let targetMessageId: Types.ObjectId | undefined;
-
-  if (messageId && Types.ObjectId.isValid(messageId)) {
-    const messageExists = await this.messageModel.findOne({
-      _id: new Types.ObjectId(messageId),
-      conversationId: convObjectId,
-      isDeleted: { $ne: true },
-    });
-    if (messageExists) {
-      targetMessageId = messageExists._id;
+    if (!Types.ObjectId.isValid(conversationId) || !Types.ObjectId.isValid(userId)) {
+      throw new BadRequestException('Invalid ID');
     }
-  }
 
-  if (!targetMessageId) {
-    return { modifiedCount: 0 };
-  }
+    const userObjectId = new Types.ObjectId(userId);
+    const convObjectId = new Types.ObjectId(conversationId);
 
-  const result = await this.conversationReadStatusModel
-    .findOneAndUpdate(
-      { conversationId: convObjectId, userId: userObjectId },
-      {
-        $set: {
-          lastReadMessageId: targetMessageId,
-          lastReadAt: new Date(),
+    let targetMessageId: Types.ObjectId | undefined;
+
+    if (messageId && Types.ObjectId.isValid(messageId)) {
+      const messageExists = await this.messageModel.findOne({
+        _id: new Types.ObjectId(messageId),
+        conversationId: convObjectId,
+        isDeleted: { $ne: true },
+      });
+      if (messageExists) {
+        targetMessageId = messageExists._id;
+      }
+    }
+
+    if (!targetMessageId) {
+      return { modifiedCount: 0 };
+    }
+
+    const result = await this.conversationReadStatusModel
+      .findOneAndUpdate(
+        { conversationId: convObjectId, userId: userObjectId },
+        {
+          $set: {
+            lastReadMessageId: targetMessageId,
+            lastReadAt: new Date(),
+          },
         },
+        { upsert: true, new: true }
+      )
+      .populate('userId', 'firstName lastName _id avatar')
+      .lean();
+
+    return {
+      modifiedCount: 1,
+      conversationId,
+      readBy: userId,
+      lastReadMessageId: targetMessageId,
+      readStatus: result,
+    };
+  }
+
+  // Get read status for conversation
+  async getReadStatus(conversationId: string) {
+    return await this.conversationReadStatusModel
+      .find({ conversationId: new Types.ObjectId(conversationId) })
+      .populate('userId', 'firstName lastName _id avatar')
+      .populate('lastReadMessageId', 'createdAt')
+      .lean();
+  }
+
+  async sendSystemMessage(conversationId: string, content: string) {
+    const message = await this.messageModel.create({
+      conversationId,
+      senderId: new Types.ObjectId(), // System không có sender thực
+      type: 'SYSTEM',
+      content,
+    });
+    return message.save();
+  }
+
+  // Get media messages (images/videos) for a conversation with pagination
+  async findMediaMessages(conversationId: string, page: number = 1, limit: number = 20) {
+    const skip = (page - 1) * limit;
+
+    const query = {
+      conversationId,
+      isDeleted: { $ne: true },
+      $or: [
+        { type: 'IMAGE' },
+        { type: 'VIDEO' },
+        { 'attachments.mediaType': { $in: ['IMAGE', 'VIDEO'] } },
+      ],
+    };
+
+    const [messages, total] = await Promise.all([
+      this.messageModel.find(query).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+      this.messageModel.countDocuments(query),
+    ]);
+
+    return {
+      data: messages,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+        hasMore: page * limit < total,
       },
-      { upsert: true, new: true }
-    )
-    .populate('userId', 'firstName lastName _id avatar')
-    .lean();
+    };
+  }
 
-  return {
-    modifiedCount: 1,
-    conversationId,
-    readBy: userId,
-    lastReadMessageId: targetMessageId,
-    readStatus: result,
-  };
-}
+  // Get file messages (documents/RAW files) for a conversation with pagination
+  async findFileMessages(conversationId: string, page: number = 1, limit: number = 20) {
+    const skip = (page - 1) * limit;
 
-// Get read status for conversation
-async getReadStatus(conversationId: string) {
-  return await this.conversationReadStatusModel
-    .find({ conversationId: new Types.ObjectId(conversationId) })
-    .populate('userId', 'firstName lastName _id avatar')
-    .populate('lastReadMessageId', 'createdAt')
-    .lean();
-}
+    const query = {
+      conversationId,
+      isDeleted: { $ne: true },
+      $or: [{ type: 'FILE' }, { 'attachments.mediaType': 'RAW' }],
+    };
+
+    const [messages, total] = await Promise.all([
+      this.messageModel.find(query).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+      this.messageModel.countDocuments(query),
+    ]);
+
+    return {
+      data: messages,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+        hasMore: page * limit < total,
+      },
+    };
+  }
 }
