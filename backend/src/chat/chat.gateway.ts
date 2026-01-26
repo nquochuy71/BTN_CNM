@@ -790,4 +790,58 @@ async handleNicknameChange(
     return { success: false, error: err.message };
   }
 }
+
+// Cập nhật settings nhóm
+@SubscribeMessage('conversation:settings')
+async handleUpdateSettings(
+  @MessageBody()
+  data: {
+    conversationId: string;
+    settings: { allowMembersToAdd?: boolean; onlyAdminCanChat?: boolean };
+  },
+  @ConnectedSocket() client: Socket
+) {
+  const userId = client.data.userId;
+  if (!userId) {
+    return { success: false, error: 'User not authenticated' };
+  }
+
+  try {
+    const updated = await this.conversationService.updateSettings(
+      data.conversationId,
+      userId,
+      data.settings
+    );
+
+    const user = await this.accountModel.findById(userId);
+    const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
+
+    if (data.settings.allowMembersToAdd !== undefined) {
+      const status = data.settings.allowMembersToAdd ? 'cho phép' : 'không cho phép';
+      const systemMsg = await this.chatService.sendSystemMessage(
+        data.conversationId,
+        `${userName} đã ${status} thành viên thêm người mới`
+      );
+      this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+    }
+    
+    if (data.settings.onlyAdminCanChat !== undefined) {
+      const status = data.settings.onlyAdminCanChat ? 'bật' : 'tắt';
+      const systemMsg = await this.chatService.sendSystemMessage(
+        data.conversationId,
+        `${userName} đã ${status} chế độ chỉ quản trị viên được nhắn tin`
+      );
+      this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+    }
+
+    this.server.to(`room:${data.conversationId}`).emit('conversation:settings:updated', {
+      conversation: updated,
+      settings: data.settings,
+    });
+
+    return { success: true, conversation: updated };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
 }

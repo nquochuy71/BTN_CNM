@@ -427,4 +427,16 @@ async updateMemberNickname(
     .populate('participants.user', 'firstName lastName username avatar')
     .exec();
 }
+
+// Cập nhật settings nhóm
+async updateSettings(conversationId: string, userId: string, settings: Record<string, any>) {
+  const isInConversation = await this.isUserInConversation(conversationId, userId);
+  if (!isInConversation) {
+    throw new ForbiddenException('Bạn không phải thành viên của cuộc trò chuyện này');
+  }
+  
+  return await this.conversationModel
+    .findByIdAndUpdate(conversationId, { $set: { settings: { ...settings } } }, { new: true })
+    .exec();
+}
 }
