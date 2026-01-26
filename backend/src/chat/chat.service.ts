@@ -1,4 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import {
+  Injectable,
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { CreateMessageDto } from './dto/create-message.dto';
 import { UpdateMessageDto } from './dto/update-message.dto';
 import { InjectModel } from '@nestjs/mongoose';
@@ -116,33 +121,42 @@ export class ChatService {
     );
     return this.messageModel.findById(messageId).lean();
   }
-  async editMessage(messageId: string, content: string, userId: string) {
-    const message = await this.messageModel.findById(messageId);
-    if (!message) {
-      throw new Error('Message not found');
-    }
-    if (message.senderId + '' !== userId) {
-      throw new Error('You are not the sender of this message');
-    }
-    // Kiểm tra thời gian: VD chỉ cho sửa trong 15 phút
-    const fifteenMinutes = 15 * 60 * 1000;
-    const timeDiff = Date.now() - message.createdAt.getTime();
-    if (timeDiff > fifteenMinutes) {
-      throw new Error('You can only edit messages within 15 minutes of being sent');
-    }
-    message.content = content;
-    message.isEdited = true;
-    return message.save();
+ async editMessage(messageId: string, userId: string, newContent: string) {
+  const message = await this.messageModel.findById(messageId);
+  if (!message) {
+    throw new NotFoundException('Không tìm thấy tin nhắn');
   }
-  async sendSystemMessage(conversationId: string, content: string) {
-    const message = await this.messageModel.create({
-      conversationId,
-      senderId: new Types.ObjectId(), // System không có sender thực
-      type: 'SYSTEM',
-      content,
-    });
-    return message.save();
+
+  // Kiểm tra người gửi
+  if (message.senderId && message.senderId.toString() !== userId) {
+    throw new ForbiddenException('Bạn chỉ có thể chỉnh sửa tin nhắn của mình');
   }
+
+  // Kiểm tra thời gian (15 phút)
+  const fifteenMinutesAgo = new Date(Date.now() - 15 * 60 * 1000);
+  if (message.createdAt < fifteenMinutesAgo) {
+    throw new BadRequestException('Chỉ có thể chỉnh sửa tin nhắn trong vòng 15 phút');
+  }
+
+  // Kiểm tra tin nhắn đã bị xóa chưa
+  if (message.isDeleted) {
+    throw new BadRequestException('Tin nhắn đã bị xóa');
+  }
+
+  return await this.messageModel
+    .findByIdAndUpdate(
+      messageId,
+      {
+        $set: {
+          content: newContent,
+          isEdited: true,
+        },
+      },
+      { new: true }
+    )
+    .populate('senderId', 'firstName lastName _id avatar')
+    .exec();
+}
 
   /**
    * Thu hồi tin nhắn với mọi người
