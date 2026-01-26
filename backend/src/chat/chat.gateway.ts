@@ -1183,4 +1183,83 @@ async handleGroupCallStart(
 
   return { success: true };
 }
+
+@SubscribeMessage('group-call:join')
+async handleGroupCallJoin(
+  @MessageBody() data: { conversationId: string },
+  @ConnectedSocket() client: Socket
+) {
+  const userId = client.data.userId;
+  if (!activeGroupCalls.has(data.conversationId)) {
+    activeGroupCalls.set(data.conversationId, new Set());
+  }
+
+  const currentParticipants = activeGroupCalls.get(data.conversationId);
+
+  if (currentParticipants) {
+    // Notify existing participants that a new user joined
+    currentParticipants.forEach((pId) => {
+      if (pId === userId) return;
+      const sockets = userSockets.get(pId);
+      if (sockets) {
+        sockets.forEach((sId) => {
+          this.server.to(sId).emit('group-call:user-joined', { userId });
+        });
+      }
+    });
+
+    currentParticipants.add(userId);
+
+    const participantsList = Array.from(currentParticipants).filter((id) => id !== userId);
+    return { success: true, users: participantsList };
+  }
+
+  return { success: false, users: [] };
+}
+
+@SubscribeMessage('group-call:leave')
+async handleGroupCallLeave(
+  @MessageBody() data: { conversationId: string },
+  @ConnectedSocket() client: Socket
+) {
+  const userId = client.data.userId;
+  if (activeGroupCalls.has(data.conversationId)) {
+    const currentParticipants = activeGroupCalls.get(data.conversationId);
+
+    if (currentParticipants) {
+      currentParticipants.delete(userId);
+
+      currentParticipants.forEach((pId) => {
+        const sockets = userSockets.get(pId);
+        if (sockets) {
+          sockets.forEach((sId) => {
+            this.server.to(sId).emit('group-call:user-left', { userId });
+          });
+        }
+      });
+
+      if (currentParticipants.size === 0) {
+        activeGroupCalls.delete(data.conversationId);
+      }
+    }
+  }
+}
+
+@SubscribeMessage('call:signal')
+async handleCallSignal(
+  @MessageBody() data: { toUserId: string; signal: any; conversationId: string },
+  @ConnectedSocket() client: Socket
+) {
+  const fromUserId = client.data.userId;
+  const targetSockets = userSockets.get(data.toUserId);
+  if (targetSockets) {
+    targetSockets.forEach((sId) => {
+      this.server.to(sId).emit('call:signal', {
+        fromUserId,
+        signal: data.signal,
+        conversationId: data.conversationId,
+      });
+    });
+  }
+}
 }
