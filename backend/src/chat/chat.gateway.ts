@@ -1404,4 +1404,54 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       });
     }
   }
+
+  // ==================== LIVESTREAM ====================
+
+  @SubscribeMessage('livestream:join')
+  async handleLivestreamJoin(
+    @MessageBody() data: { postId: string; broadcasterId?: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    const roomName = `livestream:${data.postId}`;
+    client.join(roomName);
+
+    const isBroadcaster = data.broadcasterId && data.broadcasterId === userId;
+
+    if (isBroadcaster) {
+      this.livestreamBroadcasters.set(data.postId, userId);
+      if (!this.livestreamViewers.has(data.postId)) {
+        this.livestreamViewers.set(data.postId, new Set());
+      }
+      this.logger.log(`[Livestream] Broadcaster ${userId} joined room ${data.postId}`);
+    } else {
+      if (!this.livestreamViewers.has(data.postId)) {
+        this.livestreamViewers.set(data.postId, new Set());
+      }
+      this.livestreamViewers.get(data.postId)!.add(userId);
+      this.logger.log(`[Livestream] Viewer ${userId} joined room ${data.postId}`);
+    }
+
+    const viewerCount = this.livestreamViewers.get(data.postId)?.size || 0;
+
+    // Emit to entire room
+    this.server.to(roomName).emit('livestream:viewers', {
+      postId: data.postId,
+      count: viewerCount,
+    });
+
+    // Also emit directly to broadcaster
+    const broadcasterId = this.livestreamBroadcasters.get(data.postId);
+    if (broadcasterId) {
+      const broadcasterSockets = userSockets.get(broadcasterId);
+      if (broadcasterSockets) {
+        broadcasterSockets.forEach((socketId) => {
+          this.server.to(socketId).emit('livestream:viewers', {
+            postId: data.postId,
+            count: viewerCount,
+          });
+        });
+      }
+    }
+  }
 }
