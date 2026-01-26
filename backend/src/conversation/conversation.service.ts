@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { CreateConversationDto } from './dto/create-conversation.dto';
 import {
   UpdateConversationDto,
@@ -104,5 +104,47 @@ export class ConversationService {
 
   async remove(id: string) {
     return await this.conversationModel.findByIdAndDelete(id).exec();
+  }
+
+  async findById(id: string) {
+    return await this.conversationModel
+      .findById(id)
+      .populate('participants.user', 'firstName lastName username avatar status lastActive')
+      .populate('lastMessage', 'content type createdAt senderId')
+      .exec();
+  }
+
+  async createGroup(
+     creatorId: string,
+     memberIds: string[],
+  groupName?: string,
+  ){
+ if (!memberIds || memberIds.length < 2) {
+    throw new BadRequestException('Nhóm cần ít nhất 3 thành viên (bao gồm bạn)');
+  }
+
+  const participants = [
+    {
+      user: new Types.ObjectId(creatorId),
+      joinedAt: new Date(),
+      isAdmin: true,
+      nickname: '',
+    },
+    ...memberIds.map((memberId) => ({
+      user: new Types.ObjectId(memberId),
+      joinedAt: new Date(),
+      isAdmin: false,
+      nickname: '',
+    })),
+  ];
+   const group = new this.conversationModel({
+    type: 'GROUP',
+    nickname: groupName || 'Nhóm mới',
+    creator: new Types.ObjectId(creatorId),
+    participants,
+  });
+
+  const saved = await group.save();
+  return this.findById(saved._id.toString());
   }
 }
