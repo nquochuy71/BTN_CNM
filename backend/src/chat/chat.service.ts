@@ -76,9 +76,33 @@ export class ChatService {
     return `This action updates a #${id} chat`;
   }
 
-  remove(id: number) {
-    return `This action removes a #${id} chat`;
+ async deleteMessage(messageId: string, userId: string) {
+  const message = await this.messageModel.findById(messageId);
+  if (!message) {
+    throw new NotFoundException('Không tìm thấy tin nhắn');
   }
+
+  // Kiểm tra người gửi
+  if (message.senderId && message.senderId.toString() !== userId) {
+    throw new ForbiddenException('Bạn chỉ có thể xóa tin nhắn của mình');
+  }
+
+  return await this.messageModel
+    .findByIdAndUpdate(
+      messageId,
+      {
+        $set: {
+          isDeleted: true,
+          deletedAt: new Date(),
+          content: 'Tin nhắn đã bị xóa',
+          attachments: [],
+        },
+      },
+      { new: true }
+    )
+    .populate('senderId', 'firstName lastName _id avatar')
+    .exec();
+}
 
   async reactToMessage(reactMessageDto: ReactMessageDto) {
     const { messageId, userId, emotionType } = reactMessageDto;
