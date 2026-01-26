@@ -49,6 +49,7 @@ import { MessagesResponse } from "@/services/chat.service";
 import { useOnlineStatusStore, formatLastActiveDetailed } from "@/stores/useOnlineStatusStore";
 import ChatInfoSidebar from "./ChatInfoSidebar";
 import { getThemeById, ChatTheme } from "@/constants/chatThemes";
+import { uploadService } from "@/services/upload.service";
 
 
 interface SelectedConversation {
@@ -71,8 +72,9 @@ const EMOJI_MAP: Record<EmotionType, string> = {
     FUNNY: '😆',
     SAD: '😢',
     ANGRY: '😠',
+    WOW: '😮',
 };
-const EMOJI_LIST: EmotionType[] = ['LIKE', 'LOVE', 'FUNNY', 'SAD', 'ANGRY'];
+const EMOJI_LIST: EmotionType[] = ['LIKE', 'LOVE', 'FUNNY', 'SAD', 'ANGRY', 'WOW'];
 
 export default function AreaChatMessages({ selectedConversation, userId, userFullName, userAvatar, onVideoCall, onVoiceCall }: {
     selectedConversation: SelectedConversation,
@@ -101,7 +103,10 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         emotions: { userId: string; emotionType: EmotionType }[];
     } | null>(null);
     const [activeTab, setActiveTab] = useState<'ALL' | EmotionType>('ALL');
-
+    const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+    const [isUploading, setIsUploading] = useState(false);
+    const fileInputRef = useRef<HTMLInputElement>(null);
+    const imageInputRef = useRef<HTMLInputElement>(null);
     // State cho menu 3 chấm
     const [menuAnchor, setMenuAnchor] = useState<{
         element: HTMLElement | null;
@@ -177,6 +182,47 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
             .reduce((sum, page) => sum + page.data.length, 0);
         return 10000 - totalOlderMessages;
     }, [pages]);
+    const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>, isImage: boolean) => {
+        const files = e.target.files;
+        if (files) {
+            setSelectedFiles(Array.from(files));
+        }
+    }
+
+    const handleSendWithFile = async () => {
+        if (!socketChat || selectedFiles.length === 0) return;
+
+        setIsUploading(true);
+        try {
+            // Upload files to Cloudinary
+            const uploadResults = await uploadService.uploadMultiple(selectedFiles);
+
+            // Determine message type
+            const type = uploadResults[0].mediaType === 'IMAGE' ? 'IMAGE' : 'FILE';
+
+            // Send message with attachments
+            const payload: SendMessagePayload = {
+                conversationId: selectedConversation._id,
+                senderId: userId,
+                type,
+                content: newMessage || (type === 'IMAGE' ? '📷 Hình ảnh' : '📎 File đính kèm'),
+                attachments: uploadResults.map(r => ({
+                    url: r.url,
+                    fileName: r.fileName,
+                    fileSize: r.fileSize,
+                    mediaType: r.mediaType,
+                })),
+            };
+
+            socketChat.emit("message", payload);
+            setNewMessage("");
+            setSelectedFiles([]);
+        } catch (error) {
+            console.error('Upload failed:', error);
+        } finally {
+            setIsUploading(false);
+        }
+    };
 
     // Join conversation room and mark as read
     useEffect(() => {
@@ -654,6 +700,23 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                         </Box>
                                     );
                                 }
+                                {
+                                    message.type === 'IMAGE' && message.attachments?.map((att, idx) => (
+                                        <Box key={idx} sx={{ maxWidth: 300, borderRadius: 2, overflow: 'hidden' }}>
+                                            <img src={att.url} alt={att.fileName} style={{ width: '100%' }} />
+                                        </Box>
+                                    ))
+                                }
+                                {
+                                    message.type === 'FILE' && message.attachments?.map((att, idx) => (
+                                        <Box key={idx} sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                            {/* <AttachFileIcon /> */}
+                                            <a href={att.url} target="_blank" rel="noopener noreferrer">
+                                                {att.fileName} ({(att.fileSize / 1024).toFixed(1)} KB)
+                                            </a>
+                                        </Box>
+                                    ))
+                                }
 
                                 return (
                                     <Box
@@ -1063,6 +1126,36 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                         borderTop: "1px solid #e4e6eb",
                     }}
                 >
+                    {/* Input ẩn cho file và ảnh */}
+                    <input
+                        type="file"
+                        ref={fileInputRef}
+                        hidden
+                        multiple
+                        onChange={(e) => handleFileSelect(e, false)}
+                    />
+                    <input
+                        type="file"
+                        ref={imageInputRef}
+                        hidden
+                        multiple
+                        accept="image/*"
+                        onChange={(e) => handleFileSelect(e, true)}
+                    />
+                    <IconButton
+                        size="small"
+                        sx={{ color: "#1877f2" }}
+                        onClick={() => fileInputRef.current?.click()}
+                    >
+                        <AddCircleIcon fontSize="small" />
+                    </IconButton>
+                    <IconButton
+                        size="small"
+                        sx={{ color: "#1877f2" }}
+                        onClick={() => imageInputRef.current?.click()}
+                    >
+                        <InsertPhotoIcon fontSize="small" />
+                    </IconButton>
                     {/* Edit mode header */}
                     {editingMessageId && (
                         <Box sx={{

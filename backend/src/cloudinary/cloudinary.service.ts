@@ -19,6 +19,46 @@ export class CloudinaryService implements OnModuleInit {
     });
   }
 
+  async uploadFile(file: Express.Multer.File): Promise<{
+    url: string;
+    publicId: string;
+    fileName: string;
+    fileSize: number;
+    mediaType: 'IMAGE' | 'VIDEO' | 'RAW';
+  }> {
+    return new Promise((resolve, reject) => {
+      const uploadStream = cloudinary.uploader.upload_stream(
+        {
+          folder: 'chat_attachments',
+          resource_type: 'auto',
+        },
+        (err, result) => {
+          if (err) {
+            reject(err);
+          } else if (!result) {
+            reject(new Error('Upload failed: No result returned from Cloudinary'));
+          } else {
+            const mediaType =
+              result.resource_type === 'image'
+                ? 'IMAGE'
+                : result.resource_type === 'video'
+                  ? 'VIDEO'
+                  : 'RAW';
+            resolve({
+              url: result.secure_url,
+              publicId: result.public_id,
+              fileName: file.originalname,
+              fileSize: file.size,
+              mediaType,
+            });
+          }
+        }
+      );
+
+      uploadStream.end(file.buffer);
+    });
+  }
+
   /**
    * Delete a single media file from Cloudinary
    */
