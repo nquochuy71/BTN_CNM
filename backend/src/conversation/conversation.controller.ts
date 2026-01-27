@@ -29,6 +29,14 @@ export class ConversationController {
     return this.conversationService.findOrCreateChatbotConversation(user._id.toString());
   }
 
+  @Post('group')
+  createGroup(
+    @Body() body: { memberIds: string[]; groupName?: string },
+    @UserInfo() user: Account,
+  ) {
+    return this.conversationService.createGroup(user._id.toString(), body.memberIds, body.groupName);
+  }
+
   @Get(':id')
   findConversationByUserId(@Param('id') userId: string) {
     return this.conversationService.findConversationByUserId(userId);
@@ -51,14 +59,6 @@ export class ConversationController {
     @UserInfo() user: Account,
   ) {
     return this.conversationService.addMember(conversationId, user._id.toString(), body.userId);
-  }
-
-  @Post('group')
-  createGroup(
-    @Body() body: { memberIds: string[]; groupName?: string },
-    @UserInfo() user: Account,
-  ) {
-    return this.conversationService.createGroup(user._id.toString(), body.memberIds, body.groupName);
   }
 
   @Patch(':id/group-name')
