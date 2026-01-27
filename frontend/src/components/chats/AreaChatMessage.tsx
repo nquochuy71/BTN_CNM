@@ -29,8 +29,6 @@ import PushPinIcon from "@mui/icons-material/PushPin";
 import CloseIcon from "@mui/icons-material/Close";
 import SendIcon from "@mui/icons-material/Send";
 import VideocamIcon from "@mui/icons-material/Videocam";
-import CallIcon from "@mui/icons-material/Call";
-import InfoIcon from "@mui/icons-material/Info";
 import { EditMessagePayload, EmotionType, MessageEditedEvent, MessageReactedEvent, ReactMessagePayload } from "@/types/chat";
 import { Popover } from "@mui/material";
 import InsertPhotoIcon from "@mui/icons-material/InsertPhoto";
@@ -38,7 +36,22 @@ import EmojiEmotionsIcon from "@mui/icons-material/EmojiEmotions";
 import AddCircleIcon from "@mui/icons-material/AddCircle";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
 import ReplyIcon from "@mui/icons-material/Reply";
+import PersonAddIcon from "@mui/icons-material/PersonAdd";
+import PersonRemoveIcon from "@mui/icons-material/PersonRemove";
+import SearchIcon from "@mui/icons-material/Search";
+import AttachFileIcon from "@mui/icons-material/AttachFile";
+import MicIcon from "@mui/icons-material/Mic";
+import CameraAltIcon from "@mui/icons-material/CameraAlt";
+import FormatBoldIcon from "@mui/icons-material/FormatBold";
+import BoltIcon from "@mui/icons-material/Bolt";
+import CloudUploadIcon from "@mui/icons-material/CloudUpload";
+import CloudDownloadIcon from "@mui/icons-material/CloudDownload";
+import VpnKeyIcon from "@mui/icons-material/VpnKey";
+import FolderIcon from "@mui/icons-material/Folder";
+import ViewModuleIcon from "@mui/icons-material/ViewModule";
 import { useChatByConversationId } from "@/queries/useChatQueries";
+import data from '@emoji-mart/data';
+import Picker from '@emoji-mart/react';
 import { MessageResponse, SendMessagePayload } from "@/types/chat";
 import { formatTime } from "@/utils/formatDate";
 import { useSocket } from "@/contexts/SocketContext";
@@ -48,7 +61,7 @@ import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
 import { MessagesResponse } from "@/services/chat.service";
 import { useOnlineStatusStore, formatLastActiveDetailed } from "@/stores/useOnlineStatusStore";
 import ChatInfoSidebar from "./ChatInfoSidebar";
-import { getThemeById, ChatTheme } from "@/constants/chatThemes";
+import { getThemeById } from "@/constants/chatThemes";
 import { uploadService } from "@/services/upload.service";
 
 
@@ -64,6 +77,9 @@ interface SelectedConversation {
     myNickname?: string;
     isMuted?: boolean;
     theme?: string;
+    type?: "DIRECT" | "GROUP";
+    participantsCount?: number;
+    creator?: string;
 }
 
 const EMOJI_MAP: Record<EmotionType, string> = {
@@ -76,13 +92,12 @@ const EMOJI_MAP: Record<EmotionType, string> = {
 };
 const EMOJI_LIST: EmotionType[] = ['LIKE', 'LOVE', 'FUNNY', 'SAD', 'ANGRY', 'WOW'];
 
-export default function AreaChatMessages({ selectedConversation, userId, userFullName, userAvatar, onVideoCall, onVoiceCall }: {
+export default function AreaChatMessages({ selectedConversation, userId, userFullName, userAvatar, onVideoCall }: {
     selectedConversation: SelectedConversation,
     userId: string,
     userFullName: string,
     userAvatar: string,
     onVideoCall: () => void;
-    onVoiceCall: () => void;
 }) {
     const { socketChat, socketRelationship } = useSocket();
     const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
@@ -103,10 +118,13 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         emotions: { userId: string; emotionType: EmotionType }[];
     } | null>(null);
     const [activeTab, setActiveTab] = useState<'ALL' | EmotionType>('ALL');
-    const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
     const [isUploading, setIsUploading] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const imageInputRef = useRef<HTMLInputElement>(null);
+    // State cho emoji picker
+    const [emojiPickerAnchor, setEmojiPickerAnchor] = useState<HTMLElement | null>(null);
+    const emojiPickerOpen = Boolean(emojiPickerAnchor);
+    const [emojiPickerTab, setEmojiPickerTab] = useState<'STICKER' | 'EMOJI'>('EMOJI');
     // State cho menu 3 chấm
     const [menuAnchor, setMenuAnchor] = useState<{
         element: HTMLElement | null;
@@ -182,31 +200,37 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
             .reduce((sum, page) => sum + page.data.length, 0);
         return 10000 - totalOlderMessages;
     }, [pages]);
-    const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>, isImage: boolean) => {
-        const files = e.target.files;
-        if (files) {
-            setSelectedFiles(Array.from(files));
-        }
-    }
 
-    const handleSendWithFile = async () => {
-        if (!socketChat || selectedFiles.length === 0) return;
+    /**
+     * Handle chọn file / hình ảnh từ input.
+     * Yêu cầu: chọn xong là gửi luôn, không cần bấm nút gửi nữa.
+     */
+    const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const files = e.target.files;
+        if (!socketChat || !files || files.length === 0) return;
 
         setIsUploading(true);
         try {
-            // Upload files to Cloudinary
-            const uploadResults = await uploadService.uploadMultiple(selectedFiles);
+            const fileArray = Array.from(files);
 
-            // Determine message type
-            const type = uploadResults[0].mediaType === 'IMAGE' ? 'IMAGE' : 'FILE';
+            // Upload nhiều file lên Cloudinary
+            const uploadResults = await uploadService.uploadMultiple(fileArray);
 
-            // Send message with attachments
+            if (!uploadResults || uploadResults.length === 0) {
+                setIsUploading(false);
+                return;
+            }
+
+            // Nếu file đầu tiên là IMAGE thì coi toàn bộ message là IMAGE, ngược lại là FILE
+            const type = uploadResults[0].mediaType === "IMAGE" ? "IMAGE" : "FILE";
+
             const payload: SendMessagePayload = {
                 conversationId: selectedConversation._id,
                 senderId: userId,
                 type,
-                content: newMessage || (type === 'IMAGE' ? '📷 Hình ảnh' : '📎 File đính kèm'),
-                attachments: uploadResults.map(r => ({
+                // Nội dung mặc định giống Zalo: ảnh/file thì không bắt buộc phải gõ text
+                content: newMessage || (type === "IMAGE" ? "📷 Hình ảnh" : "📎 File đính kèm"),
+                attachments: uploadResults.map((r) => ({
                     url: r.url,
                     fileName: r.fileName,
                     fileSize: r.fileSize,
@@ -216,9 +240,8 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
 
             socketChat.emit("message", payload);
             setNewMessage("");
-            setSelectedFiles([]);
         } catch (error) {
-            console.error('Upload failed:', error);
+            console.error("Upload failed:", error);
         } finally {
             setIsUploading(false);
         }
@@ -572,18 +595,19 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                     height: "100vh",
                 }}
             >
-                {/* Chat Header */}
+                {/* Chat Header - Giống Zalo */}
                 <Box
                     sx={{
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "space-between",
-                        p: 2,
+                        p: 1.5,
+                        px: 2,
                         borderBottom: "1px solid #e4e6eb",
                         bgcolor: "white",
                     }}
                 >
-                    <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
                         <Badge
                             overlap="circular"
                             anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
@@ -593,60 +617,81 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                     backgroundColor: otherUserStatus.isOnline ? "#31a24c" : "none",
                                     border: "2px solid white",
                                     display: otherUserStatus.isOnline ? "block" : "none",
-                                    width: 15,
+                                    width: 14,
                                     borderRadius: '50%',
-                                    height: 15,
+                                    height: 14,
                                 },
                             }}
                         >
                             <Avatar src={selectedConversation.avatar} sx={{ width: 40, height: 40 }} />
                         </Badge>
                         <Box>
-                            <Typography fontWeight={600} fontSize={15} color="#050505">
+                            <Typography fontWeight={600} fontSize={15} color="#111827">
                                 {selectedConversation.nickname || selectedConversation.fullName}
                             </Typography>
-                            <Typography
-                                variant="body2"
-                                fontSize={12}
-                                color={otherUserStatus.isOnline ? "#31a24c" : "#65676b"}
-                            >
-                                {statusText}
-                            </Typography>
+                            {selectedConversation.type === "GROUP" && selectedConversation.participantsCount ? (
+                                <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mt: 0.25 }}>
+                                    <FolderIcon sx={{ fontSize: 14, color: "#6b7280" }} />
+                                    <Typography variant="body2" fontSize={12} color="#6b7280">
+                                        {selectedConversation.participantsCount} thành viên
+                                    </Typography>
+                                </Box>
+                            ) : (
+                                <Typography
+                                    variant="body2"
+                                    fontSize={12}
+                                    color={otherUserStatus.isOnline ? "#31a24c" : "#6b7280"}
+                                >
+                                    {statusText}
+                                </Typography>
+                            )}
                         </Box>
                     </Box>
-                    <Box sx={{ display: "flex", gap: 1 }}>
-                        <IconButton
-                            size="small"
-                            onClick={onVoiceCall}
-                            sx={{
-                                color: "#1877f2",
-                                bgcolor: "#f0f2f5",
-                                "&:hover": { bgcolor: "#e4e6eb" },
-                            }}
-                        >
-                            <CallIcon fontSize="small" />
-                        </IconButton>
+                    <Box sx={{ display: "flex", gap: 0.5, alignItems: "center" }}>
+                        {/* Icon Add User/Group với dấu + */}
+                        {selectedConversation.type === "GROUP" && (
+                            <IconButton
+                                size="small"
+                                sx={{
+                                    color: "#111827",
+                                    "&:hover": { bgcolor: "#f3f4f6" },
+                                    position: "relative",
+                                }}
+                            >
+                                <PersonAddIcon fontSize="small" />
+                            </IconButton>
+                        )}
+                        {/* Icon Video Call */}
                         <IconButton
                             size="small"
                             onClick={onVideoCall}
                             sx={{
-                                color: "#1877f2",
-                                bgcolor: "#f0f2f5",
-                                "&:hover": { bgcolor: "#e4e6eb" },
+                                color: "#111827",
+                                "&:hover": { bgcolor: "#f3f4f6" },
                             }}
                         >
                             <VideocamIcon fontSize="small" />
                         </IconButton>
+                        {/* Icon Search */}
+                        <IconButton
+                            size="small"
+                            sx={{
+                                color: "#111827",
+                                "&:hover": { bgcolor: "#f3f4f6" },
+                            }}
+                        >
+                            <SearchIcon fontSize="small" />
+                        </IconButton>
+                        {/* Icon Sidebar Toggle/Grid */}
                         <IconButton
                             size="small"
                             onClick={() => setSidebarOpen(!sidebarOpen)}
                             sx={{
-                                color: sidebarOpen ? "white" : "#1877f2",
-                                bgcolor: sidebarOpen ? "#1877f2" : "#f0f2f5",
-                                "&:hover": { bgcolor: sidebarOpen ? "#1565c0" : "#e4e6eb" },
+                                color: "#111827",
+                                "&:hover": { bgcolor: "#f3f4f6" },
                             }}
                         >
-                            <InfoIcon fontSize="small" />
+                            <ViewModuleIcon fontSize="small" />
                         </IconButton>
                     </Box>
                 </Box>
@@ -675,47 +720,39 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                 const isOwn = message.senderId === userId;
                                 const showAvatar = actualIndex === 0 || (allMessages[actualIndex - 1]?.senderId !== message.senderId);
 
-                                // SYSTEM message - centered, no avatar, no background
+                                // SYSTEM message - centered với avatar nhỏ giống Zalo
                                 if (message.type === 'SYSTEM') {
+                                    // Extract avatar từ content nếu có (ví dụ: "Trường Luân được Nguyen Thi Hanh thêm vào nhóm")
+                                    const systemAvatar = message.attachments?.[0]?.url || selectedConversation.avatar;
                                     return (
                                         <Box
                                             key={message._id}
                                             sx={{
                                                 display: "flex",
                                                 justifyContent: "center",
+                                                alignItems: "center",
+                                                gap: 1,
                                                 px: 2,
                                                 py: 1,
                                             }}
                                         >
+                                            {systemAvatar && (
+                                                <Avatar
+                                                    src={systemAvatar}
+                                                    sx={{ width: 20, height: 20 }}
+                                                />
+                                            )}
                                             <Typography
                                                 fontSize={13}
-                                                color="#65676b"
+                                                color="#6b7280"
                                                 sx={{
                                                     textAlign: 'center',
-                                                    fontStyle: 'italic',
                                                 }}
                                             >
                                                 {message.content}
                                             </Typography>
                                         </Box>
                                     );
-                                }
-                                {
-                                    message.type === 'IMAGE' && message.attachments?.map((att, idx) => (
-                                        <Box key={idx} sx={{ maxWidth: 300, borderRadius: 2, overflow: 'hidden' }}>
-                                            <img src={att.url} alt={att.fileName} style={{ width: '100%' }} />
-                                        </Box>
-                                    ))
-                                }
-                                {
-                                    message.type === 'FILE' && message.attachments?.map((att, idx) => (
-                                        <Box key={idx} sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                                            {/* <AttachFileIcon /> */}
-                                            <a href={att.url} target="_blank" rel="noopener noreferrer">
-                                                {att.fileName} ({(att.fileSize / 1024).toFixed(1)} KB)
-                                            </a>
-                                        </Box>
-                                    ))
                                 }
 
                                 return (
@@ -731,15 +768,38 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                         }}
                                     >
                                         {!isOwn && (
-                                            <Avatar
-                                                src={selectedConversation.avatar}
-                                                sx={{
-                                                    width: 28,
-                                                    height: 28,
-                                                    visibility: showAvatar ? "visible" : "hidden",
-                                                    mt: 0.5,
-                                                }}
-                                            />
+                                            <Box sx={{ position: 'relative', mt: 0.5 }}>
+                                                <Avatar
+                                                    src={selectedConversation.avatar}
+                                                    sx={{
+                                                        width: 28,
+                                                        height: 28,
+                                                        visibility: showAvatar ? "visible" : "hidden",
+                                                    }}
+                                                />
+                                                {/* Key icon cho chủ nhóm */}
+                                                {selectedConversation.type === "GROUP" &&
+                                                    selectedConversation.creator === message.senderId.toString() && (
+                                                        <Box
+                                                            sx={{
+                                                                position: 'absolute',
+                                                                bottom: -2,
+                                                                right: -2,
+                                                                width: 16,
+                                                                height: 16,
+                                                                borderRadius: '50%',
+                                                                bgcolor: '#111827',
+                                                                display: 'flex',
+                                                                alignItems: 'center',
+                                                                justifyContent: 'center',
+                                                                border: '2px solid white',
+                                                                visibility: showAvatar ? "visible" : "hidden",
+                                                            }}
+                                                        >
+                                                            <VpnKeyIcon sx={{ fontSize: 10, color: '#facc15' }} />
+                                                        </Box>
+                                                    )}
+                                            </Box>
                                         )}
                                         <Box
                                             sx={{
@@ -867,21 +927,165 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                         >
                                                             {message.content}
                                                         </Box>
+                                                    ) : message.type === 'IMAGE' && message.attachments && message.attachments.length > 0 ? (
+                                                        // Tin nhắn hình ảnh: hiển thị thumbnail giống Zalo với HD badge và cloud icon
+                                                        <Box
+                                                            sx={{
+                                                                display: 'flex',
+                                                                flexWrap: 'wrap',
+                                                                gap: 0.5,
+                                                                maxWidth: 360,
+                                                            }}
+                                                        >
+                                                            {message.attachments.map((att, idx) => (
+                                                                <Box
+                                                                    key={idx}
+                                                                    sx={{
+                                                                        position: 'relative',
+                                                                        maxWidth: 180,
+                                                                        borderRadius: 2,
+                                                                        overflow: 'hidden',
+                                                                        border: '1px solid rgba(0,0,0,0.08)',
+                                                                    }}
+                                                                >
+                                                                    <img
+                                                                        src={att.url}
+                                                                        alt={att.fileName}
+                                                                        style={{ width: '100%', display: 'block' }}
+                                                                    />
+                                                                    {/* HD Badge */}
+                                                                    <Box
+                                                                        sx={{
+                                                                            position: 'absolute',
+                                                                            top: 4,
+                                                                            left: 4,
+                                                                            bgcolor: 'rgba(0,0,0,0.6)',
+                                                                            color: 'white',
+                                                                            px: 0.75,
+                                                                            py: 0.25,
+                                                                            borderRadius: 1,
+                                                                            fontSize: 10,
+                                                                            fontWeight: 600,
+                                                                        }}
+                                                                    >
+                                                                        HD
+                                                                    </Box>
+                                                                    {/* Cloud Icon */}
+                                                                    <Box
+                                                                        sx={{
+                                                                            position: 'absolute',
+                                                                            bottom: 4,
+                                                                            left: 4,
+                                                                            bgcolor: 'rgba(255,255,255,0.9)',
+                                                                            borderRadius: '50%',
+                                                                            p: 0.5,
+                                                                            display: 'flex',
+                                                                            alignItems: 'center',
+                                                                            justifyContent: 'center',
+                                                                        }}
+                                                                    >
+                                                                        <CloudUploadIcon sx={{ fontSize: 14, color: '#4b5563' }} />
+                                                                    </Box>
+                                                                </Box>
+                                                            ))}
+                                                        </Box>
+                                                    ) : message.type === 'FILE' && message.attachments && message.attachments.length > 0 ? (
+                                                        // Tin nhắn file: hiển thị dạng thẻ file với download icon giống Zalo
+                                                        <Box
+                                                            sx={{
+                                                                display: 'flex',
+                                                                flexDirection: 'column',
+                                                                gap: 0.5,
+                                                                width: 260,
+                                                            }}
+                                                        >
+                                                            {message.attachments.map((att, idx) => (
+                                                                <Paper
+                                                                    key={idx}
+                                                                    sx={{
+                                                                        p: 1.25,
+                                                                        display: 'flex',
+                                                                        alignItems: 'center',
+                                                                        gap: 1,
+                                                                        bgcolor: '#f5f6f7',
+                                                                        borderRadius: 3,
+                                                                        boxShadow: 'none',
+                                                                        cursor: 'pointer',
+                                                                        '&:hover': {
+                                                                            bgcolor: '#e4e6eb',
+                                                                        },
+                                                                    }}
+                                                                    onClick={() => {
+                                                                        window.open(att.url, '_blank', 'noopener,noreferrer');
+                                                                    }}
+                                                                >
+                                                                    <Box
+                                                                        sx={{
+                                                                            width: 32,
+                                                                            height: 40,
+                                                                            borderRadius: 1,
+                                                                            bgcolor: '#dfe3e8',
+                                                                            display: 'flex',
+                                                                            alignItems: 'center',
+                                                                            justifyContent: 'center',
+                                                                            fontSize: 11,
+                                                                            fontWeight: 700,
+                                                                            color: '#4b4f56',
+                                                                        }}
+                                                                    >
+                                                                        FILE
+                                                                    </Box>
+                                                                    <Box sx={{ flex: 1, minWidth: 0 }}>
+                                                                        <Typography
+                                                                            fontSize={13}
+                                                                            fontWeight={500}
+                                                                            noWrap
+                                                                            sx={{ color: '#111827' }}
+                                                                        >
+                                                                            {att.fileName}
+                                                                        </Typography>
+                                                                        <Typography
+                                                                            fontSize={11}
+                                                                            sx={{ color: '#6b7280' }}
+                                                                        >
+                                                                            {((att.fileSize || 0) / 1024).toFixed(1)} KB
+                                                                        </Typography>
+                                                                    </Box>
+                                                                    {/* Download Icon */}
+                                                                    <IconButton
+                                                                        size="small"
+                                                                        onClick={(e) => {
+                                                                            e.stopPropagation();
+                                                                            window.open(att.url, '_blank', 'noopener,noreferrer');
+                                                                        }}
+                                                                        sx={{
+                                                                            color: '#4b5563',
+                                                                            '&:hover': { bgcolor: 'rgba(0,0,0,0.05)' },
+                                                                        }}
+                                                                    >
+                                                                        <CloudDownloadIcon fontSize="small" />
+                                                                    </IconButton>
+                                                                </Paper>
+                                                            ))}
+                                                        </Box>
                                                     ) : (
-                                                        // Normal message with bubble
+                                                        // Normal message with bubble - màu light blue cho received giống Zalo
                                                         <Paper
                                                             sx={{
                                                                 p: 1.5,
-                                                                bgcolor: isOwn ? chatTheme.messageBgOwn : chatTheme.messageBgOther,
-                                                                color: isOwn ? "white" : "#050505",
+                                                                bgcolor: isOwn ? chatTheme.messageBgOwn : "#e5f2ff",
+                                                                color: isOwn ? "white" : "#111827",
                                                                 borderRadius: 4,
                                                                 wordBreak: "break-word",
                                                                 boxShadow: "none",
                                                                 border: editingMessageId === message._id ? '2px solid #1877f2' : 'none',
                                                                 width: 'fit-content',
+                                                                maxWidth: "100%",
                                                             }}
                                                         >
-                                                            <Typography fontSize={15}>{message.content}</Typography>
+                                                            <Typography fontSize={15} sx={{ lineHeight: 1.4 }}>
+                                                                {message.content}
+                                                            </Typography>
                                                         </Paper>
                                                     )}
                                                     <Typography
@@ -1132,7 +1336,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                         ref={fileInputRef}
                         hidden
                         multiple
-                        onChange={(e) => handleFileSelect(e, false)}
+                        onChange={handleFileSelect}
                     />
                     <input
                         type="file"
@@ -1140,22 +1344,9 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                         hidden
                         multiple
                         accept="image/*"
-                        onChange={(e) => handleFileSelect(e, true)}
+                        onChange={handleFileSelect}
                     />
-                    <IconButton
-                        size="small"
-                        sx={{ color: "#1877f2" }}
-                        onClick={() => fileInputRef.current?.click()}
-                    >
-                        <AddCircleIcon fontSize="small" />
-                    </IconButton>
-                    <IconButton
-                        size="small"
-                        sx={{ color: "#1877f2" }}
-                        onClick={() => imageInputRef.current?.click()}
-                    >
-                        <InsertPhotoIcon fontSize="small" />
-                    </IconButton>
+                    
                     {/* Edit mode header */}
                     {editingMessageId && (
                         <Box sx={{
@@ -1179,6 +1370,76 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                             </IconButton>
                         </Box>
                     )}
+
+                    {/* Toolbar với các icon - Giống Zalo */}
+                    {!editingMessageId && (
+                        <Box
+                            sx={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: 0.5,
+                                mb: 1,
+                                px: 0.5,
+                            }}
+                        >
+                            <IconButton
+                                size="small"
+                                onClick={() => imageInputRef.current?.click()}
+                                sx={{ color: "#4b5563", "&:hover": { bgcolor: "rgba(0,0,0,0.05)" } }}
+                            >
+                                <InsertPhotoIcon fontSize="small" />
+                            </IconButton>
+                            <IconButton
+                                size="small"
+                                onClick={() => fileInputRef.current?.click()}
+                                sx={{ color: "#4b5563", "&:hover": { bgcolor: "rgba(0,0,0,0.05)" } }}
+                            >
+                                <AttachFileIcon fontSize="small" />
+                            </IconButton>
+                            {selectedConversation.type === "GROUP" && (
+                                <IconButton
+                                    size="small"
+                                    sx={{ color: "#4b5563", "&:hover": { bgcolor: "rgba(0,0,0,0.05)" } }}
+                                >
+                                    <PersonRemoveIcon fontSize="small" />
+                                </IconButton>
+                            )}
+                            {/* Z icon - Icon đặc biệt của Zalo */}
+                            <IconButton
+                                size="small"
+                                sx={{ 
+                                    color: "#4b5563", 
+                                    "&:hover": { bgcolor: "rgba(0,0,0,0.05)" },
+                                    border: "1px dashed #9ca3af",
+                                    borderRadius: 1,
+                                    width: 28,
+                                    height: 28,
+                                }}
+                            >
+                                <Typography sx={{ fontSize: 12, fontWeight: 700 }}>Z</Typography>
+                            </IconButton>
+                            <IconButton
+                                size="small"
+                                sx={{ color: "#4b5563", "&:hover": { bgcolor: "rgba(0,0,0,0.05)" } }}
+                            >
+                                <EditIcon fontSize="small" />
+                            </IconButton>
+                            <IconButton
+                                size="small"
+                                sx={{ color: "#4b5563", "&:hover": { bgcolor: "rgba(0,0,0,0.05)" } }}
+                            >
+                                <BoltIcon fontSize="small" />
+                            </IconButton>
+                            <IconButton
+                                size="small"
+                                sx={{ color: "#4b5563", "&:hover": { bgcolor: "rgba(0,0,0,0.05)" } }}
+                            >
+                                <MoreVertIcon fontSize="small" />
+                            </IconButton>
+                        </Box>
+                    )}
+
+                    {/* Input Field */}
                     <Box
                         sx={{
                             display: "flex",
@@ -1191,21 +1452,11 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                             border: editingMessageId ? '2px solid #1877f2' : 'none',
                         }}
                     >
-                        {!editingMessageId && (
-                            <>
-                                <IconButton size="small" sx={{ color: "#1877f2" }}>
-                                    <AddCircleIcon fontSize="small" />
-                                </IconButton>
-                                <IconButton size="small" sx={{ color: "#1877f2" }}>
-                                    <InsertPhotoIcon fontSize="small" />
-                                </IconButton>
-                            </>
-                        )}
                         <TextField
                             fullWidth
                             multiline
                             maxRows={4}
-                            placeholder={editingMessageId ? "Nhập nội dung mới..." : "Aa"}
+                            placeholder={editingMessageId ? "Nhập nội dung mới..." : `Nhập @, tin nhắn tới ${selectedConversation.nickname || selectedConversation.fullName}`}
                             value={editingMessageId ? editContent : newMessage}
                             onChange={(e) => editingMessageId ? setEditContent(e.target.value) : setNewMessage(e.target.value)}
                             onKeyDown={(e) => {
@@ -1222,53 +1473,80 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                             InputProps={{
                                 disableUnderline: true,
                                 sx: {
-                                    color: "#050505",
+                                    color: "#111827",
                                     fontSize: "15px",
                                     "& .MuiInputBase-input": {
                                         py: 0.5,
                                     },
                                     "&::placeholder": {
-                                        color: "#65676b",
+                                        color: "#9ca3af",
                                         opacity: 1,
                                     },
                                 },
                             }}
                         />
+                        {/* Emoji Picker Button - Màu xanh để mở popup */}
                         {!editingMessageId && (
-                            <IconButton size="small" sx={{ color: "#1877f2" }}>
+                            <IconButton
+                                onClick={(e) => setEmojiPickerAnchor(e.currentTarget)}
+                                size="small"
+                                sx={{
+                                    bgcolor: "#1877f2",
+                                    color: "white",
+                                    width: 36,
+                                    height: 36,
+                                    borderRadius: "50%",
+                                    "&:hover": { bgcolor: "#1565c0" },
+                                }}
+                            >
                                 <EmojiEmotionsIcon fontSize="small" />
                             </IconButton>
                         )}
+                        {/* Send Button hoặc Quick Reaction */}
                         {editingMessageId ? (
                             <IconButton onClick={handleSaveEdit} size="small" sx={{ color: "#1877f2" }}>
                                 <CheckCircleIcon fontSize="small" />
                             </IconButton>
                         ) : newMessage.trim() ? (
-                            <IconButton onClick={handleSendMessage} size="small" sx={{ color: "#1877f2" }}>
+                            <IconButton 
+                                onClick={handleSendMessage} 
+                                size="small" 
+                                sx={{ 
+                                    color: "#1877f2",
+                                    width: 36,
+                                    height: 36,
+                                    "&:hover": { bgcolor: "rgba(24, 119, 242, 0.1)" },
+                                }}
+                            >
                                 <SendIcon fontSize="small" />
                             </IconButton>
                         ) : (
-                            // Quick Reaction Button with press-hold functionality
+                            // Quick Reaction Button - Click để gửi luôn
                             <IconButton
+                                onClick={() => {
+                                    if (socketChat) {
+                                        const payload: SendMessagePayload = {
+                                            conversationId: selectedConversation._id,
+                                            senderId: userId,
+                                            type: "EMOJI",
+                                            content: quickReaction,
+                                        };
+                                        socketChat.emit("message", payload);
+                                    }
+                                }}
                                 size="small"
-                                onMouseDown={handleQuickReactionStart}
-                                onMouseUp={handleQuickReactionEnd}
-                                onMouseLeave={handleQuickReactionEnd}
-                                onTouchStart={handleQuickReactionStart}
-                                onTouchEnd={handleQuickReactionEnd}
                                 sx={{
-                                    color: "white",
+                                    width: 36,
+                                    height: 36,
                                     p: 0.5,
-                                    transition: isHoldingQuickReaction ? 'none' : 'all 0.2s ease',
-                                    transform: isHoldingQuickReaction ? `scale(${quickReactionSize / MIN_EMOJI_SIZE})` : 'scale(1)',
-                                    '&:hover': {
-                                        bgcolor: 'transparent',
+                                    "&:hover": {
+                                        bgcolor: "rgba(0,0,0,0.05)",
                                     },
                                 }}
                             >
                                 <Box
                                     sx={{
-                                        fontSize: MIN_EMOJI_SIZE,
+                                        fontSize: 24,
                                         lineHeight: 1,
                                         display: 'flex',
                                         alignItems: 'center',
@@ -1283,6 +1561,136 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                     </Box>
                 </Box>
             </Box>
+
+            {/* Emoji Picker Popover - Giống Zalo */}
+            <Popover
+                open={emojiPickerOpen}
+                anchorEl={emojiPickerAnchor}
+                onClose={() => setEmojiPickerAnchor(null)}
+                anchorOrigin={{
+                    vertical: 'top',
+                    horizontal: 'right',
+                }}
+                transformOrigin={{
+                    vertical: 'bottom',
+                    horizontal: 'right',
+                }}
+                sx={{
+                    '& .MuiPaper-root': {
+                        borderRadius: 3,
+                        boxShadow: '0 4px 20px rgba(0,0,0,0.15)',
+                        overflow: 'hidden',
+                        bgcolor: '#f0f2f5',
+                    },
+                }}
+            >
+                <Box sx={{ width: 400, height: 500, display: 'flex', flexDirection: 'column', bgcolor: 'white' }}>
+                    {/* Tabs STICKER / EMOJI - Giống Zalo */}
+                    <Box sx={{ display: 'flex', borderBottom: '1px solid #e4e6eb', bgcolor: 'white' }}>
+                        <Box
+                            onClick={() => setEmojiPickerTab('STICKER')}
+                            sx={{
+                                flex: 1,
+                                py: 1.5,
+                                textAlign: 'center',
+                                cursor: 'pointer',
+                                fontWeight: emojiPickerTab === 'STICKER' ? 700 : 500,
+                                color: emojiPickerTab === 'STICKER' ? '#1d4ed8' : '#6b7280',
+                                fontSize: 14,
+                                textTransform: 'uppercase',
+                                borderBottom: emojiPickerTab === 'STICKER' ? '3px solid #1d4ed8' : '3px solid transparent',
+                                '&:hover': {
+                                    bgcolor: '#f3f4f6',
+                                },
+                            }}
+                        >
+                            STICKER
+                        </Box>
+                        <Box
+                            onClick={() => setEmojiPickerTab('EMOJI')}
+                            sx={{
+                                flex: 1,
+                                py: 1.5,
+                                textAlign: 'center',
+                                cursor: 'pointer',
+                                fontWeight: emojiPickerTab === 'EMOJI' ? 700 : 500,
+                                color: emojiPickerTab === 'EMOJI' ? '#1d4ed8' : '#6b7280',
+                                fontSize: 14,
+                                textTransform: 'uppercase',
+                                borderBottom: emojiPickerTab === 'EMOJI' ? '3px solid #1d4ed8' : '3px solid transparent',
+                                '&:hover': {
+                                    bgcolor: '#f3f4f6',
+                                },
+                            }}
+                        >
+                            EMOJI
+                        </Box>
+                    </Box>
+
+                    {/* Emoji Picker Content */}
+                    {emojiPickerTab === 'EMOJI' && (
+                        <Box sx={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', bgcolor: '#f0f2f5' }}>
+                            <Box 
+                                sx={{ 
+                                    flex: 1, 
+                                    overflow: 'auto', 
+                                    p: 1.5,
+                                    '& .emoji-mart': {
+                                        bgcolor: 'transparent',
+                                        border: 'none',
+                                    },
+                                    '& .emoji-mart-scroll': {
+                                        maxHeight: '380px',
+                                    },
+                                    '& .emoji-mart-category-label': {
+                                        fontSize: '13px',
+                                        fontWeight: 600,
+                                        color: '#111827',
+                                        padding: '8px 0',
+                                        bgcolor: 'transparent',
+                                    },
+                                    '& .emoji-mart-emoji': {
+                                        padding: '6px',
+                                        borderRadius: '8px',
+                                        '&:hover': {
+                                            bgcolor: '#e4e6eb',
+                                        },
+                                    },
+                                }}
+                            >
+                                <Picker
+                                    data={data}
+                                    onEmojiSelect={(emoji: { native: string }) => {
+                                        if (editingMessageId) {
+                                            setEditContent(prev => prev + emoji.native);
+                                        } else {
+                                            setNewMessage(prev => prev + emoji.native);
+                                        }
+                                    }}
+                                    locale="vi"
+                                    theme="light"
+                                    previewPosition="none"
+                                    skinTonePosition="none"
+                                    perLine={8}
+                                    emojiSize={36}
+                                    emojiButtonSize={44}
+                                    maxFrequentRows={0}
+                                    navPosition="bottom"
+                                    searchPosition="none"
+                                    set="native"
+                                />
+                            </Box>
+                        </Box>
+                    )}
+
+                    {/* Sticker Tab - Placeholder */}
+                    {emojiPickerTab === 'STICKER' && (
+                        <Box sx={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#6b7280' }}>
+                            <Typography>Sticker sẽ được thêm sau</Typography>
+                        </Box>
+                    )}
+                </Box>
+            </Popover>
 
             {/* Chat Info Sidebar */}
             <ChatInfoSidebar

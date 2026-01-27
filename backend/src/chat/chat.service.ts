@@ -78,7 +78,7 @@ export class ChatService {
     return await this.messageModel.findById(id).exec();
   }
 
-  update(id: number, updateMessageDto: UpdateMessageDto) {
+  update(id: string, updateMessageDto: UpdateMessageDto) {
     return `This action updates a #${id} chat`;
   }
 

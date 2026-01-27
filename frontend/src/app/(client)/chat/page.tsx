@@ -1,6 +1,6 @@
 "use client";
 import React, { useState, useEffect } from "react";
-import { Box } from "@mui/material";
+import { Box, Avatar, IconButton, Typography } from "@mui/material";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useConversationByUserId } from "@/queries/useConversationQueries";
 import AreaChatMessages from "@/components/chats/AreaChatMessage";
@@ -15,6 +15,14 @@ import { useWebRTC } from "../../../../hooks/useWebRTC";
 import IncomingCallModal from "@/components/call/IncomingCallModal";
 import VideoCallDialog from "@/components/call/VideoCallDialog";
 import { useRouter } from "next/navigation";
+import ChatBubbleIcon from "@mui/icons-material/ChatBubble";
+import PeopleIcon from "@mui/icons-material/People";
+import CloudIcon from "@mui/icons-material/Cloud";
+import FolderIcon from "@mui/icons-material/Folder";
+import BusinessIcon from "@mui/icons-material/Business";
+import SettingsIcon from "@mui/icons-material/Settings";
+import NotificationsIcon from "@mui/icons-material/Notifications";
+import Badge from "@mui/material/Badge";
 
 interface SelectedConversation {
     _id: string;
@@ -385,14 +393,228 @@ export default function ChatPage() {
         };
     }, [socketChat, user?.id, queryClient, selectedConversation, listConversation]);
 
+    // Debug: Log để kiểm tra sidebar có được render không
+    useEffect(() => {
+        const navBar = document.getElementById('left-nav-bar');
+        console.log('🔍 Left Nav Bar element:', navBar);
+        if (navBar) {
+            console.log('✅ Sidebar found in DOM');
+            console.log('📐 Computed styles:', window.getComputedStyle(navBar));
+        } else {
+            console.error('❌ Sidebar NOT found in DOM!');
+        }
+    }, []);
+
     return (
+        <>
+            {/* Left Navigation Bar - Màu xanh giống Zalo - Render TRƯỚC để đảm bảo hiển thị */}
+            <Box
+                component="nav"
+                id="left-nav-bar"
+                sx={{
+                    position: "fixed",
+                    left: 0,
+                    top: 0,
+                    width: 60,
+                    height: "100vh",
+                    bgcolor: "#2563eb",
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "center",
+                    py: 2,
+                    gap: 0.5,
+                    zIndex: 10000,
+                    boxShadow: "2px 0 8px rgba(0,0,0,0.1)",
+                }}
+            >
+                {/* User Avatar - Gradient giống Zalo */}
+                <Avatar
+                    src={user?.avatar}
+                    sx={{
+                        width: 40,
+                        height: 40,
+                        background: user?.avatar
+                            ? "none"
+                            : "linear-gradient(135deg, #9333ea 0%, #3b82f6 50%, #ec4899 100%)",
+                        fontSize: 16,
+                        fontWeight: 600,
+                        color: "white",
+                        mb: 1,
+                        border: "2px solid rgba(255,255,255,0.3)",
+                    }}
+                >
+                    {(user?.fullName?.[0] || "HC").toUpperCase()}
+                </Avatar>
+
+                {/* Navigation Icons */}
+                {/* Chat Icon - Selected với nền xanh đậm và glow */}
+                <Box sx={{ position: "relative", width: "100%", display: "flex", justifyContent: "center", mb: 1 }}>
+                    {/* Thanh màu xanh lá ở cạnh trái - giống Zalo */}
+                    <Box
+                        sx={{
+                            position: "absolute",
+                            left: 0,
+                            top: "50%",
+                            transform: "translateY(-50%)",
+                            width: 4,
+                            height: 40,
+                            bgcolor: "#10b981",
+                            borderRadius: "0 4px 4px 0",
+                            zIndex: 3,
+                            boxShadow: "0 0 8px rgba(16, 185, 129, 0.5)",
+                        }}
+                    />
+                    <IconButton
+                        sx={{
+                            color: "white",
+                            bgcolor: "rgba(30, 64, 175, 0.8)",
+                            width: 48,
+                            height: 48,
+                            borderRadius: 2,
+                            boxShadow: "0 0 15px rgba(147, 197, 253, 0.6), 0 0 30px rgba(147, 197, 253, 0.3)",
+                            "&:hover": { bgcolor: "rgba(30, 64, 175, 0.9)" },
+                            zIndex: 2,
+                        }}
+                    >
+                        <ChatBubbleIcon sx={{ fontSize: 24 }} />
+                    </IconButton>
+                </Box>
+
+                {/* Contacts Icon - Có glow xanh nhạt */}
+                <IconButton
+                    sx={{
+                        color: "white",
+                        width: 48,
+                        height: 48,
+                        borderRadius: 2,
+                        bgcolor: "transparent",
+                        boxShadow: "0 0 10px rgba(147, 197, 253, 0.4), 0 0 20px rgba(147, 197, 253, 0.2)",
+                        "&:hover": { bgcolor: "rgba(255,255,255,0.1)" },
+                        mb: 1,
+                    }}
+                >
+                    <PeopleIcon sx={{ fontSize: 24 }} />
+                </IconButton>
+
+                {/* Notification Icon - Có glow xanh nhạt */}
+                <IconButton
+                    sx={{
+                        color: "white",
+                        width: 48,
+                        height: 48,
+                        borderRadius: 2,
+                        bgcolor: "transparent",
+                        boxShadow: "0 0 10px rgba(147, 197, 253, 0.4), 0 0 20px rgba(147, 197, 253, 0.2)",
+                        "&:hover": { bgcolor: "rgba(255,255,255,0.1)" },
+                        mb: 1,
+                    }}
+                >
+                    <Badge badgeContent={5} color="error" sx={{
+                        '& .MuiBadge-badge': {
+                            backgroundColor: '#ef4444',
+                            color: 'white',
+                            fontSize: '10px',
+                            minWidth: '18px',
+                            height: '18px',
+                        }
+                    }}>
+                        <NotificationsIcon sx={{ fontSize: 24 }} />
+                    </Badge>
+                </IconButton>
+
+                {/* Spacer */}
+                <Box sx={{ flex: 1 }} />
+
+                {/* Bottom Utility Icons */}
+                {/* Cloud Icon với chữ Z */}
+                <IconButton
+                    sx={{
+                        color: "white",
+                        width: 48,
+                        height: 48,
+                        borderRadius: 2,
+                        bgcolor: "transparent",
+                        boxShadow: "0 0 10px rgba(147, 197, 253, 0.4), 0 0 20px rgba(147, 197, 253, 0.2)",
+                        "&:hover": { bgcolor: "rgba(255,255,255,0.1)" },
+                        mb: 1,
+                        position: "relative",
+                    }}
+                >
+                    <CloudIcon sx={{ fontSize: 24 }} />
+                    <Typography
+                        sx={{
+                            position: "absolute",
+                            fontSize: 16,
+                            fontWeight: 700,
+                            color: "white",
+                            top: "50%",
+                            left: "50%",
+                            transform: "translate(-50%, -50%)",
+                            pointerEvents: "none",
+                        }}
+                    >
+                        Z
+                    </Typography>
+                </IconButton>
+                
+                {/* Folder Icon */}
+                <IconButton
+                    sx={{
+                        color: "white",
+                        width: 48,
+                        height: 48,
+                        borderRadius: 2,
+                        bgcolor: "transparent",
+                        boxShadow: "0 0 10px rgba(147, 197, 253, 0.4), 0 0 20px rgba(147, 197, 253, 0.2)",
+                        "&:hover": { bgcolor: "rgba(255,255,255,0.1)" },
+                        mb: 1,
+                    }}
+                >
+                    <FolderIcon sx={{ fontSize: 24 }} />
+                </IconButton>
+                
+                {/* Briefcase Icon */}
+                <IconButton
+                    sx={{
+                        color: "white",
+                        width: 48,
+                        height: 48,
+                        borderRadius: 2,
+                        bgcolor: "transparent",
+                        boxShadow: "0 0 10px rgba(147, 197, 253, 0.4), 0 0 20px rgba(147, 197, 253, 0.2)",
+                        "&:hover": { bgcolor: "rgba(255,255,255,0.1)" },
+                        mb: 1,
+                    }}
+                >
+                    <BusinessIcon sx={{ fontSize: 24 }} />
+                </IconButton>
+                
+                {/* Settings Icon */}
+                <IconButton
+                    sx={{
+                        color: "white",
+                        width: 48,
+                        height: 48,
+                        borderRadius: 2,
+                        bgcolor: "transparent",
+                        boxShadow: "0 0 10px rgba(147, 197, 253, 0.4), 0 0 20px rgba(147, 197, 253, 0.2)",
+                        "&:hover": { bgcolor: "rgba(255,255,255,0.1)" },
+                    }}
+                >
+                    <SettingsIcon sx={{ fontSize: 24 }} />
+                </IconButton>
+            </Box>
+
         <Box
             suppressHydrationWarning
             sx={{
                 display: "flex",
                 height: "100vh",
+                width: "100vw",
                 bgcolor: "#f0f2f5",
-                overflow: "hidden"
+                overflow: "hidden",
+                position: "relative",
+                pl: "60px", // Padding left để tránh bị che bởi fixed sidebar
             }}
         >
             {/* Sidebar */}
@@ -414,7 +636,6 @@ export default function ChatPage() {
                     userFullName={user?.fullName || ""}
                     userAvatar={user?.avatar || ""}
                     onVideoCall={() => initiateCall(selectedConversation.otherId, 'video')}
-                    onVoiceCall={() => initiateCall(selectedConversation.otherId, 'audio')}
                 />
             ) : (
                 <Box
@@ -478,6 +699,6 @@ export default function ChatPage() {
                 onReject={handleRejectCall}
             />
         </Box>
-
+        </>
     );
 }

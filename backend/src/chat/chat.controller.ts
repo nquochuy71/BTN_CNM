@@ -71,7 +71,6 @@ export class ChatController {
   ) {
     return this.chatService.findAllMessagesByConversationId(
       conversationId,
-      user._id.toString(),
       page ? parseInt(page) : 1,
       limit ? parseInt(limit) : 15,
       before
@@ -115,7 +114,7 @@ export class ChatController {
   }
 
   @Delete(':id')
-  remove(@Param('id') id: string) {
-    return this.chatService.remove(+id);
+  remove(@Param('id') id: string, @UserInfo() user: any) {
+    return this.chatService.deleteMessage(id, user._id.toString());
   }
 }

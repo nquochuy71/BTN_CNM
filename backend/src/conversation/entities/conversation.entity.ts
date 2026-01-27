@@ -40,6 +40,8 @@ export class Conversation {
         nickname: String,
         kickedAt: Date, // Thời điểm thành viên bị kick (null nếu chưa bị kick)
         leftAt: Date, // Thời điểm thành viên tự rời nhóm (null nếu chưa rời)
+        lastReadAt: Date, // Thời điểm đọc tin nhắn cuối cùng
+        isMuted: Boolean, // Tắt thông báo cho participant này
       },
     ],
   })
@@ -51,6 +53,8 @@ export class Conversation {
       isAdmin: boolean;
       kickedAt?: Date; // Thời điểm thành viên bị kick
       leftAt?: Date; // Thời điểm thành viên tự rời nhóm
+      lastReadAt?: Date; // Thời điểm đọc tin nhắn cuối cùng
+      isMuted?: boolean; // Tắt thông báo
     },
   ];
 

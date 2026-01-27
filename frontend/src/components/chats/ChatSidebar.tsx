@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
     Box,
     Avatar,
@@ -13,25 +13,20 @@ import {
     ListItemAvatar,
     ListItemText,
     Badge,
-    Menu,
-    MenuItem,
-    Divider,
+    Tabs,
+    Tab,
 } from '@mui/material';
 import {
     Search as SearchIcon,
-    MoreVert as MoreVertIcon,
-    Logout as LogoutIcon,
-    Person as PersonIcon,
-    Settings as SettingsIcon,
-    Edit as EditIcon,
+    PersonAddOutlined as PersonAddOutlinedIcon,
+    GroupAddOutlined as GroupAddOutlinedIcon,
+    VpnKey as VpnKeyIcon,
+    KeyboardArrowDown as KeyboardArrowDownIcon,
+    MoreHoriz as MoreHorizIcon,
 } from '@mui/icons-material';
 import { useAuthStore } from '@/stores/useAuthStore';
-import { authService } from '@/services/auth.service';
-import { toast } from 'sonner';
 import { formatTime } from '@/utils/formatDate';
 import { ConversationResponseData } from '@/types/conversation';
-import { useRouter } from 'next/navigation';
-import { CLIENT_PATH } from '@/constants/paths';
 import { useOnlineStatusStore } from '@/stores/useOnlineStatusStore';
 
 interface ChatSidebarProps {
@@ -50,6 +45,9 @@ interface ChatSidebarProps {
         myNickname?: string;
         isMuted?: boolean;
         theme?: string;
+        type?: "DIRECT" | "GROUP";
+        participantsCount?: number;
+        creator?: string;
     }) => void;
 }
 
@@ -60,10 +58,8 @@ export default function ChatSidebar({
     onSelectConversation,
 }: ChatSidebarProps) {
     const user = useAuthStore((state) => state.user);
-    const logout = useAuthStore((state) => state.logout);
-    const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
     const [searchQuery, setSearchQuery] = useState('');
-    const router = useRouter();
+    const [tabValue, setTabValue] = useState(0); // 0: Tất cả, 1: Chưa đọc, 2: Phân loại
 
     // Online status store - just read, don't subscribe to socket here
     const onlineUsers = useOnlineStatusStore(state => state.onlineUsers);
@@ -88,39 +84,49 @@ export default function ChatSidebar({
         });
     }, [conversations, user?.id, setUserOnline, setUserOffline]);
 
-    const handleMenuOpen = (event: React.MouseEvent<HTMLElement>) => {
-        setAnchorEl(event.currentTarget);
-    };
+    const filteredConversations = useMemo(() => {
+        const lowerSearch = searchQuery.toLowerCase();
 
-    const handleMenuClose = () => {
-        setAnchorEl(null);
-    };
+        let result = conversations.filter((conversation) => {
+            if (conversation.isDeleted) return false;
 
-    const handleLogout = async () => {
-        handleMenuClose();
-        const response = await authService.logout();
-        if (response.statusCode === 201) {
-            logout();
-            toast.success('Đã đăng xuất thành công!');
-            router.push(CLIENT_PATH.LOGIN);
-        } else {
-            toast.error('Đăng xuất thất bại. Vui lòng thử lại.');
-        }
-    };
+            // Tab "Chưa đọc"
+            if (tabValue === 1) {
+                const unreadForUser =
+                    typeof conversation.unreadCount === 'number'
+                        ? conversation.unreadCount
+                        : conversation.unreadCount?.[user?.id || ''] ?? 0;
+                if (!unreadForUser) return false;
+            }
 
-    const filteredConversations = conversations
-        .filter((conversation) => {
-            if (conversation.type !== 'DIRECT') return false;
-            const chatUser = conversation.participants.find((p) => p.user._id !== user?.id)?.user;
-            const fullName = `${chatUser?.firstName || ''} ${chatUser?.lastName || ''}`.toLowerCase();
-            return fullName.includes(searchQuery.toLowerCase());
-        })
-        // Sort by lastMessageAt (most recent first)
-        .sort((a, b) => {
+            if (conversation.type === 'DIRECT') {
+                const otherParticipant = conversation.participants.find(
+                    (p) => p.user._id !== user?.id
+                );
+                const chatUser = otherParticipant?.user;
+                const nickname = otherParticipant?.nickname;
+                const fullName = (!nickname || nickname === '')
+                    ? `${chatUser?.firstName || ''} ${chatUser?.lastName || ''}`.toLowerCase()
+                    : nickname.toLowerCase();
+                return fullName.includes(lowerSearch);
+            }
+
+            if (conversation.type === 'GROUP') {
+                const groupName = conversation.nickname?.toLowerCase() || 'nhóm chat';
+                return groupName.includes(lowerSearch);
+            }
+
+            return false;
+        });
+
+        result = result.sort((a, b) => {
             const timeA = a.lastMessageAt ? new Date(a.lastMessageAt).getTime() : 0;
             const timeB = b.lastMessageAt ? new Date(b.lastMessageAt).getTime() : 0;
             return timeB - timeA;
         });
+
+        return result;
+    }, [conversations, searchQuery, tabValue, user?.id]);
 
     // Get real-time status for a user
     const getUserStatus = (userId: string, originalStatus?: string, originalLastActive?: string) => {
@@ -137,10 +143,84 @@ export default function ChatSidebar({
         };
     };
 
+    const renderGroupAvatar = (conversation: ConversationResponseData) => {
+        const participants = conversation.participants
+            .filter(p => p.user._id !== user?.id)
+            .slice(0, 3);
+        const remaining =
+            conversation.participants.filter(p => p.user._id !== user?.id).length -
+            participants.length;
+
+        if (conversation.avatar) {
+            return (
+                <Avatar
+                    src={conversation.avatar}
+                    sx={{ width: 48, height: 48 }}
+                />
+            );
+        }
+
+        return (
+            <Box
+                sx={{
+                    position: 'relative',
+                    width: 48,
+                    height: 48,
+                }}
+            >
+                {participants.map((p, idx) => {
+                    const positions = [
+                        { top: 0, left: 0 },
+                        { top: 0, right: 0 },
+                        { bottom: 0, left: 0 },
+                    ] as const;
+                    const pos = positions[idx];
+                    return (
+                        <Avatar
+                            key={p.user._id}
+                            src={p.user.avatar}
+                            sx={{
+                                width: 24,
+                                height: 24,
+                                position: 'absolute',
+                                ...pos,
+                                border: '2px solid white',
+                                boxSizing: 'content-box',
+                            }}
+                        />
+                    );
+                })}
+                {remaining > 0 && (
+                    <Box
+                        sx={{
+                            position: 'absolute',
+                            bottom: 0,
+                            right: 0,
+                            width: 24,
+                            height: 24,
+                            borderRadius: '50%',
+                            bgcolor: '#e4e6eb',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            border: '2px solid white',
+                            boxSizing: 'content-box',
+                            fontSize: 11,
+                            fontWeight: 600,
+                            color: '#050505',
+                        }}
+                    >
+                        +{remaining}
+                    </Box>
+                )}
+            </Box>
+        );
+    };
+
     return (
         <Box
             sx={{
-                width: '25%',
+                width: 330,
                 height: '100vh',
                 bgcolor: 'white',
                 borderRight: '1px solid #e4e6eb',
@@ -148,170 +228,122 @@ export default function ChatSidebar({
                 flexDirection: 'column',
             }}
         >
-            {/* User Profile Header */}
+            {/* Header: ô tìm kiếm + 2 icon giống Zalo */}
             <Box sx={{ p: 2, borderBottom: '1px solid #e4e6eb' }}>
-                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2 }}>
-                    <Typography variant="h6" fontWeight={700} color="#050505">
-                        Đoạn chat
-                    </Typography>
-                    <Box sx={{ display: 'flex', gap: 0.5 }}>
-                        <IconButton
-                            size="small"
-                            sx={{
-                                color: '#65676b',
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                    <TextField
+                        fullWidth
+                        placeholder="Tìm kiếm"
+                        size="small"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        InputProps={{
+                            startAdornment: (
+                                <InputAdornment position="start">
+                                    <SearchIcon sx={{ color: '#9ca3af', fontSize: 18 }} />
+                                </InputAdornment>
+                            ),
+                            sx: {
+                                borderRadius: 5,
                                 bgcolor: '#f0f2f5',
-                                '&:hover': { bgcolor: '#e4e6eb' },
-                            }}
-                        >
-                            <MoreVertIcon fontSize="small" />
-                        </IconButton>
-                        <IconButton
-                            size="small"
-                            sx={{
-                                color: '#65676b',
-                                bgcolor: '#f0f2f5',
-                                '&:hover': { bgcolor: '#e4e6eb' },
-                            }}
-                        >
-                            <EditIcon fontSize="small" />
-                        </IconButton>
-                    </Box>
+                                color: '#050505',
+                                fontSize: '14px',
+                                '& .MuiOutlinedInput-notchedOutline': {
+                                    border: 'none',
+                                },
+                                '&:hover': {
+                                    bgcolor: '#e4e6eb',
+                                },
+                                '&.Mui-focused': {
+                                    bgcolor: '#e4e6eb',
+                                },
+                            },
+                        }}
+                        inputProps={{
+                            sx: {
+                                py: 1,
+                                '&::placeholder': {
+                                    color: '#9ca3af',
+                                    opacity: 1,
+                                },
+                            },
+                        }}
+                    />
+                    <IconButton
+                        size="small"
+                        sx={{
+                            bgcolor: '#e5efff',
+                            color: '#1d4ed8',
+                            '&:hover': { bgcolor: '#d6e4ff' },
+                        }}
+                    >
+                        <PersonAddOutlinedIcon fontSize="small" />
+                    </IconButton>
+                    <IconButton
+                        size="small"
+                        sx={{
+                            bgcolor: '#e5efff',
+                            color: '#1d4ed8',
+                            '&:hover': { bgcolor: '#d6e4ff' },
+                        }}
+                    >
+                        <GroupAddOutlinedIcon fontSize="small" />
+                    </IconButton>
                 </Box>
+            </Box>
 
-                {/* User Info */}
-                <Box
+            {/* Tabs: Tất cả / Chưa đọc / Phân loại */}
+            <Box sx={{ px: 2, borderBottom: '1px solid #e4e6eb', display: 'flex', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 }}>
+                <Tabs
+                    value={tabValue}
+                    onChange={(_, val) => setTabValue(val)}
                     sx={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 2,
-                        p: 1.5,
-                        borderRadius: 2,
-                        cursor: 'pointer',
-                        '&:hover': { bgcolor: '#f0f2f5' },
-                    }}
-                    onClick={handleMenuOpen}
-                >
-                    <Badge
-                        overlap="circular"
-                        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-                        variant="dot"
-                        sx={{
-                            '& .MuiBadge-badge': {
-                                backgroundColor: '#31a24c',
-                                border: '2px solid white',
-                                width: 15,
-                                borderRadius: '50%',
-                                height: 15,
+                        flex: 1,
+                        minHeight: 44,
+                        '& .MuiTab-root': {
+                            minHeight: 44,
+                            textTransform: 'none',
+                            fontSize: 14,
+                            fontWeight: 500,
+                            color: '#6b7280',
+                            paddingX: 0,
+                            marginRight: 3,
+                            '&.Mui-selected': {
+                                color: '#1d4ed8',
+                                fontWeight: 700,
                             },
-                        }}
-                    >
-                        <Avatar
-                            src={user?.avatar || `https://ui-avatars.com/api/?name=${user?.fullName?.[0] || 'U'}&background=1877f2&color=fff`}
-                            sx={{ width: 40, height: 40 }}
-                        />
-                    </Badge>
-                    <Box sx={{ flex: 1 }}>
-                        <Typography fontWeight={600} fontSize={15} color="#050505">
-                            {user?.fullName}
-                        </Typography>
-                        <Typography variant="body2" color="#65676b" fontSize={13}>
-                            Đang hoạt động
-                        </Typography>
-                    </Box>
-                    <MoreVertIcon sx={{ color: '#65676b', fontSize: 20 }} />
-                </Box>
-
-                <Menu
-                    anchorEl={anchorEl}
-                    open={Boolean(anchorEl)}
-                    onClose={handleMenuClose}
-                    PaperProps={{
-                        sx: {
-                            bgcolor: 'white',
-                            color: '#050505',
-                            boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
-                            borderRadius: 2,
-                            mt: 1,
-                            minWidth: 200,
+                        },
+                        '& .MuiTabs-indicator': {
+                            backgroundColor: '#1d4ed8',
+                            height: 3,
+                            borderRadius: '999px 999px 0 0',
                         },
                     }}
                 >
-                    <MenuItem
-                        onClick={handleMenuClose}
-                        sx={{
-                            py: 1.5,
-                            color: '#050505',
-                            '&:hover': { bgcolor: '#f0f2f5' },
-                        }}
-                    >
-                        <PersonIcon sx={{ mr: 2, color: '#65676b' }} fontSize="small" />
-                        Hồ sơ
-                    </MenuItem>
-                    <MenuItem
-                        onClick={handleMenuClose}
-                        sx={{
-                            py: 1.5,
-                            color: '#050505',
-                            '&:hover': { bgcolor: '#f0f2f5' },
-                        }}
-                    >
-                        <SettingsIcon sx={{ mr: 2, color: '#65676b' }} fontSize="small" />
-                        Cài đặt
-                    </MenuItem>
-                    <Divider sx={{ borderColor: '#e4e6eb', my: 0.5 }} />
-                    <MenuItem
-                        onClick={handleLogout}
-                        sx={{
-                            py: 1.5,
-                            color: '#050505',
-                            '&:hover': { bgcolor: '#f0f2f5' },
-                        }}
-                    >
-                        <LogoutIcon sx={{ mr: 2, color: '#65676b' }} fontSize="small" />
-                        Đăng xuất
-                    </MenuItem>
-                </Menu>
-
-                {/* Search Field */}
-                <TextField
-                    fullWidth
-                    placeholder="Tìm kiếm trên Messenger"
+                    <Tab label="Tất cả" />
+                    <Tab label="Chưa đọc" />
+                    <Tab 
+                        label={
+                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                                Phân loại
+                                <KeyboardArrowDownIcon sx={{ fontSize: 16 }} />
+                            </Box>
+                        } 
+                    />
+                </Tabs>
+                {/* Icon "..." ở bên phải */}
+                <IconButton
                     size="small"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    InputProps={{
-                        startAdornment: (
-                            <InputAdornment position="start">
-                                <SearchIcon sx={{ color: '#65676b', fontSize: 18 }} />
-                            </InputAdornment>
-                        ),
-                        sx: {
-                            borderRadius: 5,
-                            bgcolor: '#f0f2f5',
-                            color: '#050505',
-                            fontSize: '14px',
-                            '& .MuiOutlinedInput-notchedOutline': {
-                                border: 'none',
-                            },
-                            '&:hover': {
-                                bgcolor: '#e4e6eb',
-                            },
-                            '&.Mui-focused': {
-                                bgcolor: '#e4e6eb',
-                            },
+                    sx={{
+                        color: '#6b7280',
+                        '&:hover': { 
+                            bgcolor: '#f3f4f6',
+                            color: '#1d4ed8',
                         },
                     }}
-                    inputProps={{
-                        sx: {
-                            py: 1,
-                            '&::placeholder': {
-                                color: '#65676b',
-                                opacity: 1,
-                            },
-                        },
-                    }}
-                    sx={{ mt: 2 }}
-                />
+                >
+                    <MoreHorizIcon fontSize="small" />
+                </IconButton>
             </Box>
 
             {/* Conversation List */}
@@ -329,114 +361,189 @@ export default function ChatSidebar({
                 <List disablePadding>
                     {!isLoading &&
                         filteredConversations.map((conversation) => {
-                            const otherParticipant = conversation.participants.find((p) => p.user._id !== user?.id);
+                            const isGroup = conversation.type === 'GROUP';
                             const myParticipant = conversation.participants.find((p) => p.user._id === user?.id);
+                            const otherParticipant = conversation.participants.find((p) => p.user._id !== user?.id);
                             const chatUser = otherParticipant?.user;
                             const otherNickname = otherParticipant?.nickname;
                             const myNickname = myParticipant?.nickname;
-                            const fullName = `${chatUser?.firstName || ''} ${chatUser?.lastName || ''}`;
-                            const displayName = otherNickname || fullName;
+                            const fullName = isGroup
+                                ? (conversation.nickname || 'Nhóm chat')
+                                : `${chatUser?.firstName || ''} ${chatUser?.lastName || ''}`;
+                            const displayName = isGroup ? fullName : (otherNickname || fullName);
                             const isSelected = conversation._id === selectedConversationId;
-                            const status = chatUser ? getUserStatus(chatUser._id, chatUser.status, chatUser.lastActive) : { isOnline: false, lastActive: undefined };
+                            const status = !isGroup && chatUser
+                                ? getUserStatus(chatUser._id, chatUser.status, chatUser.lastActive)
+                                : { isOnline: false, lastActive: undefined };
+
+                            const unreadForUser =
+                                typeof conversation.unreadCount === 'number'
+                                    ? conversation.unreadCount
+                                    : conversation.unreadCount?.[user?.id || ''] ?? 0;
+
+                            const isOwner = conversation.creator === (user?.id || '');
 
                             return (
                                 <ListItemButton
                                     key={conversation._id}
                                     selected={isSelected}
                                     onClick={() => {
+                                        if (!chatUser && !isGroup) return;
+                                        const otherId = isGroup ? (chatUser?._id || '') : (chatUser?._id || '');
+
                                         onSelectConversation({
                                             _id: conversation._id,
                                             fullName,
-                                            avatar:
-                                                chatUser?.avatar ||
-                                                `https://ui-avatars.com/api/?name=${chatUser?.username?.[0] || 'U'}&background=1877f2&color=fff`,
+                                            avatar: isGroup
+                                                ? (conversation.avatar || '')
+                                                : (
+                                                    chatUser?.avatar ||
+                                                    `https://ui-avatars.com/api/?name=${chatUser?.username?.[0] || 'U'}&background=1877f2&color=fff`
+                                                ),
                                             status: status.isOnline ? 'online' : 'offline',
-                                            otherId: chatUser?._id || '',
+                                            otherId,
                                             lastActive: status.lastActive as string | undefined,
                                             quickReaction: conversation.quickReaction,
                                             nickname: otherNickname,
                                             myNickname: myNickname,
                                             isMuted: myParticipant?.isMuted,
                                             theme: conversation.theme,
+                                            type: conversation.type,
+                                            participantsCount: isGroup ? conversation.participants.length : undefined,
+                                            creator: conversation.creator,
                                         });
                                     }}
                                     sx={{
-                                        py: 1.5,
+                                        py: 1.25,
                                         px: 2,
                                         gap: 1,
-                                        bgcolor: isSelected ? '#e7f3ff' : 'transparent',
+                                        bgcolor: isSelected ? '#e5f2ff' : 'transparent',
+                                        borderRadius: 0,
                                         '&:hover': {
-                                            bgcolor: isSelected ? '#e7f3ff' : '#f0f2f5',
+                                            bgcolor: isSelected ? '#e5f2ff' : '#f3f4f6',
                                         },
                                         '&.Mui-selected': {
-                                            bgcolor: '#e7f3ff',
+                                            bgcolor: '#e5f2ff',
                                             '&:hover': {
-                                                bgcolor: '#e7f3ff',
+                                                bgcolor: '#e5f2ff',
                                             },
                                         },
                                     }}
                                 >
                                     <ListItemAvatar>
-                                        <Badge
-                                            overlap="circular"
-                                            anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-                                            variant="dot"
-                                            sx={{
-                                                '& .MuiBadge-badge': {
-                                                    backgroundColor: status.isOnline ? '#31a24c' : 'transparent',
-                                                    border: status.isOnline ? '2px solid white' : 'none',
-                                                    width: 15,
-                                                    borderRadius: '50%',
-                                                    height: 15,
-                                                },
-                                            }}
-                                        >
-                                            <Avatar
-                                                src={
-                                                    chatUser?.avatar ||
-                                                    `https://ui-avatars.com/api/?name=${chatUser?.username?.[0] || 'U'}&background=1877f2&color=fff`
-                                                }
-                                                sx={{ width: 56, height: 56 }}
-                                            />
-                                        </Badge>
+                                        <Box sx={{ position: 'relative' }}>
+                                            {isGroup ? (
+                                                renderGroupAvatar(conversation)
+                                            ) : (
+                                                <Badge
+                                                    overlap="circular"
+                                                    anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+                                                    variant="dot"
+                                                    sx={{
+                                                        '& .MuiBadge-badge': {
+                                                            backgroundColor: status.isOnline ? '#31a24c' : 'transparent',
+                                                            border: status.isOnline ? '2px solid white' : 'none',
+                                                            width: 14,
+                                                            borderRadius: '50%',
+                                                            height: 14,
+                                                        },
+                                                    }}
+                                                >
+                                                    <Avatar
+                                                        src={chatUser?.avatar}
+                                                        sx={{
+                                                            width: 48,
+                                                            height: 48,
+                                                            bgcolor: chatUser?.avatar ? 'transparent' : '#1d4ed8',
+                                                            color: 'white',
+                                                            fontSize: 18,
+                                                            fontWeight: 600,
+                                                        }}
+                                                    >
+                                                        {chatUser?.avatar
+                                                            ? null
+                                                            : (chatUser?.username?.[0] || chatUser?.firstName?.[0] || 'U').toUpperCase()}
+                                                    </Avatar>
+                                                </Badge>
+                                            )}
+                                            {isGroup && isOwner && (
+                                                <Box
+                                                    sx={{
+                                                        position: 'absolute',
+                                                        bottom: -2,
+                                                        right: -2,
+                                                        width: 20,
+                                                        height: 20,
+                                                        borderRadius: '50%',
+                                                        bgcolor: '#111827',
+                                                        display: 'flex',
+                                                        alignItems: 'center',
+                                                        justifyContent: 'center',
+                                                        border: '2px solid white',
+                                                    }}
+                                                >
+                                                    <VpnKeyIcon sx={{ fontSize: 14, color: '#facc15' }} />
+                                                </Box>
+                                            )}
+                                        </Box>
                                     </ListItemAvatar>
                                     <ListItemText
                                         primary={
-                                            <Typography noWrap fontWeight={600} fontSize={15} color="#050505">
+                                            <Typography noWrap fontWeight={600} fontSize={15} color="#111827">
                                                 {displayName}
                                             </Typography>
                                         }
                                         secondary={
-                                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+                                            <Box
+                                                component="span"
+                                                sx={{
+                                                    display: 'inline-flex',
+                                                    alignItems: 'center',
+                                                    gap: 1,
+                                                    width: '100%',
+                                                }}
+                                            >
                                                 <Typography
-                                                    noWrap
-                                                    variant="body2"
-                                                    color={conversation.unreadCount && conversation.unreadCount > 0 ? "#050505" : "#65676b"}
                                                     component="span"
+                                                    variant="body2"
                                                     fontSize={13}
-                                                    fontWeight={conversation.unreadCount && conversation.unreadCount > 0 ? 600 : 400}
-                                                    sx={{ flex: 1 }}
+                                                    sx={{
+                                                        flex: 1,
+                                                        overflow: 'hidden',
+                                                        textOverflow: 'ellipsis',
+                                                        whiteSpace: 'nowrap',
+                                                        color: unreadForUser ? '#111827' : '#6b7280',
+                                                        fontWeight: unreadForUser ? 600 : 400,
+                                                    }}
                                                 >
                                                     {conversation.lastMessage
                                                         ? `${conversation.lastMessage.senderId === user?.id ? 'Bạn: ' : ''}${conversation.lastMessage.content}`
                                                         : 'Bắt đầu cuộc trò chuyện mới'}
                                                 </Typography>
-                                                <Typography variant="caption" color="#65676b" fontSize={12}>
-                                                    · {conversation.lastMessageAt ? formatTime(conversation.lastMessageAt) : ''}
+                                                <Typography
+                                                    component="span"
+                                                    variant="caption"
+                                                    fontSize={11}
+                                                    sx={{ color: '#9ca3af', whiteSpace: 'nowrap', flexShrink: 0 }}
+                                                >
+                                                    {conversation.lastMessageAt ? formatTime(conversation.lastMessageAt) : ''}
                                                 </Typography>
                                             </Box>
                                         }
+                                        secondaryTypographyProps={{
+                                            component: 'div',
+                                        }}
                                     />
-                                    {conversation.unreadCount && conversation.unreadCount > 0 ? (
+                                    {unreadForUser ? (
                                         <Badge
-                                            badgeContent={conversation.unreadCount}
+                                            badgeContent={unreadForUser}
                                             color="primary"
                                             sx={{
                                                 '& .MuiBadge-badge': {
-                                                    backgroundColor: '#1877f2',
+                                                    backgroundColor: '#1d4ed8',
                                                     minWidth: 20,
                                                     height: 20,
-                                                    borderRadius: 10,
+                                                    borderRadius: 999,
                                                     fontSize: 11,
                                                     fontWeight: 600,
                                                 },

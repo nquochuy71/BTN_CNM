@@ -15,7 +15,6 @@ import { Account, AccountSchema } from 'src/account/entities/account.entity';
 import { CloudinaryModule } from 'src/cloudinary/cloudinary.module';
 import { RelationshipModule } from 'src/relationship/relationship.module';
 import { HttpModule } from '@nestjs/axios';
-import { FirebaseService } from 'src/firebase/firebase.service';
 import { CommentModule } from 'src/comment/comment.module';
 import { ReactionModule } from 'src/reaction/reaction.module';
 
@@ -36,6 +35,6 @@ import { ReactionModule } from 'src/reaction/reaction.module';
     HttpModule,
   ],
   controllers: [ChatController],
-  providers: [ChatGateway, ChatService, FirebaseService],
+  providers: [ChatGateway, ChatService],
 })
 export class ChatModule {}
