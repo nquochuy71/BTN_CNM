@@ -39,6 +39,14 @@ class ConversationService {
     );
     return response.data.data;
   }
+
+  async createGroup(memberIds: string[], groupName?: string): Promise<ConversationResponseData> {
+    const response = await axios.post<APIResponse<ConversationResponseData>>(
+      "/conversation/group",
+      { memberIds, groupName },
+    );
+    return response.data.data;
+  }
 }
 
 export const conversationService = new ConversationService();

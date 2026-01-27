@@ -15,6 +15,12 @@ import {
     Badge,
     Tabs,
     Tab,
+    Dialog,
+    DialogTitle,
+    DialogContent,
+    Button,
+    Checkbox,
+    ListItem,
 } from '@mui/material';
 import {
     Search as SearchIcon,
@@ -28,6 +34,10 @@ import { useAuthStore } from '@/stores/useAuthStore';
 import { formatTime } from '@/utils/formatDate';
 import { ConversationResponseData } from '@/types/conversation';
 import { useOnlineStatusStore } from '@/stores/useOnlineStatusStore';
+import { relationshipService } from '@/services/relationship.service';
+import { conversationService } from '@/services/conversation.service';
+import { useRouter } from 'next/navigation';
+import CloseIcon from '@mui/icons-material/Close';
 
 interface ChatSidebarProps {
     conversations: ConversationResponseData[];
@@ -58,6 +68,13 @@ export default function ChatSidebar({
     onSelectConversation,
 }: ChatSidebarProps) {
     const user = useAuthStore((state) => state.user);
+    const router = useRouter();
+    const [createGroupDialogOpen, setCreateGroupDialogOpen] = useState(false);
+    const [friendsList, setFriendsList] = useState<any[]>([]);
+    const [selectedFriends, setSelectedFriends] = useState<string[]>([]);
+    const [groupName, setGroupName] = useState('');
+    const [isCreatingGroup, setIsCreatingGroup] = useState(false);
+    const [searchFriendQuery, setSearchFriendQuery] = useState('');
     const [searchQuery, setSearchQuery] = useState('');
     const [tabValue, setTabValue] = useState(0); // 0: Tất cả, 1: Chưa đọc, 2: Phân loại
 
@@ -281,6 +298,18 @@ export default function ChatSidebar({
                     </IconButton>
                     <IconButton
                         size="small"
+                        onClick={async () => {
+                            try {
+                                const friendsResponse = await relationshipService.getFriends();
+                                setFriendsList(friendsResponse.data || []);
+                                setSelectedFriends([]);
+                                setGroupName('');
+                                setSearchFriendQuery('');
+                                setCreateGroupDialogOpen(true);
+                            } catch (error) {
+                                console.error("Failed to load friends:", error);
+                            }
+                        }}
                         sx={{
                             bgcolor: '#e5efff',
                             color: '#1d4ed8',

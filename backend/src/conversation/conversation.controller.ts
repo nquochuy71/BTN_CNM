@@ -52,4 +52,12 @@ export class ConversationController {
   ) {
     return this.conversationService.addMember(conversationId, user._id.toString(), body.userId);
   }
+
+  @Post('group')
+  createGroup(
+    @Body() body: { memberIds: string[]; groupName?: string },
+    @UserInfo() user: Account,
+  ) {
+    return this.conversationService.createGroup(user._id.toString(), body.memberIds, body.groupName);
+  }
 }
