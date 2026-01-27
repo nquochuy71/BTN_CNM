@@ -1521,24 +1521,20 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                 <SendIcon fontSize="small" />
                             </IconButton>
                         ) : (
-                            // Quick Reaction Button - Click để gửi luôn
+                            // Quick Reaction Button - Hold để phóng to và gửi
                             <IconButton
-                                onClick={() => {
-                                    if (socketChat) {
-                                        const payload: SendMessagePayload = {
-                                            conversationId: selectedConversation._id,
-                                            senderId: userId,
-                                            type: "EMOJI",
-                                            content: quickReaction,
-                                        };
-                                        socketChat.emit("message", payload);
-                                    }
-                                }}
+                                onMouseDown={handleQuickReactionStart}
+                                onMouseUp={handleQuickReactionEnd}
+                                onMouseLeave={handleQuickReactionEnd}
+                                onTouchStart={handleQuickReactionStart}
+                                onTouchEnd={handleQuickReactionEnd}
                                 size="small"
                                 sx={{
                                     width: 36,
                                     height: 36,
                                     p: 0.5,
+                                    transition: isHoldingQuickReaction ? 'none' : 'all 0.2s ease',
+                                    transform: isHoldingQuickReaction ? `scale(${quickReactionSize / MIN_EMOJI_SIZE})` : 'scale(1)',
                                     "&:hover": {
                                         bgcolor: "rgba(0,0,0,0.05)",
                                     },
@@ -1546,7 +1542,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                             >
                                 <Box
                                     sx={{
-                                        fontSize: 24,
+                                        fontSize: MIN_EMOJI_SIZE,
                                         lineHeight: 1,
                                         display: 'flex',
                                         alignItems: 'center',
