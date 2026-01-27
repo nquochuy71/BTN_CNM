@@ -85,7 +85,7 @@ const styles = StyleSheet.create({
         borderWidth: 2,
     },
     name: {
-        fontSize: 17,
+        fontSize: 20,
         fontWeight: '400',
         flex: 1,
     },
