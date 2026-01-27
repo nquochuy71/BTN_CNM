@@ -1,94 +1,97 @@
-import React from 'react';
-import { StyleSheet, Text, View, TextInput, TouchableOpacity, SectionList, SafeAreaView, StatusBar, Platform } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { FriendItem } from '../../src/components/contact/FriendItem';
 
-// Dummy Data matches the image
-const FRIENDS_DATA = [
-    {
-        title: 'A',
-        data: [
-            { id: '1', name: 'An Nguyễn', avatar: 'https://i.pravatar.cc/150?u=10' },
-            { id: '2', name: 'Anh Thư', avatar: 'https://i.pravatar.cc/150?u=11' },
-        ]
-    },
-    {
-        title: 'B',
-        data: [
-            { id: '3', name: 'Bảo Quốc', avatar: 'https://i.pravatar.cc/150?u=12' },
-            { id: '4', name: 'Bích Ngọc', avatar: 'https://i.pravatar.cc/150?u=13' },
-        ]
-    },
-    {
-        title: 'C',
-        data: [
-            { id: '5', name: 'Cường Phạm', avatar: 'https://i.pravatar.cc/150?u=14' },
-        ]
-    },
-    {
-        title: 'D',
-        data: [
-            { id: '6', name: 'Duy Trần', avatar: 'https://i.pravatar.cc/150?u=15' },
-        ]
-    }
-];
+import { Ionicons } from '@expo/vector-icons';
+import React from 'react';
+import { FlatList, Platform, SafeAreaView, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { FriendItem } from '../../src/components/contact/FriendItem';
+import { Colors } from '../../src/constants/colors';
+import { relationshipService } from '../../src/services/relationshipService';
 
 export default function ContactScreen() {
+    const [friends, setFriends] = React.useState<any[]>([]);
+    const [refreshing, setRefreshing] = React.useState(false);
+    const [loading, setLoading] = React.useState(true);
 
-    const renderSectionHeader = ({ section: { title } }: { section: { title: string } }) => (
-        <View style={styles.sectionHeader}>
-            <Text style={styles.sectionHeaderText}>{title}</Text>
-        </View>
-    );
+    React.useEffect(() => {
+        fetchFriends();
+    }, []);
+
+    const fetchFriends = async () => {
+        try {
+            const data = await relationshipService.getFriends();
+
+            if (Array.isArray(data)) {
+                const formattedData = data.map((friend: any) => {
+                    const firstName = friend.firstName || '';
+                    const lastName = friend.lastName || '';
+                    const fullName = `${firstName} ${lastName}`.trim();
+                    const name = fullName || friend.username || friend.email || 'Unknown';
+
+                    return {
+                        id: friend._id,
+                        name: name,
+                        avatar: friend.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=random`,
+                    };
+                });
+                setFriends(formattedData);
+            }
+        } catch (error) {
+            console.error('Failed to fetch friends:', error);
+        } finally {
+            setRefreshing(false);
+            setLoading(false);
+        }
+    };
+
+    const handleRefresh = () => {
+        setRefreshing(true);
+        fetchFriends();
+    };
 
     const renderListHeader = () => (
         <View style={styles.menuContainer}>
             {/* Friend Requests */}
             <TouchableOpacity style={styles.menuItem}>
-                <View style={[styles.menuIconContainer, { backgroundColor: '#0068FF' }]}>
+                <View style={[styles.menuIconContainer, { backgroundColor: Colors.primary }]}>
                     <Ionicons name="person-add" size={20} color="white" />
                 </View>
                 <Text style={styles.menuText}>Lời mời kết bạn</Text>
-                <View style={styles.badge}>
-                    <Text style={styles.badgeText}>3</Text>
-                </View>
             </TouchableOpacity>
 
             <View style={styles.separator} />
 
             {/* Friend Suggestions */}
             <TouchableOpacity style={styles.menuItem}>
-                <View style={[styles.menuIconContainer, { backgroundColor: '#31A24C' }]}>
+                <View style={[styles.menuIconContainer, { backgroundColor: Colors.success }]}>
                     <Ionicons name="people" size={20} color="white" />
                 </View>
                 <Text style={styles.menuText}>Gợi ý kết bạn</Text>
-                <Ionicons name="chevron-forward" size={20} color="#B0B0B0" />
+                <Ionicons name="chevron-forward" size={20} color={Colors.textSecondary} />
             </TouchableOpacity>
         </View>
     );
 
     return (
         <SafeAreaView style={styles.safeArea}>
-            <StatusBar barStyle="dark-content" backgroundColor="#fff" />
+            <StatusBar barStyle="dark-content" backgroundColor={Colors.background} />
 
             {/* Header with Search and Chat Icon */}
             <View style={styles.header}>
                 <View style={styles.searchContainer}>
-                    <Ionicons name="search-outline" size={20} color="#767A7F" style={styles.searchIcon} />
+                    <Ionicons name="search-outline" size={20} color={Colors.textSecondary} style={styles.searchIcon} />
                     <TextInput
                         style={styles.searchInput}
                         placeholder="Tìm kiếm bạn bè..."
-                        placeholderTextColor="#767A7F"
+                        placeholderTextColor={Colors.textSecondary}
                     />
                 </View>
                 <TouchableOpacity style={styles.headerBtn}>
-                    <Ionicons name="chatbox-ellipses-outline" size={24} color="#000" />
+                    <Ionicons name="chatbox-ellipses-outline" size={24} color={Colors.textPrimary} />
                 </TouchableOpacity>
             </View>
 
             {/* Contact List */}
-            <SectionList
-                sections={FRIENDS_DATA}
+            <FlatList
+                data={friends}
                 keyExtractor={(item) => item.id}
                 renderItem={({ item }) => (
                     <FriendItem
@@ -97,18 +100,18 @@ export default function ContactScreen() {
                         onPress={() => { }}
                     />
                 )}
-                renderSectionHeader={renderSectionHeader}
                 ListHeaderComponent={renderListHeader}
                 contentContainerStyle={styles.listContent}
-                stickySectionHeadersEnabled={false} // Match standard list feel, can be true if preferred
+                refreshing={refreshing}
+                onRefresh={handleRefresh}
+                ListEmptyComponent={
+                    !loading ? (
+                        <View style={styles.emptyContainer}>
+                            <Text style={styles.emptyText}>Chưa có bạn bè nào</Text>
+                        </View>
+                    ) : null
+                }
             />
-
-            {/* Alphabet Sidebar (Visual only for now) */}
-            <View style={styles.alphabetSidebar}>
-                {['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', '#'].map(char => (
-                    <Text key={char} style={styles.sidebarText}>{char}</Text>
-                ))}
-            </View>
         </SafeAreaView>
     );
 }
@@ -116,7 +119,7 @@ export default function ContactScreen() {
 const styles = StyleSheet.create({
     safeArea: {
         flex: 1,
-        backgroundColor: '#fff',
+        backgroundColor: Colors.background,
         paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight : 0,
     },
     header: {
@@ -124,13 +127,13 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         paddingHorizontal: 16,
         paddingVertical: 10,
-        backgroundColor: '#fff',
+        backgroundColor: Colors.background,
     },
     searchContainer: {
         flex: 1,
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: '#F3F4F6', // Light gray background
+        backgroundColor: Colors.backgroundSecondary,
         borderRadius: 8,
         paddingHorizontal: 10,
         height: 40,
@@ -142,20 +145,20 @@ const styles = StyleSheet.create({
     searchInput: {
         flex: 1,
         fontSize: 16,
-        color: '#000',
+        color: Colors.textPrimary,
     },
     headerBtn: {
         padding: 4,
     },
     menuContainer: {
-        marginBottom: 8, // Space before list
+        marginBottom: 8,
     },
     menuItem: {
         flexDirection: 'row',
         alignItems: 'center',
         paddingVertical: 12,
         paddingHorizontal: 16,
-        backgroundColor: '#fff',
+        backgroundColor: Colors.background,
     },
     menuIconContainer: {
         width: 40,
@@ -167,52 +170,24 @@ const styles = StyleSheet.create({
     },
     menuText: {
         fontSize: 16,
-        color: '#000',
+        color: Colors.textPrimary,
         flex: 1,
-    },
-    badge: {
-        backgroundColor: '#EF4D4D',
-        borderRadius: 10,
-        height: 20,
-        minWidth: 20,
-        justifyContent: 'center',
-        alignItems: 'center',
-        paddingHorizontal: 6,
-    },
-    badgeText: {
-        color: 'white',
-        fontSize: 12,
-        fontWeight: 'bold',
     },
     separator: {
         height: 1,
-        backgroundColor: '#F5F5F5',
-        marginLeft: 72, // Offset to align with text
-    },
-    sectionHeader: {
-        backgroundColor: '#F4F5F7', // Light gray section bg
-        paddingVertical: 6,
-        paddingHorizontal: 16,
-    },
-    sectionHeaderText: {
-        fontWeight: '600',
-        color: '#0068FF', // Blue color for section titles matching Zalo
-        fontSize: 14,
+        backgroundColor: Colors.backgroundSecondary,
+        marginLeft: 72,
     },
     listContent: {
         paddingBottom: 20,
     },
-    alphabetSidebar: {
-        position: 'absolute',
-        right: 4,
-        top: 150,
-        bottom: 50,
-        justifyContent: 'center',
+    emptyContainer: {
+        padding: 20,
         alignItems: 'center',
+        justifyContent: 'center',
     },
-    sidebarText: {
-        fontSize: 10,
-        color: '#767A7F',
-        marginVertical: 2,
-    },
+    emptyText: {
+        color: Colors.textSecondary,
+        fontSize: 16,
+    }
 });
