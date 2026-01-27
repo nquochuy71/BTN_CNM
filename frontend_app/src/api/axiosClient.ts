@@ -1,8 +1,7 @@
 import axios from 'axios';
 import * as SecureStore from 'expo-secure-store';
-import { Platform } from 'react-native';
 
-const BASE_URL = 'http://192.168.2.87:8080/api/v1';
+const BASE_URL = 'http://192.168.1.181:8080/api/v1';
 
 const axiosClient = axios.create({
     baseURL: BASE_URL,
@@ -30,9 +29,9 @@ axiosClient.interceptors.response.use(
         const originalRequest = error.config;
 
         // Skip refresh logic for auth endpoints (login, signup, refresh-token itself)
-        const isAuthEndpoint = originalRequest.url?.includes('/auth/login') || 
-                               originalRequest.url?.includes('/auth/signup') || 
-                               originalRequest.url?.includes('/auth/refresh-token');
+        const isAuthEndpoint = originalRequest.url?.includes('/auth/login') ||
+            originalRequest.url?.includes('/auth/signup') ||
+            originalRequest.url?.includes('/auth/refresh-token');
 
         if (error.response?.status === 401 && !originalRequest._retry && !isAuthEndpoint) {
             originalRequest._retry = true;
