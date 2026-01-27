@@ -55,6 +55,14 @@ class ConversationService {
     );
     return response.data.data;
   }
+
+  async updateGroupAvatar(conversationId: string, avatarUrl: string): Promise<ConversationResponseData> {
+    const response = await axios.patch<APIResponse<ConversationResponseData>>(
+      `/conversation/${conversationId}/group-avatar`,
+      { avatarUrl },
+    );
+    return response.data.data;
+  }
 }
 
 export const conversationService = new ConversationService();

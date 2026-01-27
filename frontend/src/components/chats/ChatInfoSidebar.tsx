@@ -35,6 +35,8 @@ import BlockUserModal from "./BlockUserModal";
 import ThemePickerDialog from "./ThemePickerDialog";
 import { conversationService } from "@/services/conversation.service";
 import { useRouter } from "next/navigation";
+import { uploadService } from "@/services/upload.service";
+import PhotoCameraIcon from "@mui/icons-material/PhotoCamera";
 
 interface SelectedConversation {
   _id: string;
@@ -292,10 +294,46 @@ export default function ChatInfoSidebar({
             px: 2,
           }}
         >
-          <Avatar
-            src={conversation.avatar}
-            sx={{ width: 80, height: 80, mb: 1.5 }}
-          />
+          <Box sx={{ position: 'relative' }}>
+            <Avatar
+              src={conversation.avatar}
+              sx={{ width: 80, height: 80, mb: 1.5 }}
+            />
+            {conversation.type === "GROUP" && (
+              <IconButton
+                sx={{
+                  position: 'absolute',
+                  bottom: 8,
+                  right: 0,
+                  bgcolor: '#1877f2',
+                  color: 'white',
+                  width: 32,
+                  height: 32,
+                  '&:hover': { bgcolor: '#1565c0' },
+                }}
+                component="label"
+              >
+                <PhotoCameraIcon fontSize="small" />
+                <input
+                  type="file"
+                  hidden
+                  accept="image/*"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    try {
+                      const uploadResult = await uploadService.uploadFile(file);
+                      await conversationService.updateGroupAvatar(conversation._id, uploadResult.url);
+                      router.refresh();
+                    } catch (error: any) {
+                      console.error("Failed to update group avatar:", error);
+                      alert(error?.response?.data?.message || "Không thể đổi hình nhóm. Vui lòng thử lại.");
+                    }
+                  }}
+                />
+              </IconButton>
+            )}
+          </Box>
           {conversation.type === "GROUP" ? (
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, width: '100%', justifyContent: 'center' }}>
               {isEditingGroupName ? (

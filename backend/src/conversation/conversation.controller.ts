@@ -69,4 +69,13 @@ export class ConversationController {
   ) {
     return this.conversationService.updateGroupName(conversationId, user._id.toString(), body.name);
   }
+
+  @Patch(':id/group-avatar')
+  updateGroupAvatar(
+    @Param('id') conversationId: string,
+    @Body() body: { avatarUrl: string },
+    @UserInfo() user: Account,
+  ) {
+    return this.conversationService.updateGroupAvatar(conversationId, user._id.toString(), body.avatarUrl);
+  }
 }
