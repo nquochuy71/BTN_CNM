@@ -1,3 +1,4 @@
+import React from 'react';
 import { Stack } from 'expo-router';
 
 export default function AuthLayout() {
@@ -5,6 +6,9 @@ export default function AuthLayout() {
         <Stack screenOptions={{ headerShown: false }}>
             <Stack.Screen name="login" />
             <Stack.Screen name="register" />
+            <Stack.Screen name="forgot-password" options={{ presentation: 'modal' }} />
+            <Stack.Screen name="verify-otp" options={{ presentation: 'modal' }} />
+            <Stack.Screen name="qr-login" options={{ presentation: 'modal' }} />
         </Stack>
     );
 }

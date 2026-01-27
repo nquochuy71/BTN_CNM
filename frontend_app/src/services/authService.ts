@@ -7,9 +7,23 @@ class AuthService extends BaseService<any> {
         super('/auth');
     }
 
-    async login(username: string, password: string): Promise<LoginResponse> {
-        const response = await axiosClient.post(`${this.endpoint}/login`, { username, password });
-        return response.data?.data || response.data;
+    async login(credentials: { username: string; password: string }): Promise<LoginResponse> {
+        try {
+            const response = await axiosClient.post(`${this.endpoint}/login`, credentials);
+            // Response structure: response.data = { access_token, refresh_token, payload }
+            const data = response.data?.data || response.data;
+            
+            // Validate that we have the required tokens
+            if (!data.access_token || !data.refresh_token) {
+                console.error('Invalid login response:', data);
+                throw new Error('Missing tokens in login response');
+            }
+            
+            return data;
+        } catch (error) {
+            console.error('Login service error:', error);
+            throw error;
+        }
     }
 
     async signup(data: { username: string; password: string; firstName: string; lastName: string }): Promise<SignupResponse> {
@@ -27,4 +41,4 @@ class AuthService extends BaseService<any> {
     }
 }
 
-export const authService = new AuthService();
+export default new AuthService();

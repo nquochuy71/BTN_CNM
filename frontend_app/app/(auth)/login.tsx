@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, ActivityIndicator } from 'react-native';
 import { useRouter, Link } from 'expo-router';
 import { useAuthStore } from '../../src/store/useAuthStore';
-import { authService } from '../../src/services/authService';
+import authService from '../../src/services/authService';
 
 export default function LoginScreen() {
     const [username, setUsername] = useState('');
@@ -19,8 +19,9 @@ export default function LoginScreen() {
 
         setLoading(true);
         try {
-            const data = await authService.login(username, password);
-            await setAuth(data);
+            const response = await authService.login({ username, password });
+            await setAuth(response);
+            router.replace('/(tabs)/messages');
         } catch (error: any) {
             console.log("Login Error", error);
             Alert.alert('Đăng nhập thất bại', error.response?.data?.message || 'Có lỗi xảy ra');
