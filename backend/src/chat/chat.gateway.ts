@@ -102,6 +102,16 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     return profile.name;
   }
 
+  // Helper: Send system message
+  private async sendSystemMessage(conversationId: string, content: string) {
+    try {
+      const systemMsg = await this.chatService.sendSystemMessage(conversationId, content);
+      this.server.to(`room:${conversationId}`).emit('message:new', systemMsg);
+    } catch (err) {
+      this.logger.error('Failed to send system message:', err);
+    }
+  }
+
   async handleConnection(client: Socket) {
     try {
       const userId = client.handshake.query.userId as string;
@@ -1066,6 +1076,66 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         conversation: updated,
         settings: data.settings,
       });
+
+      return { success: true, conversation: updated };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  @SubscribeMessage('conversation:quick-reaction')
+  async handleQuickReaction(
+    @MessageBody() data: { conversationId: string; emoji: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      const updated = await this.conversationService.updateQuickReaction(
+        data.conversationId,
+        userId,
+        data.emoji
+      );
+      this.server.to(`room:${data.conversationId}`).emit('conversation:updated', updated);
+
+      const userName = await this.getUserDisplayName(userId);
+      await this.sendSystemMessage(
+        data.conversationId,
+        `${userName} đã đổi biểu tượng cảm xúc nhanh thành ${data.emoji}`
+      );
+
+      return { success: true, conversation: updated };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  @SubscribeMessage('conversation:theme')
+  async handleThemeChange(
+    @MessageBody() data: { conversationId: string; theme: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      const updated = await this.conversationService.updateTheme(
+        data.conversationId,
+        userId,
+        data.theme
+      );
+      this.server.to(`room:${data.conversationId}`).emit('conversation:updated', updated);
+
+      const userName = await this.getUserDisplayName(userId);
+      await this.sendSystemMessage(
+        data.conversationId,
+        `${userName} đã đổi chủ đề cuộc trò chuyện`
+      );
 
       return { success: true, conversation: updated };
     } catch (err) {
