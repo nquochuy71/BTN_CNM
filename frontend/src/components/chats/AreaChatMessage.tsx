@@ -49,6 +49,10 @@ import CloudDownloadIcon from "@mui/icons-material/CloudDownload";
 import VpnKeyIcon from "@mui/icons-material/VpnKey";
 import FolderIcon from "@mui/icons-material/Folder";
 import ViewModuleIcon from "@mui/icons-material/ViewModule";
+import PictureAsPdfIcon from "@mui/icons-material/PictureAsPdf";
+import DescriptionIcon from "@mui/icons-material/Description";
+import ImageIcon from "@mui/icons-material/Image";
+import InsertDriveFileIcon from "@mui/icons-material/InsertDriveFile";
 import { useChatByConversationId } from "@/queries/useChatQueries";
 import data from '@emoji-mart/data';
 import Picker from '@emoji-mart/react';
@@ -91,6 +95,36 @@ const EMOJI_MAP: Record<EmotionType, string> = {
     WOW: '😮',
 };
 const EMOJI_LIST: EmotionType[] = ['LIKE', 'LOVE', 'FUNNY', 'SAD', 'ANGRY', 'WOW'];
+
+// Helper function để format file size
+const formatFileSize = (bytes: number): string => {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(2)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+};
+
+// Helper function để lấy file icon dựa trên extension
+const getFileIcon = (fileName: string, mediaType?: string) => {
+    const extension = fileName.split('.').pop()?.toLowerCase();
+    
+    if (mediaType === 'IMAGE') {
+        return <ImageIcon sx={{ fontSize: 32, color: '#1877f2' }} />;
+    }
+    
+    switch (extension) {
+        case 'pdf':
+            return <PictureAsPdfIcon sx={{ fontSize: 32, color: '#dc2626' }} />;
+        case 'doc':
+        case 'docx':
+            return <DescriptionIcon sx={{ fontSize: 32, color: '#2563eb' }} />;
+        case 'csv':
+        case 'xls':
+        case 'xlsx':
+            return <DescriptionIcon sx={{ fontSize: 32, color: '#16a34a' }} />;
+        default:
+            return <InsertDriveFileIcon sx={{ fontSize: 32, color: '#6b7280' }} />;
+    }
+};
 
 export default function AreaChatMessages({ selectedConversation, userId, userFullName, userAvatar, onVideoCall }: {
     selectedConversation: SelectedConversation,
@@ -990,83 +1024,121 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                             ))}
                                                         </Box>
                                                     ) : message.type === 'FILE' && message.attachments && message.attachments.length > 0 ? (
-                                                        // Tin nhắn file: hiển thị dạng thẻ file với download icon giống Zalo
+                                                        // Tin nhắn file: hiển thị dạng thẻ file giống Zalo
                                                         <Box
                                                             sx={{
                                                                 display: 'flex',
                                                                 flexDirection: 'column',
                                                                 gap: 0.5,
-                                                                width: 260,
+                                                                width: 280,
                                                             }}
                                                         >
-                                                            {message.attachments.map((att, idx) => (
-                                                                <Paper
-                                                                    key={idx}
-                                                                    sx={{
-                                                                        p: 1.25,
-                                                                        display: 'flex',
-                                                                        alignItems: 'center',
-                                                                        gap: 1,
-                                                                        bgcolor: '#f5f6f7',
-                                                                        borderRadius: 3,
-                                                                        boxShadow: 'none',
-                                                                        cursor: 'pointer',
-                                                                        '&:hover': {
-                                                                            bgcolor: '#e4e6eb',
-                                                                        },
-                                                                    }}
-                                                                    onClick={() => {
-                                                                        window.open(att.url, '_blank', 'noopener,noreferrer');
-                                                                    }}
-                                                                >
-                                                                    <Box
+                                                            {message.attachments.map((att, idx) => {
+                                                                const fileExists = att.url && att.url.trim() !== '';
+                                                                const fileExtension = att.fileName?.split('.').pop()?.toUpperCase() || '';
+                                                                
+                                                                return (
+                                                                    <Paper
+                                                                        key={idx}
                                                                         sx={{
-                                                                            width: 32,
-                                                                            height: 40,
-                                                                            borderRadius: 1,
-                                                                            bgcolor: '#dfe3e8',
+                                                                            p: 1.5,
                                                                             display: 'flex',
                                                                             alignItems: 'center',
-                                                                            justifyContent: 'center',
-                                                                            fontSize: 11,
-                                                                            fontWeight: 700,
-                                                                            color: '#4b4f56',
+                                                                            gap: 1.5,
+                                                                            bgcolor: isOwn ? '#e5f2ff' : '#e5f2ff',
+                                                                            borderRadius: 3,
+                                                                            boxShadow: 'none',
+                                                                            cursor: fileExists ? 'pointer' : 'default',
+                                                                            border: '1px solid #e4e6eb',
+                                                                            '&:hover': fileExists ? {
+                                                                                bgcolor: '#d6e7ff',
+                                                                            } : {},
+                                                                        }}
+                                                                        onClick={() => {
+                                                                            if (fileExists) {
+                                                                                window.open(att.url, '_blank', 'noopener,noreferrer');
+                                                                            }
                                                                         }}
                                                                     >
-                                                                        FILE
-                                                                    </Box>
-                                                                    <Box sx={{ flex: 1, minWidth: 0 }}>
-                                                                        <Typography
-                                                                            fontSize={13}
-                                                                            fontWeight={500}
-                                                                            noWrap
-                                                                            sx={{ color: '#111827' }}
+                                                                        {/* File Icon */}
+                                                                        <Box
+                                                                            sx={{
+                                                                                width: 48,
+                                                                                height: 48,
+                                                                                borderRadius: 1.5,
+                                                                                bgcolor: 'white',
+                                                                                display: 'flex',
+                                                                                alignItems: 'center',
+                                                                                justifyContent: 'center',
+                                                                                flexShrink: 0,
+                                                                                border: '1px solid #e4e6eb',
+                                                                            }}
                                                                         >
-                                                                            {att.fileName}
-                                                                        </Typography>
-                                                                        <Typography
-                                                                            fontSize={11}
-                                                                            sx={{ color: '#6b7280' }}
-                                                                        >
-                                                                            {((att.fileSize || 0) / 1024).toFixed(1)} KB
-                                                                        </Typography>
-                                                                    </Box>
-                                                                    {/* Download Icon */}
-                                                                    <IconButton
-                                                                        size="small"
-                                                                        onClick={(e) => {
-                                                                            e.stopPropagation();
-                                                                            window.open(att.url, '_blank', 'noopener,noreferrer');
-                                                                        }}
-                                                                        sx={{
-                                                                            color: '#4b5563',
-                                                                            '&:hover': { bgcolor: 'rgba(0,0,0,0.05)' },
-                                                                        }}
-                                                                    >
-                                                                        <CloudDownloadIcon fontSize="small" />
-                                                                    </IconButton>
-                                                                </Paper>
-                                                            ))}
+                                                                            {getFileIcon(att.fileName || '', att.mediaType)}
+                                                                        </Box>
+                                                                        
+                                                                        {/* File Info */}
+                                                                        <Box sx={{ flex: 1, minWidth: 0 }}>
+                                                                            <Typography
+                                                                                fontSize={14}
+                                                                                fontWeight={600}
+                                                                                noWrap
+                                                                                sx={{ color: '#111827', mb: 0.25 }}
+                                                                            >
+                                                                                {att.fileName || 'File không có tên'}
+                                                                            </Typography>
+                                                                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                                                                                <Typography
+                                                                                    fontSize={12}
+                                                                                    sx={{ color: '#6b7280' }}
+                                                                                >
+                                                                                    {formatFileSize(att.fileSize || 0)}
+                                                                                </Typography>
+                                                                                {!fileExists && (
+                                                                                    <>
+                                                                                        <Typography fontSize={12} sx={{ color: '#6b7280' }}>•</Typography>
+                                                                                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                                                                                            <Box
+                                                                                                sx={{
+                                                                                                    width: 16,
+                                                                                                    height: 16,
+                                                                                                    borderRadius: '50%',
+                                                                                                    bgcolor: '#ef4444',
+                                                                                                    display: 'flex',
+                                                                                                    alignItems: 'center',
+                                                                                                    justifyContent: 'center',
+                                                                                                }}
+                                                                                            >
+                                                                                                <Typography sx={{ fontSize: 10, color: 'white', fontWeight: 700 }}>!</Typography>
+                                                                                            </Box>
+                                                                                            <Typography fontSize={12} sx={{ color: '#ef4444' }}>
+                                                                                                File không tồn tại
+                                                                                            </Typography>
+                                                                                        </Box>
+                                                                                    </>
+                                                                                )}
+                                                                            </Box>
+                                                                        </Box>
+                                                                        
+                                                                        {/* Download Icon */}
+                                                                        {fileExists && (
+                                                                            <IconButton
+                                                                                size="small"
+                                                                                onClick={(e) => {
+                                                                                    e.stopPropagation();
+                                                                                    window.open(att.url, '_blank', 'noopener,noreferrer');
+                                                                                }}
+                                                                                sx={{
+                                                                                    color: '#4b5563',
+                                                                                    '&:hover': { bgcolor: 'rgba(0,0,0,0.05)' },
+                                                                                }}
+                                                                            >
+                                                                                <CloudDownloadIcon fontSize="small" />
+                                                                            </IconButton>
+                                                                        )}
+                                                                    </Paper>
+                                                                );
+                                                            })}
                                                         </Box>
                                                     ) : (
                                                         // Normal message with bubble - màu light blue cho received giống Zalo
