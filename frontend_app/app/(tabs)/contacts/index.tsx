@@ -5,43 +5,16 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
-  Image,
   StyleSheet,
   Text,
   TextInput,
-  TouchableOpacity,
   useColorScheme,
-  View,
+  View
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { ContactItem } from '@/src/components/contact/ContacItem';
 import { Contact } from '@/src/types/contact';
-
-// Sẽ tách Component Item để tối ưu render
-const ContactItem = React.memo(({ item, isDark, onPress }: { item: Contact, isDark: boolean, onPress: () => void }) => (
-  <TouchableOpacity
-    style={[styles.contactItem, { backgroundColor: isDark ? '#1a1a1a' : '#fff' }]}
-    onPress={onPress}
-  >
-    <View style={styles.avatarContainer}>
-      <Image source={{ uri: item.avatar }} style={styles.avatar} />
-      {item.isOnline && (
-        <View style={[styles.onlineIndicator, { borderColor: isDark ? '#1a1a1a' : '#fff' }]} />
-      )}
-    </View>
-    <View style={styles.contactInfo}>
-      <Text style={[styles.contactName, { color: isDark ? '#fff' : '#000' }]}>
-        {item.name}
-      </Text>
-      <Text style={[styles.onlineStatus, { color: isDark ? '#999' : '#666' }]}>
-        {item.isOnline ? 'Đang hoạt động' : 'Ngoại tuyến'}
-      </Text>
-    </View>
-    <TouchableOpacity style={styles.callButton}>
-      <Ionicons name="call" size={20} color="#0084ff" />
-    </TouchableOpacity>
-  </TouchableOpacity>
-));
 
 export default function ContactsScreen() {
   const router = useRouter();
@@ -127,7 +100,6 @@ export default function ContactsScreen() {
   );
 }
 
-// Styles giữ nguyên, chỉ cần sửa lại màu sắc onlineIndicator như đã nói ở trên.
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
