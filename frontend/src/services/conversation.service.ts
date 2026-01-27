@@ -47,6 +47,14 @@ class ConversationService {
     );
     return response.data.data;
   }
+
+  async updateGroupName(conversationId: string, name: string): Promise<ConversationResponseData> {
+    const response = await axios.patch<APIResponse<ConversationResponseData>>(
+      `/conversation/${conversationId}/group-name`,
+      { name },
+    );
+    return response.data.data;
+  }
 }
 
 export const conversationService = new ConversationService();

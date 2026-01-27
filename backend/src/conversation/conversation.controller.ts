@@ -60,4 +60,13 @@ export class ConversationController {
   ) {
     return this.conversationService.createGroup(user._id.toString(), body.memberIds, body.groupName);
   }
+
+  @Patch(':id/group-name')
+  updateGroupName(
+    @Param('id') conversationId: string,
+    @Body() body: { name: string },
+    @UserInfo() user: Account,
+  ) {
+    return this.conversationService.updateGroupName(conversationId, user._id.toString(), body.name);
+  }
 }

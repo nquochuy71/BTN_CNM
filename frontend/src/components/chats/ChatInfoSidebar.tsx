@@ -33,6 +33,8 @@ import BlockIcon from "@mui/icons-material/Block";
 import { Socket } from "socket.io-client";
 import BlockUserModal from "./BlockUserModal";
 import ThemePickerDialog from "./ThemePickerDialog";
+import { conversationService } from "@/services/conversation.service";
+import { useRouter } from "next/navigation";
 
 interface SelectedConversation {
   _id: string;
@@ -44,6 +46,7 @@ interface SelectedConversation {
   quickReaction?: string;
   nickname?: string;
   myNickname?: string;
+  type?: "DIRECT" | "GROUP";
 }
 
 interface ParticipantNickname {
@@ -105,6 +108,8 @@ export default function ChatInfoSidebar({
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [editNicknameValue, setEditNicknameValue] = useState("");
   const [isMuted, setIsMuted] = useState(initialMuted);
+  const [isEditingGroupName, setIsEditingGroupName] = useState(false);
+  const [groupNameValue, setGroupNameValue] = useState(conversation.nickname || "");
 
   // Nicknames state (initialized from props, updated via socket)
   const [nicknames, setNicknames] = useState<Record<string, string>>({});
@@ -223,6 +228,22 @@ export default function ChatInfoSidebar({
     }
   };
 
+  const router = useRouter();
+  const handleSaveGroupName = async () => {
+    if (!groupNameValue.trim()) {
+      alert("Tên nhóm không được để trống");
+      return;
+    }
+    try {
+      await conversationService.updateGroupName(conversation._id, groupNameValue.trim());
+      setIsEditingGroupName(false);
+      router.refresh();
+    } catch (error: any) {
+      console.error("Failed to update group name:", error);
+      alert(error?.response?.data?.message || "Không thể đổi tên nhóm. Vui lòng thử lại.");
+    }
+  };
+
   if (!isOpen) return null;
 
   return (
@@ -275,13 +296,68 @@ export default function ChatInfoSidebar({
             src={conversation.avatar}
             sx={{ width: 80, height: 80, mb: 1.5 }}
           />
-          <Typography fontWeight={600} fontSize={17} color="#050505">
-            {nicknames[conversation.otherId] || conversation.fullName}
-          </Typography>
-          {nicknames[conversation.otherId] && (
-            <Typography fontSize={13} color="#65676b">
-              {conversation.fullName}
-            </Typography>
+          {conversation.type === "GROUP" ? (
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, width: '100%', justifyContent: 'center' }}>
+              {isEditingGroupName ? (
+                <>
+                  <TextField
+                    value={groupNameValue}
+                    onChange={(e) => setGroupNameValue(e.target.value)}
+                    size="small"
+                    autoFocus
+                    onKeyPress={(e) => {
+                      if (e.key === 'Enter') {
+                        handleSaveGroupName();
+                      } else if (e.key === 'Escape') {
+                        setIsEditingGroupName(false);
+                        setGroupNameValue(conversation.nickname || "");
+                      }
+                    }}
+                    sx={{ flex: 1, maxWidth: 200 }}
+                  />
+                  <IconButton
+                    size="small"
+                    onClick={handleSaveGroupName}
+                    sx={{ color: '#1877f2' }}
+                  >
+                    <CheckIcon fontSize="small" />
+                  </IconButton>
+                  <IconButton
+                    size="small"
+                    onClick={() => {
+                      setIsEditingGroupName(false);
+                      setGroupNameValue(conversation.nickname || "");
+                    }}
+                  >
+                    <CloseIcon fontSize="small" />
+                  </IconButton>
+                </>
+              ) : (
+                <>
+                  <Typography fontWeight={600} fontSize={17} color="#050505">
+                    {conversation.nickname || conversation.fullName}
+                  </Typography>
+                  <IconButton
+                    size="small"
+                    onClick={() => setIsEditingGroupName(true)}
+                    sx={{ color: '#65676b' }}
+                  >
+                    <EditIcon fontSize="small" />
+                  </IconButton>
+                </>
+              )}
+            </Box>
+          ) : (
+            <>
+              <Typography fontWeight={600} fontSize={17} color="#050505">
+                {nicknames[conversation.otherId] || conversation.fullName}
+              </Typography>
+              {nicknames[conversation.otherId] && (
+                <Typography fontSize={13} color="#65676b">
+                  {conversation.fullName}
+                </Typography>
+              )}
+            </>
           )}
         </Box>
 
