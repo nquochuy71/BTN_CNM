@@ -1,4 +1,4 @@
-import axios from "axios";
+import axiosInstance from "@/config/axios";
 
 export interface UploadResult {
     url: string;
@@ -11,8 +11,8 @@ export const uploadService = {
     async uploadFile(file: File): Promise<UploadResult> {
         const formData = new FormData();
         formData.append("file", file);
-        const response = await axios.post<UploadResult>(
-            "/cloudinary/upload",
+        const response = await axiosInstance.post<UploadResult>(
+            "/api/v1/cloudinary/upload",
             formData,
             {
                 headers: { "Content-Type": "multipart/form-data" },
@@ -23,8 +23,8 @@ export const uploadService = {
     async uploadMultiple(files: File[]): Promise<UploadResult[]> {
         const formData = new FormData();
         files.forEach((file) => formData.append("files", file));
-        const response = await axios.post<UploadResult[]>(
-            "/cloudinary/upload-multiple",
+        const response = await axiosInstance.post<UploadResult[]>(
+            "/api/v1/cloudinary/upload-multiple",
             formData,
             {
                 headers: { "Content-Type": "multipart/form-data" },
