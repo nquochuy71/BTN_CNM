@@ -43,4 +43,13 @@ export class ConversationController {
   remove(@Param('id') id: string) {
     return this.conversationService.remove(id);
   }
+
+  @Post(':id/members')
+  addMember(
+    @Param('id') conversationId: string,
+    @Body() body: { userId: string },
+    @UserInfo() user: Account,
+  ) {
+    return this.conversationService.addMember(conversationId, user._id.toString(), body.userId);
+  }
 }

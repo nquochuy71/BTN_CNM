@@ -206,6 +206,22 @@ export class ConversationService {
       throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
     }
 
+    // Nếu là DIRECT conversation, convert thành GROUP trước
+    if (conversation.type === 'DIRECT') {
+      // Convert DIRECT thành GROUP
+      conversation.type = 'GROUP';
+      conversation.nickname = conversation.nickname || 'Nhóm mới';
+      conversation.creator = new Types.ObjectId(requestUserId);
+      // Đánh dấu người tạo là admin
+      const creatorParticipant = conversation.participants.find(
+        (p) => p.user.toString() === requestUserId
+      );
+      if (creatorParticipant) {
+        creatorParticipant.isAdmin = true;
+      }
+      await conversation.save();
+    }
+
     if (conversation.type !== 'GROUP') {
       throw new BadRequestException('Chỉ có thể thêm thành viên vào nhóm chat');
     }

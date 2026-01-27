@@ -20,6 +20,9 @@ import {
     ListItemText,
     Menu,
     MenuItem,
+    InputAdornment,
+    Button,
+    Checkbox,
 } from "@mui/material";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import EditIcon from "@mui/icons-material/Edit";
@@ -67,6 +70,13 @@ import { useOnlineStatusStore, formatLastActiveDetailed } from "@/stores/useOnli
 import ChatInfoSidebar from "./ChatInfoSidebar";
 import { getThemeById } from "@/constants/chatThemes";
 import { uploadService } from "@/services/upload.service";
+import { relationshipService } from "@/services/relationship.service";
+import { conversationService } from "@/services/conversation.service";
+import { useRouter } from "next/navigation";
+import { relationshipService } from "@/services/relationship.service";
+import { conversationService } from "@/services/conversation.service";
+import { useRouter } from "next/navigation";
+import Checkbox from "@mui/material/Checkbox";
 
 
 interface SelectedConversation {
@@ -159,6 +169,12 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
     const [emojiPickerAnchor, setEmojiPickerAnchor] = useState<HTMLElement | null>(null);
     const emojiPickerOpen = Boolean(emojiPickerAnchor);
     const [emojiPickerTab, setEmojiPickerTab] = useState<'STICKER' | 'EMOJI'>('EMOJI');
+    // State cho dialog thêm bạn vào nhóm
+    const [addMemberDialogOpen, setAddMemberDialogOpen] = useState(false);
+    const [friendsList, setFriendsList] = useState<any[]>([]);
+    const [selectedFriends, setSelectedFriends] = useState<string[]>([]);
+    const [isAddingMembers, setIsAddingMembers] = useState(false);
+    const router = useRouter();
     // State cho menu 3 chấm
     const [menuAnchor, setMenuAnchor] = useState<{
         element: HTMLElement | null;
@@ -682,14 +698,44 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                         </Box>
                     </Box>
                     <Box sx={{ display: "flex", gap: 0.5, alignItems: "center" }}>
-                        {/* Icon Add User/Group với dấu + */}
-                        {selectedConversation.type === "GROUP" && (
+                        {/* Icon Add User vào nhóm - Hiển thị khi là DIRECT hoặc GROUP */}
+                        {selectedConversation.type === "DIRECT" && (
                             <IconButton
                                 size="small"
+                                onClick={async () => {
+                                    try {
+                                        const friendsResponse = await relationshipService.getFriends();
+                                        setFriendsList(friendsResponse.data || []);
+                                        setSelectedFriends([]);
+                                        setAddMemberDialogOpen(true);
+                                    } catch (error) {
+                                        console.error("Failed to load friends:", error);
+                                    }
+                                }}
                                 sx={{
                                     color: "#111827",
                                     "&:hover": { bgcolor: "#f3f4f6" },
-                                    position: "relative",
+                                }}
+                            >
+                                <PersonAddIcon fontSize="small" />
+                            </IconButton>
+                        )}
+                        {selectedConversation.type === "GROUP" && (
+                            <IconButton
+                                size="small"
+                                onClick={async () => {
+                                    try {
+                                        const friendsResponse = await relationshipService.getFriends();
+                                        setFriendsList(friendsResponse.data || []);
+                                        setSelectedFriends([]);
+                                        setAddMemberDialogOpen(true);
+                                    } catch (error) {
+                                        console.error("Failed to load friends:", error);
+                                    }
+                                }}
+                                sx={{
+                                    color: "#111827",
+                                    "&:hover": { bgcolor: "#f3f4f6" },
                                 }}
                             >
                                 <PersonAddIcon fontSize="small" />
@@ -1759,6 +1805,115 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                     )}
                 </Box>
             </Popover>
+
+            {/* Dialog thêm bạn vào nhóm */}
+            <Dialog
+                open={addMemberDialogOpen}
+                onClose={() => {
+                    setAddMemberDialogOpen(false);
+                    setSelectedFriends([]);
+                }}
+                maxWidth="sm"
+                fullWidth
+            >
+                <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Typography fontWeight={600} fontSize={18}>
+                        {selectedConversation.type === "DIRECT" ? "Thêm bạn vào nhóm" : "Thêm người vào nhóm"}
+                    </Typography>
+                    <IconButton size="small" onClick={() => {
+                        setAddMemberDialogOpen(false);
+                        setSelectedFriends([]);
+                    }}>
+                        <CloseIcon />
+                    </IconButton>
+                </DialogTitle>
+                <DialogContent>
+                    <Box sx={{ mt: 1 }}>
+                        <TextField
+                            fullWidth
+                            placeholder="Tìm kiếm bạn bè"
+                            size="small"
+                            sx={{ mb: 2 }}
+                            InputProps={{
+                                startAdornment: (
+                                    <InputAdornment position="start">
+                                        <SearchIcon sx={{ color: '#9ca3af', fontSize: 18 }} />
+                                    </InputAdornment>
+                                ),
+                            }}
+                        />
+                        <List sx={{ maxHeight: 400, overflow: 'auto' }}>
+                            {friendsList.map((friend) => (
+                                <ListItem
+                                    key={friend._id}
+                                    sx={{
+                                        cursor: 'pointer',
+                                        '&:hover': { bgcolor: '#f3f4f6' },
+                                    }}
+                                    onClick={() => {
+                                        setSelectedFriends(prev =>
+                                            prev.includes(friend._id)
+                                                ? prev.filter(id => id !== friend._id)
+                                                : [...prev, friend._id]
+                                        );
+                                    }}
+                                >
+                                    <Checkbox
+                                        checked={selectedFriends.includes(friend._id)}
+                                        sx={{ mr: 1 }}
+                                    />
+                                    <ListItemAvatar>
+                                        <Avatar src={friend.avatar} />
+                                    </ListItemAvatar>
+                                    <ListItemText
+                                        primary={`${friend.firstName || ''} ${friend.lastName || ''}`.trim() || friend.username}
+                                        secondary={friend.username}
+                                    />
+                                </ListItem>
+                            ))}
+                        </List>
+                        <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1, mt: 2 }}>
+                            <Button
+                                onClick={() => {
+                                    setAddMemberDialogOpen(false);
+                                    setSelectedFriends([]);
+                                }}
+                            >
+                                Hủy
+                            </Button>
+                            <Button
+                                variant="contained"
+                                disabled={selectedFriends.length === 0 || isAddingMembers}
+                                onClick={async () => {
+                                    if (selectedFriends.length === 0) return;
+                                    setIsAddingMembers(true);
+                                    try {
+                                        // Nếu là DIRECT, cần convert thành GROUP trước
+                                        // Tạm thời thêm từng thành viên
+                                        for (const friendId of selectedFriends) {
+                                            await conversationService.addMemberToConversation(
+                                                selectedConversation._id,
+                                                friendId
+                                            );
+                                        }
+                                        // Reload page để cập nhật conversation
+                                        router.refresh();
+                                        setAddMemberDialogOpen(false);
+                                        setSelectedFriends([]);
+                                    } catch (error) {
+                                        console.error("Failed to add members:", error);
+                                        alert("Không thể thêm thành viên. Vui lòng thử lại.");
+                                    } finally {
+                                        setIsAddingMembers(false);
+                                    }
+                                }}
+                            >
+                                {isAddingMembers ? "Đang thêm..." : `Thêm ${selectedFriends.length} người`}
+                            </Button>
+                        </Box>
+                    </Box>
+                </DialogContent>
+            </Dialog>
 
             {/* Chat Info Sidebar */}
             <ChatInfoSidebar

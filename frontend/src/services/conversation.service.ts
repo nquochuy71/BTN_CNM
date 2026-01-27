@@ -31,6 +31,14 @@ class ConversationService {
     );
     return response.data.data;
   }
+
+  async addMemberToConversation(conversationId: string, userId: string) {
+    const response = await axios.post<APIResponse<ConversationResponseData>>(
+      `/conversation/${conversationId}/members`,
+      { userId },
+    );
+    return response.data.data;
+  }
 }
 
 export const conversationService = new ConversationService();
