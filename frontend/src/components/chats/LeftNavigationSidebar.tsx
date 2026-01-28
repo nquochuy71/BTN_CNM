@@ -28,6 +28,7 @@ export default function LeftNavigationSidebar() {
     const initials = getInitials(user?.fullName || user?.username);
 
     // Kiểm tra route hiện tại để highlight icon
+    // Match cả /chat và /chat/[id] vì cả hai đều bắt đầu bằng "/chat"
     const isChatActive = pathname?.startsWith("/chat");
     const isContactActive = pathname?.startsWith("/contact") || pathname?.startsWith("/friends");
 
@@ -47,6 +48,36 @@ export default function LeftNavigationSidebar() {
                 zIndex: 1000,
             }}
         >
+            {/* Thanh màu xanh nước sát viền trái của sidebar khi icon Chat được chọn */}
+            {isChatActive && (
+                <Box
+                    sx={{
+                        position: "absolute",
+                        left: 0,
+                        top: "calc(16px + 40px + 24px)", // py: 2 (16px) + avatar (40px) + mb: 3 (24px)
+                        width: 4,
+                        height: 48, // Chiều cao của icon
+                        bgcolor: "#00bcd4", // Màu xanh nước rõ ràng
+                        zIndex: 10,
+                    }}
+                />
+            )}
+
+            {/* Thanh màu xanh nước sát viền trái của sidebar khi icon Contact được chọn */}
+            {isContactActive && (
+                <Box
+                    sx={{
+                        position: "absolute",
+                        left: 0,
+                        top: "calc(16px + 40px + 24px + 48px + 16px)", // py: 2 + avatar + mb: 3 + icon Chat + mb: 2
+                        width: 4,
+                        height: 48, // Chiều cao của icon
+                        bgcolor: "#00bcd4", // Màu xanh nước rõ ràng
+                        zIndex: 10,
+                    }}
+                />
+            )}
+
             {/* Avatar ở trên cùng */}
             <Avatar
                 src={user?.avatar}

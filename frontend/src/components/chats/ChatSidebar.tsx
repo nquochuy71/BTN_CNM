@@ -354,13 +354,13 @@ export default function ChatSidebar({
                 >
                     <Tab label="Tất cả" />
                     <Tab label="Chưa đọc" />
-                    <Tab 
+                    <Tab
                         label={
                             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                                 Phân loại
                                 <KeyboardArrowDownIcon sx={{ fontSize: 16 }} />
                             </Box>
-                        } 
+                        }
                     />
                 </Tabs>
                 {/* Icon "..." ở bên phải */}
@@ -368,7 +368,7 @@ export default function ChatSidebar({
                     size="small"
                     sx={{
                         color: '#6b7280',
-                        '&:hover': { 
+                        '&:hover': {
                             bgcolor: '#f3f4f6',
                             color: '#1d4ed8',
                         },
@@ -766,7 +766,7 @@ export default function ChatSidebar({
                                         console.error('Failed to create group:', error);
                                         alert(
                                             error?.response?.data?.message ||
-                                                'Không thể tạo nhóm. Vui lòng thử lại.',
+                                            'Không thể tạo nhóm. Vui lòng thử lại.',
                                         );
                                     } finally {
                                         setIsCreatingGroup(false);

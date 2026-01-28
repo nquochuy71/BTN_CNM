@@ -15,6 +15,7 @@ import { useWebRTC } from "../../../../../hooks/useWebRTC";
 import IncomingCallModal from "@/components/call/IncomingCallModal";
 import VideoCallDialog from "@/components/call/VideoCallDialog";
 import { useParams, useRouter } from "next/navigation";
+import LeftNavigationSidebar from "@/components/chats/LeftNavigationSidebar";
 
 interface SelectedConversation {
   _id: string;
@@ -379,93 +380,101 @@ export default function ChatWithIdPage() {
   }, [socketChat, user?.id, queryClient, selectedConversation, listConversation]);
 
   return (
-    <Box
-      suppressHydrationWarning
-      sx={{
-        display: "flex",
-        height: "100vh",
-        bgcolor: "#f0f2f5",
-        overflow: "hidden"
-      }}
-    >
-      {/* Sidebar */}
-      <ChatSidebar
-        conversations={listConversation?.data || []}
-        isLoading={isLoadingConversations}
-        selectedConversationId={selectedConversation?._id}
-        onSelectConversation={handleSelectConversation}
-      />
+    <>
+      {/* Left Navigation Sidebar */}
+      <LeftNavigationSidebar />
 
-      {/* Main Chat Area */}
-      {selectedConversation ? (
-        <AreaChatMessages
-          selectedConversation={selectedConversation}
-          userId={user?.id || ""}
-          userFullName={user?.fullName || ""}
-          userAvatar={user?.avatar || ""}
-          onVideoCall={() => initiateCall(selectedConversation.otherId, 'video')}
-          onVoiceCall={() => initiateCall(selectedConversation.otherId, 'audio')}
+      <Box
+        suppressHydrationWarning
+        sx={{
+          display: "flex",
+          height: "100vh",
+          width: "100vw",
+          bgcolor: "#f0f2f5",
+          overflow: "hidden",
+          position: "relative",
+          pl: "60px", // Padding left để tránh bị che bởi fixed sidebar
+        }}
+      >
+        {/* Sidebar */}
+        <ChatSidebar
+          conversations={listConversation?.data || []}
+          isLoading={isLoadingConversations}
+          selectedConversationId={selectedConversation?._id}
+          onSelectConversation={handleSelectConversation}
         />
-      ) : (
-        <Box
-          sx={{
-            flex: 1,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            bgcolor: "white",
-          }}
-        >
-          <Box sx={{ textAlign: "center", color: "#65676b" }}>
-            <svg
-              width="100"
-              height="100"
-              viewBox="0 0 100 100"
-              fill="none"
-              xmlns="http://www.w3.org/2000/svg"
-              style={{ margin: "0 auto 20px" }}
-            >
-              <circle cx="50" cy="50" r="40" stroke="currentColor" strokeWidth="3" />
-              <path
-                d="M30 60 Q35 45, 50 50 T70 60"
-                stroke="currentColor"
-                strokeWidth="3"
+
+        {/* Main Chat Area */}
+        {selectedConversation ? (
+          <AreaChatMessages
+            selectedConversation={selectedConversation}
+            userId={user?.id || ""}
+            userFullName={user?.fullName || ""}
+            userAvatar={user?.avatar || ""}
+            onVideoCall={() => initiateCall(selectedConversation.otherId, 'video')}
+            onVoiceCall={() => initiateCall(selectedConversation.otherId, 'audio')}
+          />
+        ) : (
+          <Box
+            sx={{
+              flex: 1,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              bgcolor: "white",
+            }}
+          >
+            <Box sx={{ textAlign: "center", color: "#65676b" }}>
+              <svg
+                width="100"
+                height="100"
+                viewBox="0 0 100 100"
                 fill="none"
-              />
-              <circle cx="35" cy="40" r="3" fill="currentColor" />
-              <circle cx="65" cy="40" r="3" fill="currentColor" />
-            </svg>
-            <p style={{ fontSize: "20px", fontWeight: 600, marginBottom: "8px", color: "#050505" }}>
-              Đang tải cuộc trò chuyện...
-            </p>
-            <p style={{ fontSize: "14px", color: "#65676b" }}>
-              Vui lòng đợi trong giây lát
-            </p>
+                xmlns="http://www.w3.org/2000/svg"
+                style={{ margin: "0 auto 20px" }}
+              >
+                <circle cx="50" cy="50" r="40" stroke="currentColor" strokeWidth="3" />
+                <path
+                  d="M30 60 Q35 45, 50 50 T70 60"
+                  stroke="currentColor"
+                  strokeWidth="3"
+                  fill="none"
+                />
+                <circle cx="35" cy="40" r="3" fill="currentColor" />
+                <circle cx="65" cy="40" r="3" fill="currentColor" />
+              </svg>
+              <p style={{ fontSize: "20px", fontWeight: 600, marginBottom: "8px", color: "#050505" }}>
+                Đang tải cuộc trò chuyện...
+              </p>
+              <p style={{ fontSize: "14px", color: "#65676b" }}>
+                Vui lòng đợi trong giây lát
+              </p>
+            </Box>
           </Box>
-        </Box>
-      )}
+        )}
 
-      <VideoCallDialog
-        open={callDialogOpen}
-        onClose={() => setCallDialogOpen(false)}
-        localStream={localStream}
-        remoteStream={remoteStream}
-        connectionState={connectionState}
-        calleeName={selectedConversation?.fullName || ""}
-        calleeAvatar={selectedConversation?.avatar || ""}
-        onEndCall={handleEndCall}
-        onToggleMic={toggleMic}
-        onToggleCamera={toggleCamera}
-      />
+        <VideoCallDialog
+          open={callDialogOpen}
+          onClose={() => setCallDialogOpen(false)}
+          localStream={localStream}
+          remoteStream={remoteStream}
+          connectionState={connectionState}
+          calleeName={selectedConversation?.fullName || ""}
+          calleeAvatar={selectedConversation?.avatar || ""}
+          onEndCall={handleEndCall}
+          onToggleMic={toggleMic}
+          onToggleCamera={toggleCamera}
+        />
 
-      <IncomingCallModal
-        open={incomingCallOpen}
-        callerName={incomingCallData?.callerName || ""}
-        callerAvatar={incomingCallData?.callerAvatar || ""}
-        callType={incomingCallData?.callType || "video"}
-        onAnswer={handleAnswerCall}
-        onReject={handleRejectCall}
-      />
-    </Box>
+        <IncomingCallModal
+          open={incomingCallOpen}
+          callerName={incomingCallData?.callerName || ""}
+          callerAvatar={incomingCallData?.callerAvatar || ""}
+          callType={incomingCallData?.callType || "video"}
+          onAnswer={handleAnswerCall}
+          onReject={handleRejectCall}
+        />
+      </Box>
+    </>
   );
 }
