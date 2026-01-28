@@ -11,8 +11,10 @@ export const uploadService = {
     async uploadFile(file: File): Promise<UploadResult> {
         const formData = new FormData();
         formData.append("file", file);
+
+        // Backend baseURL đã bao gồm /api/v1 nên chỉ cần /cloudinary/upload
         const response = await axiosInstance.post<UploadResult>(
-            "/api/v1/cloudinary/upload",
+            "/cloudinary/upload",
             formData,
             {
                 headers: { "Content-Type": "multipart/form-data" },
@@ -23,8 +25,9 @@ export const uploadService = {
     async uploadMultiple(files: File[]): Promise<UploadResult[]> {
         const formData = new FormData();
         files.forEach((file) => formData.append("files", file));
+
         const response = await axiosInstance.post<UploadResult[]>(
-            "/api/v1/cloudinary/upload-multiple",
+            "/cloudinary/upload-multiple",
             formData,
             {
                 headers: { "Content-Type": "multipart/form-data" },

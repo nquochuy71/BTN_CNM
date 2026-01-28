@@ -63,6 +63,10 @@ class ConversationService {
     );
     return response.data.data;
   }
+
+  async deleteConversation(conversationId: string): Promise<void> {
+    await axios.delete(`/conversation/${conversationId}`);
+  }
 }
 
 export const conversationService = new ConversationService();

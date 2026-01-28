@@ -116,7 +116,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     try {
       const userId = client.handshake.query.userId as string;
 
-      console.log('Client connected:', client.id, 'with userId:', userId);
+      this.logger.log(`Client connected: ${client.id} with userId: ${userId}`);
 
       if (!userId) {
         this.logger.warn(`Client ${client.id} connected without userId`);
@@ -158,10 +158,15 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
       // Join user vào tất cả conversations của họ
       const conversations = await this.conversationService.findConversationByUserId(userId);
+      const roomIds: string[] = [];
       conversations.forEach((conv) => {
-        client.join(`room:${conv._id.toString()}`);
-        console.log(`User ${userId} joined room: room:${conv._id.toString()}`);
+        const roomId = `room:${conv._id.toString()}`;
+        client.join(roomId);
+        roomIds.push(roomId);
       });
+      if (roomIds.length > 0) {
+        this.logger.log(`User ${userId} joined ${roomIds.length} conversation room(s): ${roomIds.slice(0, 5).join(', ')}${roomIds.length > 5 ? '...' : ''}`);
+      }
 
       // CHECK PENDING CALLS (Persistence)
       const pendingCall = pendingCalls.get(userId);

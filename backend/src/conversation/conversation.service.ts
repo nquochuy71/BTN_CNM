@@ -211,7 +211,11 @@ export class ConversationService {
       // Convert DIRECT thành GROUP
       conversation.type = 'GROUP';
       conversation.nickname = conversation.nickname || 'Nhóm mới';
+<<<<<<< Updated upstream
       // Ép kiểu để tránh xung đột ObjectId giữa mongoose/mongodb
+=======
+      // Ép kiểu để tránh xung đột type ObjectId giữa mongoose & mongodb
+>>>>>>> Stashed changes
       conversation.creator = new Types.ObjectId(requestUserId) as any;
       // Đánh dấu người tạo là admin
       const creatorParticipant = conversation.participants.find(
