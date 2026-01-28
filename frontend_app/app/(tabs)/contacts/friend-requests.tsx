@@ -1,17 +1,17 @@
-import React, { useState } from 'react';
+import { relationshipService } from '@/src/services/relationshipService';
+import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
+import React, { useEffect, useState } from 'react';
 import {
-  View,
-  Text,
   FlatList,
-  TouchableOpacity,
-  StyleSheet,
   Image,
-  TextInput,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  useColorScheme,
+  View
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import { useColorScheme } from 'react-native';
 
 interface FriendRequest {
   id: string;
@@ -20,18 +20,32 @@ interface FriendRequest {
   mutualFriends: number;
 }
 
-const MOCK_REQUESTS: FriendRequest[] = [
-  { id: '1', name: 'Linh Phương', avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Linh', mutualFriends: 5 },
-  { id: '2', name: 'Hà Nội', avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Hanoi', mutualFriends: 3 },
-  { id: '3', name: 'Minh Hạo', avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Minh', mutualFriends: 8 },
-];
 
 export default function FriendRequestsScreen() {
   const router = useRouter();
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
-  const [requests, setRequests] = useState(MOCK_REQUESTS);
+  const [requests, setRequests] = useState<FriendRequest[]>([]);
 
+  const fetchFriendRequests = async () => {
+    try {
+      const data = await relationshipService.getReceivedRequests();
+      if (Array.isArray(data)) {
+        const formattedRequests: FriendRequest[] = data.map((request: any) => ({
+          id: request._id,
+          name: `${request.lastName || ''} ${request.firstName || ''}`.trim() || request.username || 'Unknown',
+          avatar: request.avatar || `https://ui-avatars.com/api/?name=${request.username}&background=random`,
+          mutualFriends: request.mutualFriends || 0,
+        }));
+        setRequests(formattedRequests);
+      }
+    } catch (error) {
+      console.error('Failed to fetch friend requests:', error);
+    }
+  };
+  useEffect(() => {
+    fetchFriendRequests();
+  }, []);
   const handleAccept = (id: string) => {
     setRequests(requests.filter(r => r.id !== id));
   };
