@@ -1,162 +1,278 @@
-import React, { useState } from 'react';
+import { relationshipService } from '@/src/services/relationshipService';
+import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useRouter } from 'expo-router';
+import React, { useEffect, useState } from 'react';
 import {
-  View,
-  Text,
+  ActivityIndicator,
   FlatList,
-  TouchableOpacity,
+  SectionList,
+  StatusBar,
   StyleSheet,
-  Image,
-  TextInput,
+  Text,
+  TouchableOpacity,
+  useColorScheme,
+  View
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import { useColorScheme } from 'react-native';
 
-interface FriendRequest {
+import { FriendRequestItem } from '@/src/components/contact/FriendRequestItem';
+import { SentRequestItem } from '@/src/components/contact/SentRequestItem';
+import { Colors } from '@/src/constants/colors';
+
+interface RequestItem {
   id: string;
   name: string;
   avatar: string;
-  mutualFriends: number;
+  time: string;
+  username: string; // Used for fallback avatar
+  message?: string;
 }
-
-const MOCK_REQUESTS: FriendRequest[] = [
-  { id: '1', name: 'Linh Phương', avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Linh', mutualFriends: 5 },
-  { id: '2', name: 'Hà Nội', avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Hanoi', mutualFriends: 3 },
-  { id: '3', name: 'Minh Hạo', avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Minh', mutualFriends: 8 },
-];
 
 export default function FriendRequestsScreen() {
   const router = useRouter();
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
-  const [requests, setRequests] = useState(MOCK_REQUESTS);
 
-  const handleAccept = (id: string) => {
-    setRequests(requests.filter(r => r.id !== id));
+  const [activeTab, setActiveTab] = useState<'received' | 'sent'>('received');
+  const [receivedRequests, setReceivedRequests] = useState<RequestItem[]>([]);
+  const [sentRequests, setSentRequests] = useState<RequestItem[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const fetchRequests = async () => {
+    try {
+      setLoading(true);
+      if (activeTab === 'received') {
+        const data = await relationshipService.getReceivedRequests();
+        if (Array.isArray(data)) {
+          const formattedData = data.map((item: any) => ({
+            id: item._id,
+            name: `${item.lastName || ''} ${item.firstName || ''}`.trim() || item.username,
+            username: item.username,
+            avatar: item.avatar || `https://ui-avatars.com/api/?name=${item.username}&background=random`,
+            time: item.time || new Date().toISOString(),
+          }));
+          setReceivedRequests(formattedData);
+        }
+      } else {
+        const data = await relationshipService.getSentRequests();
+        if (Array.isArray(data)) {
+          const formattedData = data.map((item: any) => ({
+            id: item._id,
+            name: `${item.lastName || ''} ${item.firstName || ''}`.trim() || item.username,
+            username: item.username,
+            avatar: item.avatar || `https://ui-avatars.com/api/?name=${item.username}&background=random`,
+            time: item.time || new Date().toISOString(),
+          }));
+          setSentRequests(formattedData);
+        }
+      }
+    } catch (error) {
+      console.error('Failed to fetch requests:', error);
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const handleDecline = (id: string) => {
-    setRequests(requests.filter(r => r.id !== id));
+  useEffect(() => {
+    fetchRequests();
+  }, [activeTab]);
+
+  const handleAccept = async (id: string) => {
+    // Chưa làm
+    // await relationshipService.acceptFriend(currentUserId, id);
+    console.log('Accept', id);
   };
 
-  const renderRequestItem = ({ item }: { item: FriendRequest }) => (
-    <View
-      style={[
-        styles.requestItem,
-        { backgroundColor: isDark ? '#1a1a1a' : '#fff' },
-      ]}
-    >
-      <Image source={{ uri: item.avatar }} style={styles.avatar} />
-      <View style={styles.requestInfo}>
-        <Text style={[styles.requestName, { color: isDark ? '#fff' : '#000' }]}>
-          {item.name}
-        </Text>
-        <Text style={[styles.mutualFriends, { color: isDark ? '#999' : '#666' }]}>
-          {item.mutualFriends} bạn chung
-        </Text>
-      </View>
-      <View style={styles.actionButtons}>
-        <TouchableOpacity
-          style={[styles.acceptButton]}
-          onPress={() => handleAccept(item.id)}
-        >
-          <Ionicons name="checkmark" size={18} color="#fff" />
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.declineButton, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}
-          onPress={() => handleDecline(item.id)}
-        >
-          <Ionicons name="close" size={18} color={isDark ? '#fff' : '#000'} />
-        </TouchableOpacity>
-      </View>
+  const handleDecline = async (id: string) => {
+    // Chưa làm
+    console.log('Decline', id);
+  };
+
+  const handleRevoke = async (id: string) => {
+    // Chưa làm
+    console.log('Revoke', id);
+  };
+
+  // Nhóm theo tháng và năm
+  const groupRequests = (data: RequestItem[]) => {
+    const groups: { [key: string]: RequestItem[] } = {};
+
+    data.forEach(item => {
+      const date = new Date(item.time);
+      const key = `Tháng ${date.getMonth() + 1}, ${date.getFullYear()}`;
+      if (!groups[key]) {
+        groups[key] = [];
+      }
+      groups[key].push(item);
+    });
+
+    return Object.keys(groups).map(key => ({
+      title: key,
+      data: groups[key]
+    }));
+  };
+
+  const renderSectionHeader = ({ section: { title } }: any) => (
+    <View style={styles.sectionHeader}>
+      <Text style={styles.sectionHeaderText}>{title}</Text>
     </View>
   );
 
+  const renderContent = () => {
+    if (loading) {
+      return <ActivityIndicator style={{ marginTop: 20 }} color={Colors.primary} />;
+    }
+
+    if (activeTab === 'received') {
+      const sections = groupRequests(receivedRequests);
+      return (
+        <SectionList
+          sections={sections}
+          keyExtractor={(item) => item.id}
+          renderItem={({ item }) => (
+            <FriendRequestItem
+              item={item}
+              onAccept={handleAccept}
+              onDecline={handleDecline}
+            />
+          )}
+          renderSectionHeader={renderSectionHeader}
+          contentContainerStyle={{ paddingBottom: 20 }}
+          ListEmptyComponent={
+            <Text style={{ textAlign: 'center', marginTop: 40, color: '#666' }}>
+              Không có lời mời nào
+            </Text>
+          }
+          stickySectionHeadersEnabled={false}
+        />
+      );
+    } else {
+      return (
+        <FlatList
+          data={sentRequests}
+          keyExtractor={(item) => item.id}
+          renderItem={({ item }) => (
+            <SentRequestItem
+              item={item}
+              onRevoke={handleRevoke}
+            />
+          )}
+          contentContainerStyle={{ paddingBottom: 20 }}
+          ListEmptyComponent={
+            <Text style={{ textAlign: 'center', marginTop: 40, color: '#666' }}>
+              Chưa gửi lời mời nào
+            </Text>
+          }
+        />
+      );
+    }
+  };
+
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#000' : '#fff' }]}>
-      <View
-        style={[
-          styles.header,
-          {
-            backgroundColor: isDark ? '#1a1a1a' : '#f5f5f5',
-            borderBottomColor: isDark ? '#333' : '#e5e5e5',
-          },
-        ]}
+    <View style={styles.container}>
+      <StatusBar barStyle="light-content" backgroundColor="transparent" translucent />
+
+      {/* Header */}
+      <LinearGradient
+        colors={['#1e7bfd', '#13baf7']}
+        start={{ x: 0, y: 1 }}
+        end={{ x: 1, y: 0 }}
+        style={styles.headerGradient}
       >
-        <TouchableOpacity onPress={() => router.back()}>
-          <Ionicons name="chevron-back" size={28} color="#0084ff" />
+        <SafeAreaView edges={['top']} style={styles.headerSafeArea}>
+          <View style={styles.headerContent}>
+            <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+              <Ionicons name="chevron-back" size={28} color="#fff" />
+            </TouchableOpacity>
+            <Text style={styles.headerTitle}>Lời mời kết bạn</Text>
+            <TouchableOpacity style={styles.settingsButton}>
+              <Ionicons name="settings-outline" size={24} color="#fff" />
+            </TouchableOpacity>
+          </View>
+        </SafeAreaView>
+      </LinearGradient>
+
+      {/* Tabs */}
+      <View style={styles.tabsContainer}>
+        <TouchableOpacity
+          style={[styles.tabItem, activeTab === 'received' && styles.tabItemActive]}
+          onPress={() => setActiveTab('received')}
+        >
+          <Text style={[styles.tabText, activeTab === 'received' && styles.tabTextActive]}>
+            Đã nhận <Text style={{ fontWeight: 'bold' }}>{receivedRequests.length > 0 ? receivedRequests.length : ''}</Text>
+          </Text>
         </TouchableOpacity>
-        <Text style={[styles.headerTitle, { color: isDark ? '#fff' : '#000' }]}>
-          Lời mời kết bạn ({requests.length})
-        </Text>
-        <View style={{ width: 28 }} />
+
+        <TouchableOpacity
+          style={[styles.tabItem, activeTab === 'sent' && styles.tabItemActive]}
+          onPress={() => setActiveTab('sent')}
+        >
+          <Text style={[styles.tabText, activeTab === 'sent' && styles.tabTextActive]}>
+            Đã gửi <Text style={{ fontWeight: 'bold' }}>{sentRequests.length > 0 ? sentRequests.length : ''}</Text>
+          </Text>
+        </TouchableOpacity>
       </View>
 
-      {requests.length === 0 ? (
-        <View style={styles.emptyState}>
-          <Ionicons name="person-add" size={48} color={isDark ? '#666' : '#ccc'} />
-          <Text style={[styles.emptyText, { color: isDark ? '#999' : '#666' }]}>
-            Không có lời mời kết bạn
-          </Text>
-        </View>
-      ) : (
-        <FlatList
-          data={requests}
-          renderItem={renderRequestItem}
-          keyExtractor={(item) => item.id}
-          contentContainerStyle={styles.listContent}
-          scrollEnabled={false}
-        />
-      )}
-    </SafeAreaView>
+      {/* Content */}
+      {renderContent()}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-  },
-  headerTitle: { fontSize: 18, fontWeight: '600', flex: 1, textAlign: 'center' },
-  listContent: { paddingHorizontal: 12, paddingVertical: 12 },
-  requestItem: {
+  container: { flex: 1, backgroundColor: '#f5f5f5' },
+  headerGradient: { paddingBottom: 10 },
+  headerSafeArea: {},
+  headerContent: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 12,
-    paddingVertical: 12,
-    marginBottom: 8,
-    borderRadius: 8,
+    height: 44,
   },
-  avatar: { width: 50, height: 50, borderRadius: 25, marginRight: 12 },
-  requestInfo: { flex: 1 },
-  requestName: { fontSize: 15, fontWeight: '600', marginBottom: 2 },
-  mutualFriends: { fontSize: 12 },
-  actionButtons: { flexDirection: 'row', gap: 8 },
-  acceptButton: {
-    backgroundColor: '#0084ff',
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  declineButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  emptyState: {
+  backButton: { padding: 4 },
+  headerTitle: {
     flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
+    fontSize: 18,
+    fontWeight: '500',
+    color: '#fff',
+    marginLeft: 8,
   },
-  emptyText: { fontSize: 14, marginTop: 12 },
+  settingsButton: { padding: 4 },
+
+  tabsContainer: {
+    flexDirection: 'row',
+    backgroundColor: '#fff',
+    paddingTop: 0,
+  },
+  tabItem: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 14,
+    borderBottomWidth: 2,
+    borderBottomColor: 'transparent',
+  },
+  tabItemActive: {
+    borderBottomColor: Colors.primary,
+  },
+  tabText: {
+    fontSize: 15,
+    color: '#666',
+    fontWeight: '500',
+  },
+  tabTextActive: {
+    color: Colors.primary,
+    fontWeight: '600',
+  },
+
+  sectionHeader: {
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    // backgroundColor: '#f5f5f5',
+  },
+  sectionHeaderText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#333',
+  },
 });
