@@ -297,9 +297,9 @@ export default function ChatWithIdPage() {
           const updatedConversations = oldData.data.map(conv => {
             if (conv._id === msg.conversationId) {
               const isNotSelected = selectedConversation?._id !== msg.conversationId;
-              const newUnreadCount = isFromOther && isNotSelected
-                ? (conv.unreadCount || 0) + 1
-                : conv.unreadCount || 0;
+              const newUnreadCount = isFromOther && isNotSelected && conv.unreadCount 
+                ? ((conv?.unreadCount || 0) + 1)
+                : conv?.unreadCount || 0;
 
               return {
                 ...conv,
