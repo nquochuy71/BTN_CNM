@@ -64,7 +64,7 @@ export default function Header() {
         const fetchUnreadCount = () => {
             if (listConversation?.data && user?.id) {
                 const totalUnread = listConversation.data.reduce((acc, conv) => {
-                    return acc + (conv.mutedBy?.includes(user.id || '') ? 0 : conv.unreadCount?.[user.id] || 0);
+                    return acc + (conv.mutedBy?.includes(user?.id || '') ? 0 : (conv.unreadCount?.[user?.id || ''] || 0));
                 }, 0);
                 setChatUnreadCount(totalUnread);
             }
@@ -94,7 +94,7 @@ export default function Header() {
                         ...oldData,
                         data: oldData.data.map(conv => {
                             if (conv._id === msg.conversationId) {
-                                // Update unread count for this conversation
+                                // Update unreadCount for this conversation
                                 const newUnreadCount = { ...conv.unreadCount };
                                 if (senderId !== user.id) {
                                     newUnreadCount[user.id] = (newUnreadCount[user.id] || 0) + 1;
@@ -108,7 +108,7 @@ export default function Header() {
                                         content: msg.content || '',
                                         createdAt: new Date(msg.createdAt),
                                         senderId: senderId,
-                                        attachments: msg.attachments?.map(a => typeof a === 'string' ? a : a.url),
+                                        attachments: msg.attachments,
                                     },
                                     lastMessageAt: new Date(msg.createdAt),
                                     unreadCount: newUnreadCount,
@@ -142,7 +142,7 @@ export default function Header() {
 
                     // Recalculate total
                     const totalUnread = updatedData.reduce((acc, conv) => {
-                        return acc + (conv.mutedBy?.includes(user.id || "") ? 0 : conv.unreadCount?.[user.id] || 0);
+                        return acc + (conv.mutedBy?.includes(user?.id || "") ? 0 : (conv.unreadCount?.[user?.id || ''] || 0));
                     }, 0);
                     setChatUnreadCount(totalUnread);
 
@@ -171,7 +171,7 @@ export default function Header() {
 
                         // Recalculate total
                         const totalUnread = updatedData.reduce((acc, conv) => {
-                            return acc + (conv.mutedBy?.includes(user.id || "") ? 0 : conv.unreadCount?.[user.id] || 0);
+                            return acc + (conv.mutedBy?.includes(user?.id || "") ? 0 : (conv.unreadCount?.[user?.id || ''] || 0));
                         }, 0);
                         setChatUnreadCount(totalUnread);
 
