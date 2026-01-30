@@ -2,6 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
+
+export async function generateStaticParams() {
+    return [];
+}
 import {
     Box,
     Typography,

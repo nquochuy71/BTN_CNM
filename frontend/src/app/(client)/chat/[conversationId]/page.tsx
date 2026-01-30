@@ -1,5 +1,9 @@
 "use client";
 import React, { useState, useEffect, useMemo } from "react";
+
+export async function generateStaticParams() {
+  return [];
+}
 import { Box } from "@mui/material";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useConversationByUserId } from "@/queries/useConversationQueries";
