@@ -297,9 +297,11 @@ export default function ChatWithIdPage() {
           const updatedConversations = oldData.data.map(conv => {
             if (conv._id === msg.conversationId) {
               const isNotSelected = selectedConversation?._id !== msg.conversationId;
-              const newUnreadCount = isFromOther && isNotSelected && typeof conv.unreadCount === 'number'
-                ? ((conv?.unreadCount || 0) + 1)
-                : conv?.unreadCount || 0;
+              const currentUnreadCount = conv?.unreadCount || {};
+              const myUnreadCount = currentUnreadCount[user?.id || ''] || 0;
+              const newUnreadCount = isFromOther && isNotSelected
+                ? { ...currentUnreadCount, [user?.id || '']: myUnreadCount + 1 }
+                : currentUnreadCount;
 
               return {
                 ...conv,
@@ -336,7 +338,13 @@ export default function ChatWithIdPage() {
           if (!oldData) return oldData;
           const updatedConversations = oldData.data.map(conv => {
             if (conv._id === data.conversationId) {
-              return { ...conv, unreadCount: 0 };
+              return {
+                ...conv,
+                unreadCount: {
+                  ...conv.unreadCount,
+                  [user?.id || '']: 0
+                }
+              };
             }
             return conv;
           });

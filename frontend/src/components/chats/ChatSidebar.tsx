@@ -24,6 +24,7 @@ import {
     Person as PersonIcon,
     Settings as SettingsIcon,
     Edit as EditIcon,
+    Notifications as NotificationsIcon,
 } from '@mui/icons-material';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { authService } from '@/services/auth.service';
@@ -411,10 +412,10 @@ export default function ChatSidebar({
                                                 <Typography
                                                     noWrap
                                                     variant="body2"
-                                                    color={conversation.unreadCount && conversation.unreadCount > 0 ? "#050505" : "#65676b"}
+                                                    color={(conversation.unreadCount?.[user?.id || ''] || 0) > 0 ? "#050505" : "#65676b"}
                                                     component="span"
                                                     fontSize={13}
-                                                    fontWeight={conversation.unreadCount && conversation.unreadCount > 0 ? 600 : 400}
+                                                    fontWeight={(conversation.unreadCount?.[user?.id || ''] || 0) > 0 ? 600 : 400}
                                                     sx={{ flex: 1 }}
                                                 >
                                                     {conversation.lastMessage
@@ -427,22 +428,37 @@ export default function ChatSidebar({
                                             </Box>
                                         }
                                     />
-                                    {conversation.unreadCount && conversation.unreadCount > 0 ? (
-                                        <Badge
-                                            badgeContent={conversation.unreadCount}
-                                            color="primary"
-                                            sx={{
-                                                '& .MuiBadge-badge': {
-                                                    backgroundColor: '#1877f2',
-                                                    minWidth: 20,
-                                                    height: 20,
-                                                    borderRadius: 10,
-                                                    fontSize: 11,
-                                                    fontWeight: 600,
-                                                },
-                                            }}
-                                        />
-                                    ) : null}
+                                    {(() => {
+                                        const unreadCount = conversation.unreadCount?.[user?.id || ''] || 0;
+                                        return (
+                                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                                {myParticipant?.isMuted && (
+                                                    <NotificationsIcon
+                                                        sx={{
+                                                            fontSize: 16,
+                                                            color: '#65676b'
+                                                        }}
+                                                    />
+                                                )}
+                                                {unreadCount > 0 && (
+                                                    <Badge
+                                                        badgeContent={unreadCount}
+                                                        color="primary"
+                                                        sx={{
+                                                            '& .MuiBadge-badge': {
+                                                                backgroundColor: '#1877f2',
+                                                                minWidth: 20,
+                                                                height: 20,
+                                                                borderRadius: 10,
+                                                                fontSize: 11,
+                                                                fontWeight: 600,
+                                                            },
+                                                        }}
+                                                    />
+                                                )}
+                                            </Box>
+                                        );
+                                    })()}
                                 </ListItemButton>
                             );
                         })}
