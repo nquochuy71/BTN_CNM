@@ -2,9 +2,19 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
     /* config options here */
-    output: "standalone",
+    output: "export",
     images: {
-        domains: ["res.cloudinary.com"],
+        unoptimized: true,
+        remotePatterns: [
+            {
+                protocol: 'https',
+                hostname: 'res.cloudinary.com',
+            },
+            {
+                protocol: 'https',
+                hostname: 'ui-avatars.com',
+            },
+        ],
     },
 };
 
