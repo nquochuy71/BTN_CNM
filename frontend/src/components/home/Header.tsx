@@ -63,10 +63,10 @@ export default function Header() {
     useEffect(() => {
         const fetchUnreadCount = () => {
             if (listConversation?.data && user?.id) {
-                const totalUnread = listConversation.data.reduce((acc, conv) => {
-                    return acc + (conv.mutedBy?.includes(user.id || '') ? 0 : conv.unreadCount?.[user.id] || 0);
-                }, 0);
-                setChatUnreadCount(totalUnread);
+                // const totalUnread = listConversation.data.reduce((acc, conv) => {
+                //     return acc + (conv.mutedBy?.includes(user.id || '') ? 0 : conv.unreadCount?.[user.id] || 0);
+                // }, 0);
+                // setChatUnreadCount(totalUnread);
             }
         }
         fetchUnreadCount();
@@ -141,10 +141,10 @@ export default function Header() {
                     });
 
                     // Recalculate total
-                    const totalUnread = updatedData.reduce((acc, conv) => {
-                        return acc + (conv.mutedBy?.includes(user.id || "") ? 0 : conv.unreadCount?.[user.id] || 0);
-                    }, 0);
-                    setChatUnreadCount(totalUnread);
+                    // const totalUnread = updatedData.reduce((acc, conv) => {
+                    //     return acc + (conv.mutedBy?.includes(user.id || "") ? 0 : conv.unreadCount?.[user.id] || 0);
+                    // }, 0);
+                    // setChatUnreadCount(totalUnread);
 
                     return { ...oldData, data: updatedData };
                 }
@@ -170,10 +170,10 @@ export default function Header() {
                         });
 
                         // Recalculate total
-                        const totalUnread = updatedData.reduce((acc, conv) => {
-                            return acc + (conv.mutedBy?.includes(user.id || "") ? 0 : conv.unreadCount?.[user.id] || 0);
-                        }, 0);
-                        setChatUnreadCount(totalUnread);
+                        // const totalUnread = updatedData.reduce((acc, conv) => {
+                        //     return acc + (conv.mutedBy?.includes(user.id || "") ? 0 : conv.unreadCount?.[user.id] || 0);
+                        // }, 0);
+                        // setChatUnreadCount(totalUnread);
 
                         return { ...oldData, data: updatedData };
                     }
