@@ -3,7 +3,7 @@ name: Deploy Next.js site to Pages
 
 on:
   push:
-    branches: ["main"]
+    branches: ["production"]
   workflow_dispatch:
 
 permissions:
@@ -39,7 +39,12 @@ jobs:
         run: npm install --legacy-peer-deps 
 
       - name: Build with Next.js
-        run: npm run build
+        run: |
+          npm run build
+          echo "Listing frontend directory:"
+          ls -la
+          echo "Listing output directory:"
+          ls -la out || echo "out directory not found"
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
