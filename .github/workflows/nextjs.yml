@@ -31,6 +31,7 @@ jobs:
           node-version: "20"
 
       - name: Setup Pages
+        id: pages
         uses: actions/configure-pages@v5
         with:
           static_site_generator: next
@@ -39,6 +40,8 @@ jobs:
         run: npm install --legacy-peer-deps 
 
       - name: Build with Next.js
+        env:
+          NEXT_PUBLIC_BASE_PATH: ${{ steps.pages.outputs.base_path }}
         run: |
           npm run build
           echo "Listing frontend directory:"
