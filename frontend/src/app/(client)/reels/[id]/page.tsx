@@ -2,7 +2,7 @@ import React from 'react';
 import ReelDetailClient from './ReelDetailClient';
 
 export async function generateStaticParams() {
-    return [];
+    return [{ id: 'placeholder' }];
 }
 
 export default function ReelDetailPage() {

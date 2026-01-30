@@ -1,7 +1,7 @@
 import ProfilePage from '@/components/profile/ProfilePage';
 
 export async function generateStaticParams() {
-    return [];
+    return [{ username: 'placeholder' }];
 }
 
 export default async function Profile({ params }: { params: Promise<{ username: string }> }) {
