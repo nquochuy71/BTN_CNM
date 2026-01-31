@@ -1,15 +1,15 @@
+import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
 import React, { useState } from 'react';
 import {
-  View,
-  Text,
   ScrollView,
-  TouchableOpacity,
   StyleSheet,
+  Text,
+  TouchableOpacity,
+  useColorScheme,
+  View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import { useColorScheme } from 'react-native';
 
 export default function CreateGroupScreen() {
   const router = useRouter();
@@ -18,8 +18,8 @@ export default function CreateGroupScreen() {
   const [selectedFriends, setSelectedFriends] = useState<string[]>([]);
 
   const mockFriends = [
-    { id: '1', name: 'An Nguyễn' },
-    { id: '2', name: 'Minh Tú' },
+    { id: '1', name: 'Bé yêuuu❤️❤️❤️' },
+    { id: '2', name: 'Bé yêuuu❤️❤️❤️' },
     { id: '3', name: 'Hương Ly' },
     { id: '4', name: 'Ngọc Linh' },
     { id: '5', name: 'Việt Anh' },
