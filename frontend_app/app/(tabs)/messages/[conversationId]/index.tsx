@@ -1,19 +1,18 @@
+import { Ionicons } from '@expo/vector-icons';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useState } from 'react';
 import {
-  View,
-  Text,
   FlatList,
-  TextInput,
-  TouchableOpacity,
-  StyleSheet,
-  Image,
   KeyboardAvoidingView,
   Platform,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  useColorScheme,
+  View
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter, useLocalSearchParams } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import { useColorScheme } from 'react-native';
 
 interface Message {
   id: string;
@@ -23,9 +22,13 @@ interface Message {
 }
 
 const MOCK_MESSAGES: Message[] = [
-  { id: '1', text: 'Chào bạn!', sender: 'other', timestamp: '10:00' },
-  { id: '2', text: 'Chào, bạn khỏe không?', sender: 'user', timestamp: '10:02' },
-  { id: '3', text: 'Tôi khỏe lắm, cảm ơn bạn', sender: 'other', timestamp: '10:03' },
+  { id: '1', text: 'Nhớ anh quá ò!', sender: 'other', timestamp: '10:00' },
+  { id: '2', text: 'Anh cũng nhé bé lắmmm', sender: 'user', timestamp: '10:02' },
+  { id: '3', text: 'Ngiu anh đi đâu rùi', sender: 'other', timestamp: '10:03' },
+  { id: '4', text: 'Đi pha sữa cho anh rùi', sender: 'user', timestamp: '20:55' },
+  { id: '5', text: 'Đã quá dạaa', sender: 'other', timestamp: '20:56' },
+  { id: '6', text: 'Bé cũng mún anh pha sữa', sender: 'other', timestamp: '20:56' },
+  { id: '7', text: 'Nào anh pha cho nhe', sender: 'user', timestamp: '20:57' },
 ];
 
 export default function ChatDetailScreen() {
@@ -96,7 +99,7 @@ export default function ChatDetailScreen() {
         </TouchableOpacity>
         <View style={styles.headerInfo}>
           <Text style={[styles.headerTitle, { color: isDark ? '#fff' : '#000' }]}>
-            An Nguyễn
+            Bé yêuuuu ❤️❤️❤️
           </Text>
           <Text style={[styles.headerSubtitle, { color: isDark ? '#999' : '#666' }]}>
             Đang hoạt động

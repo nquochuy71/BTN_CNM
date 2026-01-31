@@ -1,18 +1,17 @@
+import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
 import React, { useState } from 'react';
 import {
-  View,
-  Text,
-  ScrollView,
   FlatList,
-  TouchableOpacity,
-  StyleSheet,
   Image,
+  StyleSheet,
+  Text,
   TextInput,
+  TouchableOpacity,
+  useColorScheme,
+  View
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import { useColorScheme } from 'react-native';
 
 interface Post {
   id: string;
@@ -30,7 +29,7 @@ interface Post {
 const MOCK_POSTS: Post[] = [
   {
     id: '1',
-    authorName: 'An Nguyễn',
+    authorName: 'Bé yêuuu',
     authorAvatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=An',
     timestamp: '2 giờ trước',
     content: 'Hôm nay thời tiết đẹp lắm!',

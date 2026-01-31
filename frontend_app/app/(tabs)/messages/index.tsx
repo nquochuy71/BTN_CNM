@@ -1,17 +1,17 @@
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
 import React, { useState } from 'react';
 import {
-  View,
-  Text,
   FlatList,
-  TextInput,
-  TouchableOpacity,
   Image,
   StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  useColorScheme,
+  View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
-import { useColorScheme } from 'react-native';
 
 interface Conversation {
   id: string;
@@ -43,9 +43,9 @@ const MOCK_CONVERSATIONS: Conversation[] = [
   },
   {
     id: '3',
-    name: 'Minh Tú',
+    name: 'Bé yêuuu❤️❤️❤️',
     avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Minh',
-    lastMessage: 'Tối nay đi café không ơi?',
+    lastMessage: 'Ngiuu anh đi đâu rùiii',
     time: '9:15',
     unread: 0,
   },
