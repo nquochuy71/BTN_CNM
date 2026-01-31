@@ -176,18 +176,11 @@ export default function FriendRequestsScreen() {
 
   const handleAccept = async (id: string) => { // id: senderId
     const removedItem = receivedRequests.find(req => req.id === id);
-    // 1. Xóa ngay khỏi list
+    // 1. Optimistic UI: Remove immediately from list
     setReceivedRequests(prev => prev.filter(req => req.id !== id));
 
-    try {
-      if (!user?._id) return;
-      await relationshipService.acceptFriend(user._id, id);
-    } catch (error) {
-      console.error('Accept failed', error);
-      // Khôi phục lại
-      if (removedItem) {
-        setReceivedRequests(prev => [...prev, removedItem]);
-      }
+    if (user?._id) {
+      friendSocket.emitAcceptFriend(user._id, id);
     }
   };
 
@@ -195,14 +188,8 @@ export default function FriendRequestsScreen() {
     const removedItem = receivedRequests.find(req => req.id === id);
     setReceivedRequests(prev => prev.filter(req => req.id !== id));
 
-    try {
-      if (!user?._id) return;
-      await relationshipService.declineFriend(user._id, id);
-    } catch (error) {
-      console.error('Decline failed', error);
-      if (removedItem) {
-        setReceivedRequests(prev => [...prev, removedItem]);
-      }
+    if (user?._id) {
+      friendSocket.emitDeclineFriend(user._id, id);
     }
   };
 
@@ -210,14 +197,9 @@ export default function FriendRequestsScreen() {
     const removedItem = sentRequests.find(req => req.id === id);
     setSentRequests(prev => prev.filter(req => req.id !== id));
 
-    try {
-      if (!user?._id) return;
-      await relationshipService.cancelRequest(user._id, id);
-    } catch (error) {
-      console.error('Revoke failed', error);
-      if (removedItem) {
-        setSentRequests(prev => [...prev, removedItem]);
-      }
+    if (user?._id) {
+      // Web uses 'CANCELED' (one L), handled inside emitCancelRequest
+      friendSocket.emitCancelRequest(user._id, id);
     }
   };
 

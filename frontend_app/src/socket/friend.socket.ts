@@ -45,7 +45,7 @@ export const friendSocket = {
     },
 
     emitCancelRequest: (userId: string, friendId: string) => {
-        const payload: FriendUpdateStatusPayload = { userId, friendId, status: 'CANCELLED' };
+        const payload: FriendUpdateStatusPayload = { userId, friendId, status: 'CANCELED' };
         console.log('[FriendSocket] Emitting cancel', payload);
         socketCore.emit('friend:cancel', payload, (res) => console.log('Ack Cancel:', res));
     }

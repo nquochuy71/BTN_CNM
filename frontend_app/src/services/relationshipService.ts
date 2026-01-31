@@ -12,29 +12,10 @@ class RelationshipService extends BaseService<any> {
         return response.data?.data || response.data;
     }
 
-    // Cập nhật trạng thái (Hủy kết bạn, block...)
+    // Cập nhật trạng thái (Generic)
     async updateStatus(userId: string, friendId: string, status: string) {
         const response = await axiosClient.patch(`${this.endpoint}/update-status`, { userId, friendId, status });
         return response.data?.data || response.data;
-    }
-
-    // Chấp nhận lời mời kết bạn
-    async acceptFriend(userId: string, friendId: string) {
-        const response = await axiosClient.patch(`${this.endpoint}/accept-friend`, { userId, friendId });
-        return response.data?.data || response.data;
-    }
-
-    // Từ chối lời mời kết bạn
-    async declineFriend(userId: string, friendId: string) {
-        // Giả sử backend dùng update-status với status 'DECLINED'
-        // Nếu backend API khác, hãy điều chỉnh lại endpoint này
-        return this.updateStatus(userId, friendId, 'DECLINED');
-    }
-
-    // Thu hồi lời mời kết bạn (Hủy yêu cầu đã gửi)
-    async cancelRequest(userId: string, friendId: string) {
-        // Giả sử backend dùng update-status với status 'CANCELLED' hoặc API xóa riêng
-        return this.updateStatus(userId, friendId, 'CANCELLED');
     }
 
     // Lấy danh sách lời mời đã nhận
