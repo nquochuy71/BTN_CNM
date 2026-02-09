@@ -10,6 +10,7 @@ export enum MessageType {
   FILE = 'FILE',
   SYSTEM = 'SYSTEM', // Thông báo hệ thống (vd: X đã tham gia nhóm)
   POST = 'POST', // Bài viết được chia sẻ
+  EMOJI = 'EMOJI', // Emoji nhanh (quick reaction)
   STORY_REPLY = 'STORY_REPLY', // Trả lời story
   CHATBOT = 'CHATBOT', // Tin nhắn từ AI chatbot
 }
@@ -97,6 +98,9 @@ export class Message {
 
   // @Prop({ type: Object })
   // postData?: any; // Dữ liệu bài viết được cache (để hiển thị nhanh)
+
+  @Prop({ type: Number })
+  emojiSize?: number; // Size của emoji (24-64px) cho type=EMOJI
 
   @Prop({ type: String, enum: MessageStatus, default: MessageStatus.SENT })
   status: MessageStatus;

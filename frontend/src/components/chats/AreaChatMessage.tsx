@@ -423,6 +423,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
     // State for quick reaction button press-hold
     const [quickReactionSize, setQuickReactionSize] = useState(24);
     const [isHoldingQuickReaction, setIsHoldingQuickReaction] = useState(false);
+    const isHoldingQuickReactionRef = useRef(false); // Ref to avoid stale closure
     const quickReactionIntervalRef = useRef<NodeJS.Timeout | null>(null);
     const quickReactionStartTimeRef = useRef<number>(0);
     const MIN_EMOJI_SIZE = 24;
@@ -980,6 +981,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
 
     // Press-hold handlers for quick reaction button
     const handleQuickReactionStart = () => {
+        isHoldingQuickReactionRef.current = true;
         setIsHoldingQuickReaction(true);
         quickReactionStartTimeRef.current = Date.now();
         setQuickReactionSize(MIN_EMOJI_SIZE);
@@ -997,7 +999,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
     };
 
     const handleQuickReactionEnd = () => {
-        if (!isHoldingQuickReaction) return;
+        if (!isHoldingQuickReactionRef.current) return;
 
         // Clear interval
         if (quickReactionIntervalRef.current) {
@@ -1006,7 +1008,11 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         }
 
         // Calculate final size based on hold time
-        const finalSize = Math.round(quickReactionSize);
+        const elapsed = Date.now() - quickReactionStartTimeRef.current;
+        const finalSize = Math.round(Math.min(
+            MAX_EMOJI_SIZE,
+            MIN_EMOJI_SIZE + (elapsed / 1500) * (MAX_EMOJI_SIZE - MIN_EMOJI_SIZE)
+        ));
 
         // Send the quick reaction as EMOJI type message
         if (socketChat) {
@@ -1021,6 +1027,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         }
 
         // Reset state
+        isHoldingQuickReactionRef.current = false;
         setIsHoldingQuickReaction(false);
         setQuickReactionSize(MIN_EMOJI_SIZE);
     };

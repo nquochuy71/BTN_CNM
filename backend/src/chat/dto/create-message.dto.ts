@@ -15,4 +15,6 @@ export class CreateMessageDto {
     replyTo?: Types.ObjectId; // Tin nhắn được reply
 
     postId?: Types.ObjectId; // ID của bài viết được chia sẻ (cho type=POST)
+
+    emojiSize?: number; // Size của emoji (24-64px) cho type=EMOJI
 }
