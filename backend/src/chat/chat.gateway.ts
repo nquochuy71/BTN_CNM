@@ -1198,9 +1198,10 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
       const user = await this.accountModel.findById(userId);
       const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
+      const groupName = newGroup.nickname || '';
       const systemMsg = await this.chatService.sendSystemMessage(
         newGroup._id.toString(),
-        `${userName} đã tạo nhóm`
+        `Nhóm ${groupName} vừa được ${userName} tạo.`
       );
       this.server.to(`room:${newGroup._id.toString()}`).emit('message:new', systemMsg);
 

@@ -93,7 +93,7 @@ export default function ChatWithIdPage() {
       const otherParticipant = conversation.participants.find(p => p.user._id !== user?.id);
       const myParticipant = conversation.participants.find(p => p.user._id === user?.id);
       const chatUser = otherParticipant?.user;
-      
+
       if (isGroup) {
         // GROUP conversation
         setSelectConversation({

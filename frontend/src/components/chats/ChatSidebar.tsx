@@ -480,7 +480,7 @@ export default function ChatSidebar({
                             const chatUser = otherParticipant?.user;
                             const otherNickname = otherParticipant?.nickname;
                             const myNickname = myParticipant?.nickname;
-                            
+
                             // fullName cho GROUP là tên nhóm, cho DIRECT là tên người kia
                             const fullName = isGroup
                                 ? (conversation.nickname || 'Nhóm chat')

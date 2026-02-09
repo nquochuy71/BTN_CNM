@@ -1084,7 +1084,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                         )}
                         <Box>
                             <Typography fontWeight={600} fontSize={15} color="#111827">
-                                {selectedConversation.type === "GROUP" 
+                                {selectedConversation.type === "GROUP"
                                     ? (selectedConversation.groupName || selectedConversation.nickname || selectedConversation.fullName || 'Nhóm chat')
                                     : (selectedConversation.nickname || selectedConversation.fullName)}
                             </Typography>
