@@ -1177,6 +1177,21 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         return { success: false, error: 'Không thể tạo nhóm' };
       }
 
+      // Create system message immediately
+      const user = await this.accountModel.findById(userId);
+      const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
+      const groupName = newGroup.nickname || '';
+      const systemMsg = await this.chatService.sendSystemMessage(
+        newGroup._id.toString(),
+        `Nhóm ${groupName} vừa được ${userName} tạo.`
+      );
+
+      // Update conversation's lastMessage
+      await this.conversationService.updateLastMessage(
+        newGroup._id.toString(),
+        systemMsg._id.toString()
+      );
+
       // Join creator to room
       client.join(`room:${newGroup._id.toString()}`);
 
@@ -1196,13 +1211,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
       this.server.to(`user:${userId}`).emit('conversation:created', newGroup);
 
-      const user = await this.accountModel.findById(userId);
-      const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
-      const groupName = newGroup.nickname || '';
-      const systemMsg = await this.chatService.sendSystemMessage(
-        newGroup._id.toString(),
-        `Nhóm ${groupName} vừa được ${userName} tạo.`
-      );
+      // Emit system message to room
       this.server.to(`room:${newGroup._id.toString()}`).emit('message:new', systemMsg);
 
       return { success: true, conversation: newGroup };

@@ -41,6 +41,7 @@ export class ConversationService {
       })
       .populate('participants.user', 'firstName lastName username avatar status lastActive')
       .populate('lastMessage', 'content type createdAt senderId')
+      .sort({ lastMessageAt: -1 })
       .exec();
 
     // Calculate unread count for each conversation
