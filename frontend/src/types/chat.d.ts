@@ -82,7 +82,7 @@ export interface PaginatedMessagesResponse {
 export interface ReactMessagePayload {
     messageId: string;
     conversationId: string;
-    emotionType: EmotionType;
+    emotionType: EmotionType | string;
 }
 export interface MessageReactedEvent {
     messageId: string;

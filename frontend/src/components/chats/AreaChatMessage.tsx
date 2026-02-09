@@ -182,6 +182,8 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
     const [emojiPickerAnchor, setEmojiPickerAnchor] = useState<HTMLElement | null>(null);
     const emojiPickerOpen = Boolean(emojiPickerAnchor);
     const [emojiPickerTab, setEmojiPickerTab] = useState<'STICKER' | 'EMOJI'>('EMOJI');
+    // State cho emoji picker cho reaction
+    const [reactionEmojiPickerOpen, setReactionEmojiPickerOpen] = useState(false);
     // State cho dialog thêm bạn vào nhóm
     const [addMemberDialogOpen, setAddMemberDialogOpen] = useState(false);
     const [friendsList, setFriendsList] = useState<{ _id: string; avatar?: string; firstName?: string; lastName?: string; username: string }[]>([]);
@@ -357,15 +359,16 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
     const handleCloseReactions = () => {
         setReactionAnchor({ element: null, messageId: null });
     };
-    const handleReact = (emotionType: EmotionType) => {
+    const handleReact = (emotionType: EmotionType | string) => {
         if (!socketChat || !reactionAnchor.messageId) return;
         const payload: ReactMessagePayload = {
             messageId: reactionAnchor.messageId,
             conversationId: selectedConversation._id,
-            emotionType,
+            emotionType: typeof emotionType === 'string' ? emotionType : emotionType,
         };
         socketChat.emit('message:react', payload);
         handleCloseReactions();
+        setReactionEmojiPickerOpen(false);
     }
     const handleMessageReacted = useCallback((data: MessageReactedEvent) => {
         queryClient.setQueryData<InfiniteData<MessagesResponse>>(
@@ -1197,7 +1200,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                                         lineHeight: 1,
                                                                     }}
                                                                 >
-                                                                    {EMOJI_MAP[type as EmotionType]}
+                                                                    {EMOJI_MAP[type as EmotionType] || type}
                                                                 </Box>
                                                             ))}
                                                         </Box>
@@ -1570,7 +1573,57 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                             </IconButton>
                         );
                     })}
+                    {/* Add more emoji button */}
+                    <IconButton
+                        size="small"
+                        onClick={() => setReactionEmojiPickerOpen(true)}
+                        sx={{
+                            fontSize: 24,
+                            p: 0.75,
+                            borderRadius: '50%',
+                            bgcolor: 'transparent',
+                            '&:hover': {
+                                bgcolor: 'rgba(255,255,255,0.1)',
+                            },
+                            transition: 'all 0.15s',
+                            color: "white"
+                        }}
+                    >
+                        +
+                    </IconButton>
                 </Popover>
+
+                {/* Emoji Picker Dialog for Reactions */}
+                <Dialog
+                    open={reactionEmojiPickerOpen}
+                    onClose={() => setReactionEmojiPickerOpen(false)}
+                    maxWidth="xs"
+                    PaperProps={{
+                        sx: {
+                            borderRadius: 3,
+                            overflow: 'hidden',
+                        }
+                    }}
+                >
+                    <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', pb: 1 }}>
+                        <Typography fontWeight={600}>Chọn emoji</Typography>
+                        <IconButton size="small" onClick={() => setReactionEmojiPickerOpen(false)}>
+                            <CloseIcon fontSize="small" />
+                        </IconButton>
+                    </DialogTitle>
+                    <DialogContent sx={{ p: 0 }}>
+                        <Picker
+                            data={data}
+                            onEmojiSelect={(emoji: { native: string }) => {
+                                handleReact(emoji.native);
+                            }}
+                            theme="light"
+                            locale="vi"
+                            previewPosition="none"
+                            skinTonePosition="none"
+                        />
+                    </DialogContent>
+                </Dialog>
 
                 {/* Message Action Menu */}
                 <Menu
@@ -1667,7 +1720,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                             value={type}
                                             label={
                                                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                                                    <span>{EMOJI_MAP[type as EmotionType]}</span>
+                                                    <span>{EMOJI_MAP[type as EmotionType] || type}</span>
                                                     <span>{count}</span>
                                                 </Box>
                                             }
@@ -1696,7 +1749,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                 }}
                                                 secondaryAction={
                                                     <Typography fontSize={20}>
-                                                        {EMOJI_MAP[emotion.emotionType]}
+                                                        {EMOJI_MAP[emotion.emotionType] || emotion.emotionType}
                                                     </Typography>
                                                 }
                                             >
