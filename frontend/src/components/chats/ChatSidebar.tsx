@@ -27,7 +27,6 @@ import {
     PersonAddOutlined as PersonAddOutlinedIcon,
     GroupAddOutlined as GroupAddOutlinedIcon,
     VpnKey as VpnKeyIcon,
-    KeyboardArrowDown as KeyboardArrowDownIcon,
     MoreHoriz as MoreHorizIcon,
 } from '@mui/icons-material';
 import PhotoCameraIcon from '@mui/icons-material/PhotoCamera';
@@ -101,7 +100,7 @@ export default function ChatSidebar({
     const [isCreatingGroup, setIsCreatingGroup] = useState(false);
     const [searchFriendQuery, setSearchFriendQuery] = useState('');
     const [searchQuery, setSearchQuery] = useState('');
-    const [tabValue, setTabValue] = useState(0); // 0: Tất cả, 1: Chưa đọc, 2: Phân loại
+    const [tabValue, setTabValue] = useState(0); // 0: Tất cả, 1: Chưa đọc, 2: Đã đọc
 
     // Online status store - just read, don't subscribe to socket here
     const onlineUsers = useOnlineStatusStore(state => state.onlineUsers);
@@ -139,6 +138,15 @@ export default function ChatSidebar({
                         ? conversation.unreadCount
                         : conversation.unreadCount?.[user?.id || ''] ?? 0;
                 if (!unreadForUser) return false;
+            }
+
+            // Tab "Đã đọc" - chỉ hiển thị conversation đã đọc
+            if (tabValue === 2) {
+                const unreadForUser =
+                    typeof conversation.unreadCount === 'number'
+                        ? conversation.unreadCount
+                        : conversation.unreadCount?.[user?.id || ''] ?? 0;
+                if (unreadForUser > 0) return false;
             }
 
             if (conversation.type === 'DIRECT') {
@@ -439,14 +447,7 @@ export default function ChatSidebar({
                 >
                     <Tab label="Tất cả" />
                     <Tab label="Chưa đọc" />
-                    <Tab
-                        label={
-                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                                Phân loại
-                                <KeyboardArrowDownIcon sx={{ fontSize: 16 }} />
-                            </Box>
-                        }
-                    />
+                    <Tab label="Đã đọc" />
                 </Tabs>
                 {/* Icon "..." ở bên phải */}
                 <IconButton
