@@ -69,8 +69,12 @@ export class CloudinaryService implements OnModuleInit {
   ): Promise<{ url: string; publicId: string }> {
     const resourceType = mediaType === 'VIDEO' ? 'video' : mediaType === 'RAW' ? 'raw' : 'image';
 
-    // Generate a safe public_id without special characters
-    const safeFilename = `${Date.now()}_${Math.random().toString(36).substring(7)}`;
+    // Get file extension
+    const fileExtension = filename.includes('.')
+      ? filename.substring(filename.lastIndexOf('.'))
+      : '';
+    // Generate a safe public_id with extension
+    const safeFilename = `${Date.now()}_${Math.random().toString(36).substring(7)}${fileExtension}`;
 
     return new Promise((resolve, reject) => {
       cloudinary.uploader
@@ -79,14 +83,23 @@ export class CloudinaryService implements OnModuleInit {
             resource_type: resourceType,
             folder: 'chat_attachments',
             public_id: safeFilename,
-            filename_override: filename,
+            use_filename: false,
+            unique_filename: false,
           },
           (error, result) => {
             if (error) {
               reject(error);
             } else if (result) {
+              let url = result.secure_url;
+
+              // For RAW files, just add fl_attachment to force download
+              // File will be downloaded with the publicId name (which includes extension)
+              if (mediaType === 'RAW') {
+                url = url.replace('/upload/', '/upload/fl_attachment/');
+              }
+
               resolve({
-                url: result.secure_url,
+                url: url,
                 publicId: result.public_id,
               });
             }

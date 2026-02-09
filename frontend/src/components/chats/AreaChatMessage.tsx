@@ -116,6 +116,46 @@ const formatFileSize = (bytes: number): string => {
     return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 };
 
+// Helper function để fix URL cho raw files từ Cloudinary
+const fixCloudinaryRawUrl = (url: string): string => {
+    // Nếu URL là từ Cloudinary và chưa có fl_attachment, thêm vào
+    if (url.includes('cloudinary.com') && url.includes('/raw/upload/') && !url.includes('fl_attachment')) {
+        return url.replace('/upload/', '/upload/fl_attachment/');
+    }
+    return url;
+};
+
+// Helper function để download file với tên tùy chỉnh
+const downloadFileWithCustomName = async (url: string, fileName: string) => {
+    try {
+        // Fix URL nếu cần
+        const fixedUrl = fixCloudinaryRawUrl(url);
+
+        // Fetch file
+        const response = await fetch(fixedUrl);
+        console.log("responseee", response);
+
+        const blob = await response.blob();
+        console.log("response after blob", blob);
+
+        // Tạo download link
+        const blobUrl = window.URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = blobUrl;
+        link.download = decodeURIComponent(fileName);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+
+        // Cleanup
+        window.URL.revokeObjectURL(blobUrl);
+    } catch (error) {
+        console.error('Download failed:', error);
+        // Fallback to window.open
+        window.open(fixCloudinaryRawUrl(url), '_blank', 'noopener,noreferrer');
+    }
+};
+
 // Helper function để lấy file icon dựa trên extension
 const getFileIcon = (fileName: string, mediaType?: string) => {
     const extension = fileName.split('.').pop()?.toLowerCase();
@@ -1393,8 +1433,8 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                                             } : {},
                                                                         }}
                                                                         onClick={() => {
-                                                                            if (fileExists) {
-                                                                                window.open(att.url, '_blank', 'noopener,noreferrer');
+                                                                            if (fileExists && att.fileName) {
+                                                                                downloadFileWithCustomName(att.url, att.fileName);
                                                                             }
                                                                         }}
                                                                     >
@@ -1465,7 +1505,9 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                                                 size="small"
                                                                                 onClick={(e) => {
                                                                                     e.stopPropagation();
-                                                                                    window.open(att.url, '_blank', 'noopener,noreferrer');
+                                                                                    if (att.fileName) {
+                                                                                        downloadFileWithCustomName(att.url, att.fileName);
+                                                                                    }
                                                                                 }}
                                                                                 sx={{
                                                                                     color: '#4b5563',
