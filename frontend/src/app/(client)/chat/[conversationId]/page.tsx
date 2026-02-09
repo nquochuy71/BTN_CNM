@@ -315,6 +315,9 @@ export default function ChatWithIdPage() {
       endCall();
       setCallDialogOpen(false);
       setCallStartTime(0);
+      // Đóng cả modal incoming call nếu caller hủy trước khi người nhận trả lời
+      setIncomingCallOpen(false);
+      setIncomingCallData(null);
     });
 
     return () => {
