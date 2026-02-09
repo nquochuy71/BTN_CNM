@@ -58,6 +58,9 @@ export interface ConversationResponseData {
         isMuted?: boolean;
         kickedAt?: Date;
         leftAt?: Date;
+        isPinned?: boolean; // Ghim conversation cho user
+        pinnedAt?: Date; // Thời điểm ghim
+        deletedAt?: Date; // Soft delete cho user
     }>;
     lastMessage?: {
         _id: string;

@@ -33,6 +33,10 @@ interface SelectedConversation {
     participantsCount?: number;
     creator?: string;
     groupName?: string;
+    settings?: {
+        allowMembersToAdd?: boolean;
+        onlyAdminCanChat?: boolean;
+    };
     participants?: Array<{
         user: {
             _id: string;
@@ -41,6 +45,7 @@ interface SelectedConversation {
             lastName?: string;
             username: string;
         };
+        isAdmin?: boolean;
     }>;
 }
 

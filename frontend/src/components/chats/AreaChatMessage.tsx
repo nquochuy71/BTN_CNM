@@ -105,6 +105,10 @@ interface SelectedConversation {
     pinnedMessage?: string; // ID of pinned message
     pinnedBy?: string; // ID of user who pinned
     pinnedAt?: Date; // When message was pinned
+    settings?: {
+        allowMembersToAdd?: boolean;
+        onlyAdminCanChat?: boolean;
+    };
     participants?: Array<{
         user: {
             _id: string;
@@ -113,6 +117,7 @@ interface SelectedConversation {
             lastName?: string;
             username: string;
         };
+        isAdmin?: boolean;
     }>; // Danh sách thành viên nhóm
 }
 
@@ -579,7 +584,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
     useEffect(() => {
         const fetchPinnedMessage = async () => {
             if (!socketChat || !selectedConversation._id) return;
-            
+
             // Try to get from conversation data first
             if (selectedConversation.pinnedMessage) {
                 // Need to fetch the full message data
@@ -598,7 +603,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                 setPinnedMessage(null);
             }
         };
-        
+
         fetchPinnedMessage();
     }, [socketChat, selectedConversation._id, selectedConversation.pinnedMessage]);
 
@@ -859,6 +864,17 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
     }, [hasPreviousPage, isFetchingPreviousPage, fetchPreviousPage]);
 
     const handleSendMessage = () => {
+        // Check if only admin can chat is enabled for groups
+        if (selectedConversation.type === "GROUP" && selectedConversation.settings?.onlyAdminCanChat) {
+            const isCreator = selectedConversation.creator === userId;
+            const myParticipant = selectedConversation.participants?.find(p => p.user._id === userId);
+            const isAdmin = isCreator || myParticipant?.isAdmin;
+            if (!isAdmin) {
+                toast.error("Chỉ quản trị viên mới được nhắn tin trong nhóm này");
+                return;
+            }
+        }
+
         if (newMessage.trim() && socketChat) {
             const payload: SendMessagePayload = {
                 conversationId: selectedConversation._id,
@@ -1385,12 +1401,12 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                 {pinnedMessage.isRecalled
                                     ? "Tin nhắn đã bị thu hồi"
                                     : pinnedMessage.type === "IMAGE"
-                                    ? "[Hình ảnh]"
-                                    : pinnedMessage.type === "FILE"
-                                    ? "[Tệp tin]"
-                                    : pinnedMessage.type === "VIDEO"
-                                    ? "[Video]"
-                                    : pinnedMessage.content}
+                                        ? "[Hình ảnh]"
+                                        : pinnedMessage.type === "FILE"
+                                            ? "[Tệp tin]"
+                                            : pinnedMessage.type === "VIDEO"
+                                                ? "[Video]"
+                                                : pinnedMessage.content}
                             </Typography>
                         </Box>
                         <IconButton
@@ -3074,6 +3090,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                     participantsCount: selectedConversation.participantsCount,
                     creator: selectedConversation.creator,
                     participants: selectedConversation.participants,
+                    settings: selectedConversation.settings,
                 }}
                 userId={userId}
                 isMuted={selectedConversation.isMuted}

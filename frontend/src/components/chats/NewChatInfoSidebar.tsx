@@ -69,6 +69,10 @@ interface SelectedConversation {
   participantsCount?: number;
   creator?: string;
   participants?: ConversationParticipant[];
+  settings?: {
+    allowMembersToAdd?: boolean;
+    onlyAdminCanChat?: boolean;
+  };
 }
 
 interface NewChatInfoSidebarProps {
@@ -154,7 +158,12 @@ export default function NewChatInfoSidebar({
   const [selectedMember, setSelectedMember] = useState<ConversationParticipant | null>(null);
 
   const isGroup = conversation.type === "GROUP";
-  const isAdmin = conversation.creator === userId;
+  const isCreator = conversation.creator === userId;
+  // Check if current user is admin (deputy)
+  const myParticipant = (conversation.participants || []).find(
+    (p) => p.user._id === userId
+  );
+  const isAdmin = isCreator || myParticipant?.isAdmin;
 
   const activeParticipants = (conversation.participants || []).filter(
     (p) => !p.kickedAt && !p.leftAt
@@ -255,7 +264,7 @@ export default function NewChatInfoSidebar({
       console.log("Uploading avatar file:", file.name);
       const uploadResult = await uploadService.uploadFile(file);
       console.log("Upload result:", uploadResult);
-      
+
       socketChat.emit(
         "conversation:avatar",
         { conversationId: conversation._id, avatar: uploadResult.url },
@@ -269,7 +278,7 @@ export default function NewChatInfoSidebar({
           }
         }
       );
-      
+
       // Set timeout in case callback doesn't fire
       setTimeout(() => {
         setIsUploadingAvatar(false);
@@ -284,6 +293,15 @@ export default function NewChatInfoSidebar({
 
   const handleRemoveMember = (member: ConversationParticipant) => {
     if (!socketChat) return;
+
+    // Deputy không thể kick deputy khác
+    if (!isCreator && member.isAdmin) {
+      toast.error("Phó nhóm không thể xóa phó nhóm khác");
+      setMemberMenuAnchor(null);
+      setSelectedMember(null);
+      return;
+    }
+
     socketChat.emit(
       "conversation:member:remove",
       { conversationId: conversation._id, targetUserId: member.user._id },
@@ -294,6 +312,29 @@ export default function NewChatInfoSidebar({
           );
         } else {
           toast.error(response?.error || "Không thể xóa thành viên");
+        }
+      }
+    );
+    setMemberMenuAnchor(null);
+    setSelectedMember(null);
+  };
+
+  const handleToggleAdminStatus = (member: ConversationParticipant) => {
+    if (!socketChat || !isCreator) {
+      toast.error("Chỉ nhóm trưởng mới có thể bổ nhiệm/hủy bỏ phó nhóm");
+      setMemberMenuAnchor(null);
+      setSelectedMember(null);
+      return;
+    }
+
+    socketChat.emit(
+      "conversation:admin",
+      { conversationId: conversation._id, targetUserId: member.user._id, isAdmin: !member.isAdmin },
+      (response: any) => {
+        if (response?.success) {
+          toast.success(member.isAdmin ? "Đã hủy bỏ phó nhóm" : "Đã bổ nhiệm làm phó nhóm");
+        } else {
+          toast.error(response?.error || "Thao tác thất bại");
         }
       }
     );
@@ -795,14 +836,29 @@ export default function NewChatInfoSidebar({
               }}
               PaperProps={{ sx: { borderRadius: 2, minWidth: 180 } }}
             >
-              <MenuItem
-                onClick={() => selectedMember && handleRemoveMember(selectedMember)}
-              >
-                <PersonRemoveIcon sx={{ fontSize: 18, mr: 1, color: "#e41e3f" }} />
-                <Typography fontSize={13} color="#e41e3f">
-                  Xóa khỏi nhóm
-                </Typography>
-              </MenuItem>
+              {/* Bổ nhiệm/Hủy bỏ phó nhóm - chỉ creator thấy */}
+              {isCreator && selectedMember && selectedMember.user._id !== conversation.creator && (
+                <MenuItem onClick={() => selectedMember && handleToggleAdminStatus(selectedMember)}>
+                  <VpnKeyIcon sx={{ fontSize: 18, mr: 1, color: "#1877f2" }} />
+                  <Typography fontSize={13} color="#1877f2">
+                    {selectedMember.isAdmin ? "Hủy bỏ phó nhóm" : "Bổ nhiệm phó nhóm"}
+                  </Typography>
+                </MenuItem>
+              )}
+              {/* Xóa khỏi nhóm - admin có thể kick, nhưng deputy chỉ kick được member thường */}
+              {selectedMember && selectedMember.user._id !== conversation.creator && (
+                // Deputy không thể kick deputy khác
+                (!selectedMember.isAdmin || isCreator) && (
+                  <MenuItem
+                    onClick={() => selectedMember && handleRemoveMember(selectedMember)}
+                  >
+                    <PersonRemoveIcon sx={{ fontSize: 18, mr: 1, color: "#e41e3f" }} />
+                    <Typography fontSize={13} color="#e41e3f">
+                      Xóa khỏi nhóm
+                    </Typography>
+                  </MenuItem>
+                )
+              )}
             </Menu>
 
             <Divider sx={{ my: 1 }} />
@@ -1148,6 +1204,104 @@ export default function NewChatInfoSidebar({
         </Box>
 
         <Divider sx={{ my: 1 }} />
+
+        {/* ========== Group Settings ========== */}
+        {isGroup && isAdmin && (
+          <>
+            <Box>
+              <Box
+                sx={{
+                  px: 2,
+                  py: 1.5,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                }}
+              >
+                <Typography fontSize={14} fontWeight={600} color="#050505">
+                  Cài đặt nhóm
+                </Typography>
+              </Box>
+              <Box sx={{ px: 2, pb: 1.5 }}>
+                <Box
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    py: 1,
+                  }}
+                >
+                  <Typography fontSize={13} color="#050505">
+                    Chỉ quản trị viên được nhắn tin
+                  </Typography>
+                  <Switch
+                    size="small"
+                    checked={conversation.settings?.onlyAdminCanChat ?? false}
+                    onChange={(e) => {
+                      if (!socketChat) return;
+                      socketChat.emit(
+                        "conversation:settings",
+                        {
+                          conversationId: conversation._id,
+                          settings: { onlyAdminCanChat: e.target.checked },
+                        },
+                        (response: any) => {
+                          if (response?.success) {
+                            toast.success(
+                              e.target.checked
+                                ? "Đã bật chế độ chỉ quản trị viên được nhắn tin"
+                                : "Đã tắt chế độ chỉ quản trị viên được nhắn tin"
+                            );
+                          } else {
+                            toast.error(response?.error || "Thao tác thất bại");
+                          }
+                        }
+                      );
+                    }}
+                  />
+                </Box>
+                <Box
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    py: 1,
+                  }}
+                >
+                  <Typography fontSize={13} color="#050505">
+                    Cho phép thành viên thêm người mới
+                  </Typography>
+                  <Switch
+                    size="small"
+                    checked={conversation.settings?.allowMembersToAdd ?? true}
+                    onChange={(e) => {
+                      if (!socketChat) return;
+                      socketChat.emit(
+                        "conversation:settings",
+                        {
+                          conversationId: conversation._id,
+                          settings: { allowMembersToAdd: e.target.checked },
+                        },
+                        (response: any) => {
+                          if (response?.success) {
+                            toast.success(
+                              e.target.checked
+                                ? "Đã cho phép thành viên thêm người mới"
+                                : "Đã tắt quyền thêm người của thành viên"
+                            );
+                          } else {
+                            toast.error(response?.error || "Thao tác thất bại");
+                          }
+                        }
+                      );
+                    }}
+                  />
+                </Box>
+              </Box>
+            </Box>
+            <Divider sx={{ my: 1 }} />
+          </>
+        )}
 
         {/* ========== Security Settings ========== */}
         <Box>

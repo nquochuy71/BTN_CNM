@@ -21,6 +21,8 @@ import {
     Button,
     Checkbox,
     ListItem,
+    Menu,
+    MenuItem,
 } from '@mui/material';
 import {
     Search as SearchIcon,
@@ -28,6 +30,8 @@ import {
     GroupAddOutlined as GroupAddOutlinedIcon,
     VpnKey as VpnKeyIcon,
     MoreHoriz as MoreHorizIcon,
+    PushPin as PushPinIcon,
+    Delete as DeleteIcon,
 } from '@mui/icons-material';
 import PhotoCameraIcon from '@mui/icons-material/PhotoCamera';
 import { useAuthStore } from '@/stores/useAuthStore';
@@ -70,6 +74,10 @@ interface ChatSidebarProps {
         type?: "DIRECT" | "GROUP";
         participantsCount?: number;
         creator?: string;
+        settings?: {
+            allowMembersToAdd?: boolean;
+            onlyAdminCanChat?: boolean;
+        };
         participants?: Array<{
             user: {
                 _id: string;
@@ -78,6 +86,7 @@ interface ChatSidebarProps {
                 lastName?: string;
                 username: string;
             };
+            isAdmin?: boolean;
         }>;
     }) => void;
 }
@@ -101,6 +110,13 @@ export default function ChatSidebar({
     const [searchFriendQuery, setSearchFriendQuery] = useState('');
     const [searchQuery, setSearchQuery] = useState('');
     const [tabValue, setTabValue] = useState(0); // 0: Tất cả, 1: Chưa đọc, 2: Đã đọc
+
+    // Context menu state for conversation actions
+    const [contextMenu, setContextMenu] = useState<{
+        mouseX: number;
+        mouseY: number;
+        conversation: ConversationResponseData | null;
+    } | null>(null);
 
     // Online status store - just read, don't subscribe to socket here
     const onlineUsers = useOnlineStatusStore(state => state.onlineUsers);
@@ -170,6 +186,18 @@ export default function ChatSidebar({
         });
 
         result = result.sort((a, b) => {
+            // Get current user's participant data
+            const aParticipant = a.participants.find(p => p.user._id === user?.id);
+            const bParticipant = b.participants.find(p => p.user._id === user?.id);
+            
+            // Pinned conversations come first
+            const aIsPinned = aParticipant?.isPinned ? 1 : 0;
+            const bIsPinned = bParticipant?.isPinned ? 1 : 0;
+            if (aIsPinned !== bIsPinned) {
+                return bIsPinned - aIsPinned;
+            }
+
+            // Then sort by last message time
             const timeA = a.lastMessageAt ? new Date(a.lastMessageAt).getTime() : 0;
             const timeB = b.lastMessageAt ? new Date(b.lastMessageAt).getTime() : 0;
             return timeB - timeA;
@@ -177,6 +205,53 @@ export default function ChatSidebar({
 
         return result;
     }, [conversations, searchQuery, tabValue, user?.id]);
+
+    // Context menu handlers
+    const handleContextMenu = (event: React.MouseEvent, conversation: ConversationResponseData) => {
+        event.preventDefault();
+        setContextMenu({
+            mouseX: event.clientX - 2,
+            mouseY: event.clientY - 4,
+            conversation,
+        });
+    };
+
+    const handleCloseContextMenu = () => {
+        setContextMenu(null);
+    };
+
+    const handlePinConversation = () => {
+        if (!socketChat || !contextMenu?.conversation) return;
+        
+        const conv = contextMenu.conversation;
+        const myParticipant = conv.participants.find(p => p.user._id === user?.id);
+        const isPinned = myParticipant?.isPinned;
+
+        const event = isPinned ? 'conversation:unpin' : 'conversation:pin';
+        socketChat.emit(event, { conversationId: conv._id }, (response: { success: boolean; error?: string }) => {
+            if (response.success) {
+                toast.success(isPinned ? 'Đã bỏ ghim hội thoại' : 'Đã ghim hội thoại');
+                queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.CONVERSATIONS] });
+            } else {
+                toast.error(response.error || 'Thao tác thất bại');
+            }
+        });
+        handleCloseContextMenu();
+    };
+
+    const handleDeleteConversation = () => {
+        if (!socketChat || !contextMenu?.conversation) return;
+        
+        socketChat.emit('conversation:delete', { conversationId: contextMenu.conversation._id }, (response: { success: boolean; error?: string }) => {
+            if (response.success) {
+                toast.success('Đã xóa hội thoại');
+                queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.CONVERSATIONS] });
+            } else {
+                toast.error(response.error || 'Không thể xóa hội thoại');
+            }
+        });
+        handleCloseContextMenu();
+    };
 
     // Get real-time status for a user
     const getUserStatus = (userId: string, originalStatus?: string, originalLastActive?: string) => {
@@ -502,11 +577,13 @@ export default function ChatSidebar({
                                     : conversation.unreadCount?.[user?.id || ''] ?? 0;
 
                             const isOwner = conversation.creator === (user?.id || '');
+                            const isPinned = myParticipant?.isPinned;
 
                             return (
                                 <ListItemButton
                                     key={conversation._id}
                                     selected={isSelected}
+                                    onContextMenu={(e) => handleContextMenu(e, conversation)}
                                     onClick={() => {
                                         if (!chatUser && !isGroup) return;
                                         // Cho GROUP: otherId có thể là empty string (không cần thiết)
@@ -533,6 +610,7 @@ export default function ChatSidebar({
                                             type: conversation.type,
                                             participantsCount: isGroup ? conversation.participants.length : undefined,
                                             creator: conversation.creator,
+                                            settings: conversation.settings,
                                             participants: isGroup ? conversation.participants.map(p => ({
                                                 user: {
                                                     _id: p.user._id,
@@ -540,7 +618,8 @@ export default function ChatSidebar({
                                                     firstName: p.user.firstName,
                                                     lastName: p.user.lastName,
                                                     username: p.user.username || '',
-                                                }
+                                                },
+                                                isAdmin: p.isAdmin,
                                             })) : undefined,
                                         });
                                     }}
@@ -681,10 +760,42 @@ export default function ChatSidebar({
                                             }}
                                         />
                                     ) : null}
+                                    {isPinned && (
+                                        <PushPinIcon
+                                            sx={{
+                                                fontSize: 14,
+                                                color: '#1877f2',
+                                                ml: 0.5,
+                                            }}
+                                        />
+                                    )}
                                 </ListItemButton>
                             );
                         })}
                 </List>
+
+                {/* Context Menu for pin/delete */}
+                <Menu
+                    open={contextMenu !== null}
+                    onClose={handleCloseContextMenu}
+                    anchorReference="anchorPosition"
+                    anchorPosition={
+                        contextMenu !== null
+                            ? { top: contextMenu.mouseY, left: contextMenu.mouseX }
+                            : undefined
+                    }
+                >
+                    <MenuItem onClick={handlePinConversation}>
+                        <PushPinIcon sx={{ mr: 1, fontSize: 18 }} />
+                        {contextMenu?.conversation?.participants.find(p => p.user._id === user?.id)?.isPinned
+                            ? 'Bỏ ghim'
+                            : 'Ghim hội thoại'}
+                    </MenuItem>
+                    <MenuItem onClick={handleDeleteConversation} sx={{ color: 'error.main' }}>
+                        <DeleteIcon sx={{ mr: 1, fontSize: 18 }} />
+                        Xóa hội thoại
+                    </MenuItem>
+                </Menu>
             </Box>
 
             {/* Dialog tạo nhóm nhanh từ sidebar */}

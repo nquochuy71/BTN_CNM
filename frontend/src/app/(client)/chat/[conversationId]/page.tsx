@@ -33,6 +33,10 @@ interface SelectedConversation {
   participantsCount?: number;
   creator?: string;
   groupName?: string;
+  settings?: {
+    allowMembersToAdd?: boolean;
+    onlyAdminCanChat?: boolean;
+  };
   participants?: Array<{
     user: {
       _id: string;
@@ -41,6 +45,7 @@ interface SelectedConversation {
       lastName?: string;
       username: string;
     };
+    isAdmin?: boolean;
   }>;
 }
 
@@ -111,7 +116,17 @@ export default function ChatWithIdPage() {
           participantsCount: conversation.participants.length,
           creator: conversation.creator,
           groupName: conversation.nickname || 'Nhóm chat',
-          participants: conversation.participants,
+          settings: conversation.settings,
+          participants: conversation.participants.map(p => ({
+            user: {
+              _id: p.user._id,
+              avatar: p.user.avatar,
+              firstName: p.user.firstName,
+              lastName: p.user.lastName,
+              username: p.user.username || '',
+            },
+            isAdmin: p.isAdmin,
+          })),
         });
       } else {
         // DIRECT conversation  
@@ -230,7 +245,17 @@ export default function ChatWithIdPage() {
             participantsCount: conversation.participants.length,
             creator: conversation.creator,
             groupName: conversation.nickname || 'Nhóm chat',
-            participants: conversation.participants,
+            settings: conversation.settings,
+            participants: conversation.participants.map(p => ({
+              user: {
+                _id: p.user._id,
+                avatar: p.user.avatar,
+                firstName: p.user.firstName,
+                lastName: p.user.lastName,
+                username: p.user.username || '',
+              },
+              isAdmin: p.isAdmin,
+            })),
           });
         } else {
           // Nếu là DIRECT chat
