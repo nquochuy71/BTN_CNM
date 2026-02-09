@@ -84,12 +84,15 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @SubscribeMessage('call:initiate')
   async handleInitialCall(@MessageBody() data: InitiateCallDto, @ConnectedSocket() client: Socket) {
     const callerId = client.data.userId;
-    const targetUserId = data.targetUserId;
-    this.logger.log(`User ${callerId} calling ${targetUserId}`);
+    this.logger.log(`User ${callerId} initiating call in conversation ${data.conversationId}`);
 
-    // Check if conversation is GROUP
+    // Get conversation to check type and participants
     const conversation = await this.conversationModel.findById(data.conversationId);
-    const isGroup = conversation?.type === 'GROUP';
+    if (!conversation) {
+      return { success: false, error: 'Conversation not found' };
+    }
+
+    const isGroup = conversation.type === 'GROUP';
 
     // Track this call (use conversationId as key)
     this.activeCalls.set(data.conversationId, {
@@ -100,11 +103,31 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
       isGroup,
     });
 
-    this.server.to(`user:${targetUserId}`).emit('call:incoming', {
-      callerId,
-      conversationId: data.conversationId,
-      callType: data.callType,
-    });
+    if (isGroup) {
+      // For GROUP calls, emit to all active participants except caller
+      const activeParticipants = conversation.participants.filter(
+        (p) => !p.kickedAt && !p.leftAt && p.user.toString() !== callerId
+      );
+
+      for (const participant of activeParticipants) {
+        this.server.to(`user:${participant.user.toString()}`).emit('call:incoming', {
+          callerId,
+          conversationId: data.conversationId,
+          callType: data.callType,
+          isGroupCall: true,
+        });
+      }
+
+      this.logger.log(`Group call initiated to ${activeParticipants.length} participants`);
+    } else {
+      // For DIRECT calls, emit to the target user only
+      this.server.to(`user:${data.targetUserId}`).emit('call:incoming', {
+        callerId,
+        conversationId: data.conversationId,
+        callType: data.callType,
+        isGroupCall: false,
+      });
+    }
 
     return { success: true };
   }

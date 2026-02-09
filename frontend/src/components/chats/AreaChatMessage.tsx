@@ -1320,14 +1320,14 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                     const isVideoCall = callData?.callType === 'video';
                                     const callStatus = callData?.callStatus || 'ENDED';
                                     const duration = callData?.callDuration || 0;
-                                    
+
                                     // Format duration
                                     const formatDuration = (seconds: number) => {
                                         const mins = Math.floor(seconds / 60);
                                         const secs = seconds % 60;
                                         return mins > 0 ? `${mins} phút ${secs} giây` : `${secs} giây`;
                                     };
-                                    
+
                                     // Get status text and icon color
                                     const getCallInfo = () => {
                                         switch (callStatus) {
@@ -1342,9 +1342,9 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                 return { text: 'Cuộc gọi kết thúc', color: '#22c55e', showDuration: duration > 0 };
                                         }
                                     };
-                                    
+
                                     const callInfo = getCallInfo();
-                                    
+
                                     return (
                                         <Box
                                             key={message._id}
@@ -1413,7 +1413,13 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                         {!isOwn && (
                                             <Box sx={{ position: 'relative', mt: 0.5 }}>
                                                 <Avatar
-                                                    src={selectedConversation.avatar}
+                                                    src={
+                                                        selectedConversation.type === 'GROUP'
+                                                            ? selectedConversation.participants?.find(
+                                                                p => p.user._id === message.senderId?.toString()
+                                                            )?.user.avatar || selectedConversation.avatar
+                                                            : selectedConversation.avatar
+                                                    }
                                                     sx={{
                                                         width: 28,
                                                         height: 28,
@@ -1561,6 +1567,24 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                         justifyContent: 'flex-start'
                                                     }}
                                                 >
+                                                    {/* Sender name for GROUP messages (not own message) */}
+                                                    {!isOwn && selectedConversation.type === 'GROUP' && showAvatar && (() => {
+                                                        const sender = selectedConversation.participants?.find(
+                                                            p => p.user._id === message.senderId?.toString()
+                                                        );
+                                                        const senderName = sender
+                                                            ? `${sender.user.firstName || ''} ${sender.user.lastName || ''}`.trim() || sender.user.username
+                                                            : 'Unknown';
+                                                        return (
+                                                            <Typography
+                                                                fontSize={12}
+                                                                color="#65676b"
+                                                                sx={{ mb: 0.25, ml: 1 }}
+                                                            >
+                                                                {senderName}
+                                                            </Typography>
+                                                        );
+                                                    })()}
                                                     {message.type === 'EMOJI' ? (
                                                         // EMOJI type - display emoji only, no bubble
                                                         <Box
