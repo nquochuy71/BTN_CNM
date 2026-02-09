@@ -1128,35 +1128,37 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                         </Paper> */}
                                             <Box sx={{ position: 'relative', display: 'flex', flexDirection: isOwn ? 'row' : 'row-reverse', alignItems: 'center', gap: 0.5 }}>
                                                 {/* 3-Action box - show on hover */}
-                                                <Box
-                                                    sx={{
-                                                        display: 'flex',
-                                                        flexDirection: isOwn ? 'row' : 'row-reverse',
-                                                        alignItems: 'center',
-                                                        gap: 0.25,
-                                                        opacity: 0,
-                                                        '.MuiBox-root:hover > &': { opacity: 1 },
-                                                        transition: 'opacity 0.15s',
-                                                    }}
-                                                >
-                                                    <IconButton
-                                                        size="small"
-                                                        sx={{ p: 0.5, color: '#65676b' }}
-                                                        onClick={(e) => handleOpenMenu(e, message)}
+                                                {!message.isRecalled && (
+                                                    <Box
+                                                        sx={{
+                                                            display: 'flex',
+                                                            flexDirection: isOwn ? 'row' : 'row-reverse',
+                                                            alignItems: 'center',
+                                                            gap: 0.25,
+                                                            opacity: 0,
+                                                            '.MuiBox-root:hover > &': { opacity: 1 },
+                                                            transition: 'opacity 0.15s',
+                                                        }}
                                                     >
-                                                        <MoreVertIcon sx={{ fontSize: 18 }} />
-                                                    </IconButton>
-                                                    <IconButton size="small" sx={{ p: 0.5, color: '#65676b' }}>
-                                                        <ReplyIcon sx={{ fontSize: 18 }} />
-                                                    </IconButton>
-                                                    <IconButton
-                                                        size="small"
-                                                        onClick={(e) => handleOpenReactions(e, message._id)}
-                                                        sx={{ p: 0.5, color: '#65676b' }}
-                                                    >
-                                                        <EmojiEmotionsIcon sx={{ fontSize: 18 }} />
-                                                    </IconButton>
-                                                </Box>
+                                                        <IconButton
+                                                            size="small"
+                                                            sx={{ p: 0.5, color: '#65676b' }}
+                                                            onClick={(e) => handleOpenMenu(e, message)}
+                                                        >
+                                                            <MoreVertIcon sx={{ fontSize: 18 }} />
+                                                        </IconButton>
+                                                        <IconButton size="small" sx={{ p: 0.5, color: '#65676b' }}>
+                                                            <ReplyIcon sx={{ fontSize: 18 }} />
+                                                        </IconButton>
+                                                        <IconButton
+                                                            size="small"
+                                                            onClick={(e) => handleOpenReactions(e, message._id)}
+                                                            sx={{ p: 0.5, color: '#65676b' }}
+                                                        >
+                                                            <EmojiEmotionsIcon sx={{ fontSize: 18 }} />
+                                                        </IconButton>
+                                                    </Box>
+                                                )}
                                                 {message.emotions && message.emotions.length > 0 && (
                                                     <Box
                                                         onClick={() => handleOpenReactionDetail(message)}

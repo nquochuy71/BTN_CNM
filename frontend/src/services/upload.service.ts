@@ -22,17 +22,21 @@ export const uploadService = {
         );
         return response.data;
     },
-    async uploadMultiple(files: File[]): Promise<UploadResult[]> {
+    async uploadMultiple(files: File[]): Promise<{
+        data: UploadResult[];
+        string: string;
+        status: number;
+    }> {
         const formData = new FormData();
         files.forEach((file) => formData.append("files", file));
 
-        const response = await axiosInstance.post<UploadResult[]>(
-            "/cloudinary/upload-multiple",
-            formData,
-            {
-                headers: { "Content-Type": "multipart/form-data" },
-            },
-        );
+        const response = await axiosInstance.post<{
+            data: UploadResult[];
+            string: string;
+            status: number;
+        }>("/cloudinary/upload-multiple", formData, {
+            headers: { "Content-Type": "multipart/form-data" },
+        });
         return response.data;
     },
 };
