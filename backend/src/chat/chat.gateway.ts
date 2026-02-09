@@ -1185,17 +1185,32 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         newGroup._id.toString(),
         `Nhóm ${groupName} vừa được ${userName} tạo.`
       );
+      console.log('📝 System message created:', systemMsg._id);
 
       // Update conversation's lastMessage
       await this.conversationService.updateLastMessage(
         newGroup._id.toString(),
         systemMsg._id.toString()
       );
+      console.log('💬 Updated conversation lastMessage');
+
+      // Refetch conversation with populated lastMessage
+      const updatedGroup = await this.conversationService.findById(newGroup._id.toString());
+      if (!updatedGroup) {
+        this.logger.error('Failed to refetch group after update');
+        return { success: false, error: 'Failed to refetch group' };
+      }
+      console.log(
+        '🔄 Refetched group:',
+        updatedGroup._id,
+        'lastMessage:',
+        updatedGroup.lastMessage
+      );
 
       // Join creator to room
       client.join(`room:${newGroup._id.toString()}`);
 
-      // Join all members to room if online
+      // Join all members to room if online and emit conversation:created
       for (const memberId of data.memberIds) {
         const memberSockets = userSockets.get(memberId);
         if (memberSockets && memberSockets.size > 0) {
@@ -1206,15 +1221,17 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
             }
           });
         }
-        this.server.to(`user:${memberId}`).emit('conversation:created', newGroup);
+        this.server.to(`user:${memberId}`).emit('conversation:created', updatedGroup);
       }
 
-      this.server.to(`user:${userId}`).emit('conversation:created', newGroup);
+      this.server.to(`user:${userId}`).emit('conversation:created', updatedGroup);
+      console.log('📤 Emitted conversation:created to all members');
 
       // Emit system message to room
       this.server.to(`room:${newGroup._id.toString()}`).emit('message:new', systemMsg);
+      console.log('📤 Emitted message:new to room');
 
-      return { success: true, conversation: newGroup };
+      return { success: true, conversation: updatedGroup };
     } catch (err) {
       this.logger.error('Failed to create group:', err);
       return { success: false, error: err.message };

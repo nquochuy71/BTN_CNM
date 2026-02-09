@@ -1,5 +1,6 @@
 "use client";
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { toast } from "sonner";
 import {
     Box,
     Paper,
@@ -75,6 +76,7 @@ import { getThemeById } from "@/constants/chatThemes";
 import { uploadService } from "@/services/upload.service";
 import { relationshipService } from "@/services/relationship.service";
 import { conversationService } from "@/services/conversation.service";
+import { ConversationResponseData } from "@/types/conversation";
 import { useRouter } from "next/navigation";
 import RecallMessageModal, { RecallType } from "./RecallMessageModal";
 import Image from "next/image";
@@ -2469,7 +2471,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                         setSelectedFriends([]);
                                     } catch (error) {
                                         console.error("Failed to add members:", error);
-                                        alert("Không thể thêm thành viên. Vui lòng thử lại.");
+                                        toast.error("Không thể thêm thành viên. Vui lòng thử lại.");
                                     } finally {
                                         setIsAddingMembers(false);
                                     }
@@ -2661,23 +2663,39 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                 disabled={selectedFriends.length < 2 || isCreatingGroup}
                                 onClick={async () => {
                                     if (selectedFriends.length < 2) return;
+                                    if (!socketChat) {
+                                        console.error('Socket not connected');
+                                        return;
+                                    }
                                     setIsCreatingGroup(true);
                                     try {
-                                        const newGroup = await conversationService.createGroup(
-                                            selectedFriends,
-                                            groupName || undefined
-                                        );
-                                        // Update avatar if uploaded
-                                        if (groupAvatar) {
-                                            await conversationService.updateGroupAvatar(newGroup._id, groupAvatar);
+                                        // Use socket to create group (includes system message)
+                                        const result = await new Promise<{ success: boolean; conversation?: ConversationResponseData; error?: string }>((resolve) => {
+                                            socketChat.emit(
+                                                'conversation:create-group',
+                                                { memberIds: selectedFriends, groupName: groupName || undefined },
+                                                (response: { success: boolean; conversation?: ConversationResponseData; error?: string }) => resolve(response)
+                                            );
+                                        });
+
+                                        if (result.success && result.conversation) {
+                                            // Invalidate query to ensure creator sees the new group
+                                            await queryClient.invalidateQueries({
+                                                queryKey: [QUERY_KEYS.CONVERSATION_BY_USER, userId]
+                                            });
+                                            // Update avatar if uploaded
+                                            if (groupAvatar) {
+                                                await conversationService.updateGroupAvatar(result.conversation._id, groupAvatar);
+                                            }
+                                            router.push(`/chat/${result.conversation._id}`);
+                                            setCreateGroupDialogOpen(false);
+                                            setSelectedFriends([]);
+                                            setGroupName('');
+                                            setGroupAvatar(null);
+                                            setFilterTab('Tất cả');
+                                        } else {
+                                            throw new Error(result.error || 'Không thể tạo nhóm');
                                         }
-                                        router.push(`/chat/${newGroup._id}`);
-                                        router.refresh();
-                                        setCreateGroupDialogOpen(false);
-                                        setSelectedFriends([]);
-                                        setGroupName('');
-                                        setGroupAvatar(null);
-                                        setFilterTab('Tất cả');
                                     } catch (error) {
                                         console.error("Failed to create group:", error + "");
                                     } finally {

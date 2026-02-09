@@ -304,7 +304,9 @@ export class ChatService {
       type: 'SYSTEM',
       content,
     });
-    return message.save();
+    const saved = await message.save();
+    console.log('✅ System message created:', saved._id, content);
+    return saved;
   }
 
   // Get media messages (images/videos) for a conversation with pagination

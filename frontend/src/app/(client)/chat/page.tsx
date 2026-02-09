@@ -60,7 +60,7 @@ export default function ChatPage() {
         callType: "video" | "audio";
         startTime?: number; // Thời điểm bắt đầu từ caller
     } | null>(null);
-    const { data: listConversation, isLoading: isLoadingConversations } = useConversationByUserId(user?.id || "");
+    const { data: listConversation, isLoading: isLoadingConversations, refetch: refetchConversations } = useConversationByUserId(user?.id || "");
 
     // 3. Khởi tạo WebRTC hook
     const {
@@ -413,16 +413,25 @@ export default function ChatPage() {
             );
         };
 
+        // Handle conversation created (new group)
+        const handleConversationCreated = async () => {
+            console.log('🆕 New conversation created, refetching...');
+            // Refetch to get the complete conversation with lastMessage
+            await refetchConversations();
+        };
+
         socketChat.on("message:new", handleNewMessage);
         socketChat.on("conversation:read", handleConversationRead);
         socketChat.on("conversation:muted", handleConversationMuted);
+        socketChat.on("conversation:created", handleConversationCreated);
 
         return () => {
             socketChat.off("message:new", handleNewMessage);
             socketChat.off("conversation:read", handleConversationRead);
             socketChat.off("conversation:muted", handleConversationMuted);
+            socketChat.off("conversation:created", handleConversationCreated);
         };
-    }, [socketChat, user?.id, queryClient, selectedConversation, listConversation]);
+    }, [socketChat, user?.id, queryClient, selectedConversation, listConversation, refetchConversations]);
 
     // Debug: Log để kiểm tra sidebar có được render không
     useEffect(() => {

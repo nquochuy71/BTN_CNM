@@ -36,10 +36,21 @@ import { formatTime } from '@/utils/formatDate';
 import { ConversationResponseData } from '@/types/conversation';
 import { useOnlineStatusStore } from '@/stores/useOnlineStatusStore';
 import { relationshipService } from '@/services/relationship.service';
-import { conversationService } from '@/services/conversation.service';
 import { uploadService } from '@/services/upload.service';
 import { useRouter } from 'next/navigation';
 import CloseIcon from '@mui/icons-material/Close';
+import { useSocket } from '@/contexts/SocketContext';
+import { useQueryClient } from '@tanstack/react-query';
+import { QUERY_KEYS } from '@/constants/query-keys';
+import { toast } from 'sonner';
+
+interface Friend {
+    _id: string;
+    firstName?: string;
+    lastName?: string;
+    username: string;
+    avatar?: string;
+}
 
 interface ChatSidebarProps {
     conversations: ConversationResponseData[];
@@ -80,8 +91,10 @@ export default function ChatSidebar({
 }: ChatSidebarProps) {
     const user = useAuthStore((state) => state.user);
     const router = useRouter();
+    const { socketChat } = useSocket();
+    const queryClient = useQueryClient();
     const [createGroupDialogOpen, setCreateGroupDialogOpen] = useState(false);
-    const [friendsList, setFriendsList] = useState<any[]>([]);
+    const [friendsList, setFriendsList] = useState<Friend[]>([]);
     const [selectedFriends, setSelectedFriends] = useState<string[]>([]);
     const [groupName, setGroupName] = useState('');
     const [groupAvatar, setGroupAvatar] = useState<string | null>(null);
@@ -843,23 +856,38 @@ export default function ChatSidebar({
                                 disabled={selectedFriends.length < 2 || isCreatingGroup}
                                 onClick={async () => {
                                     if (selectedFriends.length < 2) return;
+                                    if (!socketChat) {
+                                        toast.error('Kết nối không ổn định. Vui lòng thử lại.');
+                                        return;
+                                    }
                                     setIsCreatingGroup(true);
                                     try {
-                                        const newGroup = await conversationService.createGroup(
-                                            selectedFriends,
-                                            groupName || undefined,
-                                        );
-                                        // Sau khi tạo nhóm, điều hướng sang cuộc trò chuyện mới
-                                        router.push(`/chat/${newGroup._id}`);
-                                        router.refresh();
-                                        setCreateGroupDialogOpen(false);
-                                        setSelectedFriends([]);
-                                        setGroupName('');
-                                        setSearchFriendQuery('');
-                                    } catch (error: any) {
+                                        // Use socket to create group (includes system message)
+                                        const result = await new Promise<{ success: boolean; conversation?: ConversationResponseData; error?: string }>((resolve) => {
+                                            socketChat.emit(
+                                                'conversation:create-group',
+                                                { memberIds: selectedFriends, groupName: groupName || undefined },
+                                                (response: { success: boolean; conversation?: ConversationResponseData; error?: string }) => resolve(response)
+                                            );
+                                        });
+
+                                        if (result.success && result.conversation) {
+                                            // Invalidate query to ensure creator sees the new group
+                                            await queryClient.invalidateQueries({
+                                                queryKey: [QUERY_KEYS.CONVERSATION_BY_USER, user?.id]
+                                            });
+                                            router.push(`/chat/${result.conversation._id}`);
+                                            setCreateGroupDialogOpen(false);
+                                            setSelectedFriends([]);
+                                            setGroupName('');
+                                            setSearchFriendQuery('');
+                                        } else {
+                                            throw new Error(result.error || 'Không thể tạo nhóm');
+                                        }
+                                    } catch (error: unknown) {
                                         console.error('Failed to create group:', error);
-                                        alert(
-                                            error?.response?.data?.message ||
+                                        toast.error(
+                                            (error as Error)?.message ||
                                             'Không thể tạo nhóm. Vui lòng thử lại.',
                                         );
                                     } finally {
