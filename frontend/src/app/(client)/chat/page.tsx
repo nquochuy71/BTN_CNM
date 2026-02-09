@@ -462,12 +462,37 @@ export default function ChatPage() {
             }
         };
 
+        // Handle group name updated
+        const handleGroupNameUpdated = (data: { conversation: any; name: string }) => {
+            if (selectedConversation && data.conversation?._id === selectedConversation._id) {
+                setSelectConversation((prev: any) => prev ? {
+                    ...prev,
+                    fullName: data.name,
+                    groupName: data.name,
+                } : prev);
+            }
+            refetchConversations();
+        };
+
+        // Handle group avatar updated
+        const handleGroupAvatarUpdated = (data: { conversation: any; updatedBy: string }) => {
+            if (selectedConversation && data.conversation?._id === selectedConversation._id) {
+                setSelectConversation((prev: any) => prev ? {
+                    ...prev,
+                    avatar: data.conversation.avatar || prev.avatar,
+                } : prev);
+            }
+            refetchConversations();
+        };
+
         socketChat.on("message:new", handleNewMessage);
         socketChat.on("conversation:read", handleConversationRead);
         socketChat.on("conversation:muted", handleConversationMuted);
         socketChat.on("conversation:created", handleConversationCreated);
         socketChat.on("conversation:member:added", handleMemberAdded);
         socketChat.on("conversation:member:removed", handleMemberRemoved);
+        socketChat.on("conversation:name:updated", handleGroupNameUpdated);
+        socketChat.on("conversation:avatar:updated", handleGroupAvatarUpdated);
 
         return () => {
             socketChat.off("message:new", handleNewMessage);
@@ -476,6 +501,8 @@ export default function ChatPage() {
             socketChat.off("conversation:created", handleConversationCreated);
             socketChat.off("conversation:member:added", handleMemberAdded);
             socketChat.off("conversation:member:removed", handleMemberRemoved);
+            socketChat.off("conversation:name:updated", handleGroupNameUpdated);
+            socketChat.off("conversation:avatar:updated", handleGroupAvatarUpdated);
         };
     }, [socketChat, user?.id, queryClient, selectedConversation, listConversation, refetchConversations]);
 

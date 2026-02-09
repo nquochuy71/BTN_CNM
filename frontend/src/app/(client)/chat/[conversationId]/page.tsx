@@ -423,14 +423,39 @@ export default function ChatWithIdPage() {
       );
     };
 
+    // Handle group name updated
+    const handleGroupNameUpdated = (data: { conversation: any; name: string }) => {
+      if (selectedConversation && data.conversation?._id === selectedConversation._id) {
+        setSelectConversation((prev: any) => prev ? {
+          ...prev,
+          fullName: data.name,
+          groupName: data.name,
+        } : prev);
+      }
+    };
+
+    // Handle group avatar updated
+    const handleGroupAvatarUpdated = (data: { conversation: any; updatedBy: string }) => {
+      if (selectedConversation && data.conversation?._id === selectedConversation._id) {
+        setSelectConversation((prev: any) => prev ? {
+          ...prev,
+          avatar: data.conversation.avatar || prev.avatar,
+        } : prev);
+      }
+    };
+
     socketChat.on("message:new", handleNewMessage);
     socketChat.on("conversation:read", handleConversationRead);
     socketChat.on("conversation:muted", handleConversationMuted);
+    socketChat.on("conversation:name:updated", handleGroupNameUpdated);
+    socketChat.on("conversation:avatar:updated", handleGroupAvatarUpdated);
 
     return () => {
       socketChat.off("message:new", handleNewMessage);
       socketChat.off("conversation:read", handleConversationRead);
       socketChat.off("conversation:muted", handleConversationMuted);
+      socketChat.off("conversation:name:updated", handleGroupNameUpdated);
+      socketChat.off("conversation:avatar:updated", handleGroupAvatarUpdated);
     };
   }, [socketChat, user?.id, queryClient, selectedConversation, listConversation]);
 

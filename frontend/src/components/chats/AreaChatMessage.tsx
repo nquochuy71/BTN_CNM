@@ -2773,6 +2773,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                     type: selectedConversation.type,
                     participantsCount: selectedConversation.participantsCount,
                     creator: selectedConversation.creator,
+                    participants: selectedConversation.participants,
                 }}
                 userId={userId}
                 isMuted={selectedConversation.isMuted}

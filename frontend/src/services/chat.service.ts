@@ -30,6 +30,28 @@ class ChatService {
     return result;
   }
 
+  async getMediaMessages(
+    conversationId: string,
+    page: number = 1,
+    limit: number = 20
+  ): Promise<MessagesResponse> {
+    const response = await axios.get(
+      `/chat/messages/${conversationId}/media?page=${page}&limit=${limit}`
+    );
+    return response.data?.data || response.data;
+  }
+
+  async getFileMessages(
+    conversationId: string,
+    page: number = 1,
+    limit: number = 20
+  ): Promise<MessagesResponse> {
+    const response = await axios.get(
+      `/chat/messages/${conversationId}/files?page=${page}&limit=${limit}`
+    );
+    return response.data?.data || response.data;
+  }
+
   async sendMessage(
     payload: SendMessagePayload
   ): Promise<APIResponse<MessageResponse[]>> {
