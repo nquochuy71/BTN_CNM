@@ -9,6 +9,10 @@ import {
   WebSocketServer,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model, Types } from 'mongoose';
+import { Message, MessageType, CallStatus } from '../chat/entities/message.entity';
+import { Conversation } from '../conversation/entities/conversation.entity';
 import {
   AnswerCallDto,
   EndCallDto,
@@ -27,6 +31,21 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
   server: Server;
 
   private logger = new Logger('CallGateway');
+
+  // Track active calls: Map<conversationId:callerId:calleeId, callData>
+  private activeCalls = new Map<string, {
+    startTime: number;
+    callerId: string;
+    calleeId: string;
+    callType: 'video' | 'audio';
+    answered: boolean;
+    answerTime?: number;
+  }>();
+
+  constructor(
+    @InjectModel(Message.name) private readonly messageModel: Model<Message>,
+    @InjectModel(Conversation.name) private readonly conversationModel: Model<Conversation>,
+  ) {}
 
   async handleConnection(client: Socket) {
     try {
@@ -65,6 +84,16 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const targetUserId = data.targetUserId;
     this.logger.log(`User ${callerId} calling ${targetUserId}`);
 
+    // Track this call
+    const callKey = `${data.conversationId}:${callerId}:${targetUserId}`;
+    this.activeCalls.set(callKey, {
+      startTime: Date.now(),
+      callerId,
+      calleeId: targetUserId,
+      callType: data.callType,
+      answered: false,
+    });
+
     this.server.to(`user:${targetUserId}`).emit('call:incoming', {
       callerId,
       conversationId: data.conversationId,
@@ -80,6 +109,15 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const callerId = data.callerId;
     const conversationId = data.conversationId;
     this.logger.log(`User ${answererId} answered call from ${callerId}`);
+
+    // Mark call as answered and update start time for duration tracking
+    const callKey = `${conversationId}:${callerId}:${answererId}`;
+    const callData = this.activeCalls.get(callKey);
+    if (callData) {
+      callData.answered = true;
+      callData.answerTime = Date.now();
+    }
+
     this.server.to(`user:${callerId}`).emit('call:answered', {
       answererId,
       conversationId,
@@ -89,6 +127,40 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @SubscribeMessage('call:reject')
   async handleRejectCall(@MessageBody() data: RejectCallDto, @ConnectedSocket() client: Socket) {
     const rejecterId = client.data.userId;
+    const callerId = data.callerId;
+    const conversationId = data.conversationId;
+
+    // Find and remove the call from activeCalls
+    const callKey = `${conversationId}:${callerId}:${rejecterId}`;
+    const callData = this.activeCalls.get(callKey);
+    
+    if (callData) {
+      // Create CALL message for rejected call
+      try {
+        const message = await this.messageModel.create({
+          conversationId: new Types.ObjectId(conversationId),
+          senderId: new Types.ObjectId(callerId),
+          type: MessageType.CALL,
+          content: '',
+          callData: {
+            callType: callData.callType,
+            callStatus: data.reason === 'busy' ? CallStatus.MISSED : CallStatus.REJECTED,
+          },
+        });
+
+        // Update conversation's lastMessage
+        await this.conversationModel.findByIdAndUpdate(conversationId, {
+          lastMessage: message._id,
+          updatedAt: new Date(),
+        });
+
+        this.logger.log(`Created CALL message for rejected call: ${message._id}`);
+      } catch (error) {
+        this.logger.error('Error creating call message:', error);
+      }
+
+      this.activeCalls.delete(callKey);
+    }
 
     this.server.to(`user:${data.callerId}`).emit('call:rejected', {
       rejecterId,
@@ -100,8 +172,60 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @SubscribeMessage('call:end')
   async handleEndCall(@MessageBody() data: EndCallDto, @ConnectedSocket() client: Socket) {
     const userId = client.data.userId;
+    const targetUserId = data.targetUserId;
+    const conversationId = data.conversationId;
 
-    this.server.to(`user:${data.targetUserId}`).emit('call:ended', {
+    // Find the call (could be either direction)
+    let callKey = `${conversationId}:${userId}:${targetUserId}`;
+    let callData = this.activeCalls.get(callKey);
+    
+    if (!callData) {
+      // Try reverse direction (if callee ends the call)
+      callKey = `${conversationId}:${targetUserId}:${userId}`;
+      callData = this.activeCalls.get(callKey);
+    }
+
+    if (callData) {
+      try {
+        let callStatus: CallStatus;
+        let callDuration: number | undefined;
+
+        if (callData.answered && callData.answerTime) {
+          // Call was answered - it's an ENDED call with duration
+          callStatus = CallStatus.ENDED;
+          callDuration = Math.floor((Date.now() - callData.answerTime) / 1000); // seconds
+        } else {
+          // Call was not answered - caller cancelled
+          callStatus = CallStatus.CANCELLED;
+        }
+
+        const message = await this.messageModel.create({
+          conversationId: new Types.ObjectId(conversationId),
+          senderId: new Types.ObjectId(callData.callerId),
+          type: MessageType.CALL,
+          content: '',
+          callData: {
+            callType: callData.callType,
+            callStatus,
+            ...(callDuration !== undefined && { callDuration }),
+          },
+        });
+
+        // Update conversation's lastMessage
+        await this.conversationModel.findByIdAndUpdate(conversationId, {
+          lastMessage: message._id,
+          updatedAt: new Date(),
+        });
+
+        this.logger.log(`Created CALL message: ${message._id}, status: ${callStatus}, duration: ${callDuration || 0}s`);
+      } catch (error) {
+        this.logger.error('Error creating call message:', error);
+      }
+
+      this.activeCalls.delete(callKey);
+    }
+
+    this.server.to(`user:${targetUserId}`).emit('call:ended', {
       endedBy: userId,
       conversationId: data.conversationId,
     });

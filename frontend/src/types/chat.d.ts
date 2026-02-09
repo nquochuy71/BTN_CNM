@@ -9,7 +9,16 @@ export type MessageType =
     | "SYSTEM"
     | "EMOJI"
     | "STORY_REPLY"
-    | "CHATBOT";
+    | "CHATBOT"
+    | "CALL";
+
+export type CallStatus = "MISSED" | "CANCELLED" | "REJECTED" | "ENDED";
+
+export interface CallData {
+    callType: "video" | "audio";
+    callStatus: CallStatus;
+    callDuration?: number;
+}
 
 export type MessageStatus = "SENT" | "DELIVERED" | "READ";
 
@@ -57,6 +66,8 @@ export interface MessageResponse {
     isRecalled?: boolean; // Tin nhắn đã bị thu hồi
 
     recallType?: "SELF" | "EVERYONE"; // Loại thu hồi
+
+    callData?: CallData; // Dữ liệu cuộc gọi khi type = CALL
 
     emojiSize?: number; // Size của emoji (24-64px) tính từ thời gian hold
 

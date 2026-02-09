@@ -13,6 +13,14 @@ export enum MessageType {
   EMOJI = 'EMOJI', // Emoji nhanh (quick reaction)
   STORY_REPLY = 'STORY_REPLY', // Trả lời story
   CHATBOT = 'CHATBOT', // Tin nhắn từ AI chatbot
+  CALL = 'CALL', // Cuộc gọi (voice/video call log)
+}
+
+export enum CallStatus {
+  MISSED = 'MISSED', // Cuộc gọi nhỡ (không ai nhấc máy)
+  CANCELLED = 'CANCELLED', // Người gọi hủy trước khi có người nhấc
+  REJECTED = 'REJECTED', // Người nhận từ chối cuộc gọi
+  ENDED = 'ENDED', // Cuộc gọi kết thúc bình thường
 }
 
 export enum MessageStatus {
@@ -101,6 +109,20 @@ export class Message {
 
   @Prop({ type: Number })
   emojiSize?: number; // Size của emoji (24-64px) cho type=EMOJI
+
+  // Call data (cho type=CALL)
+  @Prop({
+    type: {
+      callType: { type: String, enum: ['video', 'audio'] },
+      callStatus: { type: String, enum: ['MISSED', 'CANCELLED', 'REJECTED', 'ENDED'] },
+      callDuration: Number, // Thời lượng cuộc gọi (giây), chỉ có khi callStatus=ENDED
+    },
+  })
+  callData?: {
+    callType: 'video' | 'audio';
+    callStatus: 'MISSED' | 'CANCELLED' | 'REJECTED' | 'ENDED';
+    callDuration?: number;
+  };
 
   @Prop({ type: String, enum: MessageStatus, default: MessageStatus.SENT })
   status: MessageStatus;

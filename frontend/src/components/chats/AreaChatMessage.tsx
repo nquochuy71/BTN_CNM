@@ -33,6 +33,7 @@ import PushPinIcon from "@mui/icons-material/PushPin";
 import CloseIcon from "@mui/icons-material/Close";
 import SendIcon from "@mui/icons-material/Send";
 import VideocamIcon from "@mui/icons-material/Videocam";
+import PhoneIcon from "@mui/icons-material/Phone";
 import { EditMessagePayload, EmotionType, MessageEditedEvent, MessageReactedEvent, ReactMessagePayload } from "@/types/chat";
 import { Popover } from "@mui/material";
 import InsertPhotoIcon from "@mui/icons-material/InsertPhoto";
@@ -347,6 +348,14 @@ export enum MessageType {
     POST = 'POST', // Bài viết được chia sẻ
     STORY_REPLY = 'STORY_REPLY', // Trả lời story
     CHATBOT = 'CHATBOT', // Tin nhắn từ AI chatbot
+    CALL = 'CALL', // Cuộc gọi video/audio
+}
+
+export enum CallStatus {
+    MISSED = 'MISSED',
+    CANCELLED = 'CANCELLED',
+    REJECTED = 'REJECTED',
+    ENDED = 'ENDED',
 }
 
 export default function AreaChatMessages({ selectedConversation, userId, userFullName, userAvatar, onVideoCall }: {
@@ -1301,6 +1310,90 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                             >
                                                 {message.content}
                                             </Typography>
+                                        </Box>
+                                    );
+                                }
+
+                                // CALL message - hiển thị thông tin cuộc gọi giống Zalo/Facebook
+                                if (message.type === 'CALL') {
+                                    const callData = message.callData as { callType?: string; callStatus?: string; callDuration?: number } | undefined;
+                                    const isVideoCall = callData?.callType === 'video';
+                                    const callStatus = callData?.callStatus || 'ENDED';
+                                    const duration = callData?.callDuration || 0;
+                                    
+                                    // Format duration
+                                    const formatDuration = (seconds: number) => {
+                                        const mins = Math.floor(seconds / 60);
+                                        const secs = seconds % 60;
+                                        return mins > 0 ? `${mins} phút ${secs} giây` : `${secs} giây`;
+                                    };
+                                    
+                                    // Get status text and icon color
+                                    const getCallInfo = () => {
+                                        switch (callStatus) {
+                                            case 'MISSED':
+                                                return { text: 'Cuộc gọi nhỡ', color: '#ef4444', showDuration: false };
+                                            case 'CANCELLED':
+                                                return { text: isOwn ? 'Đã hủy cuộc gọi' : 'Cuộc gọi nhỡ', color: '#f97316', showDuration: false };
+                                            case 'REJECTED':
+                                                return { text: isOwn ? 'Cuộc gọi bị từ chối' : 'Đã từ chối cuộc gọi', color: '#f97316', showDuration: false };
+                                            case 'ENDED':
+                                            default:
+                                                return { text: 'Cuộc gọi kết thúc', color: '#22c55e', showDuration: duration > 0 };
+                                        }
+                                    };
+                                    
+                                    const callInfo = getCallInfo();
+                                    
+                                    return (
+                                        <Box
+                                            key={message._id}
+                                            sx={{
+                                                display: "flex",
+                                                justifyContent: "center",
+                                                alignItems: "center",
+                                                px: 2,
+                                                py: 1,
+                                            }}
+                                        >
+                                            <Box
+                                                sx={{
+                                                    display: 'flex',
+                                                    alignItems: 'center',
+                                                    gap: 1,
+                                                    bgcolor: '#f3f4f6',
+                                                    borderRadius: 2,
+                                                    px: 2,
+                                                    py: 1,
+                                                }}
+                                            >
+                                                <Box
+                                                    sx={{
+                                                        width: 36,
+                                                        height: 36,
+                                                        borderRadius: '50%',
+                                                        bgcolor: callInfo.color,
+                                                        display: 'flex',
+                                                        alignItems: 'center',
+                                                        justifyContent: 'center',
+                                                    }}
+                                                >
+                                                    {isVideoCall ? (
+                                                        <VideocamIcon sx={{ color: 'white', fontSize: 20 }} />
+                                                    ) : (
+                                                        <PhoneIcon sx={{ color: 'white', fontSize: 20 }} />
+                                                    )}
+                                                </Box>
+                                                <Box>
+                                                    <Typography fontSize={13} fontWeight={500} color="#111827">
+                                                        {isVideoCall ? 'Cuộc gọi video' : 'Cuộc gọi thoại'}
+                                                    </Typography>
+                                                    <Typography fontSize={12} color={callInfo.color}>
+                                                        {callInfo.text}
+                                                        {callInfo.showDuration && ` - ${formatDuration(duration)}`}
+                                                    </Typography>
+                                                </Box>
+                                            </Box>
                                         </Box>
                                     );
                                 }
