@@ -241,14 +241,26 @@ export default function NewChatInfoSidebar({
 
   const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || !socketChat) return;
+    if (!file) {
+      console.log("No file selected");
+      return;
+    }
+    if (!socketChat) {
+      console.log("No socket connection");
+      toast.error("Không có kết nối, vui lòng thử lại");
+      return;
+    }
     setIsUploadingAvatar(true);
     try {
+      console.log("Uploading avatar file:", file.name);
       const uploadResult = await uploadService.uploadFile(file);
+      console.log("Upload result:", uploadResult);
+      
       socketChat.emit(
         "conversation:avatar",
         { conversationId: conversation._id, avatar: uploadResult.url },
         (response: any) => {
+          console.log("Socket response:", response);
           setIsUploadingAvatar(false);
           if (response?.success) {
             toast.success("Đã đổi ảnh đại diện nhóm");
@@ -257,7 +269,13 @@ export default function NewChatInfoSidebar({
           }
         }
       );
-    } catch {
+      
+      // Set timeout in case callback doesn't fire
+      setTimeout(() => {
+        setIsUploadingAvatar(false);
+      }, 5000);
+    } catch (error) {
+      console.error("Avatar upload error:", error);
       setIsUploadingAvatar(false);
       toast.error("Upload ảnh thất bại");
     }

@@ -466,7 +466,7 @@ export default function ChatPage() {
         };
 
         // Handle group name updated
-        const handleGroupNameUpdated = (data: { conversation: any; name: string }) => {
+        const handleGroupNameUpdated = async (data: { conversation: any; name: string }) => {
             if (selectedConversation && data.conversation?._id === selectedConversation._id) {
                 setSelectConversation((prev: any) => prev ? {
                     ...prev,
@@ -474,18 +474,22 @@ export default function ChatPage() {
                     groupName: data.name,
                 } : prev);
             }
-            refetchConversations();
+            // Invalidate and refetch to update sidebar
+            queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.CONVERSATION_BY_USER] });
+            await refetchConversations();
         };
 
         // Handle group avatar updated
-        const handleGroupAvatarUpdated = (data: { conversation: any; updatedBy: string }) => {
+        const handleGroupAvatarUpdated = async (data: { conversation: any; updatedBy: string }) => {
             if (selectedConversation && data.conversation?._id === selectedConversation._id) {
                 setSelectConversation((prev: any) => prev ? {
                     ...prev,
                     avatar: data.conversation.avatar || prev.avatar,
                 } : prev);
             }
-            refetchConversations();
+            // Invalidate and refetch to update sidebar
+            queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.CONVERSATION_BY_USER] });
+            await refetchConversations();
         };
 
         socketChat.on("message:new", handleNewMessage);
