@@ -127,13 +127,14 @@ export class CloudinaryService implements OnModuleInit {
         mediaType = 'RAW';
       }
 
-      const utf8FileName = Buffer.from(file.originalname, 'latin1').toString('utf8');
+      // Decode fileName properly - originalname is already UTF-8 from multer
+      const fileName = decodeURIComponent(file.originalname);
 
-      const result = await this.uploadMedia(file.buffer, utf8FileName, mediaType);
+      const result = await this.uploadMedia(file.buffer, fileName, mediaType);
       return {
         ...result,
         mediaType,
-        fileName: utf8FileName,
+        fileName: fileName,
         fileSize: file.size,
       };
     });
