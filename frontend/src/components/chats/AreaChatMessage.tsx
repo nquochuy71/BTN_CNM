@@ -70,12 +70,16 @@ import { QUERY_KEYS } from "@/constants/query-keys";
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
 import { MessagesResponse } from "@/services/chat.service";
 import { useOnlineStatusStore, formatLastActiveDetailed } from "@/stores/useOnlineStatusStore";
-import ChatInfoSidebar from "./ChatInfoSidebar";
+import NewChatInfoSidebar from "./NewChatInfoSidebar";
 import { getThemeById } from "@/constants/chatThemes";
 import { uploadService } from "@/services/upload.service";
 import { relationshipService } from "@/services/relationship.service";
 import { conversationService } from "@/services/conversation.service";
 import { useRouter } from "next/navigation";
+import RecallMessageModal, { RecallType } from "./RecallMessageModal";
+import Image from "next/image";
+import Lightbox from "yet-another-react-lightbox";
+import "yet-another-react-lightbox/styles.css";
 
 
 interface SelectedConversation {
@@ -115,11 +119,11 @@ const formatFileSize = (bytes: number): string => {
 // Helper function để lấy file icon dựa trên extension
 const getFileIcon = (fileName: string, mediaType?: string) => {
     const extension = fileName.split('.').pop()?.toLowerCase();
-    
+
     if (mediaType === 'IMAGE') {
         return <ImageIcon sx={{ fontSize: 32, color: '#1877f2' }} />;
     }
-    
+
     switch (extension) {
         case 'pdf':
             return <PictureAsPdfIcon sx={{ fontSize: 32, color: '#dc2626' }} />;
@@ -134,6 +138,16 @@ const getFileIcon = (fileName: string, mediaType?: string) => {
             return <InsertDriveFileIcon sx={{ fontSize: 32, color: '#6b7280' }} />;
     }
 };
+export enum MessageType {
+    TEXT = 'TEXT',
+    IMAGE = 'IMAGE',
+    VIDEO = 'VIDEO',
+    FILE = 'FILE',
+    SYSTEM = 'SYSTEM', // Thông báo hệ thống (vd: X đã tham gia nhóm)
+    POST = 'POST', // Bài viết được chia sẻ
+    STORY_REPLY = 'STORY_REPLY', // Trả lời story
+    CHATBOT = 'CHATBOT', // Tin nhắn từ AI chatbot
+}
 
 export default function AreaChatMessages({ selectedConversation, userId, userFullName, userAvatar, onVideoCall }: {
     selectedConversation: SelectedConversation,
@@ -170,7 +184,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
     const [emojiPickerTab, setEmojiPickerTab] = useState<'STICKER' | 'EMOJI'>('EMOJI');
     // State cho dialog thêm bạn vào nhóm
     const [addMemberDialogOpen, setAddMemberDialogOpen] = useState(false);
-    const [friendsList, setFriendsList] = useState<any[]>([]);
+    const [friendsList, setFriendsList] = useState<{ _id: string; avatar?: string; firstName?: string; lastName?: string; username: string }[]>([]);
     const [selectedFriends, setSelectedFriends] = useState<string[]>([]);
     const [isAddingMembers, setIsAddingMembers] = useState(false);
     // State cho dialog tạo nhóm
@@ -180,12 +194,23 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
     const [isCreatingGroup, setIsCreatingGroup] = useState(false);
     const [filterTab, setFilterTab] = useState('Tất cả');
     const [searchFriendQuery, setSearchFriendQuery] = useState('');
+    const [typeMessage, setTypeMessage] = useState<MessageType>(MessageType.TEXT);
     const router = useRouter();
     // State cho menu 3 chấm
     const [menuAnchor, setMenuAnchor] = useState<{
         element: HTMLElement | null;
         message: MessageResponse | null;
     }>({ element: null, message: null });
+
+    // State cho recall message modal
+    const [recallMessageModalOpen, setRecallMessageModalOpen] = useState(false);
+    const [recallMessageId, setRecallMessageId] = useState<string | null>(null);
+    const [recallMessageSenderId, setRecallMessageSenderId] = useState<string | null>(null);
+
+    // State cho lightbox
+    const [lightboxOpen, setLightboxOpen] = useState(false);
+    const [lightboxImages, setLightboxImages] = useState<{ src: string }[]>([]);
+    const [lightboxIndex, setLightboxIndex] = useState(0);
 
     // Track when menu was opened to check message edit/delete eligibility
     const [menuOpenTime, setMenuOpenTime] = useState<number>(0);
@@ -263,6 +288,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
      */
     const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const files = e.target.files;
+
         if (!socketChat || !files || files.length === 0) return;
 
         setIsUploading(true);
@@ -271,27 +297,32 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
 
             // Upload nhiều file lên Cloudinary
             const uploadResults = await uploadService.uploadMultiple(fileArray);
+            console.log("upload Results: ", uploadResults);
 
-            if (!uploadResults || uploadResults.length === 0) {
+            if (!uploadResults || uploadResults.data.length === 0) {
                 setIsUploading(false);
                 return;
             }
 
-            // Nếu file đầu tiên là IMAGE thì coi toàn bộ message là IMAGE, ngược lại là FILE
-            const type = uploadResults[0].mediaType === "IMAGE" ? "IMAGE" : "FILE";
+            // Tự động xác định type dựa trên file đầu tiên
+            const firstMediaType = uploadResults.data[0]?.mediaType;
+            const messageType = firstMediaType === "IMAGE" ? "IMAGE" : "FILE";
 
             const payload: SendMessagePayload = {
                 conversationId: selectedConversation._id,
                 senderId: userId,
-                type,
+                type: messageType,
                 // Nội dung mặc định giống Zalo: ảnh/file thì không bắt buộc phải gõ text
-                content: newMessage || (type === "IMAGE" ? "📷 Hình ảnh" : "📎 File đính kèm"),
-                attachments: uploadResults.map((r) => ({
-                    url: r.url,
-                    fileName: r.fileName,
-                    fileSize: r.fileSize,
-                    mediaType: r.mediaType,
-                })),
+                content: newMessage || (messageType === "IMAGE" ? "📷 Hình ảnh" : "📎 File đính kèm"),
+                attachments: uploadResults
+                    .data
+                    .filter((r) => r && r.url) // Lọc các phần tử hợp lệ
+                    .map((r) => ({
+                        url: r.url,
+                        fileName: r.fileName,
+                        fileSize: r.fileSize,
+                        mediaType: r.mediaType,
+                    })),
             };
 
             socketChat.emit("message", payload);
@@ -465,9 +496,66 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
             }
         };
 
+        // Listen for message recalled
+        const handleMessageRecalled = (data: { messageId: string; conversationId: string; recallType: RecallType }) => {
+            if (data.conversationId === selectedConversation._id) {
+                queryClient.setQueryData<InfiniteData<MessagesResponse>>(
+                    [QUERY_KEYS.CHATS, selectedConversation._id],
+                    (oldData) => {
+                        if (!oldData) return oldData;
+                        return {
+                            ...oldData,
+                            pages: oldData.pages.map((page) => ({
+                                ...page,
+                                data: page.data.map((msg) =>
+                                    msg._id === data.messageId
+                                        ? {
+                                            ...msg,
+                                            isRecalled: true,
+                                            recallType: data.recallType,
+                                            content: data.recallType === 'EVERYONE' ? 'Tin nhắn đã bị thu hồi' : msg.content,
+                                        }
+                                        : msg
+                                ),
+                            })),
+                        };
+                    }
+                );
+            }
+        };
+
+        // Listen for message hidden (SELF recall)
+        const handleMessageHidden = (data: { messageId: string; recallType: RecallType; hiddenFor: string }) => {
+            if (data.hiddenFor === userId) {
+                queryClient.setQueryData<InfiniteData<MessagesResponse>>(
+                    [QUERY_KEYS.CHATS, selectedConversation._id],
+                    (oldData) => {
+                        if (!oldData) return oldData;
+                        return {
+                            ...oldData,
+                            pages: oldData.pages.map((page) => ({
+                                ...page,
+                                data: page.data.map((msg) =>
+                                    msg._id === data.messageId
+                                        ? {
+                                            ...msg,
+                                            isRecalled: true,
+                                            recallType: 'SELF',
+                                        }
+                                        : msg
+                                ),
+                            })),
+                        };
+                    }
+                );
+            }
+        };
+
         socketChat.on("message:new", handleNewMessage);
         socketChat.on("message:reacted", handleMessageReacted);
         socketChat.on("message:edited", handleMessageEdited);
+        socketChat.on("message:recalled", handleMessageRecalled);
+        socketChat.on("message:hidden", handleMessageHidden);
         socketChat.on("conversation:quickReactionUpdated", handleQuickReactionUpdated);
         socketChat.on("conversation:themeUpdated", handleThemeUpdated);
 
@@ -475,10 +563,12 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
             socketChat.off("message:new", handleNewMessage);
             socketChat.off("message:reacted", handleMessageReacted);
             socketChat.off("message:edited", handleMessageEdited);
+            socketChat.off("message:recalled", handleMessageRecalled);
+            socketChat.off("message:hidden", handleMessageHidden);
             socketChat.off("conversation:quickReactionUpdated", handleQuickReactionUpdated);
             socketChat.off("conversation:themeUpdated", handleThemeUpdated);
         };
-    }, [socketChat, selectedConversation._id, queryClient, handleMessageReacted, handleMessageEdited]);
+    }, [socketChat, selectedConversation._id, queryClient, handleMessageReacted, handleMessageEdited, userId]);
 
     // Load more messages when scrolling to top
     const handleStartReached = useCallback(() => {
@@ -511,6 +601,21 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         setMenuAnchor({ element: null, message: null });
         setMenuOpenTime(0);
     };
+
+    const handleOpenRecallModal = () => {
+        if (menuAnchor.message) {
+            setRecallMessageId(menuAnchor.message._id);
+            setRecallMessageSenderId(menuAnchor.message.senderId.toString());
+            setRecallMessageModalOpen(true);
+            handleCloseMenu();
+        }
+    };
+
+    const handleCloseRecallModal = () => {
+        setRecallMessageModalOpen(false);
+        setRecallMessageId(null);
+        setRecallMessageSenderId(null);
+    };;
 
     // Check if message can be edited/deleted (within 15 minutes)
     const canEditOrDelete = useMemo(() => {
@@ -560,6 +665,85 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
             themeId: themeId,
         });
         setChatThemeId(themeId);
+    };
+
+    // Handler for mute toggle
+    const handleMuteToggle = (muted: boolean) => {
+        if (!socketChat) return;
+        socketChat.emit("conversation:mute", {
+            conversationId: selectedConversation._id,
+            isMuted: muted,
+        });
+    };
+
+    // Handler for pin toggle
+    const handlePinToggle = () => {
+        // TODO: Implement pin functionality
+        console.log("Pin toggle");
+    };
+
+    // Handler for delete history
+    const handleDeleteHistory = async () => {
+        if (!window.confirm("Bạn có chắc chắn muốn xóa lịch sử trò chuyện?")) return;
+        try {
+            // TODO: Implement delete history
+            console.log("Delete history");
+        } catch (error) {
+            console.error("Failed to delete history:", error);
+        }
+    };
+
+    // Handler for leave group
+    const handleLeaveGroup = async () => {
+        if (!window.confirm("Bạn có chắc chắn muốn rời nhóm?")) return;
+        try {
+            if (socketChat) {
+                socketChat.emit("conversation:leave", {
+                    conversationId: selectedConversation._id,
+                });
+            }
+            router.push("/chat");
+        } catch (error) {
+            console.error("Failed to leave group:", error);
+        }
+    };
+
+    // Handler for report
+    const handleReport = () => {
+        // TODO: Implement report functionality
+        console.log("Report");
+    };
+
+    // Handler for add member
+    const handleAddMember = async () => {
+        try {
+            const friendsResponse = await relationshipService.getFriends();
+            setFriendsList(friendsResponse.data || []);
+            setSelectedFriends([]);
+            setAddMemberDialogOpen(true);
+        } catch (error) {
+            console.error("Failed to load friends:", error);
+        }
+    };
+
+    // Handler for manage group
+    const handleManageGroup = () => {
+        // TODO: Navigate to group management page or open dialog
+        console.log("Manage group");
+    };
+
+    // Handler for create group from direct chat
+    const handleCreateGroup = async () => {
+        try {
+            const friendsResponse = await relationshipService.getFriends();
+            setFriendsList(friendsResponse.data || []);
+            setSelectedFriends([]);
+            setGroupName('');
+            setGroupAvatar(null);
+            setCreateGroupDialogOpen(true);
+        } catch (error) {
+            console.error("Failed to load friends:", error);
+        }
     };
 
     // Press-hold handlers for quick reaction button
@@ -704,29 +888,31 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                         </Box>
                     </Box>
                     <Box sx={{ display: "flex", gap: 0.5, alignItems: "center" }}>
-                        {/* Icon Tạo nhóm - Luôn hiển thị */}
-                        <IconButton
-                            size="small"
-                            onClick={async () => {
-                                try {
-                                    const friendsResponse = await relationshipService.getFriends();
-                                    setFriendsList(friendsResponse.data || []);
-                                    setSelectedFriends([]);
-                                    setGroupName('');
-                                    setGroupAvatar(null);
-                                    setFilterTab('Tất cả');
-                                    setCreateGroupDialogOpen(true);
-                                } catch (error) {
-                                    console.error("Failed to load friends:", error);
-                                }
-                            }}
-                            sx={{
-                                color: "#111827",
-                                "&:hover": { bgcolor: "#f3f4f6" },
-                            }}
-                        >
-                            <GroupAddOutlinedIcon fontSize="small" />
-                        </IconButton>
+                        {/* Icon Tạo nhóm - Chỉ hiển thị khi là DIRECT chat */}
+                        {selectedConversation.type !== "GROUP" && (
+                            <IconButton
+                                size="small"
+                                onClick={async () => {
+                                    try {
+                                        const friendsResponse = await relationshipService.getFriends();
+                                        setFriendsList(friendsResponse.data || []);
+                                        setSelectedFriends([]);
+                                        setGroupName('');
+                                        setGroupAvatar(null);
+                                        setFilterTab('Tất cả');
+                                        setCreateGroupDialogOpen(true);
+                                    } catch (error) {
+                                        console.error("Failed to load friends:", error);
+                                    }
+                                }}
+                                sx={{
+                                    color: "#111827",
+                                    "&:hover": { bgcolor: "#f3f4f6" },
+                                }}
+                            >
+                                <GroupAddOutlinedIcon fontSize="small" />
+                            </IconButton>
+                        )}
                         {/* Icon Add User vào nhóm - Hiển thị khi là DIRECT hoặc GROUP */}
                         {selectedConversation.type === "DIRECT" && (
                             <IconButton
@@ -1036,67 +1222,139 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                         >
                                                             {message.content}
                                                         </Box>
+                                                    ) : message.isRecalled ? (
+                                                        // Tin nhắn đã bị thu hồi
+                                                        <Paper
+                                                            sx={{
+                                                                p: 1.5,
+                                                                bgcolor: isOwn ? 'rgba(0,0,0,0.05)' : '#f0f2f5',
+                                                                color: '#65676b',
+                                                                borderRadius: 4,
+                                                                wordBreak: "break-word",
+                                                                boxShadow: "none",
+                                                                border: 'none',
+                                                                width: 'fit-content',
+                                                                maxWidth: "100%",
+                                                            }}
+                                                        >
+                                                            <Typography fontSize={15} sx={{ lineHeight: 1.4, fontStyle: 'italic' }}>
+                                                                {message.recallType === 'EVERYONE'
+                                                                    ? 'Tin nhắn đã bị thu hồi'
+                                                                    : message.senderId === userId
+                                                                        ? 'Bạn đã gỡ tin nhắn này'
+                                                                        : message.content}
+                                                            </Typography>
+                                                        </Paper>
                                                     ) : message.type === 'IMAGE' && message.attachments && message.attachments.length > 0 ? (
-                                                        // Tin nhắn hình ảnh: hiển thị thumbnail giống Zalo với HD badge và cloud icon
+                                                        // Tin nhắn hình ảnh: hiển thị tối đa 4 ảnh, có overlay nếu > 4
                                                         <Box
                                                             sx={{
-                                                                display: 'flex',
-                                                                flexWrap: 'wrap',
+                                                                display: 'grid',
+                                                                gridTemplateColumns: 'repeat(2, 1fr)',
                                                                 gap: 0.5,
                                                                 maxWidth: 360,
                                                             }}
                                                         >
-                                                            {message.attachments.map((att, idx) => (
-                                                                <Box
-                                                                    key={idx}
-                                                                    sx={{
-                                                                        position: 'relative',
-                                                                        maxWidth: 180,
-                                                                        borderRadius: 2,
-                                                                        overflow: 'hidden',
-                                                                        border: '1px solid rgba(0,0,0,0.08)',
-                                                                    }}
-                                                                >
-                                                                    <img
-                                                                        src={att.url}
-                                                                        alt={att.fileName}
-                                                                        style={{ width: '100%', display: 'block' }}
-                                                                    />
-                                                                    {/* HD Badge */}
+                                                            {message.attachments.slice(0, 4).map((att, idx) => {
+                                                                const isLastImage = idx === 3;
+                                                                const remainingCount = message.attachments!.length - 4;
+                                                                const hasMore = isLastImage && remainingCount > 0;
+
+                                                                return (
                                                                     <Box
+                                                                        key={idx}
+                                                                        onClick={() => {
+                                                                            setLightboxImages(message.attachments!.map(a => ({ src: a.url })));
+                                                                            setLightboxIndex(idx);
+                                                                            setLightboxOpen(true);
+                                                                        }}
                                                                         sx={{
-                                                                            position: 'absolute',
-                                                                            top: 4,
-                                                                            left: 4,
-                                                                            bgcolor: 'rgba(0,0,0,0.6)',
-                                                                            color: 'white',
-                                                                            px: 0.75,
-                                                                            py: 0.25,
-                                                                            borderRadius: 1,
-                                                                            fontSize: 10,
-                                                                            fontWeight: 600,
+                                                                            position: 'relative',
+                                                                            maxWidth: 180,
+                                                                            borderRadius: 2,
+                                                                            overflow: 'hidden',
+                                                                            border: '1px solid rgba(0,0,0,0.08)',
+                                                                            cursor: 'pointer',
+                                                                            '&:hover': {
+                                                                                opacity: 0.9,
+                                                                            },
                                                                         }}
                                                                     >
-                                                                        HD
+                                                                        <Image
+                                                                            src={att.url}
+                                                                            alt={att.fileName}
+                                                                            style={{ width: '100%', aspectRatio: '1 / 1', objectFit: 'cover' }}
+                                                                            width={200}
+                                                                            height={200}
+                                                                        />
+
+                                                                        {/* Overlay cho ảnh thứ 4 nếu còn nhiều ảnh */}
+                                                                        {hasMore && (
+                                                                            <Box
+                                                                                sx={{
+                                                                                    position: 'absolute',
+                                                                                    top: 0,
+                                                                                    left: 0,
+                                                                                    right: 0,
+                                                                                    bottom: 0,
+                                                                                    bgcolor: 'rgba(0,0,0,0.6)',
+                                                                                    display: 'flex',
+                                                                                    alignItems: 'center',
+                                                                                    justifyContent: 'center',
+                                                                                }}
+                                                                            >
+                                                                                <Typography
+                                                                                    sx={{
+                                                                                        color: 'white',
+                                                                                        fontSize: 32,
+                                                                                        fontWeight: 600,
+                                                                                    }}
+                                                                                >
+                                                                                    +{remainingCount}
+                                                                                </Typography>
+                                                                            </Box>
+                                                                        )}
+
+                                                                        {/* HD Badge */}
+                                                                        {!hasMore && (
+                                                                            <Box
+                                                                                sx={{
+                                                                                    position: 'absolute',
+                                                                                    top: 4,
+                                                                                    left: 4,
+                                                                                    bgcolor: 'rgba(0,0,0,0.6)',
+                                                                                    color: 'white',
+                                                                                    px: 0.75,
+                                                                                    py: 0.25,
+                                                                                    borderRadius: 1,
+                                                                                    fontSize: 10,
+                                                                                    fontWeight: 600,
+                                                                                }}
+                                                                            >
+                                                                                HD
+                                                                            </Box>
+                                                                        )}
+                                                                        {/* Cloud Icon */}
+                                                                        {!hasMore && (
+                                                                            <Box
+                                                                                sx={{
+                                                                                    position: 'absolute',
+                                                                                    bottom: 4,
+                                                                                    left: 4,
+                                                                                    bgcolor: 'rgba(255,255,255,0.9)',
+                                                                                    borderRadius: '50%',
+                                                                                    p: 0.5,
+                                                                                    display: 'flex',
+                                                                                    alignItems: 'center',
+                                                                                    justifyContent: 'center',
+                                                                                }}
+                                                                            >
+                                                                                <CloudUploadIcon sx={{ fontSize: 14, color: '#4b5563' }} />
+                                                                            </Box>
+                                                                        )}
                                                                     </Box>
-                                                                    {/* Cloud Icon */}
-                                                                    <Box
-                                                                        sx={{
-                                                                            position: 'absolute',
-                                                                            bottom: 4,
-                                                                            left: 4,
-                                                                            bgcolor: 'rgba(255,255,255,0.9)',
-                                                                            borderRadius: '50%',
-                                                                            p: 0.5,
-                                                                            display: 'flex',
-                                                                            alignItems: 'center',
-                                                                            justifyContent: 'center',
-                                                                        }}
-                                                                    >
-                                                                        <CloudUploadIcon sx={{ fontSize: 14, color: '#4b5563' }} />
-                                                                    </Box>
-                                                                </Box>
-                                                            ))}
+                                                                );
+                                                            })}
                                                         </Box>
                                                     ) : message.type === 'FILE' && message.attachments && message.attachments.length > 0 ? (
                                                         // Tin nhắn file: hiển thị dạng thẻ file giống Zalo
@@ -1111,7 +1369,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                             {message.attachments.map((att, idx) => {
                                                                 const fileExists = att.url && att.url.trim() !== '';
                                                                 const fileExtension = att.fileName?.split('.').pop()?.toUpperCase() || '';
-                                                                
+
                                                                 return (
                                                                     <Paper
                                                                         key={idx}
@@ -1151,7 +1409,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                                         >
                                                                             {getFileIcon(att.fileName || '', att.mediaType)}
                                                                         </Box>
-                                                                        
+
                                                                         {/* File Info */}
                                                                         <Box sx={{ flex: 1, minWidth: 0 }}>
                                                                             <Typography
@@ -1159,8 +1417,9 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                                                 fontWeight={600}
                                                                                 noWrap
                                                                                 sx={{ color: '#111827', mb: 0.25 }}
+                                                                                title={att.fileName ? decodeURIComponent(att.fileName) : 'File không có tên'}
                                                                             >
-                                                                                {att.fileName || 'File không có tên'}
+                                                                                {att.fileName ? decodeURIComponent(att.fileName) : 'File không có tên'}
                                                                             </Typography>
                                                                             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
                                                                                 <Typography
@@ -1194,7 +1453,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                                                 )}
                                                                             </Box>
                                                                         </Box>
-                                                                        
+
                                                                         {/* Download Icon */}
                                                                         {fileExists && (
                                                                             <IconButton
@@ -1327,14 +1586,14 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                         }
                     }}
                 >
-                    {menuAnchor.message?.senderId === userId && menuAnchor.message?.type !== 'EMOJI' && canEditOrDelete && (
+                    {menuAnchor.message?.senderId === userId && menuAnchor.message?.type !== 'EMOJI' && canEditOrDelete && !menuAnchor.message?.isRecalled && (
                         <MenuItem onClick={() => menuAnchor.message && handleStartEdit(menuAnchor.message)}>
                             <EditIcon sx={{ fontSize: 18, mr: 1.5, color: '#65676b' }} />
                             Chỉnh sửa
                         </MenuItem>
                     )}
-                    {menuAnchor.message?.senderId === userId && canEditOrDelete && (
-                        <MenuItem onClick={handleCloseMenu}>
+                    {menuAnchor.message?.senderId === userId && canEditOrDelete && !menuAnchor.message?.isRecalled && (
+                        <MenuItem onClick={handleOpenRecallModal}>
                             <DeleteIcon sx={{ fontSize: 18, mr: 1.5, color: '#65676b' }} />
                             Thu hồi
                         </MenuItem>
@@ -1493,7 +1752,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                         accept="image/*"
                         onChange={handleFileSelect}
                     />
-                    
+
                     {/* Edit mode header */}
                     {editingMessageId && (
                         <Box sx={{
@@ -1531,14 +1790,20 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                         >
                             <IconButton
                                 size="small"
-                                onClick={() => imageInputRef.current?.click()}
+                                onClick={() => {
+                                    imageInputRef.current?.click();
+                                    setTypeMessage(MessageType.IMAGE);
+                                }}
                                 sx={{ color: "#4b5563", "&:hover": { bgcolor: "rgba(0,0,0,0.05)" } }}
                             >
                                 <InsertPhotoIcon fontSize="small" />
                             </IconButton>
                             <IconButton
                                 size="small"
-                                onClick={() => fileInputRef.current?.click()}
+                                onClick={() => {
+                                    fileInputRef.current?.click();
+                                    setTypeMessage(MessageType.FILE);
+                                }}
                                 sx={{ color: "#4b5563", "&:hover": { bgcolor: "rgba(0,0,0,0.05)" } }}
                             >
                                 <AttachFileIcon fontSize="small" />
@@ -1554,8 +1819,8 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                             {/* Z icon - Icon đặc biệt của Zalo */}
                             <IconButton
                                 size="small"
-                                sx={{ 
-                                    color: "#4b5563", 
+                                sx={{
+                                    color: "#4b5563",
                                     "&:hover": { bgcolor: "rgba(0,0,0,0.05)" },
                                     border: "1px dashed #9ca3af",
                                     borderRadius: 1,
@@ -1655,10 +1920,10 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                 <CheckCircleIcon fontSize="small" />
                             </IconButton>
                         ) : newMessage.trim() ? (
-                            <IconButton 
-                                onClick={handleSendMessage} 
-                                size="small" 
-                                sx={{ 
+                            <IconButton
+                                onClick={handleSendMessage}
+                                size="small"
+                                sx={{
                                     color: "#1877f2",
                                     width: 36,
                                     height: 36,
@@ -1773,10 +2038,10 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                     {/* Emoji Picker Content */}
                     {emojiPickerTab === 'EMOJI' && (
                         <Box sx={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', bgcolor: '#f0f2f5' }}>
-                            <Box 
-                                sx={{ 
-                                    flex: 1, 
-                                    overflow: 'auto', 
+                            <Box
+                                sx={{
+                                    flex: 1,
+                                    overflow: 'auto',
                                     p: 1.5,
                                     '& .emoji-mart': {
                                         bgcolor: 'transparent',
@@ -2140,9 +2405,8 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                         setGroupName('');
                                         setGroupAvatar(null);
                                         setFilterTab('Tất cả');
-                                    } catch (error: any) {
-                                        console.error("Failed to create group:", error);
-                                        alert(error?.response?.data?.message || "Không thể tạo nhóm. Vui lòng thử lại.");
+                                    } catch (error) {
+                                        console.error("Failed to create group:", error + "");
                                     } finally {
                                         setIsCreatingGroup(false);
                                     }
@@ -2160,21 +2424,53 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                 </DialogContent>
             </Dialog>
 
+            {/* Recall Message Modal */}
+            <RecallMessageModal
+                open={recallMessageModalOpen}
+                onClose={handleCloseRecallModal}
+                messageId={recallMessageId || ''}
+                conversationId={selectedConversation._id}
+                isSender={recallMessageSenderId === userId}
+                socketChat={socketChat}
+            />
+
             {/* Chat Info Sidebar */}
-            <ChatInfoSidebar
+            <NewChatInfoSidebar
                 isOpen={sidebarOpen}
                 onClose={() => setSidebarOpen(false)}
-                conversation={selectedConversation}
-                currentQuickReaction={quickReaction}
-                onQuickReactionChange={handleQuickReactionChange}
-                currentTheme={chatThemeId}
-                onThemeChange={handleThemeChange}
+                conversation={{
+                    _id: selectedConversation._id,
+                    fullName: selectedConversation.fullName,
+                    avatar: selectedConversation.avatar,
+                    status: selectedConversation.status,
+                    otherId: selectedConversation.otherId,
+                    lastActive: selectedConversation.lastActive,
+                    nickname: selectedConversation.nickname,
+                    type: selectedConversation.type,
+                    participantsCount: selectedConversation.participantsCount,
+                    creator: selectedConversation.creator,
+                }}
                 userId={userId}
-                userFullName={userFullName}
-                userAvatar={userAvatar}
-                socketChat={socketChat}
-                socketRelationship={socketRelationship}
                 isMuted={selectedConversation.isMuted}
+                onMuteToggle={handleMuteToggle}
+                onPinToggle={handlePinToggle}
+                onCreateGroup={handleCreateGroup}
+                onAddMember={handleAddMember}
+                onManageGroup={handleManageGroup}
+                onDeleteHistory={handleDeleteHistory}
+                onLeaveGroup={handleLeaveGroup}
+                onReport={handleReport}
+            />
+
+            {/* Lightbox for image gallery */}
+            <Lightbox
+                open={lightboxOpen}
+                close={() => setLightboxOpen(false)}
+                slides={lightboxImages}
+                index={lightboxIndex}
+                on={{
+                    view: ({ index }) => setLightboxIndex(index),
+                }}
             />
         </Box>
     );
