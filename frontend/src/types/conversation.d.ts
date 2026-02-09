@@ -47,6 +47,8 @@ export interface ConversationResponseData {
         isAdmin: boolean;
         nickname: string;
         isMuted?: boolean;
+        kickedAt?: Date;
+        leftAt?: Date;
     }>;
     lastMessage?: {
         _id: string;

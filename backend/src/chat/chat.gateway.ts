@@ -1177,7 +1177,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         return { success: false, error: 'Không thể tạo nhóm' };
       }
 
-      // Create system message immediately
+      // Create system message immediately (also updates lastMessage + lastMessageAt)
       const user = await this.accountModel.findById(userId);
       const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
       const groupName = newGroup.nickname || '';
@@ -1186,13 +1186,6 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         `Nhóm ${groupName} vừa được ${userName} tạo.`
       );
       console.log('📝 System message created:', systemMsg._id);
-
-      // Update conversation's lastMessage
-      await this.conversationService.updateLastMessage(
-        newGroup._id.toString(),
-        systemMsg._id.toString()
-      );
-      console.log('💬 Updated conversation lastMessage');
 
       // Refetch conversation with populated lastMessage
       const updatedGroup = await this.conversationService.findById(newGroup._id.toString());

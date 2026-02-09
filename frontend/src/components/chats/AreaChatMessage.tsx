@@ -699,6 +699,13 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
             }
         };
 
+        // Listen for member added
+        const handleMemberAdded = () => {
+            console.log('👥 Member added to conversation');
+            // System message will be received via message:new event
+            // Conversation data will be updated by parent component
+        };
+
         // Listen for message recalled
         const handleMessageRecalled = (data: { messageId: string; conversationId: string; recallType: RecallType }) => {
             if (data.conversationId === selectedConversation._id) {
@@ -761,6 +768,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         socketChat.on("message:hidden", handleMessageHidden);
         socketChat.on("conversation:quickReactionUpdated", handleQuickReactionUpdated);
         socketChat.on("conversation:themeUpdated", handleThemeUpdated);
+        socketChat.on("conversation:member:added", handleMemberAdded);
 
         return () => {
             socketChat.off("message:new", handleNewMessage);
@@ -770,6 +778,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
             socketChat.off("message:hidden", handleMessageHidden);
             socketChat.off("conversation:quickReactionUpdated", handleQuickReactionUpdated);
             socketChat.off("conversation:themeUpdated", handleThemeUpdated);
+            socketChat.off("conversation:member:added", handleMemberAdded);
         };
     }, [socketChat, selectedConversation._id, queryClient, handleMessageReacted, handleMessageEdited, userId]);
 
@@ -921,13 +930,33 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
     const handleAddMember = async () => {
         try {
             const friendsResponse = await relationshipService.getFriends();
-            setFriendsList(friendsResponse.data || []);
+            // Filter out friends who are already in the conversation
+            const existingMemberIds = selectedConversation.participants?.map(p => p.user._id) || [];
+            const availableFriends = (friendsResponse.data || []).filter(
+                friend => !existingMemberIds.includes(friend._id)
+            );
+            setFriendsList(availableFriends);
             setSelectedFriends([]);
             setAddMemberDialogOpen(true);
         } catch (error) {
             console.error("Failed to load friends:", error);
         }
     };
+    const handleOpenDialogAddmember = async () => {
+        const friendsResponse = await relationshipService.getFriends();
+        const resdata = friendsResponse.data || [];
+        const currentActiveConversation = selectedConversation;
+        if (currentActiveConversation.type !== "GROUP") {
+            // Không cho thêm thành viên vào cuộc trò chuyện trực tiếp
+            return;
+        }
+        const currentMembers = currentActiveConversation.participants?.map(p => p.user._id) || [];
+        const availableFriends = resdata.filter(
+            friend => !currentMembers.includes(friend._id)
+        );
+        setFriendsList(availableFriends);
+        setAddMemberDialogOpen(true);
+    }
 
     // Handler for manage group
     const handleManageGroup = () => {
@@ -1161,10 +1190,8 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                 size="small"
                                 onClick={async () => {
                                     try {
-                                        const friendsResponse = await relationshipService.getFriends();
-                                        setFriendsList(friendsResponse.data || []);
-                                        setSelectedFriends([]);
-                                        setAddMemberDialogOpen(true);
+
+                                        handleOpenDialogAddmember();
                                     } catch (error) {
                                         console.error("Failed to load friends:", error);
                                     }
@@ -2454,24 +2481,30 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                 variant="contained"
                                 disabled={selectedFriends.length === 0 || isAddingMembers}
                                 onClick={async () => {
-                                    if (selectedFriends.length === 0) return;
+                                    if (selectedFriends.length === 0 || !socketChat) return;
                                     setIsAddingMembers(true);
                                     try {
-                                        // Nếu là DIRECT, cần convert thành GROUP trước
-                                        // Tạm thời thêm từng thành viên
+                                        // Add members one by one using socket
                                         for (const friendId of selectedFriends) {
-                                            await conversationService.addMemberToConversation(
-                                                selectedConversation._id,
-                                                friendId
-                                            );
+                                            const result = await new Promise<{ success: boolean; error?: string }>((resolve) => {
+                                                socketChat.emit(
+                                                    'conversation:member:add',
+                                                    { conversationId: selectedConversation._id, newUserId: friendId },
+                                                    (response: { success: boolean; error?: string }) => resolve(response)
+                                                );
+                                            });
+
+                                            if (!result.success) {
+                                                throw new Error(result.error || 'Không thể thêm thành viên');
+                                            }
                                         }
-                                        // Reload page để cập nhật conversation
-                                        router.refresh();
+
+                                        toast.success(`Đã thêm ${selectedFriends.length} thành viên vào nhóm`);
                                         setAddMemberDialogOpen(false);
                                         setSelectedFriends([]);
                                     } catch (error) {
                                         console.error("Failed to add members:", error);
-                                        toast.error("Không thể thêm thành viên. Vui lòng thử lại.");
+                                        toast.error((error as Error)?.message || "Không thể thêm thành viên. Vui lòng thử lại.");
                                     } finally {
                                         setIsAddingMembers(false);
                                     }

@@ -383,16 +383,7 @@ export default function ChatSidebar({
                             },
                         }}
                     />
-                    <IconButton
-                        size="small"
-                        sx={{
-                            bgcolor: '#e5efff',
-                            color: '#1d4ed8',
-                            '&:hover': { bgcolor: '#d6e4ff' },
-                        }}
-                    >
-                        <PersonAddOutlinedIcon fontSize="small" />
-                    </IconButton>
+
                     <IconButton
                         size="small"
                         onClick={async () => {

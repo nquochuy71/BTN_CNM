@@ -306,6 +306,15 @@ export class ChatService {
     });
     const saved = await message.save();
     console.log('✅ System message created:', saved._id, content);
+
+    // Update lastMessage + lastMessageAt để conversation sort đúng
+    await this.conversationModel
+      .updateOne(
+        { _id: conversationId },
+        { $set: { lastMessage: saved._id, lastMessageAt: new Date() } }
+      )
+      .exec();
+
     return saved;
   }
 

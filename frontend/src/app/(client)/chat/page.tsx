@@ -416,20 +416,66 @@ export default function ChatPage() {
         // Handle conversation created (new group)
         const handleConversationCreated = async () => {
             console.log('🆕 New conversation created, refetching...');
-            // Refetch to get the complete conversation with lastMessage
             await refetchConversations();
+        };
+
+        // Handle member added - update participantsCount + refetch
+        const handleMemberAdded = async (data: { conversation: any; newUserId: string }) => {
+            console.log('👥 Member added, refetching conversations...');
+            await refetchConversations();
+            // Update selectedConversation nếu đang xem conversation đó
+            if (selectedConversation && data.conversation && data.conversation._id === selectedConversation._id) {
+                setSelectConversation((prev: any) => prev ? {
+                    ...prev,
+                    participantsCount: data.conversation.participants?.length || (prev.participantsCount + 1),
+                    participants: data.conversation.participants?.map((p: any) => ({
+                        user: {
+                            _id: p.user?._id || p.user,
+                            avatar: p.user?.avatar,
+                            firstName: p.user?.firstName,
+                            lastName: p.user?.lastName,
+                            username: p.user?.username,
+                        }
+                    })),
+                } : prev);
+            }
+        };
+
+        // Handle member removed - update participantsCount + refetch
+        const handleMemberRemoved = async (data: { conversation: any; removedUserId: string }) => {
+            console.log('👥 Member removed, refetching conversations...');
+            await refetchConversations();
+            if (selectedConversation && data.conversation && data.conversation._id === selectedConversation._id) {
+                setSelectConversation((prev: any) => prev ? {
+                    ...prev,
+                    participantsCount: data.conversation.participants?.length || Math.max(0, (prev.participantsCount || 0) - 1),
+                    participants: data.conversation.participants?.map((p: any) => ({
+                        user: {
+                            _id: p.user?._id || p.user,
+                            avatar: p.user?.avatar,
+                            firstName: p.user?.firstName,
+                            lastName: p.user?.lastName,
+                            username: p.user?.username,
+                        }
+                    })),
+                } : prev);
+            }
         };
 
         socketChat.on("message:new", handleNewMessage);
         socketChat.on("conversation:read", handleConversationRead);
         socketChat.on("conversation:muted", handleConversationMuted);
         socketChat.on("conversation:created", handleConversationCreated);
+        socketChat.on("conversation:member:added", handleMemberAdded);
+        socketChat.on("conversation:member:removed", handleMemberRemoved);
 
         return () => {
             socketChat.off("message:new", handleNewMessage);
             socketChat.off("conversation:read", handleConversationRead);
             socketChat.off("conversation:muted", handleConversationMuted);
             socketChat.off("conversation:created", handleConversationCreated);
+            socketChat.off("conversation:member:added", handleMemberAdded);
+            socketChat.off("conversation:member:removed", handleMemberRemoved);
         };
     }, [socketChat, user?.id, queryClient, selectedConversation, listConversation, refetchConversations]);
 
