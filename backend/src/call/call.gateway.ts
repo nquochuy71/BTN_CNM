@@ -32,19 +32,22 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   private logger = new Logger('CallGateway');
 
-  // Track active calls: Map<conversationId:callerId:calleeId, callData>
-  private activeCalls = new Map<string, {
-    startTime: number;
-    callerId: string;
-    calleeId: string;
-    callType: 'video' | 'audio';
-    answered: boolean;
-    answerTime?: number;
-  }>();
+  // Track active calls: Map<conversationId, callData>
+  private activeCalls = new Map<
+    string,
+    {
+      startTime: number;
+      callerId: string;
+      callType: 'video' | 'audio';
+      answered: boolean;
+      answerTime?: number;
+      isGroup: boolean;
+    }
+  >();
 
   constructor(
     @InjectModel(Message.name) private readonly messageModel: Model<Message>,
-    @InjectModel(Conversation.name) private readonly conversationModel: Model<Conversation>,
+    @InjectModel(Conversation.name) private readonly conversationModel: Model<Conversation>
   ) {}
 
   async handleConnection(client: Socket) {
@@ -84,14 +87,17 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const targetUserId = data.targetUserId;
     this.logger.log(`User ${callerId} calling ${targetUserId}`);
 
-    // Track this call
-    const callKey = `${data.conversationId}:${callerId}:${targetUserId}`;
-    this.activeCalls.set(callKey, {
+    // Check if conversation is GROUP
+    const conversation = await this.conversationModel.findById(data.conversationId);
+    const isGroup = conversation?.type === 'GROUP';
+
+    // Track this call (use conversationId as key)
+    this.activeCalls.set(data.conversationId, {
       startTime: Date.now(),
       callerId,
-      calleeId: targetUserId,
       callType: data.callType,
       answered: false,
+      isGroup,
     });
 
     this.server.to(`user:${targetUserId}`).emit('call:incoming', {
@@ -111,8 +117,7 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.logger.log(`User ${answererId} answered call from ${callerId}`);
 
     // Mark call as answered and update start time for duration tracking
-    const callKey = `${conversationId}:${callerId}:${answererId}`;
-    const callData = this.activeCalls.get(callKey);
+    const callData = this.activeCalls.get(conversationId);
     if (callData) {
       callData.answered = true;
       callData.answerTime = Date.now();
@@ -130,12 +135,12 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const callerId = data.callerId;
     const conversationId = data.conversationId;
 
-    // Find and remove the call from activeCalls
-    const callKey = `${conversationId}:${callerId}:${rejecterId}`;
-    const callData = this.activeCalls.get(callKey);
-    
-    if (callData) {
-      // Create CALL message for rejected call
+    // Get call data
+    const callData = this.activeCalls.get(conversationId);
+
+    // For GROUP calls, don't create REJECTED message (other members may still join)
+    // Only create REJECTED message for DIRECT calls
+    if (callData && !callData.isGroup) {
       try {
         const message = await this.messageModel.create({
           conversationId: new Types.ObjectId(conversationId),
@@ -154,17 +159,20 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
           updatedAt: new Date(),
         });
 
+        // Emit to chat namespace so frontend displays the message
+        this.server.of('/').to(`room:${conversationId}`).emit('message:new', message);
+
         this.logger.log(`Created CALL message for rejected call: ${message._id}`);
       } catch (error) {
         this.logger.error('Error creating call message:', error);
       }
 
-      this.activeCalls.delete(callKey);
+      this.activeCalls.delete(conversationId);
     }
 
-    this.server.to(`user:${data.callerId}`).emit('call:rejected', {
+    this.server.to(`user:${callerId}`).emit('call:rejected', {
       rejecterId,
-      conversationId: data.conversationId,
+      conversationId,
       reason: data.reason || 'declined',
     });
     return { success: true };
@@ -175,15 +183,8 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const targetUserId = data.targetUserId;
     const conversationId = data.conversationId;
 
-    // Find the call (could be either direction)
-    let callKey = `${conversationId}:${userId}:${targetUserId}`;
-    let callData = this.activeCalls.get(callKey);
-    
-    if (!callData) {
-      // Try reverse direction (if callee ends the call)
-      callKey = `${conversationId}:${targetUserId}:${userId}`;
-      callData = this.activeCalls.get(callKey);
-    }
+    // Get call data
+    const callData = this.activeCalls.get(conversationId);
 
     if (callData) {
       try {
@@ -217,12 +218,17 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
           updatedAt: new Date(),
         });
 
-        this.logger.log(`Created CALL message: ${message._id}, status: ${callStatus}, duration: ${callDuration || 0}s`);
+        // Emit to chat namespace so frontend displays the message
+        this.server.of('/').to(`room:${conversationId}`).emit('message:new', message);
+
+        this.logger.log(
+          `Created CALL message: ${message._id}, status: ${callStatus}, duration: ${callDuration || 0}s`
+        );
       } catch (error) {
         this.logger.error('Error creating call message:', error);
       }
 
-      this.activeCalls.delete(callKey);
+      this.activeCalls.delete(conversationId);
     }
 
     this.server.to(`user:${targetUserId}`).emit('call:ended', {
