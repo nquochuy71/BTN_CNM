@@ -29,6 +29,19 @@ interface SelectedConversation {
   myNickname?: string;
   isMuted?: boolean;
   theme?: string;
+  type?: "DIRECT" | "GROUP";
+  participantsCount?: number;
+  creator?: string;
+  groupName?: string;
+  participants?: Array<{
+    user: {
+      _id: string;
+      avatar?: string;
+      firstName?: string;
+      lastName?: string;
+      username: string;
+    };
+  }>;
 }
 
 export default function ChatWithIdPage() {
@@ -76,24 +89,48 @@ export default function ChatWithIdPage() {
 
     const conversation = listConversation.data.find(c => c._id === conversationId);
     if (conversation) {
+      const isGroup = conversation.type === 'GROUP';
       const otherParticipant = conversation.participants.find(p => p.user._id !== user?.id);
       const myParticipant = conversation.participants.find(p => p.user._id === user?.id);
       const chatUser = otherParticipant?.user;
-      const fullName = `${chatUser?.firstName || ''} ${chatUser?.lastName || ''}`;
-
-      setSelectConversation({
-        _id: conversation._id,
-        fullName,
-        avatar: chatUser?.avatar || `https://ui-avatars.com/api/?name=${chatUser?.username?.[0] || 'U'}&background=1877f2&color=fff`,
-        status: chatUser?.status === 'ACTIVE' ? 'online' : 'offline',
-        otherId: chatUser?._id || '',
-        lastActive: chatUser?.lastActive,
-        quickReaction: conversation.quickReaction,
-        nickname: otherParticipant?.nickname,
-        myNickname: myParticipant?.nickname,
-        isMuted: myParticipant?.isMuted,
-        theme: conversation.theme,
-      });
+      
+      if (isGroup) {
+        // GROUP conversation
+        setSelectConversation({
+          _id: conversation._id,
+          fullName: conversation.nickname || 'Nhóm chat',
+          avatar: conversation.avatar || '',
+          status: 'offline',
+          otherId: chatUser?._id || '',
+          quickReaction: conversation.quickReaction,
+          nickname: otherParticipant?.nickname,
+          myNickname: myParticipant?.nickname,
+          isMuted: myParticipant?.isMuted,
+          theme: conversation.theme,
+          type: 'GROUP',
+          participantsCount: conversation.participants.length,
+          creator: conversation.creator,
+          groupName: conversation.nickname || 'Nhóm chat',
+          participants: conversation.participants,
+        });
+      } else {
+        // DIRECT conversation  
+        const fullName = `${chatUser?.firstName || ''} ${chatUser?.lastName || ''}`;
+        setSelectConversation({
+          _id: conversation._id,
+          fullName,
+          avatar: chatUser?.avatar || `https://ui-avatars.com/api/?name=${chatUser?.username?.[0] || 'U'}&background=1877f2&color=fff`,
+          status: chatUser?.status === 'ACTIVE' ? 'online' : 'offline',
+          otherId: chatUser?._id || '',
+          lastActive: chatUser?.lastActive,
+          quickReaction: conversation.quickReaction,
+          nickname: otherParticipant?.nickname,
+          myNickname: myParticipant?.nickname,
+          isMuted: myParticipant?.isMuted,
+          theme: conversation.theme,
+          type: 'DIRECT',
+        });
+      }
     }
   }, [conversationId, listConversation, isLoadingConversations, user?.id]);
 
@@ -181,17 +218,35 @@ export default function ChatWithIdPage() {
       });
 
       if (conversation) {
-        const otherParticipant = conversation.participants.find(p => p.user._id !== user?.id);
-        if (otherParticipant) {
-          const otherUser = otherParticipant.user;
-          const otherFullName = `${otherUser.firstName || ''} ${otherUser.lastName || ''}`.trim() || otherUser.username || "";
+        if (conversation.type === 'GROUP') {
+          // Nếu là nhóm
           setSelectConversation({
             _id: conversation._id,
-            fullName: otherFullName,
-            avatar: otherUser.avatar || "",
-            status: otherUser.status === "ACTIVE" ? "online" : "offline",
-            otherId: otherUser._id,
+            fullName: conversation.nickname || 'Nhóm chat',
+            avatar: conversation.avatar || "",
+            status: "offline",
+            otherId: data.callerId,
+            type: "GROUP",
+            participantsCount: conversation.participants.length,
+            creator: conversation.creator,
+            groupName: conversation.nickname || 'Nhóm chat',
+            participants: conversation.participants,
           });
+        } else {
+          // Nếu là DIRECT chat
+          const otherParticipant = conversation.participants.find(p => p.user._id !== user?.id);
+          if (otherParticipant) {
+            const otherUser = otherParticipant.user;
+            const otherFullName = `${otherUser.firstName || ''} ${otherUser.lastName || ''}`.trim() || otherUser.username || "";
+            setSelectConversation({
+              _id: conversation._id,
+              fullName: otherFullName,
+              avatar: otherUser.avatar || "",
+              status: otherUser.status === "ACTIVE" ? "online" : "offline",
+              otherId: otherUser._id,
+              type: "DIRECT",
+            });
+          }
         }
       }
 

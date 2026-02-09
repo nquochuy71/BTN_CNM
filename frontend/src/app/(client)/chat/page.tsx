@@ -29,6 +29,19 @@ interface SelectedConversation {
     myNickname?: string;
     isMuted?: boolean;
     theme?: string;
+    type?: "DIRECT" | "GROUP";
+    participantsCount?: number;
+    creator?: string;
+    groupName?: string;
+    participants?: Array<{
+        user: {
+            _id: string;
+            avatar?: string;
+            firstName?: string;
+            lastName?: string;
+            username: string;
+        };
+    }>;
 }
 
 export default function ChatPage() {
@@ -162,17 +175,42 @@ export default function ChatPage() {
 
             // Tự động select conversation của người gọi để hiện đúng tên khi accept
             if (conversation) {
-                const otherParticipant = conversation.participants.find(p => p.user._id !== user?.id);
-                if (otherParticipant) {
-                    const otherUser = otherParticipant.user;
-                    const otherFullName = `${otherUser.firstName || ''} ${otherUser.lastName || ''}`.trim() || otherUser.username || "";
+                if (conversation.type === 'GROUP') {
+                    // Nếu là nhóm
                     setSelectConversation({
                         _id: conversation._id,
-                        fullName: otherFullName,
-                        avatar: otherUser.avatar || "",
-                        status: otherUser.status === "online" ? "online" : "offline",
-                        otherId: otherUser._id,
+                        fullName: conversation.nickname || 'Nhóm chat',
+                        avatar: conversation.avatar || "",
+                        status: "offline",
+                        otherId: data.callerId,
+                        type: "GROUP",
+                        participantsCount: conversation.participants.length,
+                        creator: conversation.creator,
+                        groupName: conversation.nickname || 'Nhóm chat',
+                        participants: conversation.participants as Array<{
+                            user: {
+                                _id: string;
+                                avatar?: string;
+                                firstName?: string;
+                                lastName?: string;
+                                username: string;
+                            };
+                        }>,
                     });
+                } else {
+                    // Nếu là DIRECT chat
+                    const otherParticipant = conversation.participants.find(p => p.user._id !== user?.id);
+                    if (otherParticipant) {
+                        const otherUser = otherParticipant.user;
+                        const otherFullName = `${otherUser.firstName || ''} ${otherUser.lastName || ''}`.trim() || otherUser.username || "";
+                        setSelectConversation({
+                            _id: conversation._id,
+                            fullName: otherFullName,
+                            avatar: otherUser.avatar || "",
+                            status: otherUser.status === "online" ? "online" : "offline",
+                            otherId: otherUser._id,
+                        });
+                    }
                 }
             }
 

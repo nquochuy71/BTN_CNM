@@ -60,6 +60,15 @@ interface ChatSidebarProps {
         type?: "DIRECT" | "GROUP";
         participantsCount?: number;
         creator?: string;
+        participants?: Array<{
+            user: {
+                _id: string;
+                avatar?: string;
+                firstName?: string;
+                lastName?: string;
+                username: string;
+            };
+        }>;
     }) => void;
 }
 
@@ -164,12 +173,8 @@ export default function ChatSidebar({
     };
 
     const renderGroupAvatar = (conversation: ConversationResponseData) => {
-        const participants = conversation.participants
-            .filter(p => p.user._id !== user?.id)
-            .slice(0, 3);
-        const remaining =
-            conversation.participants.filter(p => p.user._id !== user?.id).length -
-            participants.length;
+        // Hiển thị TẤT CẢ thành viên (bao gồm cả user)
+        const allParticipants = conversation.participants;
 
         if (conversation.avatar) {
             return (
@@ -180,59 +185,135 @@ export default function ChatSidebar({
             );
         }
 
-        return (
-            <Box
-                sx={{
-                    position: 'relative',
-                    width: 48,
-                    height: 48,
-                }}
-            >
-                {participants.map((p, idx) => {
-                    const positions = [
-                        { top: 0, left: 0 },
-                        { top: 0, right: 0 },
-                        { bottom: 0, left: 0 },
-                    ] as const;
-                    const pos = positions[idx];
-                    return (
+        const itemSize = 22;
+
+        // 2 người: 2 góc
+        if (allParticipants.length === 2) {
+            const positions = [
+                { top: 0, left: 0 },
+                { bottom: 0, right: 0 },
+            ];
+            return (
+                <Box sx={{ position: 'relative', width: 48, height: 48 }}>
+                    {allParticipants.map((p, idx) => (
                         <Avatar
                             key={p.user._id}
                             src={p.user.avatar}
                             sx={{
-                                width: 24,
-                                height: 24,
+                                width: itemSize,
+                                height: itemSize,
                                 position: 'absolute',
-                                ...pos,
+                                ...positions[idx],
                                 border: '2px solid white',
                                 boxSizing: 'content-box',
                             }}
                         />
-                    );
-                })}
-                {remaining > 0 && (
-                    <Box
+                    ))}
+                </Box>
+            );
+        }
+
+        // 3 người: 3 góc tam giác
+        if (allParticipants.length === 3) {
+            const positions = [
+                { top: 0, left: '50%', transform: 'translateX(-50%)' },
+                { bottom: 0, left: 0 },
+                { bottom: 0, right: 0 },
+            ];
+            return (
+                <Box sx={{ position: 'relative', width: 48, height: 48 }}>
+                    {allParticipants.map((p, idx) => (
+                        <Avatar
+                            key={p.user._id}
+                            src={p.user.avatar}
+                            sx={{
+                                width: itemSize,
+                                height: itemSize,
+                                position: 'absolute',
+                                ...positions[idx],
+                                border: '2px solid white',
+                                boxSizing: 'content-box',
+                            }}
+                        />
+                    ))}
+                </Box>
+            );
+        }
+
+        // 4 người: 4 góc, đủ 4 avatar
+        if (allParticipants.length === 4) {
+            const positions = [
+                { top: 0, left: 0 },
+                { top: 0, right: 0 },
+                { bottom: 0, left: 0 },
+                { bottom: 0, right: 0 },
+            ];
+            return (
+                <Box sx={{ position: 'relative', width: 48, height: 48 }}>
+                    {allParticipants.map((p, idx) => (
+                        <Avatar
+                            key={p.user._id}
+                            src={p.user.avatar}
+                            sx={{
+                                width: itemSize,
+                                height: itemSize,
+                                position: 'absolute',
+                                ...positions[idx],
+                                border: '2px solid white',
+                                boxSizing: 'content-box',
+                            }}
+                        />
+                    ))}
+                </Box>
+            );
+        }
+
+        // 5+ người: 4 góc, 3 avatar + số còn lại
+        const positions = [
+            { top: 0, left: 0 },
+            { top: 0, right: 0 },
+            { bottom: 0, left: 0 },
+            { bottom: 0, right: 0 },
+        ];
+        const remaining = allParticipants.length - 3;
+
+        return (
+            <Box sx={{ position: 'relative', width: 48, height: 48 }}>
+                {allParticipants.slice(0, 3).map((p, idx) => (
+                    <Avatar
+                        key={p.user._id}
+                        src={p.user.avatar}
                         sx={{
+                            width: itemSize,
+                            height: itemSize,
                             position: 'absolute',
-                            bottom: 0,
-                            right: 0,
-                            width: 24,
-                            height: 24,
-                            borderRadius: '50%',
-                            bgcolor: '#e4e6eb',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
+                            ...positions[idx],
                             border: '2px solid white',
                             boxSizing: 'content-box',
-                            fontSize: 11,
-                            fontWeight: 600,
-                            color: '#050505',
                         }}
-                    >
-                        +{remaining}
-                    </Box>
-                )}
+                    />
+                ))}
+                {/* Góc thứ 4: số còn lại */}
+                <Box
+                    sx={{
+                        position: 'absolute',
+                        ...positions[3],
+                        width: itemSize,
+                        height: itemSize,
+                        borderRadius: '50%',
+                        bgcolor: '#e4e6eb',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        border: '2px solid white',
+                        boxSizing: 'content-box',
+                        fontSize: 10,
+                        fontWeight: 600,
+                        color: '#050505',
+                    }}
+                >
+                    +{remaining}
+                </Box>
             </Box>
         );
     };
@@ -399,6 +480,8 @@ export default function ChatSidebar({
                             const chatUser = otherParticipant?.user;
                             const otherNickname = otherParticipant?.nickname;
                             const myNickname = myParticipant?.nickname;
+                            
+                            // fullName cho GROUP là tên nhóm, cho DIRECT là tên người kia
                             const fullName = isGroup
                                 ? (conversation.nickname || 'Nhóm chat')
                                 : `${chatUser?.firstName || ''} ${chatUser?.lastName || ''}`;
@@ -421,11 +504,13 @@ export default function ChatSidebar({
                                     selected={isSelected}
                                     onClick={() => {
                                         if (!chatUser && !isGroup) return;
-                                        const otherId = isGroup ? (chatUser?._id || '') : (chatUser?._id || '');
+                                        // Cho GROUP: otherId có thể là empty string (không cần thiết)
+                                        // Cho DIRECT: otherId là ID của người kia
+                                        const otherId = chatUser?._id || '';
 
                                         onSelectConversation({
                                             _id: conversation._id,
-                                            fullName,
+                                            fullName, // Đã đúng: GROUP = tên nhóm, DIRECT = tên người
                                             avatar: isGroup
                                                 ? (conversation.avatar || '')
                                                 : (
@@ -443,6 +528,15 @@ export default function ChatSidebar({
                                             type: conversation.type,
                                             participantsCount: isGroup ? conversation.participants.length : undefined,
                                             creator: conversation.creator,
+                                            participants: isGroup ? conversation.participants.map(p => ({
+                                                user: {
+                                                    _id: p.user._id,
+                                                    avatar: p.user.avatar,
+                                                    firstName: p.user.firstName,
+                                                    lastName: p.user.lastName,
+                                                    username: p.user.username || '',
+                                                }
+                                            })) : undefined,
                                         });
                                     }}
                                     sx={{
