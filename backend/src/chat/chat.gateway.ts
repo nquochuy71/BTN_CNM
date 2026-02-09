@@ -165,7 +165,9 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         roomIds.push(roomId);
       });
       if (roomIds.length > 0) {
-        this.logger.log(`User ${userId} joined ${roomIds.length} conversation room(s): ${roomIds.slice(0, 5).join(', ')}${roomIds.length > 5 ? '...' : ''}`);
+        this.logger.log(
+          `User ${userId} joined ${roomIds.length} conversation room(s): ${roomIds.slice(0, 5).join(', ')}${roomIds.length > 5 ? '...' : ''}`
+        );
       }
 
       // CHECK PENDING CALLS (Persistence)
@@ -664,6 +666,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         // Emit tới tất cả người trong room
         this.server.to(`room:${data.conversationId}`).emit('message:recalled', {
           messageId: data.messageId,
+          conversationId: data.conversationId,
           recallType: 'EVERYONE',
           isRecalled: true,
           content: 'Tin nhắn đã được thu hồi',
