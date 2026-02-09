@@ -1091,6 +1091,93 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
   }
 
+  // Ghim hội thoại cho user
+  @SubscribeMessage('conversation:pin')
+  async handlePinConversation(
+    @MessageBody() data: { conversationId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      const updated = await this.conversationService.pinConversationForUser(
+        data.conversationId,
+        userId
+      );
+
+      // Chỉ emit cho user đó (không phải cả room)
+      client.emit('conversation:pinned', {
+        conversationId: data.conversationId,
+        isPinned: true,
+      });
+
+      return { success: true, conversation: updated };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  // Bỏ ghim hội thoại cho user
+  @SubscribeMessage('conversation:unpin')
+  async handleUnpinConversation(
+    @MessageBody() data: { conversationId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      const updated = await this.conversationService.unpinConversationForUser(
+        data.conversationId,
+        userId
+      );
+
+      client.emit('conversation:pinned', {
+        conversationId: data.conversationId,
+        isPinned: false,
+      });
+
+      return { success: true, conversation: updated };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  // Xóa hội thoại cho user (soft delete)
+  @SubscribeMessage('conversation:delete')
+  async handleDeleteConversation(
+    @MessageBody() data: { conversationId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      await this.conversationService.deleteConversationForUser(
+        data.conversationId,
+        userId
+      );
+
+      // Rời khỏi room
+      client.leave(`room:${data.conversationId}`);
+
+      client.emit('conversation:deleted', {
+        conversationId: data.conversationId,
+      });
+
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
   @SubscribeMessage('conversation:quick-reaction')
   async handleQuickReaction(
     @MessageBody() data: { conversationId: string; emoji: string },
@@ -1690,7 +1777,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
       // Get the pinned message details
       const pinnedMessage = await this.chatService.findMessageById(data.messageId);
-      
+
       // Get user info for notification
       const user = await this.accountModel.findById(userId);
       const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';

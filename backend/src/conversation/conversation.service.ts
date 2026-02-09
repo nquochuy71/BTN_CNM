@@ -303,7 +303,15 @@ export class ConversationService {
     );
     return participant?.isAdmin ?? false;
   }
-  // Kick thành viên khỏi nhóm
+
+  // Helper method to check if user is creator
+  async isUserCreator(conversationId: string, userId: string): Promise<boolean> {
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) return false;
+    return conversation.creator?.toString() === userId;
+  }
+
+  // Kick thành viên khỏi nhóm (creator can kick anyone, deputy can kick non-admin members)
   async removeMember(conversationId: string, adminUserId: string, targetUserId: string) {
     const conversation = await this.conversationModel.findById(conversationId);
     if (!conversation) {
@@ -314,14 +322,24 @@ export class ConversationService {
       throw new BadRequestException('Chỉ có thể kick thành viên từ nhóm chat');
     }
 
+    const isCreator = conversation.creator?.toString() === adminUserId;
     const isAdmin = await this.isUserAdmin(conversationId, adminUserId);
-    if (!isAdmin) {
-      throw new ForbiddenException('Chỉ admin mới có thể kick thành viên');
+    
+    if (!isCreator && !isAdmin) {
+      throw new ForbiddenException('Chỉ trưởng nhóm hoặc phó nhóm mới có thể kick thành viên');
     }
 
     // Cannot kick creator
     if (conversation.creator?.toString() === targetUserId) {
-      throw new ForbiddenException('Không thể kick người tạo nhóm');
+      throw new ForbiddenException('Không thể kick trưởng nhóm');
+    }
+
+    // Deputy can only kick non-admin members
+    if (!isCreator) {
+      const targetIsAdmin = await this.isUserAdmin(conversationId, targetUserId);
+      if (targetIsAdmin) {
+        throw new ForbiddenException('Phó nhóm không thể kick phó nhóm khác');
+      }
     }
 
     const kickedAt = new Date();
@@ -387,10 +405,10 @@ export class ConversationService {
       .exec();
   }
 
-  // Phân quyền admin (tối đa 3 người)
+  // Phân quyền phó nhóm (chỉ trưởng nhóm mới có thể thực hiện, tối đa 3 phó nhóm)
   async updateAdminStatus(
     conversationId: string,
-    adminUserId: string,
+    creatorUserId: string,
     targetUserId: string,
     isAdmin: boolean
   ) {
@@ -403,20 +421,24 @@ export class ConversationService {
       throw new BadRequestException('Chỉ có thể phân quyền trong nhóm chat');
     }
 
-    const currentUserIsAdmin = await this.isUserAdmin(conversationId, adminUserId);
-    if (!currentUserIsAdmin) {
-      throw new ForbiddenException('Chỉ admin mới có thể phân quyền');
+    // Only creator can assign/remove deputy
+    if (conversation.creator?.toString() !== creatorUserId) {
+      throw new ForbiddenException('Chỉ trưởng nhóm mới có thể bổ nhiệm/bãi nhiệm phó nhóm');
+    }
+
+    // Cannot change admin status of creator
+    if (conversation.creator?.toString() === targetUserId) {
+      throw new ForbiddenException('Không thể thay đổi quyền của trưởng nhóm');
     }
 
     if (isAdmin) {
-      const currentAdminCount = conversation.participants.filter((p) => p.isAdmin).length;
-      if (currentAdminCount >= 3) {
-        throw new BadRequestException('Đã đạt giới hạn tối đa 3 admin');
+      // Count current deputies (excluding creator)
+      const currentDeputyCount = conversation.participants.filter(
+        (p) => p.isAdmin && p.user.toString() !== conversation.creator?.toString() && !p.kickedAt && !p.leftAt
+      ).length;
+      if (currentDeputyCount >= 3) {
+        throw new BadRequestException('Đã đạt giới hạn tối đa 3 phó nhóm');
       }
-    }
-
-    if (!isAdmin && conversation.creator?.toString() === targetUserId) {
-      throw new ForbiddenException('Không thể bỏ quyền admin của người tạo nhóm');
     }
 
     return await this.conversationModel
@@ -456,6 +478,16 @@ export class ConversationService {
     const isInConversation = await this.isUserInConversation(conversationId, userId);
     if (!isInConversation) {
       throw new ForbiddenException('Bạn không phải thành viên của cuộc trò chuyện này');
+    }
+
+    // Nếu có setting onlyAdminCanChat, chỉ admin/creator mới được thay đổi
+    if (settings.onlyAdminCanChat !== undefined) {
+      const isCreator = await this.isUserCreator(conversationId, userId);
+      const isAdmin = await this.isUserAdmin(conversationId, userId);
+
+      if (!isCreator && !isAdmin) {
+        throw new ForbiddenException('Chỉ nhóm trưởng hoặc nhóm phó mới có thể thay đổi cài đặt này');
+      }
     }
 
     return await this.conversationModel
@@ -742,5 +774,114 @@ export class ConversationService {
       pinnedBy: conversation.pinnedBy,
       pinnedAt: conversation.pinnedAt,
     };
+  }
+
+  // Pin conversation for a specific user
+  async pinConversationForUser(conversationId: string, userId: string) {
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) {
+      throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+    }
+
+    const isInConversation = await this.isUserInConversation(conversationId, userId);
+    if (!isInConversation) {
+      throw new ForbiddenException('Bạn không phải thành viên của cuộc trò chuyện này');
+    }
+
+    const userObjectId = new Types.ObjectId(userId);
+
+    return await this.conversationModel
+      .findOneAndUpdate(
+        { _id: conversationId, 'participants.user': userObjectId },
+        { $set: { 'participants.$.isPinned': true, 'participants.$.pinnedAt': new Date() } },
+        { new: true }
+      )
+      .populate('participants.user', 'firstName lastName username avatar')
+      .exec();
+  }
+
+  // Unpin conversation for a specific user
+  async unpinConversationForUser(conversationId: string, userId: string) {
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) {
+      throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+    }
+
+    const isInConversation = await this.isUserInConversation(conversationId, userId);
+    if (!isInConversation) {
+      throw new ForbiddenException('Bạn không phải thành viên của cuộc trò chuyện này');
+    }
+
+    const userObjectId = new Types.ObjectId(userId);
+
+    return await this.conversationModel
+      .findOneAndUpdate(
+        { _id: conversationId, 'participants.user': userObjectId },
+        { $set: { 'participants.$.isPinned': false }, $unset: { 'participants.$.pinnedAt': 1 } },
+        { new: true }
+      )
+      .populate('participants.user', 'firstName lastName username avatar')
+      .exec();
+  }
+
+  // Delete conversation history for a specific user (soft delete)
+  async deleteConversationForUser(conversationId: string, userId: string) {
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) {
+      throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+    }
+
+    const isInConversation = await this.isUserInConversation(conversationId, userId);
+    if (!isInConversation) {
+      throw new ForbiddenException('Bạn không phải thành viên của cuộc trò chuyện này');
+    }
+
+    const userObjectId = new Types.ObjectId(userId);
+
+    // Mark conversation as deleted for user
+    return await this.conversationModel
+      .findOneAndUpdate(
+        { _id: conversationId, 'participants.user': userObjectId },
+        { $set: { 'participants.$.deletedAt': new Date() } },
+        { new: true }
+      )
+      .populate('participants.user', 'firstName lastName username avatar')
+      .exec();
+  }
+
+  // Update group settings (only creator or deputy can change)
+  async updateGroupSettings(
+    conversationId: string,
+    userId: string,
+    settings: { onlyAdminCanChat?: boolean; allowMembersToAdd?: boolean }
+  ) {
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) {
+      throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+    }
+
+    if (conversation.type !== 'GROUP') {
+      throw new BadRequestException('Chỉ có thể thay đổi cài đặt nhóm');
+    }
+
+    const isCreator = conversation.creator?.toString() === userId;
+    const isAdmin = await this.isUserAdmin(conversationId, userId);
+    
+    if (!isCreator && !isAdmin) {
+      throw new ForbiddenException('Chỉ trưởng nhóm hoặc phó nhóm mới có thể thay đổi cài đặt');
+    }
+
+    const updateObj: any = {};
+    if (settings.onlyAdminCanChat !== undefined) {
+      updateObj['settings.onlyAdminCanChat'] = settings.onlyAdminCanChat;
+    }
+    if (settings.allowMembersToAdd !== undefined) {
+      updateObj['settings.allowMembersToAdd'] = settings.allowMembersToAdd;
+    }
+
+    return await this.conversationModel
+      .findByIdAndUpdate(conversationId, { $set: updateObj }, { new: true })
+      .populate('participants.user', 'firstName lastName username avatar')
+      .exec();
   }
 }

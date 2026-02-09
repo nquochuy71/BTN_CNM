@@ -42,6 +42,9 @@ export class Conversation {
         leftAt: Date, // Thời điểm thành viên tự rời nhóm (null nếu chưa rời)
         lastReadAt: Date, // Thời điểm đọc tin nhắn cuối cùng
         isMuted: Boolean, // Tắt thông báo cho participant này
+        isPinned: Boolean, // Ghim hội thoại cho user này
+        pinnedAt: Date, // Thời điểm ghim
+        deletedAt: Date, // Thời điểm user xóa hội thoại (soft delete)
       },
     ],
   })
@@ -55,6 +58,9 @@ export class Conversation {
       leftAt?: Date; // Thời điểm thành viên tự rời nhóm
       lastReadAt?: Date; // Thời điểm đọc tin nhắn cuối cùng
       isMuted?: boolean; // Tắt thông báo
+      isPinned?: boolean; // Ghim hội thoại
+      pinnedAt?: Date; // Thời điểm ghim
+      deletedAt?: Date; // Thời điểm xóa hội thoại
     },
   ];
 
