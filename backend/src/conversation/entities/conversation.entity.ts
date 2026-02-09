@@ -104,6 +104,16 @@ export class Conversation {
   // Danh sách user đã tắt thông báo cho conversation này
   @Prop({ type: [{ type: mongoose.Schema.Types.ObjectId, ref: Account.name }], default: [] })
   mutedBy: mongoose.Schema.Types.ObjectId[];
+
+  // Pinned message (only 1 allowed at a time)
+  @Prop({ type: mongoose.Schema.Types.ObjectId, ref: 'Message' })
+  pinnedMessage?: mongoose.Schema.Types.ObjectId;
+
+  @Prop({ type: mongoose.Schema.Types.ObjectId, ref: Account.name })
+  pinnedBy?: mongoose.Schema.Types.ObjectId;
+
+  @Prop({ type: Date })
+  pinnedAt?: Date;
 }
 
 export const ConversationSchema = SchemaFactory.createForClass(Conversation);

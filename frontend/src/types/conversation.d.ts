@@ -1,4 +1,4 @@
-import { AttachmentData, MessageType } from "@/types/chat";
+import { AttachmentData, MessageType, MessageResponse } from "@/types/chat";
 
 export type ConversationTypeEnum = "DIRECT" | "GROUP";
 
@@ -26,6 +26,12 @@ export interface ConversationSettings {
     onlyAdminCanChat: boolean; // Chỉ admin mới được nhắn tin
 }
 
+export interface PinnedMessageData {
+    message: MessageResponse;
+    pinnedBy: string;
+    pinnedAt: Date;
+}
+
 export interface ConversationResponseData {
     _id: string;
     type: ConversationTypeEnum;
@@ -41,6 +47,9 @@ export interface ConversationResponseData {
     settings?: ConversationSettings; // Group settings
     mutedBy?: string[]; // Array of userIds who muted this conversation
     theme?: string; // Theme color for chat background
+    pinnedMessage?: string; // ID of pinned message
+    pinnedBy?: string; // ID of user who pinned
+    pinnedAt?: Date; // When message was pinned
     participants: Array<{
         user: ConversationParticipantUser;
         joinedAt: Date;

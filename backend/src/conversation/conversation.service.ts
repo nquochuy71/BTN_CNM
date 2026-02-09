@@ -41,6 +41,7 @@ export class ConversationService {
       })
       .populate('participants.user', 'firstName lastName username avatar status lastActive')
       .populate('lastMessage', 'content type createdAt senderId')
+      .populate('pinnedMessage')
       .sort({ lastMessageAt: -1 })
       .exec();
 
@@ -119,6 +120,7 @@ export class ConversationService {
       .findById(id)
       .populate('participants.user', 'firstName lastName username avatar status lastActive')
       .populate('lastMessage', 'content type createdAt senderId')
+      .populate('pinnedMessage')
       .exec();
   }
 
@@ -651,5 +653,94 @@ export class ConversationService {
 
     const saved = await newConv.save();
     return this.findById(saved._id.toString());
+  }
+
+  // Pin a message in conversation
+  async pinMessage(conversationId: string, messageId: string, userId: string) {
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) {
+      throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+    }
+
+    const isInConversation = await this.isUserInConversation(conversationId, userId);
+    if (!isInConversation) {
+      throw new ForbiddenException('Bạn không phải thành viên của cuộc trò chuyện này');
+    }
+
+    // Verify the message exists and belongs to this conversation
+    const message = await this.messageModel.findById(messageId);
+    if (!message || message.conversationId.toString() !== conversationId) {
+      throw new NotFoundException('Không tìm thấy tin nhắn');
+    }
+
+    return await this.conversationModel
+      .findByIdAndUpdate(
+        conversationId,
+        {
+          $set: {
+            pinnedMessage: new Types.ObjectId(messageId),
+            pinnedBy: new Types.ObjectId(userId),
+            pinnedAt: new Date(),
+          },
+        },
+        { new: true }
+      )
+      .populate('pinnedMessage')
+      .exec();
+  }
+
+  // Unpin message from conversation
+  async unpinMessage(conversationId: string, userId: string) {
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) {
+      throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+    }
+
+    const isInConversation = await this.isUserInConversation(conversationId, userId);
+    if (!isInConversation) {
+      throw new ForbiddenException('Bạn không phải thành viên của cuộc trò chuyện này');
+    }
+
+    return await this.conversationModel
+      .findByIdAndUpdate(
+        conversationId,
+        {
+          $unset: {
+            pinnedMessage: 1,
+            pinnedBy: 1,
+            pinnedAt: 1,
+          },
+        },
+        { new: true }
+      )
+      .exec();
+  }
+
+  // Get pinned message for a conversation
+  async getPinnedMessage(conversationId: string, userId: string) {
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) {
+      throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+    }
+
+    const isInConversation = await this.isUserInConversation(conversationId, userId);
+    if (!isInConversation) {
+      throw new ForbiddenException('Bạn không phải thành viên của cuộc trò chuyện này');
+    }
+
+    if (!conversation.pinnedMessage) {
+      return null;
+    }
+
+    const message = await this.messageModel
+      .findById(conversation.pinnedMessage)
+      .populate('senderId', 'firstName lastName username avatar')
+      .exec();
+
+    return {
+      message,
+      pinnedBy: conversation.pinnedBy,
+      pinnedAt: conversation.pinnedAt,
+    };
   }
 }

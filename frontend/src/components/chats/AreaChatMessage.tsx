@@ -30,6 +30,7 @@ import EditIcon from "@mui/icons-material/Edit";
 import DeleteIcon from "@mui/icons-material/Delete";
 import ForwardIcon from "@mui/icons-material/Forward";
 import PushPinIcon from "@mui/icons-material/PushPin";
+import MoreHorizIcon from "@mui/icons-material/MoreHoriz";
 import CloseIcon from "@mui/icons-material/Close";
 import SendIcon from "@mui/icons-material/Send";
 import VideocamIcon from "@mui/icons-material/Videocam";
@@ -101,6 +102,9 @@ interface SelectedConversation {
     participantsCount?: number;
     creator?: string;
     groupName?: string; // Tên nhóm
+    pinnedMessage?: string; // ID of pinned message
+    pinnedBy?: string; // ID of user who pinned
+    pinnedAt?: Date; // When message was pinned
     participants?: Array<{
         user: {
             _id: string;
@@ -426,6 +430,11 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
     // Track when menu was opened to check message edit/delete eligibility
     const [menuOpenTime, setMenuOpenTime] = useState<number>(0);
 
+    // State for pinned message
+    const [pinnedMessage, setPinnedMessage] = useState<MessageResponse | null>(null);
+    const [isPinning, setIsPinning] = useState(false);
+    const [pinMenuAnchor, setPinMenuAnchor] = useState<HTMLElement | null>(null);
+
     const queryClient = useQueryClient();
     const virtuosoRef = useRef<VirtuosoHandle>(null);
 
@@ -565,6 +574,33 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         setChatThemeId(selectedConversation.theme || 'default');
         setQuickReaction(selectedConversation.quickReaction || '👍');
     }, [selectedConversation._id, selectedConversation.theme, selectedConversation.quickReaction]);
+
+    // Fetch pinned message when conversation changes
+    useEffect(() => {
+        const fetchPinnedMessage = async () => {
+            if (!socketChat || !selectedConversation._id) return;
+            
+            // Try to get from conversation data first
+            if (selectedConversation.pinnedMessage) {
+                // Need to fetch the full message data
+                socketChat.emit(
+                    "conversation:getPinnedMessage",
+                    { conversationId: selectedConversation._id },
+                    (response: { success: boolean; pinnedMessage?: MessageResponse }) => {
+                        if (response.success && response.pinnedMessage) {
+                            setPinnedMessage(response.pinnedMessage);
+                        } else {
+                            setPinnedMessage(null);
+                        }
+                    }
+                );
+            } else {
+                setPinnedMessage(null);
+            }
+        };
+        
+        fetchPinnedMessage();
+    }, [socketChat, selectedConversation._id, selectedConversation.pinnedMessage]);
 
     const handleCloseReactions = () => {
         setReactionAnchor({ element: null, messageId: null });
@@ -771,6 +807,25 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
             }
         };
 
+        // Handle message pinned
+        const handleMessagePinned = (data: {
+            conversationId: string;
+            pinnedMessage: MessageResponse;
+            pinnedBy: string;
+            pinnedAt: Date;
+        }) => {
+            if (data.conversationId === selectedConversation._id) {
+                setPinnedMessage(data.pinnedMessage);
+            }
+        };
+
+        // Handle message unpinned
+        const handleMessageUnpinned = (data: { conversationId: string }) => {
+            if (data.conversationId === selectedConversation._id) {
+                setPinnedMessage(null);
+            }
+        };
+
         socketChat.on("message:new", handleNewMessage);
         socketChat.on("message:reacted", handleMessageReacted);
         socketChat.on("message:edited", handleMessageEdited);
@@ -779,6 +834,8 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         socketChat.on("conversation:quickReactionUpdated", handleQuickReactionUpdated);
         socketChat.on("conversation:themeUpdated", handleThemeUpdated);
         socketChat.on("conversation:member:added", handleMemberAdded);
+        socketChat.on("message:pinned", handleMessagePinned);
+        socketChat.on("message:unpinned", handleMessageUnpinned);
 
         return () => {
             socketChat.off("message:new", handleNewMessage);
@@ -789,6 +846,8 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
             socketChat.off("conversation:quickReactionUpdated", handleQuickReactionUpdated);
             socketChat.off("conversation:themeUpdated", handleThemeUpdated);
             socketChat.off("conversation:member:added", handleMemberAdded);
+            socketChat.off("message:pinned", handleMessagePinned);
+            socketChat.off("message:unpinned", handleMessageUnpinned);
         };
     }, [socketChat, selectedConversation._id, queryClient, handleMessageReacted, handleMessageEdited, userId]);
 
@@ -837,7 +896,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         setRecallMessageModalOpen(false);
         setRecallMessageId(null);
         setRecallMessageSenderId(null);
-    };;
+    };
 
     // Check if message can be edited/deleted (within 15 minutes)
     const canEditOrDelete = useMemo(() => {
@@ -845,6 +904,44 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         const messageTime = new Date(menuAnchor.message.createdAt).getTime();
         return (menuOpenTime - messageTime) < 15 * 60 * 1000;
     }, [menuAnchor.message, menuOpenTime]);
+
+    // Pin message handler
+    const handlePinMessage = () => {
+        if (!socketChat || !menuAnchor.message) return;
+        setIsPinning(true);
+        socketChat.emit(
+            "message:pin",
+            {
+                conversationId: selectedConversation._id,
+                messageId: menuAnchor.message._id,
+            },
+            (response: { success: boolean; error?: string }) => {
+                setIsPinning(false);
+                if (!response.success) {
+                    console.error("Failed to pin message:", response.error);
+                }
+            }
+        );
+        handleCloseMenu();
+    };
+
+    // Unpin message handler
+    const handleUnpinMessage = () => {
+        if (!socketChat) return;
+        setIsPinning(true);
+        socketChat.emit(
+            "message:unpin",
+            {
+                conversationId: selectedConversation._id,
+            },
+            (response: { success: boolean; error?: string }) => {
+                setIsPinning(false);
+                if (!response.success) {
+                    console.error("Failed to unpin message:", response.error);
+                }
+            }
+        );
+    };
 
     const handleStartEdit = (message: MessageResponse) => {
         if (message.senderId.toString() !== userId) return;
@@ -1254,6 +1351,83 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                         </IconButton>
                     </Box>
                 </Box>
+
+                {/* Pinned Message Bar */}
+                {pinnedMessage && (
+                    <Box
+                        sx={{
+                            display: "flex",
+                            alignItems: "center",
+                            px: 2,
+                            py: 1,
+                            bgcolor: "#fff8e1",
+                            borderBottom: "1px solid #e0e0e0",
+                            gap: 1,
+                        }}
+                    >
+                        <PushPinIcon sx={{ color: "#f59e0b", fontSize: 20, transform: "rotate(45deg)" }} />
+                        <Box sx={{ flex: 1, overflow: "hidden" }}>
+                            <Typography
+                                variant="caption"
+                                sx={{ color: "#92400e", fontWeight: 600, display: "block" }}
+                            >
+                                Tin nhắn đã ghim
+                            </Typography>
+                            <Typography
+                                variant="body2"
+                                sx={{
+                                    color: "#78350f",
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                    whiteSpace: "nowrap",
+                                }}
+                            >
+                                {pinnedMessage.isRecalled
+                                    ? "Tin nhắn đã bị thu hồi"
+                                    : pinnedMessage.type === "IMAGE"
+                                    ? "[Hình ảnh]"
+                                    : pinnedMessage.type === "FILE"
+                                    ? "[Tệp tin]"
+                                    : pinnedMessage.type === "VIDEO"
+                                    ? "[Video]"
+                                    : pinnedMessage.content}
+                            </Typography>
+                        </Box>
+                        <IconButton
+                            size="small"
+                            onClick={(e) => setPinMenuAnchor(e.currentTarget)}
+                            disabled={isPinning}
+                            sx={{ color: "#92400e" }}
+                        >
+                            <MoreHorizIcon fontSize="small" />
+                        </IconButton>
+                        <Menu
+                            anchorEl={pinMenuAnchor}
+                            open={Boolean(pinMenuAnchor)}
+                            onClose={() => setPinMenuAnchor(null)}
+                            anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+                            transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+                            PaperProps={{
+                                sx: {
+                                    borderRadius: 2,
+                                    boxShadow: '0 2px 12px rgba(0,0,0,0.15)',
+                                    minWidth: 120,
+                                }
+                            }}
+                        >
+                            <MenuItem
+                                onClick={() => {
+                                    handleUnpinMessage();
+                                    setPinMenuAnchor(null);
+                                }}
+                                disabled={isPinning}
+                            >
+                                <PushPinIcon sx={{ fontSize: 18, mr: 1.5, color: '#65676b', transform: 'rotate(45deg)' }} />
+                                Bỏ ghim
+                            </MenuItem>
+                        </Menu>
+                    </Box>
+                )}
 
                 {/* Messages Area with Virtuoso */}
                 <Box sx={{ flex: 1, overflow: "hidden", background: chatTheme.background }}>
@@ -2028,10 +2202,12 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                         <ForwardIcon sx={{ fontSize: 18, mr: 1.5, color: '#65676b' }} />
                         Chuyển tiếp
                     </MenuItem>
-                    <MenuItem onClick={handleCloseMenu}>
-                        <PushPinIcon sx={{ fontSize: 18, mr: 1.5, color: '#65676b' }} />
-                        Ghim
-                    </MenuItem>
+                    {!menuAnchor.message?.isRecalled && (
+                        <MenuItem onClick={handlePinMessage} disabled={isPinning}>
+                            <PushPinIcon sx={{ fontSize: 18, mr: 1.5, color: '#65676b' }} />
+                            Ghim
+                        </MenuItem>
+                    )}
                 </Menu>
 
                 {/* Reaction Detail Modal - Dark Mode */}

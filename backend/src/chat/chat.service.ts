@@ -78,6 +78,13 @@ export class ChatService {
     return await this.messageModel.findById(id).exec();
   }
 
+  async findMessageById(id: string) {
+    return await this.messageModel
+      .findById(id)
+      .populate('senderId', 'firstName lastName username avatar')
+      .exec();
+  }
+
   update(id: string, updateMessageDto: UpdateMessageDto) {
     return `This action updates a #${id} chat`;
   }

@@ -1664,4 +1664,119 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       return { success: false, error: err.message };
     }
   }
+
+  // ==================== PIN MESSAGE SOCKET EVENTS ====================
+
+  @SubscribeMessage('message:pin')
+  async handlePinMessage(
+    @MessageBody() data: { conversationId: string; messageId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      const updated = await this.conversationService.pinMessage(
+        data.conversationId,
+        data.messageId,
+        userId
+      );
+
+      if (!updated) {
+        return { success: false, error: 'Failed to pin message' };
+      }
+
+      // Get the pinned message details
+      const pinnedMessage = await this.chatService.findMessageById(data.messageId);
+      
+      // Get user info for notification
+      const user = await this.accountModel.findById(userId);
+      const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
+
+      // Send system message
+      const systemMsg = await this.chatService.sendSystemMessage(
+        data.conversationId,
+        `${userName} đã ghim một tin nhắn`
+      );
+      this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+
+      // Emit pinned message update to all users in conversation
+      this.server.to(`room:${data.conversationId}`).emit('message:pinned', {
+        conversationId: data.conversationId,
+        pinnedMessage,
+        pinnedBy: userId,
+        pinnedAt: updated?.pinnedAt || new Date(),
+      });
+
+      return { success: true, pinnedMessage };
+    } catch (err) {
+      this.logger.error('Failed to pin message', err);
+      return { success: false, error: err.message };
+    }
+  }
+
+  @SubscribeMessage('message:unpin')
+  async handleUnpinMessage(
+    @MessageBody() data: { conversationId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      await this.conversationService.unpinMessage(data.conversationId, userId);
+
+      // Get user info for notification
+      const user = await this.accountModel.findById(userId);
+      const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
+
+      // Send system message
+      const systemMsg = await this.chatService.sendSystemMessage(
+        data.conversationId,
+        `${userName} đã bỏ ghim tin nhắn`
+      );
+      this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+
+      // Emit unpinned update to all users in conversation
+      this.server.to(`room:${data.conversationId}`).emit('message:unpinned', {
+        conversationId: data.conversationId,
+      });
+
+      return { success: true };
+    } catch (err) {
+      this.logger.error('Failed to unpin message', err);
+      return { success: false, error: err.message };
+    }
+  }
+
+  @SubscribeMessage('conversation:getPinnedMessage')
+  async handleGetPinnedMessage(
+    @MessageBody() data: { conversationId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      const pinnedData = await this.conversationService.getPinnedMessage(
+        data.conversationId,
+        userId
+      );
+
+      if (!pinnedData) {
+        return { success: true, pinnedMessage: null };
+      }
+
+      return { success: true, pinnedMessage: pinnedData.message };
+    } catch (err) {
+      this.logger.error('Failed to get pinned message', err);
+      return { success: false, error: err.message };
+    }
+  }
 }
