@@ -373,12 +373,13 @@ export enum CallStatus {
     ENDED = 'ENDED',
 }
 
-export default function AreaChatMessages({ selectedConversation, userId, userFullName, userAvatar, onVideoCall, onConversationUpdate }: {
+export default function AreaChatMessages({ selectedConversation, userId, userFullName, userAvatar, onVideoCall, onVoiceCall, onConversationUpdate }: {
     selectedConversation: SelectedConversation,
     userId: string,
     userFullName: string,
     userAvatar: string,
     onVideoCall: () => void;
+    onVoiceCall?: () => void;
     onConversationUpdate?: (conversation: any) => void;
 }) {
     const { socketChat, socketRelationship } = useSocket();

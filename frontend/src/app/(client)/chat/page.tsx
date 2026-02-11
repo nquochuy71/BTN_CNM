@@ -380,11 +380,9 @@ export default function ChatPage() {
                     const updatedConversations = oldData.data.map(conv => {
                         if (conv._id === msg.conversationId) {
                             const isNotSelected = selectedConversation?._id !== msg.conversationId;
-                            const currentUnreadCount = conv.unreadCount || {};
-                            const myUnreadCount = currentUnreadCount[user?.id || ''] || 0;
                             const newUnreadCount = isFromOther && isNotSelected
-                                ? { ...currentUnreadCount, [user?.id || '']: myUnreadCount + 1 }
-                                : currentUnreadCount;
+                                ? (conv.unreadCount || 0) + 1
+                                : (conv.unreadCount || 0);
 
                             return {
                                 ...conv,
@@ -393,7 +391,7 @@ export default function ChatPage() {
                                     type: msg.type,
                                     content: msg.content,
                                     createdAt: msg.createdAt,
-                                    senderId: msg.senderId,
+                                    senderId: typeof msg.senderId === 'object' ? (msg.senderId as any)._id : msg.senderId,
                                 },
                                 lastMessageAt: msg.createdAt,
                                 unreadCount: newUnreadCount,
@@ -427,10 +425,7 @@ export default function ChatPage() {
                         if (conv._id === data.conversationId) {
                             return {
                                 ...conv,
-                                unreadCount: {
-                                    ...conv.unreadCount,
-                                    [user?.id || '']: 0
-                                }
+                                unreadCount: 0
                             };
                         }
                         return conv;
