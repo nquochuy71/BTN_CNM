@@ -87,6 +87,12 @@ interface ChatSidebarProps {
                 username: string;
             };
             isAdmin?: boolean;
+            isPinned?: boolean;
+            isMuted?: boolean;
+            nickname?: string;
+            joinedAt?: Date;
+            leftAt?: Date;
+            kickedAt?: Date;
         }>;
     }) => void;
 }
@@ -189,7 +195,7 @@ export default function ChatSidebar({
             // Get current user's participant data
             const aParticipant = a.participants.find(p => p.user._id === user?.id);
             const bParticipant = b.participants.find(p => p.user._id === user?.id);
-            
+
             // Pinned conversations come first
             const aIsPinned = aParticipant?.isPinned ? 1 : 0;
             const bIsPinned = bParticipant?.isPinned ? 1 : 0;
@@ -222,7 +228,7 @@ export default function ChatSidebar({
 
     const handlePinConversation = () => {
         if (!socketChat || !contextMenu?.conversation) return;
-        
+
         const conv = contextMenu.conversation;
         const myParticipant = conv.participants.find(p => p.user._id === user?.id);
         const isPinned = myParticipant?.isPinned;
@@ -241,7 +247,7 @@ export default function ChatSidebar({
 
     const handleDeleteConversation = () => {
         if (!socketChat || !contextMenu?.conversation) return;
-        
+
         socketChat.emit('conversation:delete', { conversationId: contextMenu.conversation._id }, (response: { success: boolean; error?: string }) => {
             if (response.success) {
                 toast.success('Đã xóa hội thoại');
@@ -620,7 +626,28 @@ export default function ChatSidebar({
                                                     username: p.user.username || '',
                                                 },
                                                 isAdmin: p.isAdmin,
-                                            })) : undefined,
+                                                isPinned: p.isPinned,
+                                                isMuted: p.isMuted,
+                                                nickname: p.nickname,
+                                                joinedAt: p.joinedAt,
+                                                leftAt: p.leftAt,
+                                                kickedAt: p.kickedAt,
+                                            })) : conversation.participants.map(p => ({
+                                                user: {
+                                                    _id: p.user._id,
+                                                    avatar: p.user.avatar,
+                                                    firstName: p.user.firstName,
+                                                    lastName: p.user.lastName,
+                                                    username: p.user.username || '',
+                                                },
+                                                isAdmin: p.isAdmin,
+                                                isPinned: p.isPinned,
+                                                isMuted: p.isMuted,
+                                                nickname: p.nickname,
+                                                joinedAt: p.joinedAt,
+                                                leftAt: p.leftAt,
+                                                kickedAt: p.kickedAt,
+                                            })),
                                         });
                                     }}
                                     sx={{
