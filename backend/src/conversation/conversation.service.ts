@@ -59,9 +59,18 @@ export class ConversationService {
           senderId: { $ne: new Types.ObjectId(userId) },
         });
 
+        // Ensure participant data includes isPinned, isMuted, etc.
+        const conversationObj = conv.toObject();
         return {
-          ...conv.toObject(),
+          ...conversationObj,
           unreadCount,
+          // Make sure participants array preserves all fields including isPinned
+          participants: conversationObj.participants.map((p: any) => ({
+            ...p,
+            // Explicitly ensure isPinned is included (default to false if undefined)
+            isPinned: p.isPinned ?? false,
+            isMuted: p.isMuted ?? false,
+          })),
         };
       })
     );
@@ -324,7 +333,7 @@ export class ConversationService {
 
     const isCreator = conversation.creator?.toString() === adminUserId;
     const isAdmin = await this.isUserAdmin(conversationId, adminUserId);
-    
+
     if (!isCreator && !isAdmin) {
       throw new ForbiddenException('Chỉ trưởng nhóm hoặc phó nhóm mới có thể kick thành viên');
     }
@@ -370,30 +379,15 @@ export class ConversationService {
       throw new BadRequestException('Bạn không phải thành viên của nhóm này');
     }
 
+    // Creator cannot leave the group - must transfer ownership first
+    if (conversation.creator?.toString() === userId) {
+      throw new BadRequestException(
+        'Chủ nhóm không thể rời nhóm. Vui lòng chuyển quyền trưởng nhóm cho người khác trước.'
+      );
+    }
+
     const userObjectId = new Types.ObjectId(userId);
     const leftAt = new Date();
-
-    // If is creator, transfer to another admin or member
-    if (conversation.creator?.toString() === userId) {
-      const activeMembers = conversation.participants.filter(
-        (p) => !p.kickedAt && !p.leftAt && p.user.toString() !== userId
-      );
-
-      if (activeMembers.length > 0) {
-        const otherAdmins = activeMembers.filter((p) => p.isAdmin);
-        const newCreator = otherAdmins.length > 0 ? otherAdmins[0] : activeMembers[0];
-
-        await this.conversationModel.findOneAndUpdate(
-          { _id: conversationId, 'participants.user': newCreator.user },
-          {
-            $set: {
-              creator: newCreator.user,
-              'participants.$.isAdmin': true,
-            },
-          }
-        );
-      }
-    }
 
     return await this.conversationModel
       .findOneAndUpdate(
@@ -434,7 +428,11 @@ export class ConversationService {
     if (isAdmin) {
       // Count current deputies (excluding creator)
       const currentDeputyCount = conversation.participants.filter(
-        (p) => p.isAdmin && p.user.toString() !== conversation.creator?.toString() && !p.kickedAt && !p.leftAt
+        (p) =>
+          p.isAdmin &&
+          p.user.toString() !== conversation.creator?.toString() &&
+          !p.kickedAt &&
+          !p.leftAt
       ).length;
       if (currentDeputyCount >= 3) {
         throw new BadRequestException('Đã đạt giới hạn tối đa 3 phó nhóm');
@@ -486,7 +484,9 @@ export class ConversationService {
       const isAdmin = await this.isUserAdmin(conversationId, userId);
 
       if (!isCreator && !isAdmin) {
-        throw new ForbiddenException('Chỉ nhóm trưởng hoặc nhóm phó mới có thể thay đổi cài đặt này');
+        throw new ForbiddenException(
+          'Chỉ nhóm trưởng hoặc nhóm phó mới có thể thay đổi cài đặt này'
+        );
       }
     }
 
@@ -866,7 +866,7 @@ export class ConversationService {
 
     const isCreator = conversation.creator?.toString() === userId;
     const isAdmin = await this.isUserAdmin(conversationId, userId);
-    
+
     if (!isCreator && !isAdmin) {
       throw new ForbiddenException('Chỉ trưởng nhóm hoặc phó nhóm mới có thể thay đổi cài đặt');
     }
