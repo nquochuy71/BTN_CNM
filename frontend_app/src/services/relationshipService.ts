@@ -1,5 +1,5 @@
-import { BaseService } from './baseService';
 import axiosClient from '../api/axiosClient';
+import { BaseService } from './baseService';
 
 class RelationshipService extends BaseService<any> {
     constructor() {
@@ -24,11 +24,25 @@ class RelationshipService extends BaseService<any> {
         return response.data?.data || response.data;
     }
 
+    // Từ chối lời mời kết bạn
+    async declineFriend(userId: string, friendId: string) {
+        // Giả sử backend dùng update-status với status 'DECLINED'
+        // Nếu backend API khác, hãy điều chỉnh lại endpoint này
+        return this.updateStatus(userId, friendId, 'DECLINED');
+    }
+
+    // Thu hồi lời mời kết bạn (Hủy yêu cầu đã gửi)
+    async cancelRequest(userId: string, friendId: string) {
+        // Giả sử backend dùng update-status với status 'CANCELLED' hoặc API xóa riêng
+        return this.updateStatus(userId, friendId, 'CANCELLED');
+    }
+
     // Lấy danh sách lời mời đã nhận
     async getReceivedRequests() {
         const response = await axiosClient.get(`${this.endpoint}/received-requests`);
         return response.data?.data || response.data;
     }
+
 
     // Lấy danh sách lời mời đã gửi
     async getSentRequests() {

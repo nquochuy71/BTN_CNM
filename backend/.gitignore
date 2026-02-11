@@ -5,6 +5,7 @@
 # dependency directories
 .package-lock.json
 
+package-lock.json
 # Logs
 logs
 *.log

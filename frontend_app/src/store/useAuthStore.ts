@@ -18,11 +18,19 @@ export const useAuthStore = create<AuthState>((set) => ({
     isLoading: true,
 
     setAuth: async (data: LoginResponse) => {
-        await SecureStore.setItemAsync('access_token', data.access_token);
-        await SecureStore.setItemAsync('refresh_token', data.refresh_token);
-        // You might want to save user info to Async Storage or SecureStore if needed for offline
-        // For now, we keep it in memory
-        set({ user: data.payload, isAuthenticated: true });
+        try {
+            if (!data.access_token || !data.refresh_token) {
+                throw new Error('Missing access_token or refresh_token in login response');
+            }
+            await SecureStore.setItemAsync('access_token', data.access_token);
+            await SecureStore.setItemAsync('refresh_token', data.refresh_token);
+            // You might want to save user info to Async Storage or SecureStore if needed for offline
+            // For now, we keep it in memory
+            set({ user: data.payload, isAuthenticated: true });
+        } catch (error) {
+            console.error('Error setting auth:', error);
+            throw error;
+        }
     },
 
     logout: async () => {
