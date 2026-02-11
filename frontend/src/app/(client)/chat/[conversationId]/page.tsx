@@ -1,10 +1,10 @@
 import React from 'react';
-import ChatClient from './ChatClient';
+import ChatPageClient from './ChatPageClient';
 
 export async function generateStaticParams() {
   return [{ conversationId: 'placeholder' }];
 }
 
-export default function ChatWithIdPage() {
-  return <ChatClient />;
+export default function ChatConversationPage() {
+  return <ChatPageClient />;
 }
