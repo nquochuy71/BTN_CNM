@@ -161,7 +161,16 @@ export default function GroupCallDialog({
   }, [localStream, socketCall, conversationId]);
 
   // Send offer to a specific user
+  // To avoid glare (both peers creating offers), only the peer with smaller userId creates the offer
   const sendOfferTo = useCallback(async (targetUserId: string) => {
+    // Only create offer if my userId is smaller (consistent rule to prevent glare)
+    if (userId >= targetUserId) {
+      console.log(`[GroupCall] Skipping offer to ${targetUserId} (waiting for their offer)`);
+      // Still create peer connection to be ready for incoming offer
+      createPeerForUser(targetUserId);
+      return;
+    }
+
     const pc = createPeerForUser(targetUserId);
     try {
       const offer = await pc.createOffer();
@@ -176,7 +185,7 @@ export default function GroupCallDialog({
     } catch (error) {
       console.error(`[GroupCall] Error creating offer for ${targetUserId}:`, error);
     }
-  }, [createPeerForUser, socketCall, conversationId]);
+  }, [createPeerForUser, socketCall, conversationId, userId]);
 
   // Handle incoming relay message
   const handleRelay = useCallback(async (data: { fromUserId: string; conversationId: string; type: string; payload: any }) => {
@@ -205,7 +214,13 @@ export default function GroupCallDialog({
       const pc = peerConnections.current.get(fromUserId);
       if (pc) {
         try {
-          await pc.setRemoteDescription(new RTCSessionDescription(payload));
+          // Only set answer if we're in the correct state (have-local-offer)
+          if (pc.signalingState === 'have-local-offer') {
+            await pc.setRemoteDescription(new RTCSessionDescription(payload));
+            console.log(`[GroupCall] Set answer from ${fromUserId}, state: ${pc.signalingState}`);
+          } else {
+            console.warn(`[GroupCall] Ignoring answer from ${fromUserId}, wrong state: ${pc.signalingState}`);
+          }
         } catch (error) {
           console.error(`[GroupCall] Error setting answer from ${fromUserId}:`, error);
         }
@@ -330,7 +345,7 @@ export default function GroupCallDialog({
     const attach = () => {
       if (localVideoRef.current) {
         localVideoRef.current.srcObject = localStream;
-        localVideoRef.current.play().catch(() => {});
+        localVideoRef.current.play().catch(() => { });
       } else {
         requestAnimationFrame(attach);
       }
@@ -344,7 +359,7 @@ export default function GroupCallDialog({
       const videoEl = remoteVideoRefs.current.get(peerId);
       if (videoEl && videoEl.srcObject !== stream) {
         videoEl.srcObject = stream;
-        videoEl.play().catch(() => {});
+        videoEl.play().catch(() => { });
       }
     });
   }, [remoteStreams]);
