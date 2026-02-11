@@ -21,7 +21,9 @@ import ExpandLessIcon from "@mui/icons-material/ExpandLess";
 import EditIcon from "@mui/icons-material/Edit";
 import CheckIcon from "@mui/icons-material/Check";
 import NotificationsOffIcon from "@mui/icons-material/NotificationsOff";
+import NotificationsIcon from "@mui/icons-material/Notifications";
 import PushPinIcon from "@mui/icons-material/PushPin";
+import PushPinOutlinedIcon from "@mui/icons-material/PushPinOutlined";
 import GroupAddIcon from "@mui/icons-material/GroupAdd";
 import SettingsIcon from "@mui/icons-material/Settings";
 import AccessTimeIcon from "@mui/icons-material/AccessTime";
@@ -55,6 +57,7 @@ interface ConversationParticipant {
   nickname?: string;
   kickedAt?: Date;
   leftAt?: Date;
+  isPinned?: boolean;
 }
 
 interface SelectedConversation {
@@ -81,8 +84,9 @@ interface NewChatInfoSidebarProps {
   conversation: SelectedConversation;
   userId: string;
   isMuted?: boolean;
+  isPinned?: boolean;
   onMuteToggle?: (muted: boolean) => void;
-  onPinToggle?: () => void;
+  onPinToggle?: (currentPinStatus: boolean) => void;
   onCreateGroup?: () => void;
   onAddMember?: () => void;
   onManageGroup?: () => void;
@@ -113,12 +117,126 @@ function extractLinks(content: string): string[] {
   return content?.match(urlRegex) || [];
 }
 
+// Composite avatar for groups without a custom avatar
+const GroupAvatarComposite = ({ participants, size = 80 }: {
+  participants: ConversationParticipant[];
+  size?: number;
+}) => {
+  const itemSize = size / 2 - 2;
+
+  if (participants.length === 2) {
+    const positions = [
+      { top: 0, left: 0 },
+      { bottom: 0, right: 0 },
+    ];
+    return (
+      <Box sx={{ position: 'relative', width: size, height: size }}>
+        {participants.map((p, idx) => (
+          <Avatar
+            key={p.user._id}
+            src={p.user.avatar}
+            sx={{
+              width: itemSize, height: itemSize,
+              position: 'absolute', ...positions[idx],
+              border: '2px solid white', boxSizing: 'content-box',
+            }}
+          />
+        ))}
+      </Box>
+    );
+  }
+
+  if (participants.length === 3) {
+    const positions = [
+      { top: 0, left: '50%', transform: 'translateX(-50%)' },
+      { bottom: 0, left: 0 },
+      { bottom: 0, right: 0 },
+    ];
+    return (
+      <Box sx={{ position: 'relative', width: size, height: size }}>
+        {participants.map((p, idx) => (
+          <Avatar
+            key={p.user._id}
+            src={p.user.avatar}
+            sx={{
+              width: itemSize, height: itemSize,
+              position: 'absolute', ...positions[idx],
+              border: '2px solid white', boxSizing: 'content-box',
+            }}
+          />
+        ))}
+      </Box>
+    );
+  }
+
+  if (participants.length === 4) {
+    const positions = [
+      { top: 0, left: 0 },
+      { top: 0, right: 0 },
+      { bottom: 0, left: 0 },
+      { bottom: 0, right: 0 },
+    ];
+    return (
+      <Box sx={{ position: 'relative', width: size, height: size }}>
+        {participants.map((p, idx) => (
+          <Avatar
+            key={p.user._id}
+            src={p.user.avatar}
+            sx={{
+              width: itemSize, height: itemSize,
+              position: 'absolute', ...positions[idx],
+              border: '2px solid white', boxSizing: 'content-box',
+            }}
+          />
+        ))}
+      </Box>
+    );
+  }
+
+  // 5+ participants: 3 avatars + count
+  const positions = [
+    { top: 0, left: 0 },
+    { top: 0, right: 0 },
+    { bottom: 0, left: 0 },
+    { bottom: 0, right: 0 },
+  ];
+  const remaining = participants.length - 3;
+  return (
+    <Box sx={{ position: 'relative', width: size, height: size }}>
+      {participants.slice(0, 3).map((p, idx) => (
+        <Avatar
+          key={p.user._id}
+          src={p.user.avatar}
+          sx={{
+            width: itemSize, height: itemSize,
+            position: 'absolute', ...positions[idx],
+            border: '2px solid white', boxSizing: 'content-box',
+          }}
+        />
+      ))}
+      <Box
+        sx={{
+          position: 'absolute', ...positions[3],
+          width: itemSize, height: itemSize,
+          borderRadius: '50%', bgcolor: '#e4e6eb',
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          border: '2px solid white', boxSizing: 'content-box',
+          fontSize: itemSize * 0.4, fontWeight: 600, color: '#050505',
+        }}
+      >
+        +{remaining}
+      </Box>
+    </Box>
+  );
+};
+
 export default function NewChatInfoSidebar({
   isOpen,
   onClose,
   conversation,
   userId,
   isMuted = false,
+  isPinned = false,
   onMuteToggle,
   onPinToggle,
   onCreateGroup,
@@ -129,6 +247,68 @@ export default function NewChatInfoSidebar({
   onReport,
 }: NewChatInfoSidebarProps) {
   const { socketChat } = useSocket();
+
+  // Use local state for pin — sync from server data
+  const [localIsPinned, setLocalIsPinned] = useState(() => {
+    const participantPinned = conversation.participants?.find(p => p.user._id === userId)?.isPinned;
+    return participantPinned ?? isPinned ?? false;
+  });
+  const [debounceTimeout, setDebounceTimeout] = useState<NodeJS.Timeout | null>(null);
+
+  // Always sync when conversation changes or participants update  
+  useEffect(() => {
+    const pinned = conversation.participants?.find(p => p.user._id === userId)?.isPinned ?? isPinned ?? false;
+    if (localIsPinned !== pinned) {
+      setLocalIsPinned(pinned);
+    }
+  }, [conversation._id, conversation.participants, userId, isPinned]);
+
+  // Listen for socket events to update pin status immediately
+  useEffect(() => {
+    if (!socketChat) return;
+
+    const handlePinned = (data: { conversationId: string; isPinned: boolean; userId?: string }) => {
+      // Only process if this event is for current user or no userId specified
+      if (data.userId && data.userId !== userId) {
+        return;
+      }
+
+      if (data.conversationId === conversation._id) {
+        setLocalIsPinned(data.isPinned);
+      }
+    };
+
+    socketChat.on('conversation:pinned', handlePinned);
+
+    return () => {
+      socketChat.off('conversation:pinned', handlePinned);
+    };
+  }, [socketChat, conversation._id, userId]);
+
+  // Wrap onPinToggle - with debounce to prevent double clicks
+  const handleLocalPinToggle = () => {
+    if (debounceTimeout) {
+      clearTimeout(debounceTimeout);
+    }
+
+    const timeout = setTimeout(() => {
+      if (onPinToggle) {
+        onPinToggle(localIsPinned); // Pass current pin status
+      }
+      setDebounceTimeout(null);
+    }, 300);
+
+    setDebounceTimeout(timeout);
+  };
+
+  // Cleanup timeout on unmount
+  useEffect(() => {
+    return () => {
+      if (debounceTimeout) {
+        clearTimeout(debounceTimeout);
+      }
+    };
+  }, [debounceTimeout]);
 
   const [photosExpanded, setPhotosExpanded] = useState(true);
   const [filesExpanded, setFilesExpanded] = useState(true);
@@ -145,6 +325,26 @@ export default function NewChatInfoSidebar({
   // Edit group avatar
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+  const [localAvatar, setLocalAvatar] = useState(conversation.avatar);
+
+  // Sync avatar from props
+  useEffect(() => {
+    setLocalAvatar(conversation.avatar);
+  }, [conversation.avatar]);
+
+  // Listen for avatar update socket events
+  useEffect(() => {
+    if (!socketChat) return;
+    const handleAvatarUpdated = (data: { conversation: any; updatedBy: string }) => {
+      if (String(data.conversation?._id) === conversation._id) {
+        setLocalAvatar(data.conversation.avatar);
+      }
+    };
+    socketChat.on('conversation:avatar:updated', handleAvatarUpdated);
+    return () => {
+      socketChat.off('conversation:avatar:updated', handleAvatarUpdated);
+    };
+  }, [socketChat, conversation._id]);
 
   // Data states
   const [mediaMessages, setMediaMessages] = useState<MessageResponse[]>([]);
@@ -273,6 +473,8 @@ export default function NewChatInfoSidebar({
           setIsUploadingAvatar(false);
           if (response?.success) {
             toast.success("Đã đổi ảnh đại diện nhóm");
+            // Update local avatar immediately from upload URL
+            setLocalAvatar(uploadResult.url);
           } else {
             toast.error(response?.error || "Không thể đổi ảnh đại diện");
           }
@@ -393,14 +595,18 @@ export default function NewChatInfoSidebar({
         >
           {isGroup ? (
             <Box sx={{ position: "relative", mb: 2 }}>
-              <Avatar
-                src={conversation.avatar}
-                sx={{ width: 80, height: 80, bgcolor: "#e4e6eb" }}
-              >
-                {!conversation.avatar && (
+              {localAvatar ? (
+                <Avatar
+                  src={localAvatar}
+                  sx={{ width: 80, height: 80, bgcolor: "#e4e6eb" }}
+                />
+              ) : conversation.participants && conversation.participants.length > 0 ? (
+                <GroupAvatarComposite participants={conversation.participants} size={80} />
+              ) : (
+                <Avatar sx={{ width: 80, height: 80, bgcolor: "#e4e6eb" }}>
                   <PeopleIcon sx={{ fontSize: 40, color: "#65676b" }} />
-                )}
-              </Avatar>
+                </Avatar>
+              )}
               <IconButton
                 size="small"
                 onClick={() => avatarInputRef.current?.click()}
@@ -432,7 +638,7 @@ export default function NewChatInfoSidebar({
             </Box>
           ) : (
             <Avatar
-              src={conversation.avatar}
+              src={localAvatar}
               sx={{ width: 80, height: 80, bgcolor: "#e4e6eb", mb: 2 }}
             />
           )}
@@ -557,7 +763,7 @@ export default function NewChatInfoSidebar({
                       color: "#1877f2",
                     }}
                   >
-                    <NotificationsOffIcon />
+                    {isMuted ? <NotificationsOffIcon /> : <NotificationsIcon />}
                   </IconButton>
                   <Typography fontSize={11} color="#65676b" textAlign="center">
                     {isMuted ? "Bật thông báo" : "Tắt thông báo"}
@@ -572,13 +778,18 @@ export default function NewChatInfoSidebar({
                   }}
                 >
                   <IconButton
-                    onClick={onPinToggle}
-                    sx={{ width: 48, height: 48, color: "#1877f2" }}
+                    onClick={handleLocalPinToggle}
+                    sx={{
+                      width: 48,
+                      height: 48,
+                      color: "#1877f2",
+                      bgcolor: localIsPinned ? "#e7f3ff" : "transparent",
+                    }}
                   >
-                    <PushPinIcon />
+                    {localIsPinned ? <PushPinIcon /> : <PushPinOutlinedIcon />}
                   </IconButton>
                   <Typography fontSize={11} color="#65676b" textAlign="center">
-                    Ghim hội thoại
+                    {localIsPinned ? "Bỏ ghim" : "Ghim hội thoại"}
                   </Typography>
                 </Box>
                 <Box
@@ -637,7 +848,7 @@ export default function NewChatInfoSidebar({
                       color: "#1877f2",
                     }}
                   >
-                    <NotificationsOffIcon />
+                    {isMuted ? <NotificationsOffIcon /> : <NotificationsIcon />}
                   </IconButton>
                   <Typography fontSize={11} color="#65676b" textAlign="center">
                     {isMuted ? "Bật thông báo" : "Tắt thông báo"}
@@ -652,13 +863,18 @@ export default function NewChatInfoSidebar({
                   }}
                 >
                   <IconButton
-                    onClick={onPinToggle}
-                    sx={{ width: 48, height: 48, color: "#1877f2" }}
+                    onClick={handleLocalPinToggle}
+                    sx={{
+                      width: 48,
+                      height: 48,
+                      color: "#1877f2",
+                      bgcolor: localIsPinned ? "#e7f3ff" : "transparent",
+                    }}
                   >
-                    <PushPinIcon />
+                    {localIsPinned ? <PushPinIcon /> : <PushPinOutlinedIcon />}
                   </IconButton>
                   <Typography fontSize={11} color="#65676b" textAlign="center">
-                    Ghim hội thoại
+                    {localIsPinned ? "Bỏ ghim" : "Ghim hội thoại"}
                   </Typography>
                 </Box>
                 <Box
