@@ -235,19 +235,26 @@ export default function ChatInfoSidebar({
   };
 
   const router = useRouter();
-  const handleSaveGroupName = async () => {
+  const handleSaveGroupName = () => {
     if (!groupNameValue.trim()) {
       alert("Tên nhóm không được để trống");
       return;
     }
-    try {
-      await conversationService.updateGroupName(conversation._id, groupNameValue.trim());
-      setIsEditingGroupName(false);
-      router.refresh();
-    } catch (error: any) {
-      console.error("Failed to update group name:", error);
-      alert(error?.response?.data?.message || "Không thể đổi tên nhóm. Vui lòng thử lại.");
+    if (!socketChat) {
+      alert("Không có kết nối. Vui lòng thử lại.");
+      return;
     }
+    socketChat.emit(
+      "conversation:name",
+      { conversationId: conversation._id, name: groupNameValue.trim() },
+      (response: { success: boolean; error?: string }) => {
+        if (response?.success) {
+          setIsEditingGroupName(false);
+        } else {
+          alert(response?.error || "Không thể đổi tên nhóm. Vui lòng thử lại.");
+        }
+      }
+    );
   };
 
   const handleLeaveGroup = () => {
@@ -368,11 +375,18 @@ export default function ChatInfoSidebar({
                   accept="image/*"
                   onChange={async (e) => {
                     const file = e.target.files?.[0];
-                    if (!file) return;
+                    if (!file || !socketChat) return;
                     try {
                       const uploadResult = await uploadService.uploadFile(file);
-                      await conversationService.updateGroupAvatar(conversation._id, uploadResult.url);
-                      router.refresh();
+                      socketChat.emit(
+                        "conversation:avatar",
+                        { conversationId: conversation._id, avatar: uploadResult.url },
+                        (response: { success: boolean; error?: string }) => {
+                          if (!response?.success) {
+                            alert(response?.error || "Không thể đổi hình nhóm. Vui lòng thử lại.");
+                          }
+                        }
+                      );
                     } catch (error: any) {
                       console.error("Failed to update group avatar:", error);
                       alert(error?.response?.data?.message || "Không thể đổi hình nhóm. Vui lòng thử lại.");
