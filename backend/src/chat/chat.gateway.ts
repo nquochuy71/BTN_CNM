@@ -987,6 +987,21 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         data.targetUserId,
         data.isAdmin
       );
+
+      // Send system message about deputy assignment
+      const creator = await this.accountModel.findById(userId);
+      const target = await this.accountModel.findById(data.targetUserId);
+      const creatorName = creator ? `${creator.firstName} ${creator.lastName}` : 'Ai đó';
+      const targetName = target ? `${target.firstName} ${target.lastName}` : 'Ai đó';
+
+      const systemMsg = await this.chatService.sendSystemMessage(
+        data.conversationId,
+        data.isAdmin
+          ? `${creatorName} đã bổ nhiệm ${targetName} làm phó nhóm`
+          : `${creatorName} đã gỡ bỏ quyền phó nhóm của ${targetName}`
+      );
+      this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+
       this.server.to(`room:${data.conversationId}`).emit('conversation:admin:updated', updated);
       return { success: true, conversation: updated };
     } catch (err) {
@@ -1108,14 +1123,26 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         userId
       );
 
-      // Chỉ emit cho user đó (không phải cả room)
+      if (!updated) {
+        return { success: false, error: 'Failed to pin conversation' };
+      }
+
+      // Emit immediately to requesting client
       client.emit('conversation:pinned', {
         conversationId: data.conversationId,
         isPinned: true,
       });
 
+      // Also emit to conversation room for multi-tab sync
+      client.to(`room:${data.conversationId}`).emit('conversation:pinned', {
+        conversationId: data.conversationId,
+        isPinned: true,
+        userId: userId,
+      });
+
       return { success: true, conversation: updated };
     } catch (err) {
+      this.logger.error('Failed to pin conversation:', err);
       return { success: false, error: err.message };
     }
   }
@@ -1137,13 +1164,26 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         userId
       );
 
+      if (!updated) {
+        return { success: false, error: 'Failed to unpin conversation' };
+      }
+
+      // Emit immediately to requesting client
       client.emit('conversation:pinned', {
         conversationId: data.conversationId,
         isPinned: false,
       });
 
+      // Also emit to conversation room for multi-tab sync
+      client.to(`room:${data.conversationId}`).emit('conversation:pinned', {
+        conversationId: data.conversationId,
+        isPinned: false,
+        userId: userId,
+      });
+
       return { success: true, conversation: updated };
     } catch (err) {
+      this.logger.error('Failed to unpin conversation:', err);
       return { success: false, error: err.message };
     }
   }
@@ -1160,10 +1200,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
 
     try {
-      await this.conversationService.deleteConversationForUser(
-        data.conversationId,
-        userId
-      );
+      await this.conversationService.deleteConversationForUser(data.conversationId, userId);
 
       // Rời khỏi room
       client.leave(`room:${data.conversationId}`);
