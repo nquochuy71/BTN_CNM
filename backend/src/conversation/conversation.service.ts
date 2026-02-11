@@ -37,7 +37,7 @@ export class ConversationService {
   async findConversationByUserId(userId: string) {
     const conversations = await this.conversationModel
       .find({
-        'participants': {
+        participants: {
           $elemMatch: {
             user: userId,
             deletedAt: { $exists: false },

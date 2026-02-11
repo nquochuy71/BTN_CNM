@@ -350,7 +350,13 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   @SubscribeMessage('group-call:relay')
   async handleGroupCallRelay(
-    @MessageBody() data: { targetUserId: string; conversationId: string; type: 'offer' | 'answer' | 'ice-candidate'; payload: any },
+    @MessageBody()
+    data: {
+      targetUserId: string;
+      conversationId: string;
+      type: 'offer' | 'answer' | 'ice-candidate';
+      payload: any;
+    },
     @ConnectedSocket() client: Socket
   ) {
     const fromUserId = client.data.userId;
@@ -382,7 +388,9 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
         });
       }
 
-      this.logger.log(`User ${userId} left group call ${data.conversationId}. Remaining: ${participants.size}`);
+      this.logger.log(
+        `User ${userId} left group call ${data.conversationId}. Remaining: ${participants.size}`
+      );
 
       // If only 0 or 1 participant left, end the call
       if (participants.size <= 1) {
