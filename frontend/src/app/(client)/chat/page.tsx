@@ -1,6 +1,7 @@
 "use client";
 import React, { useState, useEffect } from "react";
 import { Box, Avatar, IconButton, Typography } from "@mui/material";
+import { toast } from "sonner";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useConversationByUserId } from "@/queries/useConversationQueries";
 import AreaChatMessages from "@/components/chats/AreaChatMessage";
@@ -46,6 +47,12 @@ interface SelectedConversation {
             username: string;
         };
         isAdmin?: boolean;
+        isPinned?: boolean;
+        isMuted?: boolean;
+        nickname?: string;
+        joinedAt?: Date;
+        leftAt?: Date;
+        kickedAt?: Date;
     }>;
 }
 
@@ -456,7 +463,7 @@ export default function ChatPage() {
             if (selectedConversation && data.conversation && data.conversation._id === selectedConversation._id) {
                 setSelectConversation((prev: any) => prev ? {
                     ...prev,
-                    participantsCount: data.conversation.participants?.length || Math.max(0, (prev.participantsCount || 0) - 1),
+                    participantsCount: data.conversation.participants?.filter((p: any) => !p.kickedAt && !p.leftAt).length || Math.max(0, (prev.participantsCount || 0) - 1),
                     participants: data.conversation.participants?.map((p: any) => ({
                         user: {
                             _id: p.user?._id || p.user,
@@ -464,14 +471,53 @@ export default function ChatPage() {
                             firstName: p.user?.firstName,
                             lastName: p.user?.lastName,
                             username: p.user?.username,
-                        }
+                        },
+                        isAdmin: p.isAdmin,
+                        kickedAt: p.kickedAt,
+                        leftAt: p.leftAt,
+                    })),
+                } : prev);
+            }
+        };
+
+        // Handle when current user is kicked from group
+        const handleKicked = async (data: { conversationId: string; kickedByUserId: string; kickedByName: string }) => {
+            console.log('🚫 You were kicked from group:', data.conversationId);
+            if (selectedConversation && data.conversationId === selectedConversation._id) {
+                toast.error(`Bạn đã bị ${data.kickedByName || 'quản trị viên'} xóa khỏi nhóm`);
+                setSelectConversation(null);
+                router.push('/chat');
+            }
+            await refetchConversations();
+        };
+
+        // Handle member left
+        const handleMemberLeft = async (data: { conversation: any; leftUserId: string }) => {
+            console.log('👋 Member left, refetching conversations...');
+            await refetchConversations();
+            if (selectedConversation && data.conversation && data.conversation._id === selectedConversation._id) {
+                setSelectConversation((prev: any) => prev ? {
+                    ...prev,
+                    participantsCount: data.conversation.participants?.filter((p: any) => !p.kickedAt && !p.leftAt).length || Math.max(0, (prev.participantsCount || 0) - 1),
+                    participants: data.conversation.participants?.map((p: any) => ({
+                        user: {
+                            _id: p.user?._id || p.user,
+                            avatar: p.user?.avatar,
+                            firstName: p.user?.firstName,
+                            lastName: p.user?.lastName,
+                            username: p.user?.username,
+                        },
+                        isAdmin: p.isAdmin,
+                        kickedAt: p.kickedAt,
+                        leftAt: p.leftAt,
                     })),
                 } : prev);
             }
         };
 
         // Handle group name updated
-        const handleGroupNameUpdated = async (data: { conversation: any; name: string }) => {
+        const handleGroupNameUpdated = (data: { conversation: any; name: string }) => {
+            // Update selectedConversation
             if (selectedConversation && data.conversation?._id === selectedConversation._id) {
                 setSelectConversation((prev: any) => prev ? {
                     ...prev,
@@ -479,22 +525,149 @@ export default function ChatPage() {
                     groupName: data.name,
                 } : prev);
             }
-            // Invalidate and refetch to update sidebar
-            queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.CONVERSATION_BY_USER] });
-            await refetchConversations();
+            // Update sidebar cache directly
+            queryClient.setQueryData<{ data: ConversationResponseData[] }>(
+                [QUERY_KEYS.CONVERSATION_BY_USER, user?.id],
+                (oldData) => {
+                    if (!oldData) return oldData;
+                    const updatedConversations = oldData.data.map(conv => {
+                        if (conv._id === data.conversation?._id) {
+                            return { ...conv, fullName: data.name, nickname: data.name };
+                        }
+                        return conv;
+                    });
+                    return { ...oldData, data: updatedConversations };
+                }
+            );
         };
 
         // Handle group avatar updated
-        const handleGroupAvatarUpdated = async (data: { conversation: any; updatedBy: string }) => {
-            if (selectedConversation && data.conversation?._id === selectedConversation._id) {
+        const handleGroupAvatarUpdated = (data: { conversation: any; updatedBy: string }) => {
+            const eventConvId = String(data.conversation?._id);
+            // Update selectedConversation
+            if (selectedConversation && eventConvId === selectedConversation._id) {
                 setSelectConversation((prev: any) => prev ? {
                     ...prev,
                     avatar: data.conversation.avatar || prev.avatar,
                 } : prev);
             }
-            // Invalidate and refetch to update sidebar
-            queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.CONVERSATION_BY_USER] });
-            await refetchConversations();
+            // Update sidebar cache directly
+            queryClient.setQueryData<{ data: ConversationResponseData[] }>(
+                [QUERY_KEYS.CONVERSATION_BY_USER, user?.id],
+                (oldData) => {
+                    if (!oldData) return oldData;
+                    const updatedConversations = oldData.data.map(conv => {
+                        if (conv._id === eventConvId) {
+                            return { ...conv, avatar: data.conversation.avatar };
+                        }
+                        return conv;
+                    });
+                    return { ...oldData, data: updatedConversations };
+                }
+            );
+        };
+
+        // Handle conversation pinned/unpinned
+        const handleConversationPinned = (data: { conversationId: string; isPinned: boolean; userId?: string }) => {
+            const currentUserId = user?.id;
+            if (!currentUserId) return;
+
+            // Only process if this event is for current user or no userId specified
+            if (data.userId && data.userId !== currentUserId) {
+                return;
+            }
+
+            // Update selectedConversation immediately if it matches
+            if (selectedConversation && data.conversationId === selectedConversation._id) {
+                setSelectConversation((prev: any) => {
+                    if (!prev) return prev;
+                    return {
+                        ...prev,
+                        participants: prev.participants?.map((p: any) =>
+                            p.user._id === currentUserId ? { ...p, isPinned: data.isPinned } : p
+                        ),
+                    };
+                });
+            }
+
+            // Force refresh conversation list immediately for sidebar sync
+            refetchConversations();
+
+            // Update sidebar cache for conversation list as backup
+            queryClient.setQueryData<{ data: ConversationResponseData[] }>(
+                [QUERY_KEYS.CONVERSATION_BY_USER, currentUserId],
+                (oldData) => {
+                    if (!oldData?.data) return oldData;
+
+                    const updatedConversations = oldData.data.map(conv => {
+                        if (conv._id === data.conversationId) {
+                            return {
+                                ...conv,
+                                participants: conv.participants?.map(p =>
+                                    p.user._id === currentUserId ? { ...p, isPinned: data.isPinned } : p
+                                ),
+                            };
+                        }
+                        return conv;
+                    });
+
+                    return { ...oldData, data: updatedConversations };
+                }
+            );
+        };
+
+        // Handle conversation deleted (history cleared)
+        const handleConversationDeleted = (data: { conversationId: string }) => {
+            console.log('🗑️ Conversation deleted:', data);
+            // Remove from sidebar
+            queryClient.setQueryData<{ data: ConversationResponseData[] }>(
+                [QUERY_KEYS.CONVERSATION_BY_USER, user?.id],
+                (oldData) => {
+                    if (!oldData) return oldData;
+                    const updatedConversations = oldData.data.filter(conv => conv._id !== data.conversationId);
+                    return { ...oldData, data: updatedConversations };
+                }
+            );
+            // Navigate away if current conversation was deleted
+            if (selectedConversation && data.conversationId === selectedConversation._id) {
+                setSelectConversation(null);
+                router.push('/chat');
+            }
+        };
+
+        // Handle conversation settings updated
+        const handleSettingsUpdated = (data: { conversation: any; settings: { allowMembersToAdd?: boolean; onlyAdminCanChat?: boolean } }) => {
+            console.log('⚙️ Group settings updated:', data);
+            // Update selectedConversation
+            if (selectedConversation && data.conversation?._id === selectedConversation._id) {
+                setSelectConversation((prev: any) => prev ? {
+                    ...prev,
+                    settings: {
+                        ...prev.settings,
+                        ...data.settings,
+                    },
+                } : prev);
+            }
+            // Update sidebar cache
+            queryClient.setQueryData<{ data: ConversationResponseData[] }>(
+                [QUERY_KEYS.CONVERSATION_BY_USER, user?.id],
+                (oldData) => {
+                    if (!oldData) return oldData;
+                    const updatedConversations = oldData.data.map(conv => {
+                        if (conv._id === data.conversation?._id) {
+                            return {
+                                ...conv,
+                                settings: {
+                                    allowMembersToAdd: data.settings.allowMembersToAdd ?? conv.settings?.allowMembersToAdd ?? true,
+                                    onlyAdminCanChat: data.settings.onlyAdminCanChat ?? conv.settings?.onlyAdminCanChat ?? false,
+                                },
+                            };
+                        }
+                        return conv;
+                    });
+                    return { ...oldData, data: updatedConversations };
+                }
+            );
         };
 
         socketChat.on("message:new", handleNewMessage);
@@ -503,8 +676,13 @@ export default function ChatPage() {
         socketChat.on("conversation:created", handleConversationCreated);
         socketChat.on("conversation:member:added", handleMemberAdded);
         socketChat.on("conversation:member:removed", handleMemberRemoved);
+        socketChat.on("conversation:member:left", handleMemberLeft);
+        socketChat.on("conversation:kicked", handleKicked);
         socketChat.on("conversation:name:updated", handleGroupNameUpdated);
         socketChat.on("conversation:avatar:updated", handleGroupAvatarUpdated);
+        socketChat.on("conversation:pinned", handleConversationPinned);
+        socketChat.on("conversation:deleted", handleConversationDeleted);
+        socketChat.on("conversation:settings:updated", handleSettingsUpdated);
 
         return () => {
             socketChat.off("message:new", handleNewMessage);
@@ -513,22 +691,15 @@ export default function ChatPage() {
             socketChat.off("conversation:created", handleConversationCreated);
             socketChat.off("conversation:member:added", handleMemberAdded);
             socketChat.off("conversation:member:removed", handleMemberRemoved);
+            socketChat.off("conversation:member:left", handleMemberLeft);
+            socketChat.off("conversation:kicked", handleKicked);
             socketChat.off("conversation:name:updated", handleGroupNameUpdated);
             socketChat.off("conversation:avatar:updated", handleGroupAvatarUpdated);
+            socketChat.off("conversation:pinned", handleConversationPinned);
+            socketChat.off("conversation:deleted", handleConversationDeleted);
+            socketChat.off("conversation:settings:updated", handleSettingsUpdated);
         };
-    }, [socketChat, user?.id, queryClient, selectedConversation, listConversation, refetchConversations]);
-
-    // Debug: Log để kiểm tra sidebar có được render không
-    useEffect(() => {
-        const navBar = document.getElementById('left-nav-bar');
-        console.log('🔍 Left Nav Bar element:', navBar);
-        if (navBar) {
-            console.log('✅ Sidebar found in DOM');
-            console.log('📐 Computed styles:', window.getComputedStyle(navBar));
-        } else {
-            console.error('❌ Sidebar NOT found in DOM!');
-        }
-    }, []);
+    }, [socketChat, user?.id, queryClient, selectedConversation, listConversation, refetchConversations, router]);
 
     return (
         <>
@@ -566,6 +737,7 @@ export default function ChatPage() {
                         userFullName={user?.fullName || ""}
                         userAvatar={user?.avatar || ""}
                         onVideoCall={() => initiateCall(selectedConversation.otherId, 'video')}
+                        onConversationUpdate={setSelectConversation}
                     />
                 ) : (
                     <Box
