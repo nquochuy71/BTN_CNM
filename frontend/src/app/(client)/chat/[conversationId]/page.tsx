@@ -14,6 +14,7 @@ import { playNotificationSound } from "@/utils/sound";
 import { useWebRTC } from "../../../../../hooks/useWebRTC";
 import IncomingCallModal from "@/components/call/IncomingCallModal";
 import VideoCallDialog from "@/components/call/VideoCallDialog";
+import GroupCallDialog from "@/components/call/GroupCallDialog";
 import { useParams, useRouter } from "next/navigation";
 import LeftNavigationSidebar from "@/components/chats/LeftNavigationSidebar";
 import { toast } from "sonner";
@@ -68,12 +69,16 @@ export default function ChatWithIdPage() {
   const [callDialogOpen, setCallDialogOpen] = useState(false);
   const [incomingCallOpen, setIncomingCallOpen] = useState(false);
   const [callStartTime, setCallStartTime] = useState<number>(0);
+  const [groupCallOpen, setGroupCallOpen] = useState(false);
+  const [isGroupCallInitiator, setIsGroupCallInitiator] = useState(false);
+  const [groupCallType, setGroupCallType] = useState<"video" | "audio">("video");
   const [incomingCallData, setIncomingCallData] = useState<{
     callerId: string;
     callerName: string;
     callerAvatar: string;
     callType: "video" | "audio";
     startTime?: number;
+    isGroupCall?: boolean;
   } | null>(null);
   const { data: listConversation, isLoading: isLoadingConversations, refetch: refetchConversations } = useConversationByUserId(user?.id || "");
 
@@ -185,16 +190,32 @@ export default function ChatWithIdPage() {
   };
 
   const initiateCall = async (targetUserId: string, callType: "video" | "audio") => {
+    const isGroup = selectedConversation?.type === "GROUP";
     try {
       const stream = await startLocalStream(callType === "video");
       console.log('Local stream started:', stream);
-      setCallDialogOpen(true);
-      socketCall?.emit("call:initiate", {
-        targetUserId,
-        conversationId: selectedConversation?._id,
-        callType,
-        startTime: Date.now(),
-      });
+
+      if (isGroup) {
+        // Group call
+        setGroupCallType(callType);
+        setIsGroupCallInitiator(true);
+        setGroupCallOpen(true);
+        socketCall?.emit("call:initiate", {
+          targetUserId: "", // Not needed for group
+          conversationId: selectedConversation?._id,
+          callType,
+          startTime: Date.now(),
+        });
+      } else {
+        // 1-1 call
+        setCallDialogOpen(true);
+        socketCall?.emit("call:initiate", {
+          targetUserId,
+          conversationId: selectedConversation?._id,
+          callType,
+          startTime: Date.now(),
+        });
+      }
     } catch (error) {
       console.error('Failed to start call:', error);
       alert('Không thể bật camera/mic. Vui lòng kiểm tra quyền truy cập.');
@@ -207,11 +228,24 @@ export default function ChatWithIdPage() {
       const stream = await startLocalStream(incomingCallData.callType === "video");
       console.log('Local stream started:', stream);
       setIncomingCallOpen(false);
-      setCallDialogOpen(true);
-      socketCall?.emit("call:answer", {
-        callerId: incomingCallData.callerId,
-        conversationId: selectedConversation?._id,
-      });
+
+      if (incomingCallData.isGroupCall) {
+        // Group call answer
+        setGroupCallType(incomingCallData.callType);
+        setIsGroupCallInitiator(false);
+        setGroupCallOpen(true);
+        socketCall?.emit("call:answer", {
+          callerId: incomingCallData.callerId,
+          conversationId: selectedConversation?._id,
+        });
+      } else {
+        // 1-1 call answer
+        setCallDialogOpen(true);
+        socketCall?.emit("call:answer", {
+          callerId: incomingCallData.callerId,
+          conversationId: selectedConversation?._id,
+        });
+      }
     } catch (error) {
       console.error('Failed to answer call:', error);
       alert('Không thể bật camera/mic. Vui lòng kiểm tra quyền truy cập.');
@@ -259,6 +293,7 @@ export default function ChatWithIdPage() {
         callerAvatar: callerParticipant?.user?.avatar || "",
         callType: data.callType,
         startTime: data.startTime,
+        isGroupCall: data.isGroupCall || false,
       });
 
       if (conversation) {
@@ -384,8 +419,19 @@ export default function ChatWithIdPage() {
       console.log("Call ended:", data);
       endCall();
       setCallDialogOpen(false);
+      setGroupCallOpen(false);
       setCallStartTime(0);
       // Đóng cả modal incoming call nếu caller hủy trước khi người nhận trả lời
+      setIncomingCallOpen(false);
+      setIncomingCallData(null);
+    });
+
+    // Group call ended by initiator
+    socketCall.on("group-call:ended", (data) => {
+      console.log("Group call ended:", data);
+      endCall();
+      setGroupCallOpen(false);
+      setCallStartTime(0);
       setIncomingCallOpen(false);
       setIncomingCallData(null);
     });
@@ -398,6 +444,7 @@ export default function ChatWithIdPage() {
       socketCall.off("call:ice-candidate");
       socketCall.off("call:rejected");
       socketCall.off("call:ended");
+      socketCall.off("group-call:ended");
     };
   }, [socketCall, localStream, createPeerConnection, addLocalStream, createOffer, createAnswer, setRemoteAnswer, addIceCandidate, endCall, listConversation, user?.id]);
 
@@ -756,8 +803,7 @@ export default function ChatWithIdPage() {
             userId={user?.id || ""}
             userFullName={user?.fullName || ""}
             userAvatar={user?.avatar || ""}
-            onVideoCall={() => initiateCall(selectedConversation.otherId, 'video')}
-            onVoiceCall={() => initiateCall(selectedConversation.otherId, 'audio')}
+            onVideoCall={() => initiateCall(selectedConversation.otherId || "", 'video')}
             onConversationUpdate={setSelectConversation}
           />
         ) : (
@@ -811,6 +857,31 @@ export default function ChatWithIdPage() {
           onToggleMic={toggleMic}
           onToggleCamera={toggleCamera}
         />
+
+        {socketCall && selectedConversation && (
+          <GroupCallDialog
+            open={groupCallOpen}
+            onClose={() => {
+              setGroupCallOpen(false);
+              endCall();
+            }}
+            socketCall={socketCall}
+            localStream={localStream}
+            conversationId={selectedConversation._id}
+            userId={user?.id || ""}
+            isInitiator={isGroupCallInitiator}
+            participants={(selectedConversation.participants || []).map((p) => ({
+              _id: p.user._id,
+              firstName: p.user.firstName,
+              lastName: p.user.lastName,
+              username: p.user.username,
+              avatar: p.user.avatar,
+            }))}
+            groupName={selectedConversation.groupName || selectedConversation.fullName || "Nhóm"}
+            groupAvatar={selectedConversation.avatar}
+            callType={groupCallType}
+          />
+        )}
 
         <IncomingCallModal
           open={incomingCallOpen}

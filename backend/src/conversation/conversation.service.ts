@@ -37,7 +37,12 @@ export class ConversationService {
   async findConversationByUserId(userId: string) {
     const conversations = await this.conversationModel
       .find({
-        'participants.user': userId,
+        'participants': {
+          $elemMatch: {
+            user: userId,
+            deletedAt: { $exists: false },
+          },
+        },
       })
       .populate('participants.user', 'firstName lastName username avatar status lastActive')
       .populate('lastMessage', 'content type createdAt senderId')
@@ -133,7 +138,7 @@ export class ConversationService {
       .exec();
   }
 
-  async createGroup(creatorId: string, memberIds: string[], groupName?: string) {
+  async createGroup(creatorId: string, memberIds: string[], groupName?: string, avatar?: string) {
     if (!memberIds || memberIds.length < 2) {
       throw new BadRequestException('Nhóm cần ít nhất 3 thành viên (bao gồm bạn)');
     }
@@ -157,6 +162,7 @@ export class ConversationService {
       nickname: groupName || 'Nhóm mới',
       creator: new Types.ObjectId(creatorId),
       participants,
+      ...(avatar && { avatar }),
     });
 
     const saved = await group.save();

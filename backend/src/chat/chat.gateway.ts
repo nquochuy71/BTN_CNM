@@ -1278,7 +1278,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   // Tạo nhóm với nhiều thành viên (tối thiểu 3 người)
   @SubscribeMessage('conversation:create-group')
   async handleCreateGroup(
-    @MessageBody() data: { memberIds: string[]; groupName?: string },
+    @MessageBody() data: { memberIds: string[]; groupName?: string; avatar?: string },
     @ConnectedSocket() client: Socket
   ) {
     const userId = client.data.userId;
@@ -1294,7 +1294,8 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       const newGroup = await this.conversationService.createGroup(
         userId,
         data.memberIds,
-        data.groupName
+        data.groupName,
+        data.avatar
       );
 
       if (!newGroup) {

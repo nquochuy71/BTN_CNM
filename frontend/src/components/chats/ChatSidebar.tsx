@@ -996,7 +996,7 @@ export default function ChatSidebar({
                                         const result = await new Promise<{ success: boolean; conversation?: ConversationResponseData; error?: string }>((resolve) => {
                                             socketChat.emit(
                                                 'conversation:create-group',
-                                                { memberIds: selectedFriends, groupName: groupName || undefined },
+                                                { memberIds: selectedFriends, groupName: groupName || undefined, avatar: groupAvatar || undefined },
                                                 (response: { success: boolean; conversation?: ConversationResponseData; error?: string }) => resolve(response)
                                             );
                                         });

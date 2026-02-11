@@ -45,6 +45,9 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
   >();
 
+  // Track group call participants: Map<conversationId, Set<userId>>
+  private groupCallParticipants = new Map<string, Set<string>>();
+
   constructor(
     @InjectModel(Message.name) private readonly messageModel: Model<Message>,
     @InjectModel(Conversation.name) private readonly conversationModel: Model<Conversation>
@@ -104,6 +107,9 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
     });
 
     if (isGroup) {
+      // Initialize group call participants with the caller
+      this.groupCallParticipants.set(data.conversationId, new Set([callerId]));
+
       // For GROUP calls, emit to all active participants except caller
       const activeParticipants = conversation.participants.filter(
         (p) => !p.kickedAt && !p.leftAt && p.user.toString() !== callerId
@@ -142,14 +148,43 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
     // Mark call as answered and update start time for duration tracking
     const callData = this.activeCalls.get(conversationId);
     if (callData) {
-      callData.answered = true;
-      callData.answerTime = Date.now();
+      if (!callData.answered) {
+        callData.answered = true;
+        callData.answerTime = Date.now();
+      }
     }
 
-    this.server.to(`user:${callerId}`).emit('call:answered', {
-      answererId,
-      conversationId,
-    });
+    if (callData?.isGroup) {
+      // Group call: notify existing participants about new joiner
+      const participants = this.groupCallParticipants.get(conversationId);
+      if (participants) {
+        const existingUsers = Array.from(participants);
+
+        // Tell the new joiner about all existing participants
+        this.server.to(`user:${answererId}`).emit('group-call:existing-participants', {
+          conversationId,
+          participants: existingUsers,
+          answerTime: callData.answerTime,
+        });
+
+        // Tell each existing participant about the new joiner
+        for (const existingUserId of existingUsers) {
+          this.server.to(`user:${existingUserId}`).emit('group-call:new-peer', {
+            conversationId,
+            userId: answererId,
+          });
+        }
+
+        // Add the new participant
+        participants.add(answererId);
+      }
+    } else {
+      // 1-1 call: notify caller
+      this.server.to(`user:${callerId}`).emit('call:answered', {
+        answererId,
+        conversationId,
+      });
+    }
     return { success: true };
   }
   @SubscribeMessage('call:reject')
@@ -209,17 +244,69 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
     // Get call data
     const callData = this.activeCalls.get(conversationId);
 
+    if (callData?.isGroup) {
+      // Group call: only the initiator can end for everyone
+      if (userId !== callData.callerId) {
+        this.logger.warn(`User ${userId} tried to end group call but is not the initiator`);
+        return { success: false, error: 'Only the initiator can end the group call' };
+      }
+
+      try {
+        let callDuration: number | undefined;
+        if (callData.answered && callData.answerTime) {
+          callDuration = Math.floor((Date.now() - callData.answerTime) / 1000);
+        }
+
+        const message = await this.messageModel.create({
+          conversationId: new Types.ObjectId(conversationId),
+          senderId: new Types.ObjectId(callData.callerId),
+          type: MessageType.CALL,
+          content: '',
+          callData: {
+            callType: callData.callType,
+            callStatus: callData.answered ? CallStatus.ENDED : CallStatus.CANCELLED,
+            ...(callDuration !== undefined && { callDuration }),
+          },
+        });
+
+        await this.conversationModel.findByIdAndUpdate(conversationId, {
+          lastMessage: message._id,
+          updatedAt: new Date(),
+        });
+
+        this.server.of('/').to(`room:${conversationId}`).emit('message:new', message);
+      } catch (error) {
+        this.logger.error('Error creating group call message:', error);
+      }
+
+      // Notify all participants that the call ended
+      const participants = this.groupCallParticipants.get(conversationId);
+      if (participants) {
+        for (const participantId of participants) {
+          if (participantId !== userId) {
+            this.server.to(`user:${participantId}`).emit('group-call:ended', {
+              endedBy: userId,
+              conversationId,
+            });
+          }
+        }
+      }
+
+      this.groupCallParticipants.delete(conversationId);
+      this.activeCalls.delete(conversationId);
+      return { success: true };
+    }
+
+    // 1-1 call end (existing logic)
     if (callData) {
       try {
         let callStatus: CallStatus;
         let callDuration: number | undefined;
 
         if (callData.answered && callData.answerTime) {
-          // Call was answered - it's an ENDED call with duration
           callStatus = CallStatus.ENDED;
-          callDuration = Math.floor((Date.now() - callData.answerTime) / 1000); // seconds
+          callDuration = Math.floor((Date.now() - callData.answerTime) / 1000);
         } else {
-          // Call was not answered - caller cancelled
           callStatus = CallStatus.CANCELLED;
         }
 
@@ -235,13 +322,11 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
           },
         });
 
-        // Update conversation's lastMessage
         await this.conversationModel.findByIdAndUpdate(conversationId, {
           lastMessage: message._id,
           updatedAt: new Date(),
         });
 
-        // Emit to chat namespace so frontend displays the message
         this.server.of('/').to(`room:${conversationId}`).emit('message:new', message);
 
         this.logger.log(
@@ -258,6 +343,93 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
       endedBy: userId,
       conversationId: data.conversationId,
     });
+    return { success: true };
+  }
+
+  // ============ GROUP CALL SIGNALING ============
+
+  @SubscribeMessage('group-call:relay')
+  async handleGroupCallRelay(
+    @MessageBody() data: { targetUserId: string; conversationId: string; type: 'offer' | 'answer' | 'ice-candidate'; payload: any },
+    @ConnectedSocket() client: Socket
+  ) {
+    const fromUserId = client.data.userId;
+    this.server.to(`user:${data.targetUserId}`).emit('group-call:relay', {
+      fromUserId,
+      conversationId: data.conversationId,
+      type: data.type,
+      payload: data.payload,
+    });
+    return { success: true };
+  }
+
+  @SubscribeMessage('group-call:leave')
+  async handleGroupCallLeave(
+    @MessageBody() data: { conversationId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    const participants = this.groupCallParticipants.get(data.conversationId);
+
+    if (participants) {
+      participants.delete(userId);
+
+      // Notify remaining participants
+      for (const participantId of participants) {
+        this.server.to(`user:${participantId}`).emit('group-call:peer-left', {
+          userId,
+          conversationId: data.conversationId,
+        });
+      }
+
+      this.logger.log(`User ${userId} left group call ${data.conversationId}. Remaining: ${participants.size}`);
+
+      // If only 0 or 1 participant left, end the call
+      if (participants.size <= 1) {
+        const callData = this.activeCalls.get(data.conversationId);
+        if (callData) {
+          try {
+            const callDuration = callData.answerTime
+              ? Math.floor((Date.now() - callData.answerTime) / 1000)
+              : undefined;
+
+            const message = await this.messageModel.create({
+              conversationId: new Types.ObjectId(data.conversationId),
+              senderId: new Types.ObjectId(callData.callerId),
+              type: MessageType.CALL,
+              content: '',
+              callData: {
+                callType: callData.callType,
+                callStatus: CallStatus.ENDED,
+                ...(callDuration !== undefined && { callDuration }),
+              },
+            });
+
+            await this.conversationModel.findByIdAndUpdate(data.conversationId, {
+              lastMessage: message._id,
+              updatedAt: new Date(),
+            });
+
+            this.server.of('/').to(`room:${data.conversationId}`).emit('message:new', message);
+          } catch (error) {
+            this.logger.error('Error creating call end message:', error);
+          }
+
+          // Notify last remaining user
+          for (const lastUserId of participants) {
+            this.server.to(`user:${lastUserId}`).emit('group-call:ended', {
+              endedBy: userId,
+              conversationId: data.conversationId,
+              reason: 'all-left',
+            });
+          }
+
+          this.activeCalls.delete(data.conversationId);
+        }
+        this.groupCallParticipants.delete(data.conversationId);
+      }
+    }
+
     return { success: true };
   }
   @SubscribeMessage('call:offer')
