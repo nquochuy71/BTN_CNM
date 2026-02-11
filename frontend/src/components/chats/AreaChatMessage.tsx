@@ -118,6 +118,12 @@ interface SelectedConversation {
             username: string;
         };
         isAdmin?: boolean;
+        leftAt?: Date;
+        kickedAt?: Date;
+        isPinned?: boolean;
+        isMuted?: boolean;
+        nickname?: string;
+        joinedAt?: Date;
     }>; // Danh sách thành viên nhóm
 }
 
@@ -367,12 +373,13 @@ export enum CallStatus {
     ENDED = 'ENDED',
 }
 
-export default function AreaChatMessages({ selectedConversation, userId, userFullName, userAvatar, onVideoCall }: {
+export default function AreaChatMessages({ selectedConversation, userId, userFullName, userAvatar, onVideoCall, onConversationUpdate }: {
     selectedConversation: SelectedConversation,
     userId: string,
     userFullName: string,
     userAvatar: string,
     onVideoCall: () => void;
+    onConversationUpdate?: (conversation: any) => void;
 }) {
     const { socketChat, socketRelationship } = useSocket();
     const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
@@ -426,6 +433,12 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
     const [recallMessageModalOpen, setRecallMessageModalOpen] = useState(false);
     const [recallMessageId, setRecallMessageId] = useState<string | null>(null);
     const [recallMessageSenderId, setRecallMessageSenderId] = useState<string | null>(null);
+
+    // State for confirm dialogs (leave group / delete history)
+    const [leaveGroupDialogOpen, setLeaveGroupDialogOpen] = useState(false);
+    const [deleteHistoryDialogOpen, setDeleteHistoryDialogOpen] = useState(false);
+    const [isLeavingGroup, setIsLeavingGroup] = useState(false);
+    const [isDeletingHistory, setIsDeletingHistory] = useState(false);
 
     // State cho lightbox
     const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -487,6 +500,21 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         }
         return formatLastActiveDetailed(otherUserStatus.lastActive);
     }, [otherUserStatus]);
+
+    // Check if user is still active member of the group (not kicked/left)
+    const isActiveMember = useMemo(() => {
+        if (selectedConversation.type !== 'GROUP') return true;
+        const myParticipant = selectedConversation.participants?.find(
+            p => p.user._id === userId
+        );
+        if (!myParticipant) return false;
+        return !myParticipant.leftAt && !myParticipant.kickedAt;
+    }, [selectedConversation.type, selectedConversation.participants, userId]);
+
+    // Check if user is the group creator
+    const isGroupCreator = useMemo(() => {
+        return selectedConversation.type === 'GROUP' && selectedConversation.creator === userId;
+    }, [selectedConversation.type, selectedConversation.creator, userId]);
 
     // Flatten all pages into single array of messages
     const pages = chatData?.pages;
@@ -1012,35 +1040,89 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
     };
 
     // Handler for pin toggle
-    const handlePinToggle = () => {
-        // TODO: Implement pin functionality
-        console.log("Pin toggle");
-    };
+    const handlePinToggle = (currentPinStatus?: boolean) => {
+        if (!socketChat) return;
 
-    // Handler for delete history
-    const handleDeleteHistory = async () => {
-        if (!window.confirm("Bạn có chắc chắn muốn xóa lịch sử trò chuyện?")) return;
-        try {
-            // TODO: Implement delete history
-            console.log("Delete history");
-        } catch (error) {
-            console.error("Failed to delete history:", error);
+        let isPinned = false;
+        if (typeof currentPinStatus === 'boolean') {
+            isPinned = currentPinStatus;
+        } else {
+            const myParticipant = selectedConversation.participants?.find(p => p.user._id === userId);
+            isPinned = myParticipant?.isPinned ?? false;
         }
-    };
 
-    // Handler for leave group
-    const handleLeaveGroup = async () => {
-        if (!window.confirm("Bạn có chắc chắn muốn rời nhóm?")) return;
-        try {
-            if (socketChat) {
-                socketChat.emit("conversation:leave", {
-                    conversationId: selectedConversation._id,
-                });
+        const event = isPinned ? 'conversation:unpin' : 'conversation:pin';
+        const successMessage = isPinned ? 'Đã bỏ ghim hội thoại' : 'Đã ghim hội thoại';
+
+        socketChat.emit(event, { conversationId: selectedConversation._id }, (response: { success: boolean; error?: string; conversation?: any }) => {
+            if (response.success) {
+                toast.success(successMessage);
+            } else {
+                toast.error(response.error || 'Thao tác thất bại');
             }
-            router.push("/chat");
-        } catch (error) {
-            console.error("Failed to leave group:", error);
+        });
+    };
+
+    // Handler for manage group
+    const handleManageGroupClick = () => {
+        // Open group settings or management panel
+        setSidebarOpen(true);
+        toast.info("Mở cài đặt nhóm trong sidebar");
+    };
+
+    // Handler for leave group - open dialog instead of confirm
+    const handleLeaveGroup = () => {
+        // Creator cannot leave the group
+        if (isGroupCreator) {
+            toast.error("Chủ nhóm không thể rời nhóm. Vui lòng chuyển quyền trưởng nhóm cho người khác trước.");
+            return;
         }
+        setLeaveGroupDialogOpen(true);
+    };
+
+    // Confirm leave group
+    const confirmLeaveGroup = () => {
+        if (!socketChat) return;
+        setIsLeavingGroup(true);
+        socketChat.emit("conversation:leave", {
+            conversationId: selectedConversation._id,
+        }, (response: { success: boolean; error?: string }) => {
+            setIsLeavingGroup(false);
+            setLeaveGroupDialogOpen(false);
+            if (response?.success) {
+                toast.success("Đã rời nhóm");
+                // Invalidate sidebar cache
+                queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.CONVERSATION_BY_USER] });
+                router.push("/chat");
+            } else {
+                toast.error(response?.error || "Không thể rời nhóm. Vui lòng thử lại.");
+            }
+        });
+    };
+
+    // Handler for delete history - open dialog instead of confirm
+    const handleDeleteHistoryClick = () => {
+        setDeleteHistoryDialogOpen(true);
+    };
+
+    // Confirm delete history
+    const confirmDeleteHistory = () => {
+        if (!socketChat) return;
+        setIsDeletingHistory(true);
+        socketChat.emit("conversation:delete", {
+            conversationId: selectedConversation._id,
+        }, (response: { success: boolean; error?: string }) => {
+            setIsDeletingHistory(false);
+            setDeleteHistoryDialogOpen(false);
+            if (response?.success) {
+                toast.success("Đã xóa lịch sử trò chuyện");
+                // Invalidate sidebar cache
+                queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.CONVERSATION_BY_USER] });
+                router.push("/chat");
+            } else {
+                toast.error(response?.error || "Không thể xóa lịch sử trò chuyện. Vui lòng thử lại.");
+            }
+        });
     };
 
     // Handler for report
@@ -1083,8 +1165,8 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
 
     // Handler for manage group
     const handleManageGroup = () => {
-        // TODO: Navigate to group management page or open dialog
-        console.log("Manage group");
+        // Open sidebar to manage group settings
+        setSidebarOpen(true);
     };
 
     // Handler for create group from direct chat
@@ -1248,11 +1330,11 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                     ? (selectedConversation.groupName || selectedConversation.nickname || selectedConversation.fullName || 'Nhóm chat')
                                     : (selectedConversation.nickname || selectedConversation.fullName)}
                             </Typography>
-                            {selectedConversation.type === "GROUP" && selectedConversation.participantsCount ? (
+                            {selectedConversation.type === "GROUP" && selectedConversation.participants ? (
                                 <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mt: 0.25 }}>
                                     <FolderIcon sx={{ fontSize: 14, color: "#6b7280" }} />
                                     <Typography variant="body2" fontSize={12} color="#6b7280">
-                                        {selectedConversation.participantsCount} thành viên
+                                        {selectedConversation.participants.filter((p: any) => !p.kickedAt && !p.leftAt).length} thành viên
                                     </Typography>
                                 </Box>
                             ) : (
@@ -1293,7 +1375,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                             </IconButton>
                         )}
                         {/* Icon Add User vào nhóm - Hiển thị khi là DIRECT hoặc GROUP */}
-                        {selectedConversation.type === "DIRECT" && (
+                        {/* {selectedConversation.type === "DIRECT" && (
                             <IconButton
                                 size="small"
                                 onClick={async () => {
@@ -1313,7 +1395,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                             >
                                 <PersonAddIcon fontSize="small" />
                             </IconButton>
-                        )}
+                        )} */}
                         {selectedConversation.type === "GROUP" && (
                             <IconButton
                                 size="small"
@@ -1383,12 +1465,34 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                     >
                         <PushPinIcon sx={{ color: "#f59e0b", fontSize: 20, transform: "rotate(45deg)" }} />
                         <Box sx={{ flex: 1, overflow: "hidden" }}>
-                            <Typography
-                                variant="caption"
-                                sx={{ color: "#92400e", fontWeight: 600, display: "block" }}
-                            >
-                                Tin nhắn đã ghim
-                            </Typography>
+                            <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                                <Typography
+                                    variant="caption"
+                                    sx={{ color: "#92400e", fontWeight: 600 }}
+                                >
+                                    {(() => {
+                                        // Get sender name
+                                        if (pinnedMessage.senderId === userId) {
+                                            return "Bạn";
+                                        }
+                                        const sender = selectedConversation.participants?.find(
+                                            p => p.user._id === pinnedMessage.senderId
+                                        );
+                                        if (sender?.user) {
+                                            return sender.user.firstName && sender.user.lastName
+                                                ? `${sender.user.firstName} ${sender.user.lastName}`
+                                                : sender.user.username || "Ai đó";
+                                        }
+                                        return selectedConversation.fullName || "Ai đó";
+                                    })()}
+                                </Typography>
+                                <Typography
+                                    variant="caption"
+                                    sx={{ color: "#a16207", fontSize: "0.7rem" }}
+                                >
+                                    • {formatTime(pinnedMessage.createdAt)}
+                                </Typography>
+                            </Box>
                             <Typography
                                 variant="body2"
                                 sx={{
@@ -1469,10 +1573,8 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                 const isOwn = message.senderId === userId;
                                 const showAvatar = actualIndex === 0 || (allMessages[actualIndex - 1]?.senderId !== message.senderId);
 
-                                // SYSTEM message - centered với avatar nhỏ giống Zalo
+                                // SYSTEM message - centered giống Zalo
                                 if (message.type === 'SYSTEM') {
-                                    // Extract avatar từ content nếu có (ví dụ: "Trường Luân được Nguyen Thi Hanh thêm vào nhóm")
-                                    const systemAvatar = message.attachments?.[0]?.url || selectedConversation.avatar;
                                     return (
                                         <Box
                                             key={message._id}
@@ -1480,17 +1582,10 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                 display: "flex",
                                                 justifyContent: "center",
                                                 alignItems: "center",
-                                                gap: 1,
                                                 px: 2,
                                                 py: 1,
                                             }}
                                         >
-                                            {systemAvatar && (
-                                                <Avatar
-                                                    src={systemAvatar}
-                                                    sx={{ width: 20, height: 20 }}
-                                                />
-                                            )}
                                             <Typography
                                                 fontSize={13}
                                                 color="#6b7280"
@@ -2346,246 +2441,261 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                     </DialogContent>
                 </Dialog>
 
-                {/* Input Area */}
-                <Box
-                    sx={{
-                        p: 2,
-                        bgcolor: "white",
-                        borderTop: "1px solid #e4e6eb",
-                    }}
-                >
-                    {/* Input ẩn cho file và ảnh */}
-                    <input
-                        type="file"
-                        ref={fileInputRef}
-                        hidden
-                        multiple
-                        onChange={handleFileSelect}
-                    />
-                    <input
-                        type="file"
-                        ref={imageInputRef}
-                        hidden
-                        multiple
-                        accept="image/*"
-                        onChange={handleFileSelect}
-                    />
+                {/* Input Area - Hide if user left or was kicked from group */}
+                {isActiveMember ? (
+                    <Box
+                        sx={{
+                            p: 2,
+                            bgcolor: "white",
+                            borderTop: "1px solid #e4e6eb",
+                        }}
+                    >
+                        {/* Input ẩn cho file và ảnh */}
+                        <input
+                            type="file"
+                            ref={fileInputRef}
+                            hidden
+                            multiple
+                            onChange={handleFileSelect}
+                        />
+                        <input
+                            type="file"
+                            ref={imageInputRef}
+                            hidden
+                            multiple
+                            accept="image/*"
+                            onChange={handleFileSelect}
+                        />
 
-                    {/* Edit mode header */}
-                    {editingMessageId && (
-                        <Box sx={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            bgcolor: '#e7f3ff',
-                            borderRadius: 2,
-                            px: 2,
-                            py: 1,
-                            mb: 1,
-                        }}>
-                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                                <EditIcon sx={{ fontSize: 16, color: '#1877f2' }} />
-                                <Typography fontSize={13} color="#1877f2" fontWeight={500}>
-                                    Chỉnh sửa tin nhắn
-                                </Typography>
-                            </Box>
-                            <IconButton size="small" onClick={handleCancelEdit}>
-                                <CloseIcon sx={{ fontSize: 16 }} />
-                            </IconButton>
-                        </Box>
-                    )}
-
-                    {/* Toolbar với các icon - Giống Zalo */}
-                    {!editingMessageId && (
-                        <Box
-                            sx={{
-                                display: "flex",
-                                alignItems: "center",
-                                gap: 0.5,
+                        {/* Edit mode header */}
+                        {editingMessageId && (
+                            <Box sx={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                bgcolor: '#e7f3ff',
+                                borderRadius: 2,
+                                px: 2,
+                                py: 1,
                                 mb: 1,
-                                px: 0.5,
-                            }}
-                        >
-                            <IconButton
-                                size="small"
-                                onClick={() => {
-                                    imageInputRef.current?.click();
-                                    setTypeMessage(MessageType.IMAGE);
+                            }}>
+                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                    <EditIcon sx={{ fontSize: 16, color: '#1877f2' }} />
+                                    <Typography fontSize={13} color="#1877f2" fontWeight={500}>
+                                        Chỉnh sửa tin nhắn
+                                    </Typography>
+                                </Box>
+                                <IconButton size="small" onClick={handleCancelEdit}>
+                                    <CloseIcon sx={{ fontSize: 16 }} />
+                                </IconButton>
+                            </Box>
+                        )}
+
+                        {/* Toolbar với các icon - Giống Zalo */}
+                        {!editingMessageId && (
+                            <Box
+                                sx={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: 0.5,
+                                    mb: 1,
+                                    px: 0.5,
                                 }}
-                                sx={{ color: "#4b5563", "&:hover": { bgcolor: "rgba(0,0,0,0.05)" } }}
                             >
-                                <InsertPhotoIcon fontSize="small" />
-                            </IconButton>
-                            <IconButton
-                                size="small"
-                                onClick={() => {
-                                    fileInputRef.current?.click();
-                                    setTypeMessage(MessageType.FILE);
-                                }}
-                                sx={{ color: "#4b5563", "&:hover": { bgcolor: "rgba(0,0,0,0.05)" } }}
-                            >
-                                <AttachFileIcon fontSize="small" />
-                            </IconButton>
-                            {selectedConversation.type === "GROUP" && (
+                                <IconButton
+                                    size="small"
+                                    onClick={() => {
+                                        imageInputRef.current?.click();
+                                        setTypeMessage(MessageType.IMAGE);
+                                    }}
+                                    sx={{ color: "#4b5563", "&:hover": { bgcolor: "rgba(0,0,0,0.05)" } }}
+                                >
+                                    <InsertPhotoIcon fontSize="small" />
+                                </IconButton>
+                                <IconButton
+                                    size="small"
+                                    onClick={() => {
+                                        fileInputRef.current?.click();
+                                        setTypeMessage(MessageType.FILE);
+                                    }}
+                                    sx={{ color: "#4b5563", "&:hover": { bgcolor: "rgba(0,0,0,0.05)" } }}
+                                >
+                                    <AttachFileIcon fontSize="small" />
+                                </IconButton>
+                                {selectedConversation.type === "GROUP" && (
+                                    <IconButton
+                                        size="small"
+                                        sx={{ color: "#4b5563", "&:hover": { bgcolor: "rgba(0,0,0,0.05)" } }}
+                                    >
+                                        <PersonRemoveIcon fontSize="small" />
+                                    </IconButton>
+                                )}
+                                {/* Z icon - Icon đặc biệt của Zalo */}
+                                <IconButton
+                                    size="small"
+                                    sx={{
+                                        color: "#4b5563",
+                                        "&:hover": { bgcolor: "rgba(0,0,0,0.05)" },
+                                        border: "1px dashed #9ca3af",
+                                        borderRadius: 1,
+                                        width: 28,
+                                        height: 28,
+                                    }}
+                                >
+                                    <Typography sx={{ fontSize: 12, fontWeight: 700 }}>Z</Typography>
+                                </IconButton>
                                 <IconButton
                                     size="small"
                                     sx={{ color: "#4b5563", "&:hover": { bgcolor: "rgba(0,0,0,0.05)" } }}
                                 >
-                                    <PersonRemoveIcon fontSize="small" />
+                                    <EditIcon fontSize="small" />
                                 </IconButton>
-                            )}
-                            {/* Z icon - Icon đặc biệt của Zalo */}
-                            <IconButton
-                                size="small"
-                                sx={{
-                                    color: "#4b5563",
-                                    "&:hover": { bgcolor: "rgba(0,0,0,0.05)" },
-                                    border: "1px dashed #9ca3af",
-                                    borderRadius: 1,
-                                    width: 28,
-                                    height: 28,
-                                }}
-                            >
-                                <Typography sx={{ fontSize: 12, fontWeight: 700 }}>Z</Typography>
-                            </IconButton>
-                            <IconButton
-                                size="small"
-                                sx={{ color: "#4b5563", "&:hover": { bgcolor: "rgba(0,0,0,0.05)" } }}
-                            >
-                                <EditIcon fontSize="small" />
-                            </IconButton>
-                            <IconButton
-                                size="small"
-                                sx={{ color: "#4b5563", "&:hover": { bgcolor: "rgba(0,0,0,0.05)" } }}
-                            >
-                                <BoltIcon fontSize="small" />
-                            </IconButton>
-                            <IconButton
-                                size="small"
-                                sx={{ color: "#4b5563", "&:hover": { bgcolor: "rgba(0,0,0,0.05)" } }}
-                            >
-                                <MoreVertIcon fontSize="small" />
-                            </IconButton>
-                        </Box>
-                    )}
-
-                    {/* Input Field */}
-                    <Box
-                        sx={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 1,
-                            bgcolor: "#f0f2f5",
-                            borderRadius: 5,
-                            px: 2,
-                            py: 1,
-                            border: editingMessageId ? '2px solid #1877f2' : 'none',
-                        }}
-                    >
-                        <TextField
-                            fullWidth
-                            multiline
-                            maxRows={4}
-                            placeholder={editingMessageId ? "Nhập nội dung mới..." : `Nhập @, tin nhắn tới ${selectedConversation.nickname || selectedConversation.fullName}`}
-                            value={editingMessageId ? editContent : newMessage}
-                            onChange={(e) => editingMessageId ? setEditContent(e.target.value) : setNewMessage(e.target.value)}
-                            onKeyDown={(e) => {
-                                if (e.key === 'Enter' && !e.shiftKey) {
-                                    e.preventDefault();
-                                    if (editingMessageId) {
-                                        handleSaveEdit();
-                                    } else {
-                                        handleSendMessage();
-                                    }
-                                }
-                            }}
-                            variant="standard"
-                            InputProps={{
-                                disableUnderline: true,
-                                sx: {
-                                    color: "#111827",
-                                    fontSize: "15px",
-                                    "& .MuiInputBase-input": {
-                                        py: 0.5,
-                                    },
-                                    "&::placeholder": {
-                                        color: "#9ca3af",
-                                        opacity: 1,
-                                    },
-                                },
-                            }}
-                        />
-                        {/* Emoji Picker Button - Màu xanh để mở popup */}
-                        {!editingMessageId && (
-                            <IconButton
-                                onClick={(e) => setEmojiPickerAnchor(e.currentTarget)}
-                                size="small"
-                                sx={{
-                                    bgcolor: "#1877f2",
-                                    color: "white",
-                                    width: 36,
-                                    height: 36,
-                                    borderRadius: "50%",
-                                    "&:hover": { bgcolor: "#1565c0" },
-                                }}
-                            >
-                                <EmojiEmotionsIcon fontSize="small" />
-                            </IconButton>
+                                <IconButton
+                                    size="small"
+                                    sx={{ color: "#4b5563", "&:hover": { bgcolor: "rgba(0,0,0,0.05)" } }}
+                                >
+                                    <BoltIcon fontSize="small" />
+                                </IconButton>
+                                <IconButton
+                                    size="small"
+                                    sx={{ color: "#4b5563", "&:hover": { bgcolor: "rgba(0,0,0,0.05)" } }}
+                                >
+                                    <MoreVertIcon fontSize="small" />
+                                </IconButton>
+                            </Box>
                         )}
-                        {/* Send Button hoặc Quick Reaction */}
-                        {editingMessageId ? (
-                            <IconButton onClick={handleSaveEdit} size="small" sx={{ color: "#1877f2" }}>
-                                <CheckCircleIcon fontSize="small" />
-                            </IconButton>
-                        ) : newMessage.trim() ? (
-                            <IconButton
-                                onClick={handleSendMessage}
-                                size="small"
-                                sx={{
-                                    color: "#1877f2",
-                                    width: 36,
-                                    height: 36,
-                                    "&:hover": { bgcolor: "rgba(24, 119, 242, 0.1)" },
+
+                        {/* Input Field */}
+                        <Box
+                            sx={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: 1,
+                                bgcolor: "#f0f2f5",
+                                borderRadius: 5,
+                                px: 2,
+                                py: 1,
+                                border: editingMessageId ? '2px solid #1877f2' : 'none',
+                            }}
+                        >
+                            <TextField
+                                fullWidth
+                                multiline
+                                maxRows={4}
+                                placeholder={editingMessageId ? "Nhập nội dung mới..." : `Nhập @, tin nhắn tới ${selectedConversation.nickname || selectedConversation.fullName}`}
+                                value={editingMessageId ? editContent : newMessage}
+                                onChange={(e) => editingMessageId ? setEditContent(e.target.value) : setNewMessage(e.target.value)}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter' && !e.shiftKey) {
+                                        e.preventDefault();
+                                        if (editingMessageId) {
+                                            handleSaveEdit();
+                                        } else {
+                                            handleSendMessage();
+                                        }
+                                    }
                                 }}
-                            >
-                                <SendIcon fontSize="small" />
-                            </IconButton>
-                        ) : (
-                            // Quick Reaction Button - Hold để phóng to và gửi
-                            <IconButton
-                                onMouseDown={handleQuickReactionStart}
-                                onMouseUp={handleQuickReactionEnd}
-                                onMouseLeave={handleQuickReactionEnd}
-                                onTouchStart={handleQuickReactionStart}
-                                onTouchEnd={handleQuickReactionEnd}
-                                size="small"
-                                sx={{
-                                    width: 36,
-                                    height: 36,
-                                    p: 0.5,
-                                    transition: isHoldingQuickReaction ? 'none' : 'all 0.2s ease',
-                                    transform: isHoldingQuickReaction ? `scale(${quickReactionSize / MIN_EMOJI_SIZE})` : 'scale(1)',
-                                    "&:hover": {
-                                        bgcolor: "rgba(0,0,0,0.05)",
+                                variant="standard"
+                                InputProps={{
+                                    disableUnderline: true,
+                                    sx: {
+                                        color: "#111827",
+                                        fontSize: "15px",
+                                        "& .MuiInputBase-input": {
+                                            py: 0.5,
+                                        },
+                                        "&::placeholder": {
+                                            color: "#9ca3af",
+                                            opacity: 1,
+                                        },
                                     },
                                 }}
-                            >
-                                <Box
+                            />
+                            {/* Emoji Picker Button - Màu xanh để mở popup */}
+                            {!editingMessageId && (
+                                <IconButton
+                                    onClick={(e) => setEmojiPickerAnchor(e.currentTarget)}
+                                    size="small"
                                     sx={{
-                                        fontSize: MIN_EMOJI_SIZE,
-                                        lineHeight: 1,
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                        userSelect: 'none',
+                                        bgcolor: "#1877f2",
+                                        color: "white",
+                                        width: 36,
+                                        height: 36,
+                                        borderRadius: "50%",
+                                        "&:hover": { bgcolor: "#1565c0" },
                                     }}
                                 >
-                                    {quickReaction}
-                                </Box>
-                            </IconButton>
-                        )}
+                                    <EmojiEmotionsIcon fontSize="small" />
+                                </IconButton>
+                            )}
+                            {/* Send Button hoặc Quick Reaction */}
+                            {editingMessageId ? (
+                                <IconButton onClick={handleSaveEdit} size="small" sx={{ color: "#1877f2" }}>
+                                    <CheckCircleIcon fontSize="small" />
+                                </IconButton>
+                            ) : newMessage.trim() ? (
+                                <IconButton
+                                    onClick={handleSendMessage}
+                                    size="small"
+                                    sx={{
+                                        color: "#1877f2",
+                                        width: 36,
+                                        height: 36,
+                                        "&:hover": { bgcolor: "rgba(24, 119, 242, 0.1)" },
+                                    }}
+                                >
+                                    <SendIcon fontSize="small" />
+                                </IconButton>
+                            ) : (
+                                // Quick Reaction Button - Hold để phóng to và gửi
+                                <IconButton
+                                    onMouseDown={handleQuickReactionStart}
+                                    onMouseUp={handleQuickReactionEnd}
+                                    onMouseLeave={handleQuickReactionEnd}
+                                    onTouchStart={handleQuickReactionStart}
+                                    onTouchEnd={handleQuickReactionEnd}
+                                    size="small"
+                                    sx={{
+                                        width: 36,
+                                        height: 36,
+                                        p: 0.5,
+                                        transition: isHoldingQuickReaction ? 'none' : 'all 0.2s ease',
+                                        transform: isHoldingQuickReaction ? `scale(${quickReactionSize / MIN_EMOJI_SIZE})` : 'scale(1)',
+                                        "&:hover": {
+                                            bgcolor: "rgba(0,0,0,0.05)",
+                                        },
+                                    }}
+                                >
+                                    <Box
+                                        sx={{
+                                            fontSize: MIN_EMOJI_SIZE,
+                                            lineHeight: 1,
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            userSelect: 'none',
+                                        }}
+                                    >
+                                        {quickReaction}
+                                    </Box>
+                                </IconButton>
+                            )}
+                        </Box>
                     </Box>
-                </Box>
+                ) : (
+                    <Box
+                        sx={{
+                            p: 2,
+                            bgcolor: "#f8f9fa",
+                            borderTop: "1px solid #e4e6eb",
+                            textAlign: "center",
+                        }}
+                    >
+                        <Typography variant="body2" color="text.secondary">
+                            Bạn không còn là thành viên của nhóm này
+                        </Typography>
+                    </Box>
+                )}
             </Box>
 
             {/* Emoji Picker Popover - Giống Zalo */}
@@ -3094,15 +3204,100 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                 }}
                 userId={userId}
                 isMuted={selectedConversation.isMuted}
+                isPinned={selectedConversation.participants?.find(p => p.user._id === userId)?.isPinned ?? false}
                 onMuteToggle={handleMuteToggle}
                 onPinToggle={handlePinToggle}
                 onCreateGroup={handleCreateGroup}
                 onAddMember={handleAddMember}
                 onManageGroup={handleManageGroup}
-                onDeleteHistory={handleDeleteHistory}
+                onDeleteHistory={handleDeleteHistoryClick}
                 onLeaveGroup={handleLeaveGroup}
                 onReport={handleReport}
             />
+
+            {/* Confirm Leave Group Dialog */}
+            <Dialog
+                open={leaveGroupDialogOpen}
+                onClose={() => !isLeavingGroup && setLeaveGroupDialogOpen(false)}
+                PaperProps={{
+                    sx: {
+                        borderRadius: 3,
+                        minWidth: 400,
+                    }
+                }}
+            >
+                <DialogTitle sx={{ pb: 1 }}>
+                    <Typography fontWeight={600} fontSize={18}>
+                        Rời nhóm
+                    </Typography>
+                </DialogTitle>
+                <DialogContent>
+                    <Typography variant="body2" color="text.secondary">
+                        Bạn có chắc chắn muốn rời khỏi nhóm &quot;{selectedConversation.groupName || selectedConversation.fullName}&quot;? Bạn sẽ không thể xem tin nhắn trong nhóm nữa.
+                    </Typography>
+                    <Box sx={{ display: 'flex', gap: 1.5, justifyContent: 'flex-end', mt: 3 }}>
+                        <Button
+                            variant="outlined"
+                            onClick={() => setLeaveGroupDialogOpen(false)}
+                            disabled={isLeavingGroup}
+                            sx={{ borderRadius: 2 }}
+                        >
+                            Hủy
+                        </Button>
+                        <Button
+                            variant="contained"
+                            color="error"
+                            onClick={confirmLeaveGroup}
+                            disabled={isLeavingGroup}
+                            sx={{ borderRadius: 2 }}
+                        >
+                            {isLeavingGroup ? "Đang xử lý..." : "Rời nhóm"}
+                        </Button>
+                    </Box>
+                </DialogContent>
+            </Dialog>
+
+            {/* Confirm Delete History Dialog */}
+            <Dialog
+                open={deleteHistoryDialogOpen}
+                onClose={() => !isDeletingHistory && setDeleteHistoryDialogOpen(false)}
+                PaperProps={{
+                    sx: {
+                        borderRadius: 3,
+                        minWidth: 400,
+                    }
+                }}
+            >
+                <DialogTitle sx={{ pb: 1 }}>
+                    <Typography fontWeight={600} fontSize={18}>
+                        Xóa lịch sử trò chuyện
+                    </Typography>
+                </DialogTitle>
+                <DialogContent>
+                    <Typography variant="body2" color="text.secondary">
+                        Bạn có chắc chắn muốn xóa lịch sử trò chuyện? Hành động này sẽ xóa toàn bộ tin nhắn và không thể hoàn tác.
+                    </Typography>
+                    <Box sx={{ display: 'flex', gap: 1.5, justifyContent: 'flex-end', mt: 3 }}>
+                        <Button
+                            variant="outlined"
+                            onClick={() => setDeleteHistoryDialogOpen(false)}
+                            disabled={isDeletingHistory}
+                            sx={{ borderRadius: 2 }}
+                        >
+                            Hủy
+                        </Button>
+                        <Button
+                            variant="contained"
+                            color="error"
+                            onClick={confirmDeleteHistory}
+                            disabled={isDeletingHistory}
+                            sx={{ borderRadius: 2 }}
+                        >
+                            {isDeletingHistory ? "Đang xóa..." : "Xóa"}
+                        </Button>
+                    </Box>
+                </DialogContent>
+            </Dialog>
 
             {/* Lightbox for image gallery */}
             <Lightbox
