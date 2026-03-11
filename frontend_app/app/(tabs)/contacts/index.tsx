@@ -17,6 +17,7 @@ import {
   View
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { SearchHeader } from '@/src/components/common/SearchHeader';
 
 import { ContactItem } from '@/src/components/contact/ContacItem';
 import { Colors } from '@/src/constants/colors';
@@ -146,32 +147,15 @@ export default function ContactsScreen() {
     <View style={[styles.container, { backgroundColor: isDark ? '#000' : '#fff' }]}>
       <StatusBar barStyle="light-content" backgroundColor="transparent" translucent />
 
-      {/* Gradient Header */}
-      <LinearGradient
-        // Gradient from bottom-left (#1e7bfd) to top-right (#13baf7)
-        colors={['#1e7bfd', '#13baf7']}
-        start={{ x: 0, y: 1 }}
-        end={{ x: 1, y: 0 }}
-        style={styles.headerGradient}
-      >
-        <SafeAreaView edges={['top', 'left', 'right']} style={styles.headerSafeArea}>
-          <View style={styles.headerContent}>
-            <View style={styles.searchBar}>
-              <Ionicons name="search" size={24} color="#fff" />
-              <TextInput
-                style={styles.searchInput}
-                placeholder="Tìm kiếm"
-                placeholderTextColor="rgba(255,255,255,0.8)"
-                value={searchText}
-                onChangeText={setSearchText}
-              />
-            </View>
-            <TouchableOpacity onPress={() => router.push('/(tabs)/contacts/friend-requests' as any)}>
-              <Ionicons name="person-add-outline" size={24} color="#fff" />
-            </TouchableOpacity>
-          </View>
-        </SafeAreaView>
-      </LinearGradient>
+      <SearchHeader
+        searchText={searchText}
+        setSearchText={setSearchText}
+        rightAction={
+          <TouchableOpacity onPress={() => router.push('/(tabs)/contacts/friend-requests' as any)}>
+            <Ionicons name="person-add-outline" size={24} color="#fff" />
+          </TouchableOpacity>
+        }
+      />
 
       {/* Custom Tabs */}
       <View style={[styles.tabsContainer, { borderBottomColor: isDark ? '#333' : '#e5e5e5' }]}>
@@ -212,31 +196,6 @@ export default function ContactsScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  headerGradient: {
-    paddingBottom: 12,
-  },
-  headerSafeArea: {
-    // backgroundColor: 'transparent',
-  },
-  headerContent: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingTop: Platform.OS === 'android' ? 10 : 0,
-    gap: 12,
-  },
-  searchBar: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 18,
-    color: '#fff',
-    height: 40,
-  },
   tabsContainer: {
     flexDirection: 'row',
     backgroundColor: '#fff', // Or matches theme

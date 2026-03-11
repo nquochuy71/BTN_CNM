@@ -11,7 +11,7 @@ import {
   useColorScheme,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SearchHeader } from '@/src/components/common/SearchHeader';
 
 interface Conversation {
   id: string;
@@ -106,30 +106,21 @@ export default function MessagesScreen() {
   );
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#000' : '#fff' }]}>
-      {/* Header */}
-      <View style={[styles.header, { backgroundColor: isDark ? '#0a0a0a' : '#f5f5f5' }]}>
-        <Text style={[styles.headerTitle, { color: isDark ? '#fff' : '#000' }]}>Tin nhắn</Text>
-        <TouchableOpacity style={styles.headerButton} onPress={() => router.push('/(tabs)/messages/create-group')}>
-          <Ionicons name="people" size={24} color="#0084ff" />
-        </TouchableOpacity>
-      </View>
-
-      {/* Search Bar */}
-      <View style={styles.searchContainer}>
-        <Ionicons name="search" size={18} color="#999" style={styles.searchIcon} />
-        <TextInput
-          style={[
-            styles.searchInput,
-            { backgroundColor: isDark ? '#1a1a1a' : '#f0f0f0' },
-            { color: isDark ? '#fff' : '#000' },
-          ]}
-          placeholder="Tìm bạn, tin nhắn..."
-          placeholderTextColor={isDark ? '#666' : '#999'}
-          value={searchText}
-          onChangeText={setSearchText}
-        />
-      </View>
+    <View style={[styles.container, { backgroundColor: isDark ? '#000' : '#fff' }]}>
+      <SearchHeader
+        searchText={searchText}
+        setSearchText={setSearchText}
+        rightAction={
+          <>
+            <TouchableOpacity onPress={() => {}}>
+              <Ionicons name="qr-code-outline" size={22} color="#fff" />
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => router.push('/(tabs)/messages/create-group' as any)}>
+              <Ionicons name="add" size={28} color="#fff" />
+            </TouchableOpacity>
+          </>
+        }
+      />
 
       {/* Tabs */}
       <View style={[styles.tabsContainer, { borderBottomColor: isDark ? '#333' : '#e5e5e5' }]}>
@@ -177,7 +168,7 @@ export default function MessagesScreen() {
           </View>
         }
       />
-    </SafeAreaView>
+    </View>
   );
 }
 

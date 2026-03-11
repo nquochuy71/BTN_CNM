@@ -6,7 +6,7 @@ export interface FriendRequestPayload {
 export interface FriendUpdateStatusPayload {
     userId: string;
     friendId: string;
-    status: 'DECLINED' | 'CANCELLED' | 'ACCEPTED';
+    status: 'DECLINED' | 'CANCELED' | 'ACCEPTED';
 }
 
 export interface SocketDeltaUpdate<T> {

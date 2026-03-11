@@ -11,7 +11,7 @@ import {
   useColorScheme,
   View
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SearchHeader } from '@/src/components/common/SearchHeader';
 
 interface Post {
   id: string;
@@ -160,33 +160,13 @@ export default function FeedScreen() {
   );
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#000' : '#f5f5f5' }]}>
+    <View style={[styles.container, { backgroundColor: isDark ? '#000' : '#f5f5f5' }]}>
       {/* Search Bar */}
-      <View
-        style={[
-          styles.searchContainer,
-          {
-            backgroundColor: isDark ? '#1a1a1a' : '#fff',
-            borderBottomColor: isDark ? '#333' : '#e5e5e5',
-          },
-        ]}
-      >
-        <View
-          style={[
-            styles.searchInput,
-            { backgroundColor: isDark ? '#333' : '#f0f0f0' },
-          ]}
-        >
-          <Ionicons name="search" size={18} color={isDark ? '#666' : '#999'} />
-          <TextInput
-            style={[styles.searchText, { color: isDark ? '#fff' : '#000' }]}
-            placeholder="Tìm kiếm bài viết, mọi người..."
-            placeholderTextColor={isDark ? '#666' : '#999'}
-            value={searchText}
-            onChangeText={setSearchText}
-          />
-        </View>
-      </View>
+      <SearchHeader
+        searchText={searchText}
+        setSearchText={setSearchText}
+        placeholder="Tìm kiếm bài viết, mọi người..."
+      />
 
       {/* Create Post Button */}
       <TouchableOpacity
@@ -223,25 +203,12 @@ export default function FeedScreen() {
         contentContainerStyle={styles.postsList}
         scrollEnabled={false}
       />
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  searchContainer: {
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-  },
-  searchInput: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 20,
-  },
-  searchText: { flex: 1, marginLeft: 8, fontSize: 14 },
   createPostButton: {
     flexDirection: 'row',
     alignItems: 'center',
