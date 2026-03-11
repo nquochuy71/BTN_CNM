@@ -1,3 +1,4 @@
+/* eslint-disable react-hooks/set-state-in-effect */
 import { Avatar, Box, Dialog, IconButton, Typography } from '@mui/material';
 import React, { useEffect, useRef, useState } from 'react'
 import MicIcon from '@mui/icons-material/Mic';

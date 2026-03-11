@@ -28,6 +28,7 @@
     "react-virtuoso": "^4.15.0",
     "socket.io-client": "^4.8.1",
     "sonner": "^2.0.7",
+    "yet-another-react-lightbox": "^3.28.0",
     "zustand": "^5.0.8"
   },
   "devDependencies": {

@@ -31,6 +31,42 @@ class ConversationService {
     );
     return response.data.data;
   }
+
+  async addMemberToConversation(conversationId: string, userId: string) {
+    const response = await axios.post<APIResponse<ConversationResponseData>>(
+      `/conversation/${conversationId}/members`,
+      { userId },
+    );
+    return response.data.data;
+  }
+
+  async createGroup(memberIds: string[], groupName?: string): Promise<ConversationResponseData> {
+    const response = await axios.post<APIResponse<ConversationResponseData>>(
+      "/conversation/group",
+      { memberIds, groupName },
+    );
+    return response.data.data;
+  }
+
+  async updateGroupName(conversationId: string, name: string): Promise<ConversationResponseData> {
+    const response = await axios.patch<APIResponse<ConversationResponseData>>(
+      `/conversation/${conversationId}/group-name`,
+      { name },
+    );
+    return response.data.data;
+  }
+
+  async updateGroupAvatar(conversationId: string, avatarUrl: string): Promise<ConversationResponseData> {
+    const response = await axios.patch<APIResponse<ConversationResponseData>>(
+      `/conversation/${conversationId}/group-avatar`,
+      { avatarUrl },
+    );
+    return response.data.data;
+  }
+
+  async deleteConversation(conversationId: string): Promise<void> {
+    await axios.delete(`/conversation/${conversationId}`);
+  }
 }
 
 export const conversationService = new ConversationService();

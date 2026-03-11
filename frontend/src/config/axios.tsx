@@ -111,36 +111,46 @@ instance.interceptors.response.use(
 
         try {
 
-          // ✅ Gọi API refresh-token
-          const response = await axios.post("/api/auth/token");
+          // ✅ Call backend directly for refresh token
+          // Create a new instance to avoid interceptors loop
+          const refreshInstance = axios.create({
+            baseURL,
+            withCredentials: true,
+            headers: { "Content-Type": "application/json" }
+          });
+
+          const response = await refreshInstance.post("/auth/refresh");
           const pathname = window.location.pathname;
 
-          if (response.status === 200 && response.data !== null) {
-            const { accessToken, data } = response.data;
-            const { account } = data;
-            // Cập nhật access token mới (nếu có refresh)
+          if (response.status === 200 || response.status === 201) {
+            // Adapt this based on your actual backend response structure
+            // Assuming backend returns { accessToken: "...", user: ... } or similar
+            const { accessToken, account, user } = response.data.data || response.data;
+            const userData = account || user;
+
+            // Updated access token
             if (accessToken) {
               useAuthStore.setState({
-                accessToken: accessToken, user: {
-                  id: account._id || account.username,
-                  username: account.username,
-                  fullName: account.fullname || `${account.firstName || ''} ${account.lastName || ''}`.trim(),
-                  email: account.email,
-                  avatar: account.avatar,
-                  role: account.role,
-                  gender: account.gender,
-                }
+                accessToken: accessToken,
+                user: userData ? {
+                  id: userData._id || userData.username,
+                  username: userData.username,
+                  fullName: userData.fullname || `${userData.firstName || ''} ${userData.lastName || ''}`.trim(),
+                  email: userData.email,
+                  avatar: userData.avatar,
+                  role: userData.role,
+                  gender: userData.gender,
+                } : useAuthStore.getState().user
               });
+
               // Redirect logic
-              if (pathname === CLIENT_PATH.LOGIN && account) {
+              if (pathname === CLIENT_PATH.LOGIN) {
                 window.location.href = CLIENT_PATH.HOME;
               }
-              // Gửi lại các request đang chờ
+              // Retry failed requests
               processQueue(null, accessToken);
               if (originalRequest.headers) {
-                originalRequest.headers[
-                  "Authorization"
-                ] = `Bearer ${accessToken}`;
+                originalRequest.headers["Authorization"] = `Bearer ${accessToken}`;
               }
 
               return instance(originalRequest);
