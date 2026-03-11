@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
@@ -7,7 +7,7 @@ import {
   StyleSheet,
   Image,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SearchHeader } from '@/src/components/common/SearchHeader';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useColorScheme } from 'react-native';
@@ -18,6 +18,7 @@ export default function ProfileScreen() {
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
   const { logout } = useAuthStore();
+  const [searchText, setSearchText] = useState('');
 
   const handleLogout = () => {
     logout();
@@ -25,7 +26,16 @@ export default function ProfileScreen() {
   };
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#000' : '#fff' }]}>
+    <View style={[styles.container, { backgroundColor: isDark ? '#000' : '#fff' }]}>
+      <SearchHeader
+        searchText={searchText}
+        setSearchText={setSearchText}
+        rightAction={
+          <TouchableOpacity onPress={() => router.push('/(tabs)/profile/settings')}>
+            <Ionicons name="settings-outline" size={24} color="#fff" />
+          </TouchableOpacity>
+        }
+      />
       <ScrollView contentContainerStyle={styles.content}>
         {/* Profile Header */}
         <View
@@ -146,7 +156,7 @@ export default function ProfileScreen() {
           <Text style={styles.logoutText}>Đăng xuất</Text>
         </TouchableOpacity>
       </ScrollView>
-    </SafeAreaView>
+    </View>
   );
 }
 
