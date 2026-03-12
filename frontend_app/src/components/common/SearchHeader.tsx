@@ -1,8 +1,10 @@
-import React from 'react';
-import { View, TextInput, StyleSheet, TouchableOpacity, Platform } from 'react-native';
+import React, { useState, useEffect } from 'react';
+import { View, TextInput, StyleSheet, TouchableOpacity, Platform, Text, Image, FlatList, ActivityIndicator, Dimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { userService } from '../../services/userService';
+import { useRouter } from 'expo-router';
 
 interface SearchHeaderProps {
   searchText: string;
@@ -11,6 +13,8 @@ interface SearchHeaderProps {
   placeholder?: string;
 }
 
+const { width, height } = Dimensions.get('window');
+
 export const SearchHeader: React.FC<SearchHeaderProps> = ({ 
   searchText, 
   setSearchText, 
@@ -18,36 +22,136 @@ export const SearchHeader: React.FC<SearchHeaderProps> = ({
   placeholder = "Tìm kiếm" 
 }) => {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const [results, setResults] = useState<any[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [debouncedText, setDebouncedText] = useState(searchText);
+  const [showDropdown, setShowDropdown] = useState(false);
+
+  useEffect(() => {
+    const handler = setTimeout(() => {
+      setDebouncedText(searchText);
+    }, 500);
+    return () => clearTimeout(handler);
+  }, [searchText]);
+
+  useEffect(() => {
+    if (debouncedText.trim().length === 0) {
+      setResults([]);
+      setShowDropdown(false);
+      return;
+    }
+
+    const fetchResults = async () => {
+      setLoading(true);
+      setShowDropdown(true);
+      try {
+        const data = await userService.searchUser(debouncedText);
+        setResults(data || []);
+      } catch (error) {
+        console.error("Search error:", error);
+      } finally {
+        setLoading(false);
+      }
+    };
+    fetchResults();
+  }, [debouncedText]);
+
+  const handleResultPress = (user: any) => {
+    setShowDropdown(false);
+    setSearchText('');
+    router.push(`/(tabs)/user/${user._id}` as any);
+  };
+
+  const renderResultItem = ({ item }: { item: any }) => {
+    const fullName = `${item.lastName || ''} ${item.firstName || ''}`.trim() || item.username;
+    return (
+      <TouchableOpacity style={styles.resultItem} onPress={() => handleResultPress(item)}>
+        <Image 
+          source={{ uri: item.avatar || `https://ui-avatars.com/api/?name=${item.username}&background=random` }} 
+          style={styles.avatar} 
+        />
+        <View style={styles.userInfo}>
+          <Text style={styles.userName} numberOfLines={1}>{fullName}</Text>
+          <Text style={styles.userUsername} numberOfLines={1}>@{item.username}</Text>
+        </View>
+      </TouchableOpacity>
+    );
+  };
 
   return (
-    <LinearGradient
-      colors={['#1e7bfd', '#13baf7']}
-      start={{ x: 0, y: 1 }}
-      end={{ x: 1, y: 0 }}
-      style={{ paddingTop: Math.max(insets.top, Platform.OS === 'android' ? 10 : 0) }}
-    >
-      <View style={styles.headerContent}>
-        <View style={styles.searchBar}>
-          <Ionicons name="search" size={24} color="#fff" />
-          <TextInput
-            style={styles.searchInput}
-            placeholder={placeholder}
-            placeholderTextColor="rgba(255,255,255,0.8)"
-            value={searchText}
-            onChangeText={setSearchText}
-          />
-        </View>
-        {rightAction && (
-          <View style={styles.rightActions}>
-            {rightAction}
+    <View style={styles.container}>
+      <LinearGradient
+        colors={['#1e7bfd', '#13baf7']}
+        start={{ x: 0, y: 1 }}
+        end={{ x: 1, y: 0 }}
+        style={{ paddingTop: Math.max(insets.top, Platform.OS === 'android' ? 10 : 0) }}
+      >
+        <View style={styles.headerContent}>
+          <View style={styles.searchBar}>
+            <Ionicons name="search" size={24} color="#fff" />
+            <TextInput
+              style={styles.searchInput}
+              placeholder={placeholder}
+              placeholderTextColor="rgba(255,255,255,0.8)"
+              value={searchText}
+              onChangeText={(text) => {
+                setSearchText(text);
+                if (text.trim().length > 0) setShowDropdown(true);
+              }}
+              onFocus={() => {
+                if (searchText.trim().length > 0) setShowDropdown(true);
+              }}
+            />
+            {searchText.length > 0 && (
+              <TouchableOpacity onPress={() => {
+                setSearchText('');
+                setShowDropdown(false);
+              }}>
+                <Ionicons name="close-circle" size={20} color="#fff" style={{ opacity: 0.8 }} />
+              </TouchableOpacity>
+            )}
           </View>
-        )}
-      </View>
-    </LinearGradient>
+          {rightAction && (
+            <View style={styles.rightActions}>
+              {rightAction}
+            </View>
+          )}
+        </View>
+      </LinearGradient>
+
+      {/* Dropdown Overlay */}
+      {showDropdown && (
+        <View style={[styles.dropdownOverlay, { top: Math.max(insets.top, Platform.OS === 'android' ? 10 : 0) + 52 }]}>
+          {loading ? (
+            <View style={styles.loadingContainer}>
+              <ActivityIndicator size="small" color="#1e7bfd" />
+              <Text style={styles.loadingText}>Đang tìm kiếm...</Text>
+            </View>
+          ) : results.length > 0 ? (
+            <FlatList
+              data={results}
+              keyExtractor={(item) => item._id}
+              renderItem={renderResultItem}
+              keyboardShouldPersistTaps="handled"
+              style={styles.resultsList}
+              contentContainerStyle={styles.resultsContent}
+            />
+          ) : (
+            <View style={styles.emptyContainer}>
+              <Text style={styles.emptyText}>Không tìm thấy kết quả nào</Text>
+            </View>
+          )}
+        </View>
+      )}
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
+  container: {
+    zIndex: 1000, // Ensure it overlays correctly
+  },
   headerContent: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -72,5 +176,71 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 16,
+  },
+  dropdownOverlay: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    maxHeight: height * 0.5, // Take up to half the screen for results
+    backgroundColor: '#fff',
+    borderBottomLeftRadius: 10,
+    borderBottomRightRadius: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 12,
+    elevation: 8,
+    borderWidth: 1,
+    borderColor: '#f0f0f0',
+  },
+  resultsList: {
+    maxHeight: height * 0.5,
+  },
+  resultsContent: {
+    paddingVertical: 8,
+  },
+  resultItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+  },
+  avatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    marginRight: 12,
+  },
+  userInfo: {
+    flex: 1,
+  },
+  userName: {
+    fontSize: 16,
+    fontWeight: '500',
+    color: '#333',
+    marginBottom: 2,
+  },
+  userUsername: {
+    fontSize: 14,
+    color: '#888',
+  },
+  loadingContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  loadingText: {
+    marginLeft: 10,
+    color: '#666',
+    fontSize: 14,
+  },
+  emptyContainer: {
+    padding: 24,
+    alignItems: 'center',
+  },
+  emptyText: {
+    color: '#666',
+    fontSize: 14,
   },
 });
