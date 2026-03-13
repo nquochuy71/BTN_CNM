@@ -43,22 +43,17 @@ export const useAuthStore = create<AuthState>((set) => ({
         set({ isLoading: true });
         try {
             const accessToken = await SecureStore.getItemAsync('access_token');
-            // Ideally, you should call /auth/profile here to valid token and get fresh user data
-            // For now, we'll just check if token exists to determine "auth" state loosely
-            // Real implementation:
-            /*
-              if (accessToken) {
-                 try { 
-                   const user = await authApi.getProfile(); 
-                   set({ user, isAuthenticated: true });
-                 } catch {
-                   set({ user: null, isAuthenticated: false });
-                 }
-              }
-            */
 
             if (accessToken) {
-                set({ isAuthenticated: true });
+                try {
+                    const axiosClient = require('../api/axiosClient').default;
+                    const response = await axiosClient.get('/account/profile');
+                    const userData = response.data?.data || response.data;
+                    set({ user: userData, isAuthenticated: true });
+                } catch (profileError) {
+                    console.error('Failed to fetch profile, token may be expired:', profileError);
+                    set({ user: null, isAuthenticated: false });
+                }
             }
         } catch (error) {
             console.error("Failed to load user", error);

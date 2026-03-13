@@ -60,7 +60,21 @@ export const SearchHeader: React.FC<SearchHeaderProps> = ({
   const handleResultPress = (user: any) => {
     setShowDropdown(false);
     setSearchText('');
-    router.push(`/(tabs)/user/${user._id}` as any);
+    
+    // Giả sử backend trả về field isFriend hoặc status, nếu không có ta mặc định là 'NONE' 
+    // để nút "Kết bạn" hiện ra ngay lập tức thay vì hiện skeleton.
+    const initialStatus = user.isFriend ? 'FRIEND' : (user.relationStatus || 'NONE');
+    const initialName = `${user.lastName || ''} ${user.firstName || ''}`.trim() || user.username;
+    const initialAvatar = user.avatar || `https://ui-avatars.com/api/?name=${user.username}&background=random`;
+    
+    router.push({
+      pathname: `/(tabs)/user/${user._id}`,
+      params: { 
+        initialStatus,
+        initialName,
+        initialAvatar
+      }
+    } as any);
   };
 
   const renderResultItem = ({ item }: { item: any }) => {

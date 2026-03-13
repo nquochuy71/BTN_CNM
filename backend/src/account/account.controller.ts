@@ -67,6 +67,14 @@ export class AccountController {
     return this.accountService.unblockSelfAccount(user._id);
   }
 
+  @Get('search')
+  async search(@Query('q') query: string, @Query('limit') limit: string): Promise<any[]> {
+    if (!query) {
+      return [];
+    }
+    return this.accountService.searchByKeyword(query, limit ? parseInt(limit, 10) : 20);
+  }
+
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.accountService.findOne(id);

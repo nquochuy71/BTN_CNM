@@ -120,6 +120,27 @@ export class AccountService {
     };
   }
 
+    async searchByKeyword(keyword: string, limit: number = 20): Promise<any[]> {
+    const searchRegex = new RegExp(keyword, 'i');
+    const items = await this.accountModel
+      .find({
+        $or: [
+          { firstName: searchRegex },
+          { lastName: searchRegex },
+          { username: searchRegex },
+          { email: searchRegex },
+          { phone: searchRegex }
+        ],
+        isDeleted: false,
+        isActive: true,
+      })
+      .select('_id firstName lastName username avatar isActive')
+      .limit(limit)
+      .lean();
+
+    return items;
+  }
+
   async findOne(id: string) {
     return await this.accountModel
       .findById(id)

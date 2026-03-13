@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -9,11 +9,13 @@ import {
   Dimensions,
   Platform,
 } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useColorScheme } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuthStore } from '../../../../src/store/useAuthStore';
+import { friendSocket, socketCore } from '../../../../src/socket';
+import * as SecureStore from 'expo-secure-store';
 
 const { width } = Dimensions.get('window');
 
@@ -38,20 +40,170 @@ export default function UserProfileScreen() {
   const insets = useSafeAreaInsets();
   const { user: currentUser } = useAuthStore();
   
-  const [isFriend, setIsFriend] = useState(false);
+  const [profileUser, setProfileUser] = useState<any>(null);
+  const [postCount, setPostCount] = useState(0);
+  const [mediaCount, setMediaCount] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const { initialStatus, initialName, initialAvatar } = useLocalSearchParams();
+  const [relationStatus, setRelationStatus] = useState<'NONE' | 'FRIEND' | 'SENT' | 'RECEIVED' | 'LOADING'>((initialStatus as any) || 'LOADING');
+  const [actionLoading, setActionLoading] = useState(false);
 
   // Consider it a self profile view if userId matches currentUser
   const isSelf = userId === currentUser?._id || userId === 'me';
-  
-  // Choose correct avatar depending on context
-  const displayAvatar = isSelf 
-    ? ((currentUser as any)?.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&h=200&fit=crop')
-    : `https://api.dicebear.com/7.x/avataaars/svg?seed=${userId}`;
-    
+
+  // Tách logic fetch quan hệ ra để reuse
+  const fetchRelationStatus = useCallback(async () => {
+    if (isSelf || !currentUser || !userId) return;
+    try {
+      const targetId = userId === 'me' ? currentUser?._id : (userId as string);
+      const { relationshipService } = require('../../../../src/services/relationshipService');
+      const [friends, sent, received] = await Promise.all([
+        relationshipService.getFriends(),
+        relationshipService.getSentRequests(),
+        relationshipService.getReceivedRequests(),
+      ]);
+
+      const tid = String(targetId);
+      const isFriend = Array.isArray(friends) && friends.some((f: any) => String(f._id) === tid);
+      const isSent = Array.isArray(sent) && sent.some((f: any) => String(f._id) === tid);
+      const isReceived = Array.isArray(received) && received.some((f: any) => String(f._id) === tid);
+
+      if (isFriend) setRelationStatus('FRIEND');
+      else if (isSent) setRelationStatus('SENT');
+      else if (isReceived) setRelationStatus('RECEIVED');
+      else setRelationStatus('NONE');
+    } catch (error) {
+      console.error("Error fetching relation status:", error);
+    }
+  }, [userId, currentUser, isSelf]);
+
+  // Refresh trạng thái mỗi khi màn hình được focus (quan trọng khi quay lại từ Settings)
+  useFocusEffect(
+    useCallback(() => {
+      fetchRelationStatus();
+    }, [fetchRelationStatus])
+  );
+
+  useEffect(() => {
+    const fetchProfileData = async () => {
+      try {
+        setLoading(true);
+        const targetId = userId === 'me' ? currentUser?._id : (userId as string);
+        if (!targetId) return;
+
+        // Fetch User Info
+        const { userService } = require('../../../../src/services/userService');
+        const userRes = await userService.getById(targetId);
+        setProfileUser(userRes);
+
+        // Fetch Posts to get counts
+        const axiosClient = require('../../../../src/api/axiosClient').default;
+        const postRes = await axiosClient.get(`/post/user/${targetId}`, { params: { limit: 100 } });
+        
+        let posts = postRes.data?.data;
+        if (!Array.isArray(posts)) {
+          posts = Array.isArray(postRes.data) ? postRes.data : [];
+        }
+        
+        const totalPosts = postRes.data?.total || posts.length;
+        let mCount = 0;
+        posts.forEach((p: any) => {
+          if (p.media && p.media.length) mCount += p.media.length;
+        });
+
+        setPostCount(totalPosts);
+        setMediaCount(mCount);
+
+        // Fetch initial relation
+        await fetchRelationStatus();
+      } catch (error) {
+        console.error("Error fetching profile data:", error);
+      } finally {
+        setLoading(false);
+      }
+    };
+    fetchProfileData();
+  }, [userId, currentUser, isSelf, fetchRelationStatus]);
+
+  // Connect socket once (for real-time updates on profile screen)
+  useEffect(() => {
+    if (isSelf || !currentUser) return;
+    const connectSocket = async () => {
+      const token = await SecureStore.getItemAsync('access_token');
+      socketCore.connect(currentUser._id, token || '');
+    };
+    connectSocket();
+  }, [currentUser, isSelf]);
+
+  // Listen to socket events for real-time relationship updates
+  useEffect(() => {
+    if (isSelf || !currentUser || !userId) return;
+    const targetId = (userId === 'me' ? currentUser?._id : userId) as string;
+    if (!targetId) return;
+
+    const handleFriendsUpdate = () => fetchRelationStatus();
+    const handleSentUpdate = () => fetchRelationStatus();
+    const handleReceivedUpdate = () => fetchRelationStatus();
+
+    friendSocket.onFriendsListUpdate(handleFriendsUpdate);
+    friendSocket.onSentListUpdate(handleSentUpdate);
+    friendSocket.onReceivedListUpdate(handleReceivedUpdate);
+
+    return () => {
+      friendSocket.offFriendsListUpdate(handleFriendsUpdate);
+      friendSocket.offSentListUpdate(handleSentUpdate);
+      friendSocket.offReceivedListUpdate(handleReceivedUpdate);
+    };
+  }, [isSelf, currentUser, userId, fetchRelationStatus]);
+
+  // Gửi lời mời kết bạn hoặc thu hồi lời mời (qua Socket – real-time)
+  const handleFriendAction = () => {
+    if (actionLoading || isSelf || !profileUser || !currentUser) return;
+    const targetId = String(profileUser._id);
+    const myId = String(currentUser._id);
+
+    if (relationStatus === 'NONE') {
+      // Gửi lời mời kết bạn qua socket
+      setRelationStatus('SENT'); // Optimistic UI
+      friendSocket.emitSendRequest(myId, targetId);
+    } else if (relationStatus === 'SENT') {
+      // Thu hồi lời mời đã gửi
+      setRelationStatus('NONE'); // Optimistic UI
+      friendSocket.emitCancelRequest(myId, targetId);
+    }
+    // RECEIVED được xử lý bởi handleAccept / handleDecline riêng
+  };
+
+  // Chấp nhận lời mời kết bạn (khi status === RECEIVED)
+  const handleAcceptRequest = () => {
+    if (!currentUser || !profileUser) return;
+    // userId là người ĐANG ĐĂNG NHẬP (người nhận), friendId là người gửi lời mời
+    setRelationStatus('FRIEND'); // Optimistic UI
+    friendSocket.emitAcceptFriend(String(currentUser._id), String(profileUser._id));
+  };
+
+  // Từ chối lời mời kết bạn (khi status === RECEIVED)
+  const handleDeclineRequest = () => {
+    if (!currentUser || !profileUser) return;
+    setRelationStatus('NONE'); // Optimistic UI
+    friendSocket.emitDeclineFriend(String(currentUser._id), String(profileUser._id));
+  };
+
   // Choose correct name depending on context
-  const displayName = isSelf
-    ? (currentUser?.fullname || 'Kha')
-    : `Người dùng ${userId}`;
+  // Ưu tiên: profileUser load từ API -> initialName từ RouteParams -> Mặc định
+  const displayName = profileUser 
+    ? (`${profileUser.lastName || ''} ${profileUser.firstName || ''}`.trim() || profileUser.username)
+    : (initialName as string || (isSelf ? (currentUser?.fullname || 'Tôi') : (loading ? '...' : 'Người dùng')));
+
+  // Choose correct avatar depending on context
+  const displayAvatar = profileUser?.avatar 
+    || (initialAvatar as string)
+    || ((isSelf && (currentUser as any)?.avatar) 
+        ? (currentUser as any).avatar 
+        : `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName === '...' ? 'U' : displayName)}&background=random&size=200`);
+
+  const displayCover = profileUser?.background 
+    || 'https://images.unsplash.com/photo-1495462310493-b6fef2ff216f?w=600&h=400&fit=crop';
 
   return (
     <View style={[styles.container, { backgroundColor: isDark ? '#000' : '#f0f2f5' }]}>
@@ -68,7 +220,7 @@ export default function UserProfileScreen() {
           <TouchableOpacity style={styles.headerIcon}>
             <Ionicons name="person-add-outline" size={22} color="#fff" />
           </TouchableOpacity>
-          <TouchableOpacity style={styles.headerIcon}>
+          <TouchableOpacity style={styles.headerIcon} onPress={() => !isSelf && router.push({ pathname: '/(tabs)/user/[userId]/settings', params: { userId: userId as string } })}>
             <Ionicons name="ellipsis-horizontal" size={24} color="#fff" />
           </TouchableOpacity>
         </View>
@@ -78,7 +230,7 @@ export default function UserProfileScreen() {
         {/* 2. Cover Photo Section */}
         <View style={styles.coverPhotoContainer}>
           <Image
-            source={{ uri: 'https://images.unsplash.com/photo-1495462310493-b6fef2ff216f?w=600&h=400&fit=crop' }}
+            source={{ uri: displayCover }}
             style={styles.coverPhoto}
           />
         </View>
@@ -89,6 +241,7 @@ export default function UserProfileScreen() {
              <Image
               source={{ uri: displayAvatar }}
               style={[styles.avatar, { borderColor: isDark ? '#1a1a1a' : '#fff' }]}
+              resizeMode="cover"
             />
           </View>
           
@@ -100,19 +253,21 @@ export default function UserProfileScreen() {
               </TouchableOpacity>
             )}
           </View>
-          <Text style={[styles.profileStatus, { color: isDark ? '#aaa' : '#777' }]}>nhịn 😅</Text>
+          {profileUser?.bio && (
+            <Text style={[styles.profileStatus, { color: isDark ? '#aaa' : '#777' }]}>{profileUser.bio}</Text>
+          )}
         </View>
 
         {/* 4. Stats & Actions Block */}
         <View style={[styles.statsAndActionsBlock, { backgroundColor: isDark ? '#1a1a1a' : '#fff' }]}>
           <View style={styles.statsRow}>
             <View style={styles.statItem}>
-              <Text style={[styles.statValue, { color: '#0084ff' }]}>48</Text>
+              <Text style={[styles.statValue, { color: '#0084ff' }]}>{postCount}</Text>
               <Text style={[styles.statLabel, { color: isDark ? '#999' : '#666' }]}>Bài viết</Text>
             </View>
             <TouchableOpacity style={styles.statItem}>
               <Ionicons name="image" size={24} color="#0084ff" style={{ marginBottom: 4 }} />
-              <Text style={[styles.statLabel, { color: isDark ? '#999' : '#666' }]}>Ảnh 4</Text>
+              <Text style={[styles.statLabel, { color: isDark ? '#999' : '#666' }]}>Ảnh {mediaCount > 0 ? mediaCount : ''}</Text>
             </TouchableOpacity>
             <TouchableOpacity style={styles.statItem}>
               <Ionicons name="videocam" size={24} color="#00d26a" style={{ marginBottom: 4 }} />
@@ -121,20 +276,60 @@ export default function UserProfileScreen() {
           </View>
 
           {!isSelf && (
-            <View style={styles.actionButtonsRow}>
-              <TouchableOpacity 
-                style={[styles.primaryBtn, isFriend && { backgroundColor: isDark ? '#333' : '#e4e6eb' }]}
-                onPress={() => setIsFriend(!isFriend)}
-              >
-                <Ionicons name={isFriend ? "person-remove" : "person-add"} size={18} color={isFriend ? (isDark ? '#fff' : '#000') : "#fff"} />
-                <Text style={[styles.primaryBtnText, isFriend && { color: isDark ? '#fff' : '#000' }]}>
-                  {isFriend ? 'Hủy kết bạn' : 'Kết bạn'}
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={[styles.secondaryBtn, { backgroundColor: isDark ? '#333' : '#e4e6eb' }]}>
-                <Ionicons name="chatbubble-outline" size={18} color={isDark ? '#fff' : '#000'} />
-                <Text style={[styles.secondaryBtnText, { color: isDark ? '#fff' : '#000' }]}>Tin nhắn</Text>
-              </TouchableOpacity>
+            <View>
+              {relationStatus === 'LOADING' ? (
+                // Skeleton Screen khi đang tải dữ liệu quan hệ
+                <View style={styles.actionButtonsRow}>
+                  <View style={[styles.skeletonBtn, { backgroundColor: isDark ? '#333' : '#e4e6eb' }]} />
+                  <View style={[styles.skeletonBtn, { backgroundColor: isDark ? '#333' : '#e4e6eb' }]} />
+                </View>
+              ) : relationStatus !== 'FRIEND' ? (
+                <View>
+                  {/* Khi nhận được lời mời: hiện 2 nút Chấp nhận + Từ chối */}
+                  {relationStatus === 'RECEIVED' ? (
+                    <View style={styles.actionButtonsRow}>
+                      <TouchableOpacity
+                        style={[styles.primaryBtn]}
+                        onPress={handleAcceptRequest}
+                      >
+                        <Ionicons name="checkmark-circle-outline" size={18} color="#fff" />
+                        <Text style={styles.primaryBtnText}>Chấp nhận</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.secondaryBtn, { backgroundColor: isDark ? '#333' : '#e4e6eb' }]}
+                        onPress={handleDeclineRequest}
+                      >
+                        <Ionicons name="close-circle-outline" size={18} color={isDark ? '#fff' : '#000'} />
+                        <Text style={[styles.secondaryBtnText, { color: isDark ? '#fff' : '#000' }]}>Từ chối</Text>
+                      </TouchableOpacity>
+                    </View>
+                  ) : (
+                    /* Khi chưa kết bạn (NONE) hoặc đã gửi lời mời (SENT) */
+                    <View style={styles.actionButtonsRow}>
+                      <TouchableOpacity
+                        style={[
+                          styles.primaryBtn,
+                          relationStatus === 'SENT' && { backgroundColor: isDark ? '#333' : '#e4e6eb' },
+                        ]}
+                        onPress={handleFriendAction}
+                      >
+                        {relationStatus === 'NONE' && <Ionicons name="person-add" size={18} color="#fff" />}
+                        {relationStatus === 'SENT' && <Ionicons name="close-circle-outline" size={18} color={isDark ? '#fff' : '#000'} />}
+                        <Text style={[
+                          styles.primaryBtnText,
+                          relationStatus === 'SENT' && { color: isDark ? '#fff' : '#000' },
+                        ]}>
+                          {relationStatus === 'NONE' ? 'Kết bạn' : 'Thu hồi lời mời'}
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity style={[styles.secondaryBtn, { backgroundColor: isDark ? '#333' : '#e4e6eb' }]}>
+                        <Ionicons name="chatbubble-outline" size={18} color={isDark ? '#fff' : '#000'} />
+                        <Text style={[styles.secondaryBtnText, { color: isDark ? '#fff' : '#000' }]}>Tin nhắn</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                </View>
+              ) : null}
             </View>
           )}
 
@@ -148,15 +343,7 @@ export default function UserProfileScreen() {
           )}
         </View>
 
-        {/* 5. "About Me" Section */}
-        <View style={[styles.aboutBlock, { backgroundColor: isDark ? '#242526' : '#fff' }]}>
-          <Text style={[styles.aboutTitle, { color: isDark ? '#fff' : '#000' }]}>Về tôi</Text>
-          <Text style={[styles.aboutText, { color: isDark ? '#ccc' : '#333' }]}>
-            Lập trình viên Full-stack, yêu thích công nghệ và khám phá những điều mới.
-          </Text>
-        </View>
-
-        {/* 6. Timeline Post Feed */}
+        {/* Timeline Post Feed */}
         <View style={styles.timelineSection}>
           {POSTS.map((post) => (
              <View key={post.id} style={styles.timelineNode}>
@@ -210,6 +397,17 @@ export default function UserProfileScreen() {
       {/* Adding some padding at the bottom of scrollview */}
       <View style={{ height: 40 }} />
       </ScrollView>
+
+      {/* Floating Message Button - visible when FRIEND */}
+      {(!isSelf && relationStatus === 'FRIEND') && (
+        <TouchableOpacity 
+          style={styles.floatingMessageBtn}
+          activeOpacity={0.85}
+        >
+          <Ionicons name="chatbubble-ellipses-outline" size={20} color="#0084ff" />
+          <Text style={styles.floatingMessageText}>Nhắn tin</Text>
+        </TouchableOpacity>
+      )}
     </View>
   );
 }
@@ -266,6 +464,8 @@ const styles = StyleSheet.create({
     height: 120,
     borderRadius: 60,
     borderWidth: 4,
+    overflow: 'hidden',
+    backgroundColor: '#fff',
   },
   nameContainer: {
     flexDirection: 'row',
@@ -336,6 +536,13 @@ const styles = StyleSheet.create({
   actionButtonsRow: {
     flexDirection: 'row',
     gap: 8,
+    height: 40, // Cố định chiều cao để tránh nhảy UI
+  },
+  skeletonBtn: {
+    flex: 1,
+    height: '100%',
+    borderRadius: 6,
+    opacity: 0.6,
   },
   primaryBtn: {
     flex: 1,
@@ -364,21 +571,6 @@ const styles = StyleSheet.create({
   secondaryBtnText: {
     fontWeight: '600',
     fontSize: 14,
-  },
-  aboutBlock: {
-    marginHorizontal: 12,
-    padding: 16,
-    borderRadius: 8,
-    marginBottom: 16,
-  },
-  aboutTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    marginBottom: 8,
-  },
-  aboutText: {
-    fontSize: 14,
-    lineHeight: 20,
   },
   timelineSection: {
     paddingHorizontal: 16,
@@ -479,5 +671,27 @@ const styles = StyleSheet.create({
   postActionText: {
     fontSize: 13,
     fontWeight: '500',
+  },
+  floatingMessageBtn: {
+    position: 'absolute',
+    bottom: 24,
+    right: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#fff',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 24,
+    elevation: 4,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.15,
+    shadowRadius: 6,
+  },
+  floatingMessageText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#0084ff',
+    marginLeft: 6,
   },
 });
