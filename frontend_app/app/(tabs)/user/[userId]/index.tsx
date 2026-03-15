@@ -1,36 +1,37 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import {
-  View,
-  Text,
-  ScrollView,
-  TouchableOpacity,
-  StyleSheet,
-  Image,
-  Dimensions,
-  Platform,
-} from 'react-native';
-import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { useColorScheme } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useAuthStore } from '../../../../src/store/useAuthStore';
-import { friendSocket, socketCore } from '../../../../src/socket';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Dimensions,
+  Image,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  useColorScheme,
+  View
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { HorizontalReactionPicker, type ReactionType } from '../../../../src/components/common/HorizontalReactionPicker';
+import { friendSocket, reactionSocket, socketCore } from '../../../../src/socket';
+import { useAuthStore } from '../../../../src/store/useAuthStore';
 
 const { width } = Dimensions.get('window');
 
-// Mock data for the timeline
-const POSTS = [
-  {
-    id: '1',
-    date: '1 tháng 7, 2023',
-    content: 'Qua đêm ở một nơi xa',
-    location: 'tại 96W6+MXP, AH1, Xuân Thọ 2, Sông Cầu, Phú Yên, Việt Nam',
-    image: 'https://images.unsplash.com/photo-1542382103-62cbe812bb11?w=400&h=300&fit=crop',
-    likes: 9,
-    comments: 10,
-  },
-];
+// Helper function để map reaction type sang emoji
+const getReactionEmoji = (type: string): string => {
+  const emojiMap: Record<string, string> = {
+    LIKE: '👍',
+    LOVE: '❤️',
+    HAHA: '😂',
+    WOW: '😮',
+    SAD: '😢',
+    ANGRY: '😠',
+  };
+  return emojiMap[type] || '👍';
+};
 
 export default function UserProfileScreen() {
   const router = useRouter();
@@ -43,9 +44,18 @@ export default function UserProfileScreen() {
   const [profileUser, setProfileUser] = useState<any>(null);
   const [postCount, setPostCount] = useState(0);
   const [mediaCount, setMediaCount] = useState(0);
+  const [posts, setPosts] = useState<any[]>([]); // State để lưu danh sách posts
   const [loading, setLoading] = useState(true);
   const { initialStatus, initialName, initialAvatar } = useLocalSearchParams();
   const [relationStatus, setRelationStatus] = useState<'NONE' | 'FRIEND' | 'SENT' | 'RECEIVED' | 'LOADING'>((initialStatus as any) || 'LOADING');
+  
+  // Reaction picker state
+  const [reactionPickerVisible, setReactionPickerVisible] = useState(false);
+  const [selectedPostId, setSelectedPostId] = useState<string | null>(null);
+  const [longPressTimer, setLongPressTimer] = useState<NodeJS.Timeout | null>(null);
+  const [pickerPosition, setPickerPosition] = useState({ x: 0, y: 0 });
+  const reactionButtonLayout = useRef<any>({});
+  const reactionButtonRef = useRef<TouchableOpacity>(null);
   const [actionLoading, setActionLoading] = useState(false);
 
   // Consider it a self profile view if userId matches currentUser
@@ -84,62 +94,151 @@ export default function UserProfileScreen() {
     }, [fetchRelationStatus])
   );
 
+  // Listen to socket events for real-time relationship updates only
+  // This updates relation status WITHOUT refetching all posts
   useEffect(() => {
-    const fetchProfileData = async () => {
-      try {
-        setLoading(true);
-        const targetId = userId === 'me' ? currentUser?._id : (userId as string);
-        if (!targetId) return;
+    if (!currentUser || !userId || isSelf) return;
 
-        // Fetch User Info
-        const { userService } = require('../../../../src/services/userService');
-        const userRes = await userService.getById(targetId);
-        setProfileUser(userRes);
-
-        // Fetch Posts to get counts
-        const axiosClient = require('../../../../src/api/axiosClient').default;
-        const postRes = await axiosClient.get(`/post/user/${targetId}`, { params: { limit: 100 } });
-        
-        let posts = postRes.data?.data;
-        if (!Array.isArray(posts)) {
-          posts = Array.isArray(postRes.data) ? postRes.data : [];
-        }
-        
-        const totalPosts = postRes.data?.total || posts.length;
-        let mCount = 0;
-        posts.forEach((p: any) => {
-          if (p.media && p.media.length) mCount += p.media.length;
-        });
-
-        setPostCount(totalPosts);
-        setMediaCount(mCount);
-
-        // Fetch initial relation
-        await fetchRelationStatus();
-      } catch (error) {
-        console.error("Error fetching profile data:", error);
-      } finally {
-        setLoading(false);
-      }
+    const handleFriendsUpdate = () => {
+      console.log('[Profile] Friends list updated via socket - refreshing relation status');
+      fetchRelationStatus();
     };
+    const handleSentUpdate = () => {
+      console.log('[Profile] Sent requests updated via socket - refreshing relation status');
+      fetchRelationStatus();
+    };
+    const handleReceivedUpdate = () => {
+      console.log('[Profile] Received requests updated via socket - refreshing relation status');
+      fetchRelationStatus();
+    };
+
+    friendSocket.onFriendsListUpdate(handleFriendsUpdate);
+    friendSocket.onSentListUpdate(handleSentUpdate);
+    friendSocket.onReceivedListUpdate(handleReceivedUpdate);
+
+    return () => {
+      friendSocket.offFriendsListUpdate(handleFriendsUpdate);
+      friendSocket.offSentListUpdate(handleSentUpdate);
+      friendSocket.offReceivedListUpdate(handleReceivedUpdate);
+    };
+  }, [userId, currentUser, fetchRelationStatus, isSelf]);
+
+  // Initial load - ONLY call once on mount, not on screen focus
+  // This prevents resetting cached reaction state
+  useEffect(() => {
+    console.log('[Profile] Component mounted - fetching initial profile data');
     fetchProfileData();
-  }, [userId, currentUser, isSelf, fetchRelationStatus]);
+  }, [userId]); // Re-fetch only when userId changes, NOT on screen focus
+
+  // Fetch profile data
+  const fetchProfileData = useCallback(async () => {
+    try {
+      setLoading(true);
+      const targetId = userId === 'me' ? currentUser?._id : (userId as string);
+      if (!targetId) return;
+
+      // Fetch User Info
+      const { userService } = require('../../../../src/services/userService');
+      const userRes = await userService.getById(targetId);
+      setProfileUser(userRes);
+
+      // Fetch friendIds to pass to backend (for privacy filtering + reaction fetching)
+      let friendIds: string[] = [];
+      try {
+        const { relationshipService } = require('../../../../src/services/relationshipService');
+        const friendsList = await relationshipService.getFriends();
+        friendIds = (friendsList || []).map((f: any) => f._id || f);
+        console.log('[Profile] Fetched friendIds:', friendIds);
+      } catch (error) {
+        console.warn('[Profile] Failed to fetch friendIds:', error);
+        // Continue without friendIds
+      }
+
+      // Fetch Posts to get counts - PASS friendIds to backend!
+      const axiosClient = require('../../../../src/api/axiosClient').default;
+      const postRes = await axiosClient.get(`/post/user/${targetId}`, { 
+        params: { 
+          limit: 100,
+          friendIds: friendIds.join(',')  // ✅ Pass friendIds!
+        } 
+      });
+      
+      // Debug log
+      console.log('[Profile] Post API Response:', postRes);
+      
+      // Backend returns: { statusCode, message, data: { data: [...], total, page, totalPages } }
+      // After axios interceptor: response.data contains the above
+      let postsArray = [];
+      let totalPosts = 0;
+      
+      // Handle response structure - response.data = { statusCode, message, data: { data: [...], total, ... } }
+      if (postRes.data?.data?.data && Array.isArray(postRes.data.data.data)) {
+        postsArray = postRes.data.data.data;
+        totalPosts = postRes.data.data.total || postsArray.length;
+      } else if (postRes.data?.data && Array.isArray(postRes.data.data)) {
+        // Fallback nếu response không wrap trong statusCode/message
+        postsArray = postRes.data.data;
+        totalPosts = postRes.data.total || postsArray.length;
+      }
+      
+      // Debug each post's reactInfo
+      console.log('[Profile] Posts loaded with reactInfo:');
+      postsArray.forEach((p: any) => {
+        console.log(`  Post ${p._id}: reactInfo=`, p.reactInfo, 'totalReacts=', p.totalReacts);
+      });
+      
+      let mCount = 0;
+      postsArray.forEach((p: any) => {
+        if (p.media && p.media.length) mCount += p.media.length;
+      });
+
+      setPostCount(totalPosts);
+      setMediaCount(mCount);
+      setPosts(postsArray); // Lưu posts vào state
+
+      // Fetch initial relation
+      await fetchRelationStatus();
+    } catch (error) {
+      console.error("Error fetching profile data:", error);
+    } finally {
+      setLoading(false);
+    }
+  }, [userId, currentUser, fetchRelationStatus]);
 
   // Connect socket once (for real-time updates on profile screen)
   useEffect(() => {
-    if (isSelf || !currentUser) return;
+    if (!currentUser) return;
     const connectSocket = async () => {
       const token = await SecureStore.getItemAsync('access_token');
-      socketCore.connect(currentUser._id, token || '');
+      if (token) {
+        socketCore.connect(currentUser._id, token);
+        // Also connect reaction socket
+        reactionSocket.connect(currentUser._id, token);
+        console.log('[Profile] ✅ Both sockets connected');
+      }
     };
     connectSocket();
-  }, [currentUser, isSelf]);
+  }, [currentUser]);
+
+  // Connect reaction socket for real-time like/reaction updates
+  useEffect(() => {
+    if (!currentUser) return;
+    const connectReactionSocket = async () => {
+      const token = await SecureStore.getItemAsync('access_token');
+      console.log('[Profile] Connecting reaction socket');
+      reactionSocket.connect(currentUser._id, token || '');
+    };
+    connectReactionSocket();
+
+    return () => {
+      console.log('[Profile] Component unmounting, keeping socket alive for other screens');
+      // Don't disconnect - socket might be used by other screens
+    };
+  }, [currentUser]);
 
   // Listen to socket events for real-time relationship updates
   useEffect(() => {
-    if (isSelf || !currentUser || !userId) return;
-    const targetId = (userId === 'me' ? currentUser?._id : userId) as string;
-    if (!targetId) return;
+    if (!currentUser || !userId) return;
 
     const handleFriendsUpdate = () => fetchRelationStatus();
     const handleSentUpdate = () => fetchRelationStatus();
@@ -154,7 +253,138 @@ export default function UserProfileScreen() {
       friendSocket.offSentListUpdate(handleSentUpdate);
       friendSocket.offReceivedListUpdate(handleReceivedUpdate);
     };
-  }, [isSelf, currentUser, userId, fetchRelationStatus]);
+  }, [currentUser, userId, fetchRelationStatus]);
+
+
+  useEffect(() => {
+    if (!posts || posts.length === 0 || !currentUser) return;
+
+    console.log('[Profile] 📋 Subscribing to reaction updates for', posts.length, 'posts');
+
+    // Subscribe to each post (only first time posts load)
+    const subscribedPostIds: string[] = [];
+    posts.forEach((post) => {
+      if (post._id) {
+        console.log('[Profile]   -> Subscribe to post:', post._id);
+        reactionSocket.subscribeToFactor(post._id, 'POST');
+        subscribedPostIds.push(post._id);
+      }
+    });
+
+    console.log('[Profile] ✅ Subscribed to all posts. Total:', subscribedPostIds.length);
+
+    // Cleanup: unsubscribe when component unmounts or post list changes
+    return () => {
+      console.log('[Profile] 🧹 Unsubscribing from', subscribedPostIds.length, 'posts');
+      subscribedPostIds.forEach((postId) => {
+        reactionSocket.unsubscribeFromFactor(postId, 'POST');
+      });
+    };
+  }, [posts, currentUser]); // Only re-subscribe if posts actually change
+
+  // Setup persistent global reaction listener (independent from posts array)
+  useEffect(() => {
+    if (!currentUser) return;
+
+    console.log('[Profile] Setting up global reaction listener');
+
+    // Small delay to ensure socket is connected
+    const timeout = setTimeout(() => {
+      const handleReactionUpdate = (data: any) => {
+        console.log('[Profile] 🔥 REACTION EVENT RECEIVED:', {
+          factorId: data.factorId,
+          typeFactor: data.typeFactor,
+          action: data.action,
+          type: data.type,
+          totalReacts: data.totalReacts,
+          topReactions: data.topReactions,
+        });
+        
+        // Update posts state with new reaction info from ANY post
+        setPosts(prevPosts => {
+          const foundPost = prevPosts.find(p => p._id === data.factorId);
+          if (!foundPost) {
+            console.log('[Profile] Post not found in state, ignoring:', data.factorId);
+            return prevPosts;
+          }
+
+          return prevPosts.map(post => {
+            if (post._id === data.factorId && data.typeFactor === 'POST') {
+              console.log('[Profile] ✅ Updating post:', post._id, 'with reaction data');
+              
+              // IMPORTANT: Always use totalReacts from server
+              const newTotalReacts = data.totalReacts !== undefined 
+                ? data.totalReacts 
+                : post.totalReacts || 0;
+              
+              // FIX: Compute reactInfo based on action from server
+              // Backend sends action: 'added' | 'updated' | 'removed'
+              // and userId of who reacted
+              let newReactInfo = { ...post.reactInfo };
+              
+              // If this event is from current user
+              if (data.userId === currentUser?._id) {
+                if (data.action === 'added') {
+                  newReactInfo = { isReact: true, type: data.type };
+                } else if (data.action === 'updated') {
+                  newReactInfo = { isReact: true, type: data.type };
+                } else if (data.action === 'removed') {
+                  newReactInfo = { isReact: false, type: null };
+                }
+              }
+              
+              console.log('[Profile] Post update:', {
+                oldTotal: post.totalReacts,
+                newTotal: newTotalReacts,
+                oldReactions: post.topReactions,
+                newReactions: data.topReactions,
+                oldReactInfo: post.reactInfo,
+                newReactInfo,
+                action: data.action,
+                userId: data.userId,
+              });
+              
+              return {
+                ...post,
+                topReactions: data.topReactions || post.topReactions || [],
+                totalReacts: newTotalReacts,
+                reactInfo: newReactInfo,
+              };
+            }
+            return post;
+          });
+        });
+      };
+
+      // Listen to reaction updates from ANY source
+      console.log('[Profile] Registering onReactionUpdated listener');
+      reactionSocket.onReactionUpdated(handleReactionUpdate);
+
+      // Cleanup listener ONLY on unmount, NOT on posts change!
+      return () => {
+        console.log('[Profile] Removing reaction listener');
+        reactionSocket.offReactionUpdated(handleReactionUpdate);
+      };
+    }, 500); // Wait 500ms for socket to connect
+
+    return () => clearTimeout(timeout);
+  }, [currentUser]); // Only depends on currentUser, NOT posts!
+
+  // Periodic heartbeat to log socket status (for debugging)
+  useEffect(() => {
+    const heartbeatInterval = setInterval(() => {
+      const socketConnected = socketCore?.socket?.connected;
+      const subscriptionCount = posts.length;
+      
+      console.log('[Profile] 💓 HEARTBEAT - Socket status:', {
+        socketConnected,
+        subscribedPosts: subscriptionCount,
+        timestamp: new Date().toISOString(),
+      });
+    }, 5000); // Every 5 seconds
+
+    return () => clearInterval(heartbeatInterval);
+  }, [posts]);
 
   // Gửi lời mời kết bạn hoặc thu hồi lời mời (qua Socket – real-time)
   const handleFriendAction = () => {
@@ -187,6 +417,94 @@ export default function UserProfileScreen() {
     if (!currentUser || !profileUser) return;
     setRelationStatus('NONE'); // Optimistic UI
     friendSocket.emitDeclineFriend(String(currentUser._id), String(profileUser._id));
+  };
+
+  // Handle reaction toggle for posts (using Socket.io for real-time)
+  const handleToggleReaction = (postId: string, reactionType: ReactionType) => {
+    if (!currentUser) return;
+    
+    console.log('[Profile] 👆 REACTION TOGGLE INITIATED:', { 
+      postId, 
+      reactionType,
+      userId: currentUser._id,
+      timestamp: new Date().toISOString(),
+    });
+    
+    // UPDATE local state optimistically FIRST
+    setPosts(prevPosts =>
+      prevPosts.map(post => {
+        if (post._id === postId) {
+          const hasCurrentReaction = post.reactInfo?.isReact && post.reactInfo?.type === reactionType;
+          
+          if (hasCurrentReaction) {
+            // User is toggling OFF
+            console.log('[Profile] ❌ Toggling OFF reaction from type:', post.reactInfo?.type);
+            return {
+              ...post,
+              reactInfo: { isReact: false, type: null },
+              totalReacts: Math.max(0, (post.totalReacts || 1) - 1),
+            };
+          } else {
+            // User is toggling ON
+            console.log('[Profile] ✅ Toggling ON reaction:', reactionType);
+            const reactCountDelta = post.reactInfo?.isReact ? 0 : 1; // +1 only if was not reacting
+            return {
+              ...post,
+              reactInfo: { isReact: true, type: reactionType },
+              totalReacts: (post.totalReacts || 0) + reactCountDelta,
+            };
+          }
+        }
+        return post;
+      })
+    );
+    
+    // THEN emit via Socket for real-time broadcast to all users
+    console.log('[Profile] 📤 Emitting reaction:toggle via Socket:', { postId, reactionType });
+    reactionSocket.emitToggleReaction(postId, 'POST', reactionType);
+    
+    setReactionPickerVisible(false);
+    setSelectedPostId(null);
+  };
+
+  // Handle long press for reaction button - show horizontal picker
+  const handleReactionButtonPressIn = (postId: string, event: any) => {
+    console.log('[Profile] 👆 Reaction button press in');
+    
+    const timer = setTimeout(() => {
+      console.log('[Profile] 👊 Long press detected - opening picker');
+      
+      // Simple positioning - show picker in center-bottom area
+      setPickerPosition({
+        x: width / 2 - 150, // Center horizontally (picker is ~300px wide)
+        y: 300, // Below the fold
+      });
+      
+      setSelectedPostId(postId);
+      setReactionPickerVisible(true);
+      setLongPressTimer(null);
+    }, 400); // 400ms long press
+    
+    setLongPressTimer(timer);
+  };
+
+  // Handle release of reaction button
+  const handleReactionButtonPressOut = (postId: string, post: any) => {
+    console.log('[Profile] 🖐️ Reaction button press out');
+    
+    if (longPressTimer !== null) {
+      // Quick tap - toggle LIKE
+      clearTimeout(longPressTimer);
+      setLongPressTimer(null);
+      
+      console.log('[Profile] 👆 Quick tap detected - toggling LIKE');
+      const isCurrentlyLiked = post.reactInfo?.isReact && post.reactInfo?.type === 'LIKE';
+      
+      // Always send LIKE toggle
+      handleToggleReaction(postId, 'LIKE');
+    } else {
+      console.log('[Profile] Long press already firing, picker opening...');
+    }
   };
 
   // Choose correct name depending on context
@@ -345,53 +663,111 @@ export default function UserProfileScreen() {
 
         {/* Timeline Post Feed */}
         <View style={styles.timelineSection}>
-          {POSTS.map((post) => (
-             <View key={post.id} style={styles.timelineNode}>
-               {/* Vertical line and date */}
-               <View style={styles.timelineTimelineColumn}>
-                 <View style={styles.timelineCircle} />
-                 <View style={styles.timelineLine} />
-               </View>
-
-               <View style={styles.timelineContentColumn}>
-                 <View style={[styles.dateBadge, { backgroundColor: isDark ? '#333' : '#e4e6eb' }]}>
-                   <Text style={[styles.dateText, { color: isDark ? '#fff' : '#000' }]}>{post.date}</Text>
+          {posts && posts.length > 0 ? (
+            posts.map((post) => (
+               <View key={post._id} style={styles.timelineNode}>
+                 {/* Vertical line and date */}
+                 <View style={styles.timelineTimelineColumn}>
+                   <View style={styles.timelineCircle} />
+                   <View style={styles.timelineLine} />
                  </View>
 
-                 {/* Post Card */}
-                 <View style={[styles.postCard, { backgroundColor: isDark ? '#1a1a1a' : '#fff' }]}>
-                   <Text style={[styles.postContentStyled, { color: '#0052cc' }]}>{post.content}</Text>
-                   <Text style={[styles.postLocation, { color: isDark ? '#999' : '#666' }]}>{post.location}</Text>
-                   
-                   <Image source={{ uri: post.image }} style={styles.postImage} />
-                   
-                   {/* Reactions */}
-                   <View style={styles.reactionRow}>
-                     <View style={styles.likeCounterWrapper}>
-                       <Ionicons name="heart-circle" size={20} color="#ff4757" />
-                       <Text style={[styles.reactionText, { color: isDark ? '#aaa' : '#666' }]}>{post.likes} bạn</Text>
+                 <View style={styles.timelineContentColumn}>
+                   <View style={[styles.dateBadge, { backgroundColor: isDark ? '#333' : '#e4e6eb' }]}>
+                     <Text style={[styles.dateText, { color: isDark ? '#fff' : '#000' }]}>
+                       {post.createdAt ? new Date(post.createdAt).toLocaleDateString('vi-VN') : 'Không xác định'}
+                     </Text>
+                   </View>
+
+                   {/* Post Card */}
+                   <View style={[styles.postCard, { backgroundColor: isDark ? '#1a1a1a' : '#fff' }]}>
+                     <Text style={[styles.postContentStyled, { color: '#0052cc' }]}>{post.content || 'Không có nội dung'}</Text>
+                     
+                     {post.media && post.media.length > 0 && (
+                       <Image 
+                         source={{ uri: post.media[0].url }} 
+                         style={styles.postImage}
+                         onError={() => console.log('Failed to load image for post:', post._id)}
+                       />
+                     )}
+                     
+                     {/* Reactions */}
+                     <View style={styles.reactionRow}>
+                       <View style={styles.likeCounterWrapper}>
+                         {post.topReactions && post.topReactions.length > 0 ? (
+                           <>
+                             {/* Top 3 reaction icons sorted by count with overlapping style */}
+                             <View style={{ flexDirection: 'row', gap: 0, alignItems: 'center' }}>
+                               {post.topReactions
+                                 .sort((a: any, b: any) => (b.count || 0) - (a.count || 0)) // Sort desc by count
+                                 .slice(0, 3) // Take top 3
+                                 .map((reaction: any, idx: number) => (
+                                   <Text 
+                                     key={idx} 
+                                     style={{ 
+                                       fontSize: 14,
+                                       marginRight: idx < 2 ? -6 : 0, // Overlap effect
+                                       zIndex: 3 - idx, // Layer effect
+                                     }}
+                                   >
+                                     {getReactionEmoji(reaction.type)}
+                                   </Text>
+                                 ))}
+                             </View>
+                             <Text style={[styles.reactionText, { color: isDark ? '#aaa' : '#666', marginLeft: 8 }]}>
+                               {post.totalReacts || 0} lượt
+                             </Text>
+                           </>
+                         ) : (
+                           <Text style={[styles.reactionText, { color: isDark ? '#aaa' : '#666' }]}>Chưa có lượt thích</Text>
+                         )}
+                       </View>
                      </View>
-                     <Text style={[styles.reactionText, { color: isDark ? '#aaa' : '#666' }]}>{post.comments} bình luận</Text>
-                   </View>
 
-                   <View style={[styles.postActionRow, { borderTopColor: isDark ? '#333' : '#f0f0f0' }]}>
-                      <TouchableOpacity style={[styles.postActionBtn, { borderColor: isDark ? '#444' : '#e5e5e5' }]}>
-                        <Ionicons name="heart-outline" size={18} color={isDark ? '#ccc' : '#666'} />
-                        <Text style={[styles.postActionText, { color: isDark ? '#ccc' : '#666' }]}>Thích</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity style={[styles.postActionBtn, { borderColor: isDark ? '#444' : '#e5e5e5', marginLeft: 10, width: 44, justifyContent: 'center' }]}>
-                        <Ionicons name="chatbubble-outline" size={18} color={isDark ? '#ccc' : '#666'} />
-                      </TouchableOpacity>
-                      <View style={{ flex: 1 }} />
-                      <TouchableOpacity>
-                        <Ionicons name="ellipsis-horizontal" size={20} color={isDark ? '#999' : '#aaa'} />
-                      </TouchableOpacity>
-                   </View>
+                     <View style={[styles.postActionRow, { borderTopColor: isDark ? '#333' : '#f0f0f0' }]}>
+                        <TouchableOpacity 
+                          ref={reactionButtonRef}
+                          style={[styles.postActionBtn, { borderColor: isDark ? '#444' : '#e5e5e5' }]}
+                          onPressIn={(e) => handleReactionButtonPressIn(post._id, e)}
+                          onPressOut={() => handleReactionButtonPressOut(post._id, post)}
+                          activeOpacity={0.7}
+                        >
+                          {/* Always show heart icon, but emoji if reacted */}
+                          {post.reactInfo?.isReact ? (
+                            <>
+                              <Text style={{ fontSize: 16, marginRight: 4 }}>
+                                {getReactionEmoji(post.reactInfo.type)}
+                              </Text>
+                              <Text style={[styles.postActionText, { color: '#0084ff', fontWeight: '600' }]}>
+                                {post.reactInfo.type}
+                              </Text>
+                            </>
+                          ) : (
+                            <>
+                              <Ionicons name="heart-outline" size={18} color={isDark ? '#ccc' : '#666'} />
+                              <Text style={[styles.postActionText, { color: isDark ? '#ccc' : '#666' }]}>Thích</Text>
+                            </>
+                          )}
+                        </TouchableOpacity>
+                        <TouchableOpacity style={[styles.postActionBtn, { borderColor: isDark ? '#444' : '#e5e5e5', marginLeft: 10, width: 44, justifyContent: 'center' }]}>
+                          <Ionicons name="chatbubble-outline" size={18} color={isDark ? '#ccc' : '#666'} />
+                        </TouchableOpacity>
+                        <View style={{ flex: 1 }} />
+                        <TouchableOpacity>
+                          <Ionicons name="ellipsis-horizontal" size={20} color={isDark ? '#999' : '#aaa'} />
+                        </TouchableOpacity>
+                     </View>
 
+                   </View>
                  </View>
                </View>
-             </View>
-          ))}
+            ))
+          ) : (
+            <View style={{ alignItems: 'center', paddingVertical: 40 }}>
+              <Ionicons name="document-outline" size={48} color={isDark ? '#666' : '#ccc'} />
+              <Text style={[{ fontSize: 16, marginTop: 12, color: isDark ? '#999' : '#666' }]}>Chưa có bài viết</Text>
+            </View>
+          )}
         </View>
 
       {/* Adding some padding at the bottom of scrollview */}
@@ -406,6 +782,29 @@ export default function UserProfileScreen() {
         >
           <Ionicons name="chatbubble-ellipses-outline" size={20} color="#0084ff" />
           <Text style={styles.floatingMessageText}>Nhắn tin</Text>
+        </TouchableOpacity>
+      )}
+
+      {/* Horizontal Reaction Picker */}
+      {reactionPickerVisible && selectedPostId && (
+        <TouchableOpacity 
+          style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
+          activeOpacity={1}
+          onPress={() => {
+            setReactionPickerVisible(false);
+            setSelectedPostId(null);
+          }}
+        >
+          <HorizontalReactionPicker
+            visible={reactionPickerVisible}
+            position={pickerPosition}
+            onSelectReaction={(type) => {
+              handleToggleReaction(selectedPostId, type);
+              setReactionPickerVisible(false);
+              setSelectedPostId(null);
+            }}
+            userReactionType={selectedPostId ? posts.find(p => p._id === selectedPostId)?.reactInfo?.type : null}
+          />
         </TouchableOpacity>
       )}
     </View>
