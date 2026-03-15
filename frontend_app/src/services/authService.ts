@@ -28,7 +28,7 @@ class AuthService extends BaseService<any> {
             
             return data;
         } catch (error) {
-            console.error('Login service error:', error);
+            console.log('Login service error:', error);
             throw error;
         }
     }
