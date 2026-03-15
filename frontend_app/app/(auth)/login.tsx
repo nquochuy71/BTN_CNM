@@ -19,7 +19,7 @@ export default function LoginScreen() {
 
         setLoading(true);
         try {
-            const response = await authService.login({ username, password });
+            const response = await authService.login(username, password);
             await setAuth(response);
             router.replace('/(tabs)/messages');
         } catch (error: any) {
