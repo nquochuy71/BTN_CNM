@@ -22,6 +22,16 @@ export interface LoginRequest {
 }
 
 /**
+ * Request body gửi lên khi signup
+ */
+export interface SignUpRequest {
+    username: string;
+    password: string;
+    firstName: string;
+    lastName: string;
+}
+
+/**
  * Response trả về từ authService.login() (đã unwrap)
  */
 export interface LoginResponse {

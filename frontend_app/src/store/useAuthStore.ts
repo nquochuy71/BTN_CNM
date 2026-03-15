@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import * as SecureStore from 'expo-secure-store';
-import { User, LoginResponse } from '../types/auth';
+import { User, LoginResponse, SignUpRequest } from '../types/auth';
 import authService from '../services/authService';
 
 interface AuthState {
@@ -10,6 +10,7 @@ interface AuthState {
     error: string | null;
 
     login: (username: string, password: string) => Promise<void>;
+    signup: (data: SignUpRequest) => Promise<void>;
     setAuth: (data: LoginResponse) => Promise<void>;
     logout: () => Promise<void>;
     loadUser: () => Promise<void>;
@@ -33,6 +34,31 @@ export const useAuthStore = create<AuthState>((set) => ({
             await SecureStore.setItemAsync('refresh_token', response.refresh_token);
         } catch (error: any) {
             const errorMsg = error.response?.data?.message || error.message || 'Đăng nhập thất bại';
+            set({ error: errorMsg, isAuthenticated: false });
+            throw error;
+        } finally {
+            set({ isLoading: false });
+        }
+    },
+
+    signup: async (data: SignUpRequest) => {
+        set({ error: null, isLoading: true });
+        try {
+            const response = await authService.signup(data);
+            
+            // Save tokens
+            await SecureStore.setItemAsync('access_token', response.access_token);
+            await SecureStore.setItemAsync('refresh_token', response.refresh_token);
+            
+            set({
+                isAuthenticated: true,
+                user: response.user,
+                error: null,
+            });
+        } catch (error: any) {
+            const message = error?.response?.data?.message || error?.message || 'Đăng ký thất bại';
+            // Handle validation errors from class-validator (could be array)
+            const errorMsg = typeof message === 'string' ? message : Array.isArray(message) ? message[0] : 'Đăng ký thất bại';
             set({ error: errorMsg, isAuthenticated: false });
             throw error;
         } finally {
