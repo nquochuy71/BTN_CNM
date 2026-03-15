@@ -26,7 +26,7 @@ export const useAuthStore = create<AuthState>((set) => ({
             await SecureStore.setItemAsync('refresh_token', data.refresh_token);
             // You might want to save user info to Async Storage or SecureStore if needed for offline
             // For now, we keep it in memory
-            set({ user: data.payload, isAuthenticated: true });
+            set({ user: data.user, isAuthenticated: true });
         } catch (error) {
             console.error('Error setting auth:', error);
             throw error;
