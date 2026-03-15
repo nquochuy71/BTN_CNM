@@ -1,7 +1,7 @@
 import axios from "axios";
 import * as SecureStore from "expo-secure-store";
 
-const BASE_URL = process.env.EXPO_PUBLIC_API_URL || "http://192.168.2.39:8080/api/v1";
+const BASE_URL = process.env.EXPO_PUBLIC_API_URL || "http://192.168.2.46:8080/api/v1";
 
 const axiosClient = axios.create({
   baseURL: BASE_URL,
