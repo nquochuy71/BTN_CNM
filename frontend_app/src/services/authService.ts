@@ -22,7 +22,7 @@ class AuthService extends BaseService<any> {
             
             // Validate that we have the required tokens
             if (!data.access_token || !data.refresh_token) {
-                console.error('Invalid login response:', data);
+                console.log('Invalid login response:', data);
                 throw new Error('Missing tokens in login response');
             }
             
@@ -42,13 +42,13 @@ class AuthService extends BaseService<any> {
             
             // Validate that we have the required tokens
             if (!responseData.access_token || !responseData.refresh_token) {
-                console.error('Invalid signup response:', responseData);
+                console.log('Invalid signup response:', responseData);
                 throw new Error('Missing tokens in signup response');
             }
             
             return responseData;
         } catch (error) {
-            console.error('Signup service error:', error);
+            console.log('Signup service error:', error);
             throw error;
         }
     }
@@ -57,7 +57,7 @@ class AuthService extends BaseService<any> {
         try {
             await axiosClient.post(`${this.endpoint}/logout`);
         } catch (error) {
-            console.error('Logout service error:', error);
+            console.log('Logout service error:', error);
             // Don't throw - logout should always succeed even if API fails
         }
     }
@@ -76,7 +76,7 @@ class AuthService extends BaseService<any> {
             
             return { access_token: data.access_token };
         } catch (error) {
-            console.error('Refresh token service error:', error);
+            console.log('Refresh token service error:', error);
             throw error;
         }
     }

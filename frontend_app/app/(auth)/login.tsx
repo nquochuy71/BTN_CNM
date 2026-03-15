@@ -147,7 +147,7 @@ export default function LoginScreen() {
                     {/* Sign Up Link */}
                     <View style={styles.signupContainer}>
                         <Text style={styles.signupText}>Chưa có tài khoản? </Text>
-                        <TouchableOpacity onPress={() => router.push('/(auth)/register')}>
+                        <TouchableOpacity onPress={() => router.push('/(auth)/signup')}>
                             <Text style={styles.signupLink}>Đăng ký ngay</Text>
                         </TouchableOpacity>
                     </View>
