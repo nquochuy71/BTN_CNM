@@ -1,19 +1,47 @@
+/**
+ * User info được decode từ JWT payload hoặc trả về từ login
+ */
 export interface User {
-    _id: string;
+    _id?: string;
     username: string;
     fullname: string;
-    gender: string;
-    role: string;
+    firstName?: string;
+    lastName?: string;
+    avatar?: string;
+    email?: string;
+    role: 'USER' | 'ADMIN';
+    gender?: 'MALE' | 'FEMALE' | 'OTHER';
 }
 
+/**
+ * Request body gửi lên khi login
+ */
+export interface LoginRequest {
+    username: string;
+    password: string;
+}
+
+/**
+ * Response trả về từ authService.login() (đã unwrap)
+ */
 export interface LoginResponse {
     access_token: string;
     refresh_token: string;
-    payload: User;
+    user: User;
 }
 
+/**
+ * Response trả về từ authService.signup()
+ */
 export interface SignupResponse {
     access_token: string;
     refresh_token: string;
-    payload: User;
+    user: User;
+}
+
+/**
+ * Response trả về từ authService.refreshToken()
+ */
+export interface RefreshResponse {
+    access_token: string;
 }
