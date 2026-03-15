@@ -1,10 +1,11 @@
 import axios from "axios";
 import * as SecureStore from "expo-secure-store";
 
-const BASE_URL = "http://192.168.2.39:8080/api/v1";
+const BASE_URL = process.env.EXPO_PUBLIC_API_URL || "http://192.168.2.39:8080/api/v1";
 
 const axiosClient = axios.create({
   baseURL: BASE_URL,
+  timeout: 10000,
   headers: {
     "Content-Type": "application/json",
   },
@@ -24,11 +25,11 @@ axiosClient.interceptors.request.use(
 
 // Add Interceptor to handle 401 & Refresh Token
 axiosClient.interceptors.response.use(
-  (response) => response,
+  (response) => response.data,
   async (error) => {
     const originalRequest = error.config;
 
-    // Skip refresh logic for auth endpoints (login, signup, refresh-token itself)
+    // Skip refresh logic for auth endpoints (login, signup, refresh itself)
     const isAuthEndpoint =
       originalRequest.url?.includes("/auth/login") ||
       originalRequest.url?.includes("/auth/signup") ||
@@ -50,9 +51,12 @@ axiosClient.interceptors.response.use(
         // Call backend to refresh
         const res = await axios.post(`${BASE_URL}/auth/refresh-token`, {
           refreshToken,
+        }, {
+          timeout: 10000,
         });
 
-        const { access_token } = res.data;
+        const { data } = res;
+        const access_token = data?.access_token || data?.data?.access_token;
 
         if (access_token) {
           await SecureStore.setItemAsync("access_token", access_token);
@@ -61,9 +65,17 @@ axiosClient.interceptors.response.use(
         }
       } catch (refreshError) {
         // If refresh fails, user must login again
-        // You might want to trigger a logout action in the store here
         await SecureStore.deleteItemAsync("access_token");
         await SecureStore.deleteItemAsync("refresh_token");
+        
+        // Call logout in Zustand auth store
+        try {
+          const { useAuthStore } = await import("@/src/store/useAuthStore");
+          useAuthStore.getState().logout();
+        } catch (e) {
+          console.error("Failed to call logout:", e);
+        }
+        
         return Promise.reject(refreshError);
       }
     }

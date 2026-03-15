@@ -48,7 +48,7 @@ export const useAuthStore = create<AuthState>((set) => ({
                 try {
                     const axiosClient = require('../api/axiosClient').default;
                     const response = await axiosClient.get('/account/profile');
-                    const userData = response.data?.data || response.data;
+                    const userData = response?.data || response;
                     set({ user: userData, isAuthenticated: true });
                 } catch (profileError) {
                     console.error('Failed to fetch profile, token may be expired:', profileError);
