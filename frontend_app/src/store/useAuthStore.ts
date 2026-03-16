@@ -12,6 +12,7 @@ interface AuthState {
     login: (username: string, password: string) => Promise<void>;
     signup: (data: SignUpRequest) => Promise<void>;
     setAuth: (data: LoginResponse) => Promise<void>;
+    setTokens: (access_token: string, refresh_token: string) => Promise<void>;
     logout: () => Promise<void>;
     loadUser: () => Promise<void>;
     clearError: () => void;
@@ -80,30 +81,63 @@ export const useAuthStore = create<AuthState>((set) => ({
         }
     },
 
+    setTokens: async (access_token: string, refresh_token: string) => {
+        try {
+            if (!access_token || !refresh_token) {
+                throw new Error('Missing access_token or refresh_token');
+            }
+            await SecureStore.setItemAsync('access_token', access_token);
+            await SecureStore.setItemAsync('refresh_token', refresh_token);
+        } catch (error) {
+            console.error('Error setting tokens:', error);
+            throw error;
+        }
+    },
+
     logout: async () => {
-        await SecureStore.deleteItemAsync('access_token');
-        await SecureStore.deleteItemAsync('refresh_token');
-        set({ user: null, isAuthenticated: false, error: null });
+        try {
+            await SecureStore.deleteItemAsync('access_token');
+            await SecureStore.deleteItemAsync('refresh_token');
+        } catch (error) {
+            console.error('Error clearing tokens from SecureStore:', error);
+        }
+        set({ user: null, isAuthenticated: false, error: null, isLoading: false });
     },
 
     loadUser: async () => {
         set({ isLoading: true });
         try {
+            // 1. Try to read access_token from SecureStore
             const accessToken = await SecureStore.getItemAsync('access_token');
 
-            if (accessToken) {
-                try {
-                    const axiosClient = require('../api/axiosClient').default;
-                    const response = await axiosClient.get('/account/profile');
-                    const userData = response?.data || response;
-                    set({ user: userData, isAuthenticated: true });
-                } catch (profileError) {
-                    console.error('Failed to fetch profile, token may be expired:', profileError);
-                    set({ user: null, isAuthenticated: false });
-                }
+            // 2. If no access_token, clear session and exit
+            if (!accessToken) {
+                console.log('No access token found in SecureStore');
+                set({ user: null, isAuthenticated: false });
+                return;
+            }
+
+            // 3. If access_token exists, try to fetch profile
+            // axiosClient will automatically:
+            // - Attach token to request
+            // - If 401: automatically retry with refresh token
+            // - If refresh succeeds: save new token and retry request
+            // - If refresh fails: clear tokens and call logout
+            try {
+                const axiosClient = require('../api/axiosClient').default;
+                const response = await axiosClient.get('/account/profile');
+                const userData = response?.data || response;
+                set({ user: userData, isAuthenticated: true });
+                console.log('Profile loaded successfully:', userData);
+            } catch (profileError: any) {
+                console.error('Failed to fetch profile:', profileError?.message);
+                // Interceptor will handle 401 - this catch is for other errors
+                // Set as not authenticated - axiosClient interceptor should have cleared tokens already
+                set({ user: null, isAuthenticated: false });
             }
         } catch (error) {
-            console.error("Failed to load user", error);
+            console.error('Error in loadUser:', error);
+            set({ user: null, isAuthenticated: false });
         } finally {
             set({ isLoading: false });
         }
