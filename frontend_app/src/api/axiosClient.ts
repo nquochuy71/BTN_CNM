@@ -1,7 +1,10 @@
 import axios from "axios";
 import * as SecureStore from "expo-secure-store";
+import { API_CONFIG } from "../config/api.config";
 
-const BASE_URL = process.env.EXPO_PUBLIC_API_URL || "http://192.168.2.46:8080/api/v1";
+
+const BASE_URL = API_CONFIG.API_BASE_URL;
+
 
 const axiosClient = axios.create({
   baseURL: BASE_URL,
@@ -67,7 +70,7 @@ axiosClient.interceptors.response.use(
         // If refresh fails, user must login again
         await SecureStore.deleteItemAsync("access_token");
         await SecureStore.deleteItemAsync("refresh_token");
-        
+
         // Call logout in Zustand auth store
         try {
           const { useAuthStore } = await import("@/src/store/useAuthStore");
@@ -75,7 +78,7 @@ axiosClient.interceptors.response.use(
         } catch (e) {
           console.error("Failed to call logout:", e);
         }
-        
+
         return Promise.reject(refreshError);
       }
     }

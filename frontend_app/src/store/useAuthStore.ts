@@ -1,7 +1,11 @@
-import { create } from 'zustand';
 import * as SecureStore from 'expo-secure-store';
-import { User, LoginResponse, SignUpRequest } from '../types/auth';
+
+import { create } from 'zustand';
+import { chatDB } from '../db/database';
 import authService from '../services/authService';
+import { chatSocket } from '../socket/chat.socket';
+import { LoginResponse, SignUpRequest, User } from '../types/auth';
+
 
 interface AuthState {
     user: User | null;
@@ -29,7 +33,7 @@ export const useAuthStore = create<AuthState>((set) => ({
         try {
             const response = await authService.login(username, password);
             await set({ user: response.user, isAuthenticated: true });
-            
+
             // Save tokens
             await SecureStore.setItemAsync('access_token', response.access_token);
             await SecureStore.setItemAsync('refresh_token', response.refresh_token);
@@ -46,11 +50,11 @@ export const useAuthStore = create<AuthState>((set) => ({
         set({ error: null, isLoading: true });
         try {
             const response = await authService.signup(data);
-            
+
             // Save tokens
             await SecureStore.setItemAsync('access_token', response.access_token);
             await SecureStore.setItemAsync('refresh_token', response.refresh_token);
-            
+
             set({
                 isAuthenticated: true,
                 user: response.user,
@@ -75,6 +79,13 @@ export const useAuthStore = create<AuthState>((set) => ({
             await SecureStore.setItemAsync('access_token', data.access_token);
             await SecureStore.setItemAsync('refresh_token', data.refresh_token);
             set({ user: data.user, isAuthenticated: true });
+
+            // Init socket
+            const userId = data.user?._id;
+
+            if (userId) {
+                chatSocket.connect(userId, data.access_token);
+            }
         } catch (error) {
             console.error('Error setting auth:', error);
             throw error;
@@ -96,10 +107,29 @@ export const useAuthStore = create<AuthState>((set) => ({
 
     logout: async () => {
         try {
+            console.log('[AuthStore] Starting logout...');
+
+            // Disconnect socket first
+            chatSocket.disconnect();
+
+            // ✅ Wait cho database queue xong trước khi logout
+            // Đảm bảo tất cả pending writes hoàn thành
+            const queueEmpty = await chatDB.waitQueueUntilEmpty(5000); // 5s timeout
+            if (!queueEmpty) {
+                console.warn('[AuthStore] Database queue did not empty within 5s, but continuing logout');
+            }
+
+            // Clear queue để release resources
+            chatDB.clearQueue();
+
+            // Xóa tokens
             await SecureStore.deleteItemAsync('access_token');
             await SecureStore.deleteItemAsync('refresh_token');
+
+            set({ user: null, isAuthenticated: false });
+            console.log('[AuthStore] Logout completed');
         } catch (error) {
-            console.error('Error clearing tokens from SecureStore:', error);
+            console.error('[AuthStore] Error during logout:', error);
         }
         set({ user: null, isAuthenticated: false, error: null, isLoading: false });
     },
@@ -110,29 +140,30 @@ export const useAuthStore = create<AuthState>((set) => ({
             // 1. Try to read access_token from SecureStore
             const accessToken = await SecureStore.getItemAsync('access_token');
 
-            // 2. If no access_token, clear session and exit
+            // 1. Nếu không có token → logout
             if (!accessToken) {
                 console.log('No access token found in SecureStore');
                 set({ user: null, isAuthenticated: false });
                 return;
             }
 
-            // 3. If access_token exists, try to fetch profile
-            // axiosClient will automatically:
-            // - Attach token to request
-            // - If 401: automatically retry with refresh token
-            // - If refresh succeeds: save new token and retry request
-            // - If refresh fails: clear tokens and call logout
+            // 2. Có token → gọi profile
             try {
                 const axiosClient = require('../api/axiosClient').default;
                 const response = await axiosClient.get('/account/profile');
-                const userData = response?.data || response;
+
+                const userData = response.data?.data || response.data || response;
+
                 set({ user: userData, isAuthenticated: true });
                 console.log('Profile loaded successfully:', userData);
+
+                // 🔥 QUAN TRỌNG: connect socket cho chat
+                if (userData?._id) {
+                    chatSocket.connect(userData._id, accessToken);
+                }
+
             } catch (profileError: any) {
                 console.error('Failed to fetch profile:', profileError?.message);
-                // Interceptor will handle 401 - this catch is for other errors
-                // Set as not authenticated - axiosClient interceptor should have cleared tokens already
                 set({ user: null, isAuthenticated: false });
             }
         } catch (error) {
