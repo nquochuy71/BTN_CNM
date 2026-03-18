@@ -1,6 +1,8 @@
-import { create } from 'zustand';
 import * as SecureStore from 'expo-secure-store';
-import { User, LoginResponse } from '../types/auth';
+import { create } from 'zustand';
+import { chatDB } from '../db/database';
+import { chatSocket } from '../socket/chat.socket';
+import { LoginResponse, User } from '../types/auth';
 
 interface AuthState {
     user: User | null;
@@ -27,6 +29,11 @@ export const useAuthStore = create<AuthState>((set) => ({
             // You might want to save user info to Async Storage or SecureStore if needed for offline
             // For now, we keep it in memory
             set({ user: data.payload, isAuthenticated: true });
+            
+            // Initialize socket with user ID and token after successful login
+            if (data.payload?._id) {
+                chatSocket.connect(data.payload._id, data.access_token);
+            }
         } catch (error) {
             console.error('Error setting auth:', error);
             throw error;
@@ -34,9 +41,33 @@ export const useAuthStore = create<AuthState>((set) => ({
     },
 
     logout: async () => {
-        await SecureStore.deleteItemAsync('access_token');
-        await SecureStore.deleteItemAsync('refresh_token');
-        set({ user: null, isAuthenticated: false });
+        try {
+            console.log('[AuthStore] Starting logout...');
+            
+            // Disconnect socket first
+            chatSocket.disconnect();
+            
+            // ✅ Wait cho database queue xong trước khi logout
+            // Đảm bảo tất cả pending writes hoàn thành
+            const queueEmpty = await chatDB.waitQueueUntilEmpty(5000); // 5s timeout
+            if (!queueEmpty) {
+                console.warn('[AuthStore] Database queue did not empty within 5s, but continuing logout');
+            }
+            
+            // Clear queue để release resources
+            chatDB.clearQueue();
+            
+            // Xóa tokens
+            await SecureStore.deleteItemAsync('access_token');
+            await SecureStore.deleteItemAsync('refresh_token');
+            
+            set({ user: null, isAuthenticated: false });
+            console.log('[AuthStore] Logout completed');
+        } catch (error) {
+            console.error('[AuthStore] Error during logout:', error);
+            // Tiếp tục logout dù có lỗi
+            set({ user: null, isAuthenticated: false });
+        }
     },
 
     loadUser: async () => {
@@ -50,6 +81,11 @@ export const useAuthStore = create<AuthState>((set) => ({
                     const response = await axiosClient.get('/account/profile');
                     const userData = response.data?.data || response.data;
                     set({ user: userData, isAuthenticated: true });
+                    
+                    // Initialize socket with user ID and token after successful profile load
+                    if (userData?._id) {
+                        chatSocket.connect(userData._id, accessToken);
+                    }
                 } catch (profileError) {
                     console.error('Failed to fetch profile, token may be expired:', profileError);
                     set({ user: null, isAuthenticated: false });

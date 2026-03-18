@@ -1,6 +1,7 @@
 import { io, Socket } from 'socket.io-client';
+import { API_CONFIG } from '../config/api.config';
 
-const REACTION_SOCKET_URL = 'http://192.168.1.179:8080/reaction';
+const REACTION_SOCKET_URL = API_CONFIG.SOCKET_URLs.REACTION;
 
 export interface ReactionUpdatePayload {
   factorId: string;

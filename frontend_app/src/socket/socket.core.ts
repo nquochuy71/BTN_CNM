@@ -1,6 +1,7 @@
 import { io, Socket } from 'socket.io-client';
+import { API_CONFIG } from '../config/api.config';
 
-const SOCKET_URL = 'http://192.168.1.179:8080/relationship';
+const SOCKET_URL = API_CONFIG.SOCKET_URLs.RELATIONSHIP;
 
 class SocketCore {
     private socket: Socket | null = null;
