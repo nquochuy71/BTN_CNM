@@ -1,101 +1,236 @@
-import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, ActivityIndicator } from 'react-native';
-import { useRouter, Link } from 'expo-router';
+import React, { useState, useRef } from 'react';
+import {
+    View,
+    Text,
+    TextInput,
+    TouchableOpacity,
+    StyleSheet,
+    ActivityIndicator,
+    KeyboardAvoidingView,
+    ScrollView,
+    Platform,
+    Keyboard,
+    TouchableWithoutFeedback,
+} from 'react-native';
+import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../src/store/useAuthStore';
-import authService from '../../src/services/authService';
 
 export default function LoginScreen() {
     const [username, setUsername] = useState('');
     const [password, setPassword] = useState('');
-    const [loading, setLoading] = useState(false);
-    const { setAuth } = useAuthStore();
+    const [showPassword, setShowPassword] = useState(false);
+    const passwordInputRef = useRef<TextInput>(null);
+
+    const { login, isLoading, error, clearError } = useAuthStore();
     const router = useRouter();
 
     const handleLogin = async () => {
-        if (!username || !password) {
-            Alert.alert('Lỗi', 'Vui lòng nhập đầy đủ thông tin');
-            return;
-        }
+        if (!username.trim() || !password.trim()) return;
 
-        setLoading(true);
         try {
-            const response = await authService.login({ username, password });
-            await setAuth(response);
-            router.replace('/(tabs)/messages');
-        } catch (error: any) {
-            console.log("Login Error", error);
-            Alert.alert('Đăng nhập thất bại', error.response?.data?.message || 'Có lỗi xảy ra');
-        } finally {
-            setLoading(false);
+            await login(username.trim(), password.trim());
+            router.replace('/(tabs)/messages'); // Navigate after successful login
+        } catch (e: any) {
+            // Error is already set in store and displayed below
+            console.log('Login error:', e);
         }
     };
 
+    const handleUsernameChange = (text: string) => {
+        setUsername(text);
+        if (error) clearError();
+    };
+
+    const handlePasswordChange = (text: string) => {
+        setPassword(text);
+        if (error) clearError();
+    };
+
+    const handleSubmitUsername = () => {
+        passwordInputRef.current?.focus();
+    };
+
+    const isButtonDisabled = !username.trim() || !password.trim() || isLoading;
+
     return (
-        <View style={styles.container}>
-            <Text style={styles.title}>Zalo App</Text>
+        <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
+            <KeyboardAvoidingView
+                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                style={styles.container}
+            >
+                <ScrollView
+                    contentContainerStyle={styles.scrollContent}
+                    showsVerticalScrollIndicator={false}
+                >
+                    {/* Logo / App Name */}
+                    <View style={styles.logoSection}>
+                        <Text style={styles.appName}>Zalo</Text>
+                    </View>
 
-            <View style={styles.form}>
-                <TextInput
-                    style={styles.input}
-                    placeholder="Tên đăng nhập"
-                    value={username}
-                    onChangeText={setUsername}
-                    autoCapitalize="none"
-                />
-                <TextInput
-                    style={styles.input}
-                    placeholder="Mật khẩu"
-                    value={password}
-                    onChangeText={setPassword}
-                    secureTextEntry
-                />
+                    {/* Title and Subtitle */}
+                    <View style={styles.titleSection}>
+                        <Text style={styles.title}>Đăng nhập</Text>
+                        <Text style={styles.subtitle}>Vui lòng nhập thông tin tài khoản của bạn</Text>
+                    </View>
 
-                <TouchableOpacity style={styles.button} onPress={handleLogin} disabled={loading}>
-                    {loading ? (
-                        <ActivityIndicator color="#fff" />
-                    ) : (
-                        <Text style={styles.buttonText}>Đăng nhập</Text>
-                    )}
-                </TouchableOpacity>
+                    {/* Username Input */}
+                    <View style={styles.inputContainer}>
+                        <Ionicons name="person-outline" size={20} color="#666" style={styles.inputIcon} />
+                        <TextInput
+                            style={styles.input}
+                            placeholder="Tên đăng nhập"
+                            placeholderTextColor="#999"
+                            value={username}
+                            onChangeText={handleUsernameChange}
+                            autoCapitalize="none"
+                            autoCorrect={false}
+                            returnKeyType="next"
+                            onSubmitEditing={handleSubmitUsername}
+                            editable={!isLoading}
+                        />
+                    </View>
 
-                <View style={styles.footer}>
-                    <Text>Chưa có tài khoản? </Text>
-                    <Link href="/(auth)/register" asChild>
-                        <TouchableOpacity>
-                            <Text style={styles.link}>Đăng ký ngay</Text>
+                    {/* Password Input */}
+                    <View style={styles.inputContainer}>
+                        <Ionicons
+                            name="lock-closed-outline"
+                            size={20}
+                            color="#666"
+                            style={styles.inputIcon}
+                        />
+                        <TextInput
+                            ref={passwordInputRef}
+                            style={styles.input}
+                            placeholder="Mật khẩu"
+                            placeholderTextColor="#999"
+                            value={password}
+                            onChangeText={handlePasswordChange}
+                            secureTextEntry={!showPassword}
+                            returnKeyType="done"
+                            onSubmitEditing={handleLogin}
+                            editable={!isLoading}
+                        />
+                        <TouchableOpacity
+                            onPress={() => setShowPassword(!showPassword)}
+                            style={styles.eyeIcon}
+                        >
+                            <Ionicons
+                                name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                                size={20}
+                                color="#666"
+                            />
                         </TouchableOpacity>
-                    </Link>
-                </View>
-            </View>
-        </View>
+                    </View>
+
+                    {/* Forgot Password Link */}
+                    <TouchableOpacity style={styles.forgotContainer}>
+                        <Text style={styles.forgotText}>Quên mật khẩu?</Text>
+                    </TouchableOpacity>
+
+                    {/* Error Message */}
+                    {error && <Text style={styles.errorText}>{error}</Text>}
+
+                    {/* Login Button */}
+                    <TouchableOpacity
+                        style={[styles.button, isButtonDisabled && styles.buttonDisabled]}
+                        onPress={handleLogin}
+                        disabled={isButtonDisabled}
+                    >
+                        {isLoading ? (
+                            <ActivityIndicator color="#fff" size="small" />
+                        ) : (
+                            <Text style={styles.buttonText}>Đăng nhập</Text>
+                        )}
+                    </TouchableOpacity>
+
+                    {/* Sign Up Link */}
+                    <View style={styles.signupContainer}>
+                        <Text style={styles.signupText}>Chưa có tài khoản? </Text>
+                        <TouchableOpacity onPress={() => router.push('/(auth)/signup')}>
+                            <Text style={styles.signupLink}>Đăng ký ngay</Text>
+                        </TouchableOpacity>
+                    </View>
+                </ScrollView>
+            </KeyboardAvoidingView>
+        </TouchableWithoutFeedback>
     );
 }
 
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        padding: 24,
-        justifyContent: 'center',
         backgroundColor: '#fff',
     },
-    title: {
-        fontSize: 32,
-        fontWeight: 'bold',
+    scrollContent: {
+        flexGrow: 1,
+        paddingHorizontal: 24,
+        paddingTop: 40,
+        paddingBottom: 20,
+        justifyContent: 'center',
+    },
+    logoSection: {
+        alignItems: 'center',
+        marginBottom: 32,
+    },
+    appName: {
+        fontSize: 40,
+        fontWeight: '700',
         color: '#0068FF',
-        marginBottom: 48,
+    },
+    titleSection: {
+        alignItems: 'center',
+        marginBottom: 32,
+    },
+    title: {
+        fontSize: 28,
+        fontWeight: '600',
+        color: '#000',
+        marginBottom: 8,
+    },
+    subtitle: {
+        fontSize: 14,
+        color: '#666',
         textAlign: 'center',
     },
-    form: {
-        gap: 16,
+    inputContainer: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        borderWidth: 1,
+        borderColor: '#e0e0e0',
+        borderRadius: 8,
+        paddingHorizontal: 12,
+        marginBottom: 16,
+        backgroundColor: '#f9f9f9',
+    },
+    inputIcon: {
+        marginRight: 8,
     },
     input: {
+        flex: 1,
         height: 50,
-        borderWidth: 1,
-        borderColor: '#ddd',
-        borderRadius: 8,
-        paddingHorizontal: 16,
         fontSize: 16,
-        backgroundColor: '#f9f9f9',
+        color: '#000',
+    },
+    eyeIcon: {
+        padding: 8,
+        marginLeft: 8,
+    },
+    forgotContainer: {
+        alignItems: 'flex-end',
+        marginBottom: 24,
+    },
+    forgotText: {
+        fontSize: 14,
+        color: '#666',
+        textDecorationLine: 'underline',
+    },
+    errorText: {
+        fontSize: 14,
+        color: '#E53935',
+        textAlign: 'center',
+        marginBottom: 16,
+        paddingHorizontal: 12,
     },
     button: {
         height: 50,
@@ -103,20 +238,28 @@ const styles = StyleSheet.create({
         borderRadius: 8,
         justifyContent: 'center',
         alignItems: 'center',
-        marginTop: 16,
+        marginBottom: 20,
+    },
+    buttonDisabled: {
+        backgroundColor: '#B0D4FF',
     },
     buttonText: {
         color: '#fff',
         fontSize: 16,
         fontWeight: '600',
     },
-    footer: {
+    signupContainer: {
         flexDirection: 'row',
         justifyContent: 'center',
-        marginTop: 24,
+        alignItems: 'center',
     },
-    link: {
+    signupText: {
+        fontSize: 14,
+        color: '#666',
+    },
+    signupLink: {
+        fontSize: 14,
         color: '#0068FF',
         fontWeight: '600',
-    }
+    },
 });
