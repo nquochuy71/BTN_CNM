@@ -78,7 +78,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     private readonly conversationService: ConversationService,
     private readonly chatService: ChatService,
     @InjectModel(Account.name) private accountModel: Model<AccountDocument>
-  ) {}
+  ) { }
 
   // Helper: Get user profile (name + avatar) for call notifications
   private async getSenderProfile(userId: string): Promise<{ name: string; avatar: string }> {
@@ -595,11 +595,11 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         .select('firstName lastName _id avatar');
       const readByUser = readerUser
         ? {
-            _id: readerUser._id.toString(),
-            firstName: readerUser.firstName,
-            lastName: readerUser.lastName,
-            avatar: readerUser.avatar,
-          }
+          _id: readerUser._id.toString(),
+          firstName: readerUser.firstName,
+          lastName: readerUser.lastName,
+          avatar: readerUser.avatar,
+        }
         : null;
 
       // Emit to OTHER users in the conversation
