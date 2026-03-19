@@ -23,7 +23,7 @@ class MessageService extends BaseService<any> {
         const response = await axiosClient.get(`${this.endpoint}/messages/${conversationId}`, {
             params: { page, limit, before }
         });
-        return response.data?.data; // Returns { data: Message[], pagination: {...} }
+        return response.data; // Returns { data: Message[], pagination: {...} }
     }
 
     // Đánh dấu đã đọc
