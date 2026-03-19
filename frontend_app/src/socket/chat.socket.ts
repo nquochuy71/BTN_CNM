@@ -129,6 +129,14 @@ class ChatSocket {
     console.log('[ChatSocket] Listener removed: conversation:unread:reset');
   }
 
+  onConversationNicknameUpdated(callback: (data: any) => void) {
+    this.socket?.on('conversation:nicknameUpdated', callback);
+  }
+
+  offConversationNicknameUpdated(callback: (data: any) => void) {
+    this.socket?.off('conversation:nicknameUpdated', callback);
+  }
+
   // --- Emitters ---
   joinRoom(conversationId: string) {
     console.log('[ChatSocket] Joining room:', conversationId);
@@ -145,6 +153,10 @@ class ChatSocket {
 
   emitTypingStop(conversationId: string) {
     this.socket?.emit('typing:stop', { conversationId });
+  }
+
+  changeNickname(data: { conversationId: string; targetUserId: string; nickname: string }, callback?: (res: any) => void) {
+    this.socket?.emit('conversation:changeNickname', data, callback);
   }
 
   markRead(conversationId: string, messageId?: string) {

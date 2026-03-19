@@ -8,24 +8,92 @@ import {
   Image,
   Switch,
   Platform,
+  Modal,
+  TextInput,
+  ActivityIndicator,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useColorScheme } from 'react-native';
+import { conversationService } from '@/src/services/conversationService';
+import { chatSocket } from '@/src/socket/chat.socket';
+import { useAuthStore } from '@/src/store/useAuthStore';
+import { useEffect } from 'react';
 
 export default function ChatInfoScreen() {
   const router = useRouter();
   const { conversationId, name, avatar } = useLocalSearchParams<any>();
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
+  const { user } = useAuthStore();
 
-  const defaultName = name || 'Quốc Huy';
-  const defaultAvatar = avatar || 'https://api.dicebear.com/7.x/avataaars/svg?seed=Huy';
+  const [conversation, setConversation] = useState<any>(null);
+  const [isLoading, setIsLoading] = useState(false);
+  
+  const [isNicknameModalVisible, setNicknameModalVisible] = useState(false);
+  const [nicknameInput, setNicknameInput] = useState('');
 
   const [isPinned, setIsPinned] = useState(false);
   const [isHidden, setIsHidden] = useState(false);
   const [isCallNotifEnabled, setIsCallNotifEnabled] = useState(true);
+
+  useEffect(() => {
+    if (conversationId) {
+      conversationService.getById(conversationId).then(info => {
+        const actualInfo = info?.data ? info.data : info;
+        setConversation(actualInfo);
+      }).catch(err => console.error(err));
+      
+      // Listen to nickname changes
+      const handleNicknameUpdate = (data: any) => {
+        if (data.conversationId === conversationId) {
+          setConversation((prev: any) => {
+            if (!prev) return prev;
+            return {
+               ...prev,
+               participants: prev.participants.map((p: any) => 
+                 p.user._id === data.targetUserId ? { ...p, nickname: data.nickname } : p
+               )
+            };
+          });
+        }
+      };
+
+      chatSocket.onConversationNicknameUpdated(handleNicknameUpdate);
+
+      return () => {
+         chatSocket.offConversationNicknameUpdated(handleNicknameUpdate);
+      };
+    }
+  }, [conversationId]);
+
+  const otherParticipant = conversation?.participants?.find((p: any) => p.user._id !== user?._id);
+  const activeNickname = otherParticipant?.nickname;
+  const targetUserId = otherParticipant?.user?._id;
+
+  const defaultName = activeNickname || name || (otherParticipant?.user ? `${otherParticipant.user.firstName} ${otherParticipant.user.lastName}` : 'Quốc Huy');
+  const defaultAvatar = avatar || otherParticipant?.user?.avatar || 'https://api.dicebear.com/7.x/avataaars/svg?seed=Huy';
+
+  const handleChangeNickname = () => {
+    if (!targetUserId) {
+      Alert.alert('Lỗi', 'Không tìm thấy thông tin người dùng.');
+      return;
+    }
+    setIsLoading(true);
+    chatSocket.changeNickname({
+      conversationId,
+      targetUserId,
+      nickname: nicknameInput.trim(),
+    }, (res: any) => {
+      setIsLoading(false);
+      setNicknameModalVisible(false);
+      if (res && !res.success) {
+        Alert.alert('Lỗi', res.error || 'Cập nhật biệt danh thất bại.');
+      }
+    });
+  };
 
   // Colors
   const bgColor = isDark ? '#000' : '#f4f5f7';
@@ -112,7 +180,10 @@ export default function ChatInfoScreen() {
 
         {/* Section 1: Naming & Diary */}
         <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
-          {renderOption('pencil-outline', 'Đổi tên gợi nhớ', () => {})}
+          {renderOption('pencil-outline', 'Đổi tên gợi nhớ', () => {
+             setNicknameInput(activeNickname || '');
+             setNicknameModalVisible(true);
+          })}
           {renderOption('time-outline', 'Nhật ký chung', () => {})}
         </View>
 
@@ -174,6 +245,33 @@ export default function ChatInfoScreen() {
           {renderOption('trash-outline', 'Xóa lịch sử trò chuyện', () => {}, true)}
         </View>
       </ScrollView>
+
+      {/* Nickname Modal */}
+      <Modal visible={isNicknameModalVisible} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { backgroundColor: sectionBg }]}>
+            <Text style={[styles.modalTitle, { color: textColor }]}>Đổi tên gợi nhớ</Text>
+            <Text style={[styles.modalSubtitle, { color: subTextColor }]}>Bạn chỉ có thể đổi tên gợi nhớ người này ở phía bạn. (Tên gợi nhớ cũng là biệt danh của họ đối chiếu trên thiết bị của bạn)</Text>
+            <TextInput
+              style={[styles.modalInput, { backgroundColor: isDark ? '#333' : '#f0f0f0', color: textColor }]}
+              value={nicknameInput}
+              onChangeText={setNicknameInput}
+              placeholder="Nhập tên gợi nhớ/biệt danh"
+              placeholderTextColor={subTextColor}
+              autoFocus
+            />
+            <View style={styles.modalButtons}>
+              <TouchableOpacity style={styles.modalButton} onPress={() => setNicknameModalVisible(false)} disabled={isLoading}>
+                <Text style={styles.modalButtonCancel}>Hủy</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.modalButton} onPress={handleChangeNickname} disabled={isLoading}>
+                {isLoading ? <ActivityIndicator size="small" color="#0084ff" /> : <Text style={styles.modalButtonSave}>Lưu</Text>}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
     </SafeAreaView>
   );
 }
@@ -282,5 +380,51 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  modalContent: {
+    width: '100%',
+    borderRadius: 12,
+    padding: 20,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    marginBottom: 8,
+  },
+  modalSubtitle: {
+    fontSize: 13,
+    marginBottom: 16,
+  },
+  modalInput: {
+    padding: 12,
+    borderRadius: 8,
+    fontSize: 16,
+    marginBottom: 20,
+  },
+  modalButtons: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+  },
+  modalButton: {
+    marginLeft: 20,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+  },
+  modalButtonCancel: {
+    color: '#888',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  modalButtonSave: {
+    color: '#0084ff',
+    fontSize: 16,
+    fontWeight: '600',
   },
 });

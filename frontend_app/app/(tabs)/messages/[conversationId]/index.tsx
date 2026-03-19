@@ -3,6 +3,7 @@ import { messageService } from '@/src/services/messageService';
 import { chatSocket } from '@/src/socket/chat.socket';
 import { emitLocalConversationRead, onNewMessage } from '@/src/socket/message-emitter';
 import { useAuthStore } from '@/src/store/useAuthStore';
+import { parseSystemMessage } from '@/src/utils/messageParser';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -199,6 +200,16 @@ export default function ChatDetailScreen() {
   };
 
   const renderMessageItem = ({ item }: { item: Message }) => {
+    if (item.type === 'SYSTEM') {
+      const contentDisplay = parseSystemMessage(item.content, conversation?.participants || [], user?._id);
+
+      return (
+        <View style={styles.systemMessageContainer}>
+           <Text style={styles.systemMessageText}>{contentDisplay}</Text>
+        </View>
+      );
+    }
+
     const isMe = item.senderId === user?._id;
     return (
       <View
@@ -371,4 +382,6 @@ const styles = StyleSheet.create({
   typingIndicator: { paddingHorizontal: 16, paddingVertical: 4 },
   typingText: { fontSize: 13, fontStyle: 'italic', fontWeight: '500' },
   typingContainer: { flexDirection: 'row', alignItems: 'center' },
+  systemMessageContainer: { marginVertical: 12, alignItems: 'center', paddingHorizontal: 16 },
+  systemMessageText: { fontSize: 13, color: '#888', textAlign: 'center' },
 });

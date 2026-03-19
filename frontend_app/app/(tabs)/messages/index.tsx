@@ -3,6 +3,7 @@ import { chatDB } from '@/src/db/database';
 import { conversationService } from '@/src/services/conversationService';
 import { onLocalConversationRead, onNewMessage, onUnreadReset } from '@/src/socket/message-emitter';
 import { useAuthStore } from '@/src/store/useAuthStore'; // Sửa từ AuthContext sang useAuthStore
+import { parseSystemMessage } from '@/src/utils/messageParser';
 import { unreadCountCache } from '@/src/utils/unreadCountCache';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -19,6 +20,7 @@ import {
 } from 'react-native';
 
 interface Participant {
+  nickname?: string;
   user: {
     _id: string;
     firstName: string;
@@ -95,7 +97,7 @@ export default function MessagesScreen() {
       
       // 4. MERGE WITH SMART LOGIC (before caching to DB)
       console.log('[MessageList] Merging with current state');
-      const mergedConversations = apiConversations.map(apiConversation => {
+      const mergedConversations = apiConversations.map((apiConversation: any) => {
         const prevConversation = cachedConversations.find(c => c._id === apiConversation._id);
         
         // Check cache - nếu server đã confirm unreadCount = 0 nhưng API còn trả về data cũ
@@ -108,7 +110,7 @@ export default function MessagesScreen() {
         // If this conversation was marked as read by user AND current state shows 0
         if (readConversationsRef.current.has(apiConversation._id) && prevConversation) {
           const prevUnread = typeof prevConversation.unreadCount === 'object'
-            ? (prevConversation.unreadCount as any)[user?._id] || 0
+            ? (prevConversation.unreadCount as any)[user?._id || ''] || 0
             : (prevConversation.unreadCount || 0);
           
           if (prevUnread === 0) {
@@ -181,7 +183,7 @@ export default function MessagesScreen() {
           // Extract the current user's unreadCount value
           let currentUnreadCount = 0;
           if (typeof conversation.unreadCount === 'object' && conversation.unreadCount !== null) {
-            currentUnreadCount = (conversation.unreadCount as any)[user?._id] || 0;
+            currentUnreadCount = (conversation.unreadCount as any)[user?._id || ''] || 0;
           } else {
             currentUnreadCount = conversation.unreadCount || 0;
           }
@@ -231,7 +233,7 @@ export default function MessagesScreen() {
       
       // 2. Update SQLite database to persist correct unreadCount
       const unreadCountForUser = typeof data.unreadCount === 'object' && data.unreadCount !== null
-        ? ((data.unreadCount as any)[user?._id] || 0)
+        ? ((data.unreadCount as any)[user?._id || ''] || 0)
         : (data.unreadCount || 0);
       
       chatDB.updateUnreadCount(data.conversationId, data.unreadCount).catch((error) => {
@@ -290,12 +292,19 @@ export default function MessagesScreen() {
   const filteredConversations = useMemo(() => {
     let list = conversations;
     if (selectedTab === 'unread') {
-      list = list.filter(c => c.unreadCount > 0);
+      list = list.filter(c => {
+         const uc = typeof c.unreadCount === 'object' && c.unreadCount !== null
+            ? (c.unreadCount as any)[user?._id || ''] || 0
+            : (c.unreadCount || 0);
+         return uc > 0;
+      });
     }
     if (searchText.trim()) {
       const searchLower = searchText.toLowerCase();
       list = list.filter(c => {
-        const name = c.isGroup ? c.name : `${c.participants.find(p => p.user._id !== user?._id)?.user.firstName} ${c.participants.find(p => p.user._id !== user?._id)?.user.lastName}`;
+        const otherParticipant = c.participants.find(p => p.user._id !== user?._id);
+        const nickname = otherParticipant?.nickname;
+        const name = c.isGroup ? c.name : (nickname || `${otherParticipant?.user.firstName} ${otherParticipant?.user.lastName}`);
         return name?.toLowerCase().includes(searchLower);
       });
     }
@@ -303,17 +312,22 @@ export default function MessagesScreen() {
   }, [conversations, selectedTab, searchText, user?._id]);
 
   const renderConversationItem = ({ item }: { item: Conversation }) => {
-    const otherParticipant = item.participants.find(p => p.user._id !== user?._id)?.user;
-    const displayName = item.isGroup ? item.name : `${otherParticipant?.firstName} ${otherParticipant?.lastName}`;
-    const displayAvatar = item.isGroup ? item.avatar : otherParticipant?.avatar;
-    const isOnline = otherParticipant?.status === 'ACTIVE';
+    const otherParticipantParams = item.participants.find(p => p.user._id !== user?._id);
+    const otherUser = otherParticipantParams?.user;
+    const activeNickname = otherParticipantParams?.nickname;
+
+    const displayName = item.isGroup ? item.name : (activeNickname || `${otherUser?.firstName} ${otherUser?.lastName}`);
+    const displayAvatar = item.isGroup ? item.avatar : otherUser?.avatar;
+    const isOnline = otherUser?.status === 'ACTIVE';
 
     const isMe = item.lastMessage?.senderId === user?._id;
-    const lastMessageContent = item.lastMessage?.content || 'Bắt đầu cuộc trò chuyện';
+    let lastMessageContentRaw = item.lastMessage?.content || 'Bắt đầu cuộc trò chuyện';
+    let lastMessageContentDisplay = parseSystemMessage(lastMessageContentRaw, item.participants || [], user?._id);
+    let isSystemNicknameMsg = lastMessageContentRaw !== lastMessageContentDisplay;
     
     // Extract unreadCount - backend sends object with user IDs as keys
     const unreadCountValue = typeof item.unreadCount === 'object' && item.unreadCount !== null
-      ? (item.unreadCount as any)[user?._id] || 0
+      ? (item.unreadCount as any)[user?._id || ''] || 0
       : (item.unreadCount || 0);
     
     // Debug logging
@@ -377,7 +391,7 @@ export default function MessagesScreen() {
               ]} 
               numberOfLines={1}
             >
-              {isMe ? `Bạn: ${lastMessageContent}` : lastMessageContent}
+              {isMe && !isSystemNicknameMsg ? `Bạn: ${lastMessageContentDisplay}` : lastMessageContentDisplay}
             </Text>
         </View>
       </TouchableOpacity>
