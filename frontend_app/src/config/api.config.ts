@@ -7,7 +7,7 @@ import { Platform } from 'react-native';
 
 // ============ CONFIGURATION ============
 // Đổi IP ở đây khi cần (local machine IP khi chạy trên physical device)
-const DEVICE_IP = '192.168.1.179'; // Thay đổi theo IP của máy chủ backend của bạn
+const DEVICE_IP = '192.168.2.46'; // Thay đổi theo IP của máy chủ backend của bạn
 const API_PORT = 8080;
 const DEV_SERVER = `http://${DEVICE_IP}:${API_PORT}`;
 

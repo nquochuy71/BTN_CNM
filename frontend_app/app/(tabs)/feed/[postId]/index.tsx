@@ -80,26 +80,6 @@ export default function PostDetailScreen() {
             style={styles.postImage}
           />
 
-          {/* Stats */}
-          <View
-            style={[
-              styles.statsContainer,
-              { borderTopColor: isDark ? '#333' : '#e5e5e5' },
-            ]}
-          >
-            <Text style={[styles.statText, { color: isDark ? '#999' : '#666' }]}>
-              124 lượt thích
-            </Text>
-            <View style={{ flexDirection: 'row' }}>
-              <Text style={[styles.statText, { color: isDark ? '#999' : '#666', marginRight: 12 }]}>
-                23 bình luận
-              </Text>
-              <Text style={[styles.statText, { color: isDark ? '#999' : '#666' }]}>
-                8 chia sẻ
-              </Text>
-            </View>
-          </View>
-
           {/* Actions */}
           <View
             style={[
@@ -122,7 +102,7 @@ export default function PostDetailScreen() {
                   { color: liked ? '#ff4757' : isDark ? '#999' : '#666' },
                 ]}
               >
-                Thích
+                124
               </Text>
             </TouchableOpacity>
 
@@ -132,7 +112,7 @@ export default function PostDetailScreen() {
             >
               <Ionicons name="chatbubble-outline" size={18} color={isDark ? '#999' : '#666'} />
               <Text style={[styles.actionText, { color: isDark ? '#999' : '#666' }]}>
-                Bình luận
+                23
               </Text>
             </TouchableOpacity>
 
@@ -142,7 +122,7 @@ export default function PostDetailScreen() {
             >
               <Ionicons name="share-social-outline" size={18} color={isDark ? '#999' : '#666'} />
               <Text style={[styles.actionText, { color: isDark ? '#999' : '#666' }]}>
-                Chia sẻ
+                8
               </Text>
             </TouchableOpacity>
           </View>
@@ -175,13 +155,6 @@ const styles = StyleSheet.create({
   timestamp: { fontSize: 12, marginTop: 2 },
   content: { fontSize: 14, lineHeight: 20, marginBottom: 12 },
   postImage: { width: '100%', height: 250, borderRadius: 8, marginBottom: 12 },
-  statsContainer: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingVertical: 8,
-    borderTopWidth: 1,
-  },
-  statText: { fontSize: 12 },
   actionsContainer: {
     flexDirection: 'row',
     justifyContent: 'space-around',

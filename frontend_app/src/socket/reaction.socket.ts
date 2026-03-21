@@ -7,8 +7,9 @@ export interface ReactionUpdatePayload {
   factorId: string;
   typeFactor: 'POST' | 'COMMENT' | 'MESSAGE';
   userId: string;
-  action: 'create' | 'remove';
+  action: 'added' | 'updated' | 'removed' | 'exists';
   type: string; // LIKE, LOVE, etc
+  totalReacts?: number;
   postId?: string; // Legacy support
   commentId?: string; // Legacy support
   topReactions?: any[];
@@ -76,6 +77,10 @@ class ReactionSocket {
       this.currentUserId = null;
       this.subscribedFactors.clear();
     }
+  }
+
+  isConnected() {
+    return Boolean(this.socket?.connected);
   }
 
   /**
@@ -168,7 +173,7 @@ class ReactionSocket {
   emitToggleReaction(factorId: string, typeFactor: 'POST' | 'COMMENT' | 'MESSAGE', type: string) {
     if (!this.socket) {
       console.error('[ReactionSocket] ❌ Socket not connected, cannot emit reaction toggle');
-      return;
+      return false;
     }
 
     console.log('[ReactionSocket] 📤 Emitting reaction:toggle', {
@@ -182,6 +187,8 @@ class ReactionSocket {
     this.socket.emit('reaction:toggle', { factorId, typeFactor, type }, (res: any) => {
       console.log('[ReactionSocket] ✅ Toggle acknowledged:', res);
     });
+
+    return true;
   }
 }
 
