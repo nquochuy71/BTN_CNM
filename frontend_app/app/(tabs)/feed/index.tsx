@@ -186,37 +186,59 @@ export default function FeedScreen() {
    * Handle reaction toggle
    */
   const handleReactionToggle = useCallback(
-    async (postId: string) => {
+    async (postId: string, type: Post['reactInfo']['type'] = 'LIKE', fromPicker: boolean = false) => {
       if (!currentUser) return;
 
       try {
-        // Update local state immediately for optimistic UI
         const postToUpdate = posts.find((p) => p._id === postId);
         if (!postToUpdate) return;
 
-        const newIsReacting = !postToUpdate.reactInfo.isReact;
-        const newTotalReacts = newIsReacting
-          ? postToUpdate.totalReacts + 1
-          : Math.max(postToUpdate.totalReacts - 1, 0);
+        const currentIsReact = postToUpdate.reactInfo.isReact;
+        const currentType = postToUpdate.reactInfo.type;
 
-        // Optimistic update
+        let nextIsReact = currentIsReact;
+        let nextType = currentType;
+        let nextTotalReacts = postToUpdate.totalReacts;
+
+        if (fromPicker) {
+          if (!currentIsReact) {
+            nextIsReact = true;
+            nextType = type || 'LIKE';
+            nextTotalReacts = postToUpdate.totalReacts + 1;
+          } else if (currentType !== type) {
+            nextIsReact = true;
+            nextType = type || 'LIKE';
+            nextTotalReacts = postToUpdate.totalReacts;
+          } else {
+            nextIsReact = true;
+            nextType = type || 'LIKE';
+            nextTotalReacts = postToUpdate.totalReacts;
+          }
+        } else {
+          const toggledOn = !currentIsReact;
+          nextIsReact = toggledOn;
+          nextType = toggledOn ? 'LIKE' : null;
+          nextTotalReacts = toggledOn
+            ? postToUpdate.totalReacts + 1
+            : Math.max(postToUpdate.totalReacts - 1, 0);
+        }
+
         updatePost(postId, {
           ...postToUpdate,
-          totalReacts: newTotalReacts,
+          totalReacts: nextTotalReacts,
           reactInfo: {
-            isReact: newIsReacting,
-            type: newIsReacting ? 'LIKE' : null,
+            isReact: nextIsReact,
+            type: nextType,
           },
         } as Post);
 
-        // Emit to socket for realtime broadcast, fallback to REST if socket not ready
-        const emitted = reactionSocket.emitToggleReaction(postId, 'POST', 'LIKE');
+        const reactionType = (type || 'LIKE') as NonNullable<Post['reactInfo']['type']>;
+        const emitted = reactionSocket.emitToggleReaction(postId, 'POST', reactionType);
         if (!emitted) {
-          await reactionService.toggleReaction(postId, 'LIKE');
+          await reactionService.toggleReaction(postId, reactionType);
         }
       } catch (err) {
         console.error('[Feed] Error toggling reaction:', err);
-        // Could reload the post data here to revert optimistic update
       }
     },
     [posts, updatePost, currentUser]
