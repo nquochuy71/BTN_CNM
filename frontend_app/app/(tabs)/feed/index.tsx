@@ -17,6 +17,8 @@ import { reactionService } from '@/src/services/reactionService';
 import { PostItem } from '@/src/components/feed/PostItem';
 import { Post } from '@/src/types/post';
 import { SearchHeader } from '@/src/components/common/SearchHeader';
+import { reactionSocket, type ReactionUpdatePayload } from '@/src/socket';
+import { useAuthStore } from '@/src/store/useAuthStore';
 
 const ITEMS_PER_PAGE = 10;
 
@@ -32,6 +34,7 @@ export default function FeedScreen() {
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
   const [searchText, setSearchText] = useState('');
+  const currentUser = useAuthStore((state) => state.user);
 
   // Stores
   const {
@@ -104,6 +107,65 @@ export default function FeedScreen() {
   }, [loadFeed]);
 
   /**
+   * Subscribe all visible posts to realtime reaction updates
+   */
+  useEffect(() => {
+    if (!currentUser || posts.length === 0) return;
+
+    const subscribedPostIds: string[] = [];
+    posts.forEach((post) => {
+      if (!post._id) return;
+      reactionSocket.subscribeToFactor(post._id, 'POST');
+      subscribedPostIds.push(post._id);
+    });
+
+    return () => {
+      subscribedPostIds.forEach((postId) => {
+        reactionSocket.unsubscribeFromFactor(postId, 'POST');
+      });
+    };
+  }, [posts, currentUser]);
+
+  /**
+   * Listen to realtime reaction updates and sync feed state
+   */
+  useEffect(() => {
+    if (!currentUser) return;
+
+    const handleReactionUpdate = (data: ReactionUpdatePayload) => {
+      if (data.typeFactor !== 'POST') return;
+
+      const postId = data.factorId || data.postId;
+      if (!postId) return;
+
+      const state = useFeedStore.getState();
+      const postToUpdate = state.posts.find((post) => post._id === postId);
+      if (!postToUpdate) return;
+
+      let nextReactInfo = postToUpdate.reactInfo;
+      if (data.userId === currentUser._id) {
+        if (data.action === 'added' || data.action === 'updated') {
+          nextReactInfo = { isReact: true, type: (data.type as Post['reactInfo']['type']) || 'LIKE' };
+        } else if (data.action === 'removed') {
+          nextReactInfo = { isReact: false, type: null };
+        }
+      }
+
+      state.updatePost(postId, {
+        ...postToUpdate,
+        totalReacts: typeof data.totalReacts === 'number' ? data.totalReacts : postToUpdate.totalReacts,
+        topReactions: data.topReactions || postToUpdate.topReactions,
+        reactInfo: nextReactInfo,
+      });
+    };
+
+    reactionSocket.onReactionUpdated(handleReactionUpdate);
+    return () => {
+      reactionSocket.offReactionUpdated(handleReactionUpdate);
+    };
+  }, [currentUser]);
+
+  /**
    * Handle pull-to-refresh
    */
   const handleRefresh = useCallback(() => {
@@ -125,6 +187,8 @@ export default function FeedScreen() {
    */
   const handleReactionToggle = useCallback(
     async (postId: string) => {
+      if (!currentUser) return;
+
       try {
         // Update local state immediately for optimistic UI
         const postToUpdate = posts.find((p) => p._id === postId);
@@ -145,14 +209,17 @@ export default function FeedScreen() {
           },
         } as Post);
 
-        // Call API
-        await reactionService.toggleReaction(postId, 'LIKE');
+        // Emit to socket for realtime broadcast, fallback to REST if socket not ready
+        const emitted = reactionSocket.emitToggleReaction(postId, 'POST', 'LIKE');
+        if (!emitted) {
+          await reactionService.toggleReaction(postId, 'LIKE');
+        }
       } catch (err) {
         console.error('[Feed] Error toggling reaction:', err);
         // Could reload the post data here to revert optimistic update
       }
     },
-    [posts, updatePost]
+    [posts, updatePost, currentUser]
   );
 
   /**
