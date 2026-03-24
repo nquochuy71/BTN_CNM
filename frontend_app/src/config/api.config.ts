@@ -1,0 +1,78 @@
+import { Platform } from 'react-native';
+
+/**
+ * API Configuration - Centralized
+ * Tự động detect môi trường và trả về URL phù hợp
+ */
+
+// ============ CONFIGURATION ============
+// Đổi IP ở đây khi cần (local machine IP khi chạy trên physical device)
+const DEVICE_IP = '192.168.2.46'; // Thay đổi theo IP của máy chủ backend của bạn
+const API_PORT = 8080;
+const DEV_SERVER = `http://${DEVICE_IP}:${API_PORT}`;
+
+// ============ ENVIRONMENT DETECTION ============
+
+/**
+ * Xác định base URL cho HTTP requests
+ */
+export const getApiBaseUrl = (): string => {
+  if (__DEV__) {
+    // Development mode - dùng DEV_SERVER cho mọi platform (hỗ trợ test trên thiết bị thật)
+    return `${DEV_SERVER}/api/v1`;
+  } else {
+    // Production mode
+    return `${DEV_SERVER}/api/v1`; // Bạn có thể thay đổi URL production ở đây
+  }
+};
+
+/**
+ * Xác định base URL cho WebSocket connections
+ */
+export const getSocketBaseUrl = (): string => {
+  if (__DEV__) {
+    // Development mode
+    return DEV_SERVER;
+  } else {
+    // Production mode
+    return DEV_SERVER;
+  }
+};
+
+/**
+ * Lấy Socket URL cho một namespace cụ thể
+ */
+export const getSocketUrl = (namespace: 'chat' | 'reaction' | 'relationship'): string => {
+  const baseUrl = getSocketBaseUrl();
+  return `${baseUrl}/${namespace}`;
+};
+
+// ============ EXPORTED CONFIG ============
+
+export const API_CONFIG = {
+  // HTTP API
+  API_BASE_URL: getApiBaseUrl(),
+
+  // WebSocket
+  SOCKET_BASE_URL: getSocketBaseUrl(),
+  SOCKET_URLs: {
+    CHAT: getSocketUrl('chat'),
+    REACTION: getSocketUrl('reaction'),
+    RELATIONSHIP: getSocketUrl('relationship'),
+  },
+
+  // Connection settings
+  SOCKET_TRANSPORTS: ['websocket'],
+  SOCKET_RECONNECTION_ATTEMPTS: 5,
+  SOCKET_RECONNECTION_DELAY: 1000,
+
+  // Debug
+  DEBUG: __DEV__,
+};
+
+// ============ DEBUG INFO ============
+if (__DEV__) {
+  console.log('[ApiConfig] Environment:', Platform.OS);
+  console.log('[ApiConfig] API URL:', API_CONFIG.API_BASE_URL);
+  console.log('[ApiConfig] Socket URLs:', API_CONFIG.SOCKET_URLs);
+}

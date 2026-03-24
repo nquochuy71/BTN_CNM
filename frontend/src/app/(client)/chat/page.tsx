@@ -1,6 +1,7 @@
 "use client";
 import React, { useState, useEffect } from "react";
-import { Box } from "@mui/material";
+import { Box, Avatar, IconButton, Typography } from "@mui/material";
+import { toast } from "sonner";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useConversationByUserId } from "@/queries/useConversationQueries";
 import AreaChatMessages from "@/components/chats/AreaChatMessage";
@@ -14,7 +15,9 @@ import { playNotificationSound } from "@/utils/sound";
 import { useWebRTC } from "../../../../hooks/useWebRTC";
 import IncomingCallModal from "@/components/call/IncomingCallModal";
 import VideoCallDialog from "@/components/call/VideoCallDialog";
+import GroupCallDialog from "@/components/call/GroupCallDialog";
 import { useRouter } from "next/navigation";
+import LeftNavigationSidebar from "@/components/chats/LeftNavigationSidebar";
 
 interface SelectedConversation {
     _id: string;
@@ -28,6 +31,30 @@ interface SelectedConversation {
     myNickname?: string;
     isMuted?: boolean;
     theme?: string;
+    type?: "DIRECT" | "GROUP";
+    participantsCount?: number;
+    creator?: string;
+    groupName?: string;
+    settings?: {
+        allowMembersToAdd?: boolean;
+        onlyAdminCanChat?: boolean;
+    };
+    participants?: Array<{
+        user: {
+            _id: string;
+            avatar?: string;
+            firstName?: string;
+            lastName?: string;
+            username: string;
+        };
+        isAdmin?: boolean;
+        isPinned?: boolean;
+        isMuted?: boolean;
+        nickname?: string;
+        joinedAt?: Date;
+        leftAt?: Date;
+        kickedAt?: Date;
+    }>;
 }
 
 export default function ChatPage() {
@@ -38,15 +65,19 @@ export default function ChatPage() {
     const queryClient = useQueryClient();
     const [callDialogOpen, setCallDialogOpen] = useState(false);
     const [incomingCallOpen, setIncomingCallOpen] = useState(false);
-    const [callStartTime, setCallStartTime] = useState<number>(0); // Thời điểm bắt đầu cuộc gọi
+    const [callStartTime, setCallStartTime] = useState<number>(0);
+    const [groupCallOpen, setGroupCallOpen] = useState(false);
+    const [isGroupCallInitiator, setIsGroupCallInitiator] = useState(false);
+    const [groupCallType, setGroupCallType] = useState<"video" | "audio">("video");
     const [incomingCallData, setIncomingCallData] = useState<{
         callerId: string;
         callerName: string;
         callerAvatar: string;
         callType: "video" | "audio";
-        startTime?: number; // Thời điểm bắt đầu từ caller
+        startTime?: number;
+        isGroupCall?: boolean;
     } | null>(null);
-    const { data: listConversation, isLoading: isLoadingConversations } = useConversationByUserId(user?.id || "");
+    const { data: listConversation, isLoading: isLoadingConversations, refetch: refetchConversations } = useConversationByUserId(user?.id || "");
 
     // 3. Khởi tạo WebRTC hook
     const {
@@ -66,21 +97,30 @@ export default function ChatPage() {
         toggleCamera,
     } = useWebRTC();
     const initiateCall = async (targetUserId: string, callType: "video" | "audio") => {
+        const isGroup = selectedConversation?.type === "GROUP";
         try {
-            // Bật camera/mic và đợi stream sẵn sàng
             const stream = await startLocalStream(callType === "video");
             console.log('Local stream started:', stream);
 
-            // Mở dialog sau khi có stream
-            setCallDialogOpen(true);
-
-            // Emit call với timestamp để sync timer
-            socketCall?.emit("call:initiate", {
-                targetUserId,
-                conversationId: selectedConversation?._id,
-                callType,
-                startTime: Date.now(), // Thêm startTime để sync
-            });
+            if (isGroup) {
+                setGroupCallType(callType);
+                setIsGroupCallInitiator(true);
+                setGroupCallOpen(true);
+                socketCall?.emit("call:initiate", {
+                    targetUserId: "",
+                    conversationId: selectedConversation?._id,
+                    callType,
+                    startTime: Date.now(),
+                });
+            } else {
+                setCallDialogOpen(true);
+                socketCall?.emit("call:initiate", {
+                    targetUserId,
+                    conversationId: selectedConversation?._id,
+                    callType,
+                    startTime: Date.now(),
+                });
+            }
         } catch (error) {
             console.error('Failed to start call:', error);
             alert('Không thể bật camera/mic. Vui lòng kiểm tra quyền truy cập.');
@@ -90,19 +130,25 @@ export default function ChatPage() {
         if (!incomingCallData) return;
 
         try {
-            // Bật camera/mic và đợi stream sẵn sàng
             const stream = await startLocalStream(incomingCallData.callType === "video");
             console.log('Local stream started:', stream);
-
-            // Đóng modal, mở dialog
             setIncomingCallOpen(false);
-            setCallDialogOpen(true);
 
-            // Emit answer
-            socketCall?.emit("call:answer", {
-                callerId: incomingCallData.callerId,
-                conversationId: selectedConversation?._id,
-            });
+            if (incomingCallData.isGroupCall) {
+                setGroupCallType(incomingCallData.callType);
+                setIsGroupCallInitiator(false);
+                setGroupCallOpen(true);
+                socketCall?.emit("call:answer", {
+                    callerId: incomingCallData.callerId,
+                    conversationId: selectedConversation?._id,
+                });
+            } else {
+                setCallDialogOpen(true);
+                socketCall?.emit("call:answer", {
+                    callerId: incomingCallData.callerId,
+                    conversationId: selectedConversation?._id,
+                });
+            }
         } catch (error) {
             console.error('Failed to answer call:', error);
             alert('Không thể bật camera/mic. Vui lòng kiểm tra quyền truy cập.');
@@ -157,21 +203,47 @@ export default function ChatPage() {
                 callerAvatar: callerParticipant?.user?.avatar || "",
                 callType: data.callType,
                 startTime: data.startTime,
+                isGroupCall: data.isGroupCall || false,
             });
 
             // Tự động select conversation của người gọi để hiện đúng tên khi accept
             if (conversation) {
-                const otherParticipant = conversation.participants.find(p => p.user._id !== user?.id);
-                if (otherParticipant) {
-                    const otherUser = otherParticipant.user;
-                    const otherFullName = `${otherUser.firstName || ''} ${otherUser.lastName || ''}`.trim() || otherUser.username || "";
+                if (conversation.type === 'GROUP') {
+                    // Nếu là nhóm
                     setSelectConversation({
                         _id: conversation._id,
-                        fullName: otherFullName,
-                        avatar: otherUser.avatar || "",
-                        status: otherUser.status === "online" ? "online" : "offline",
-                        otherId: otherUser._id,
+                        fullName: conversation.nickname || 'Nhóm chat',
+                        avatar: conversation.avatar || "",
+                        status: "offline",
+                        otherId: data.callerId,
+                        type: "GROUP",
+                        participantsCount: conversation.participants.length,
+                        creator: conversation.creator,
+                        groupName: conversation.nickname || 'Nhóm chat',
+                        participants: conversation.participants as Array<{
+                            user: {
+                                _id: string;
+                                avatar?: string;
+                                firstName?: string;
+                                lastName?: string;
+                                username: string;
+                            };
+                        }>,
                     });
+                } else {
+                    // Nếu là DIRECT chat
+                    const otherParticipant = conversation.participants.find(p => p.user._id !== user?.id);
+                    if (otherParticipant) {
+                        const otherUser = otherParticipant.user;
+                        const otherFullName = `${otherUser.firstName || ''} ${otherUser.lastName || ''}`.trim() || otherUser.username || "";
+                        setSelectConversation({
+                            _id: conversation._id,
+                            fullName: otherFullName,
+                            avatar: otherUser.avatar || "",
+                            status: otherUser.status === "online" ? "online" : "offline",
+                            otherId: otherUser._id,
+                        });
+                    }
                 }
             }
 
@@ -252,8 +324,21 @@ export default function ChatPage() {
             console.log("Call ended:", data);
             endCall();
             setCallDialogOpen(false);
+            setGroupCallOpen(false);
             setCallStartTime(0);
+            setIncomingCallOpen(false);
+            setIncomingCallData(null);
         });
+
+        socketCall.on("group-call:ended", (data) => {
+            console.log("Group call ended:", data);
+            endCall();
+            setGroupCallOpen(false);
+            setCallStartTime(0);
+            setIncomingCallOpen(false);
+            setIncomingCallData(null);
+        });
+
         return () => {
             socketCall.off("call:incoming");
             socketCall.off("call:answered");
@@ -262,6 +347,7 @@ export default function ChatPage() {
             socketCall.off("call:ice-candidate");
             socketCall.off("call:rejected");
             socketCall.off("call:ended");
+            socketCall.off("group-call:ended");
         };
     }, [socketCall, localStream, createPeerConnection, addLocalStream, createOffer, createAnswer, setRemoteAnswer, addIceCandidate, endCall, listConversation, user?.id]);
     // Listen for new messages to update sidebar lastMessage
@@ -294,11 +380,9 @@ export default function ChatPage() {
                     const updatedConversations = oldData.data.map(conv => {
                         if (conv._id === msg.conversationId) {
                             const isNotSelected = selectedConversation?._id !== msg.conversationId;
-                            const currentUnreadCount = conv.unreadCount || {};
-                            const myUnreadCount = currentUnreadCount[user?.id || ''] || 0;
                             const newUnreadCount = isFromOther && isNotSelected
-                                ? { ...currentUnreadCount, [user?.id || '']: myUnreadCount + 1 }
-                                : currentUnreadCount;
+                                ? (conv.unreadCount || 0) + 1
+                                : (conv.unreadCount || 0);
 
                             return {
                                 ...conv,
@@ -307,7 +391,7 @@ export default function ChatPage() {
                                     type: msg.type,
                                     content: msg.content,
                                     createdAt: msg.createdAt,
-                                    senderId: msg.senderId,
+                                    senderId: typeof msg.senderId === 'object' ? (msg.senderId as any)._id : msg.senderId,
                                 },
                                 lastMessageAt: msg.createdAt,
                                 unreadCount: newUnreadCount,
@@ -341,10 +425,7 @@ export default function ChatPage() {
                         if (conv._id === data.conversationId) {
                             return {
                                 ...conv,
-                                unreadCount: {
-                                    ...conv.unreadCount,
-                                    [user?.id || '']: 0
-                                }
+                                unreadCount: 0
                             };
                         }
                         return conv;
@@ -382,110 +463,404 @@ export default function ChatPage() {
             );
         };
 
+        // Handle conversation created (new group)
+        const handleConversationCreated = async () => {
+            console.log('🆕 New conversation created, refetching...');
+            await refetchConversations();
+        };
+
+        // Handle member added - update participantsCount + refetch
+        const handleMemberAdded = async (data: { conversation: any; newUserId: string }) => {
+            console.log('👥 Member added, refetching conversations...');
+            await refetchConversations();
+            // Update selectedConversation nếu đang xem conversation đó
+            if (selectedConversation && data.conversation && data.conversation._id === selectedConversation._id) {
+                setSelectConversation((prev: any) => prev ? {
+                    ...prev,
+                    participantsCount: data.conversation.participants?.length || (prev.participantsCount + 1),
+                    participants: data.conversation.participants?.map((p: any) => ({
+                        user: {
+                            _id: p.user?._id || p.user,
+                            avatar: p.user?.avatar,
+                            firstName: p.user?.firstName,
+                            lastName: p.user?.lastName,
+                            username: p.user?.username,
+                        }
+                    })),
+                } : prev);
+            }
+        };
+
+        // Handle member removed - update participantsCount + refetch
+        const handleMemberRemoved = async (data: { conversation: any; removedUserId: string }) => {
+            console.log('👥 Member removed, refetching conversations...');
+            await refetchConversations();
+            if (selectedConversation && data.conversation && data.conversation._id === selectedConversation._id) {
+                setSelectConversation((prev: any) => prev ? {
+                    ...prev,
+                    participantsCount: data.conversation.participants?.filter((p: any) => !p.kickedAt && !p.leftAt).length || Math.max(0, (prev.participantsCount || 0) - 1),
+                    participants: data.conversation.participants?.map((p: any) => ({
+                        user: {
+                            _id: p.user?._id || p.user,
+                            avatar: p.user?.avatar,
+                            firstName: p.user?.firstName,
+                            lastName: p.user?.lastName,
+                            username: p.user?.username,
+                        },
+                        isAdmin: p.isAdmin,
+                        kickedAt: p.kickedAt,
+                        leftAt: p.leftAt,
+                    })),
+                } : prev);
+            }
+        };
+
+        // Handle when current user is kicked from group
+        const handleKicked = async (data: { conversationId: string; kickedByUserId: string; kickedByName: string }) => {
+            console.log('🚫 You were kicked from group:', data.conversationId);
+            if (selectedConversation && data.conversationId === selectedConversation._id) {
+                toast.error(`Bạn đã bị ${data.kickedByName || 'quản trị viên'} xóa khỏi nhóm`);
+                setSelectConversation(null);
+                router.push('/chat');
+            }
+            await refetchConversations();
+        };
+
+        // Handle member left
+        const handleMemberLeft = async (data: { conversation: any; leftUserId: string }) => {
+            console.log('👋 Member left, refetching conversations...');
+            await refetchConversations();
+            if (selectedConversation && data.conversation && data.conversation._id === selectedConversation._id) {
+                setSelectConversation((prev: any) => prev ? {
+                    ...prev,
+                    participantsCount: data.conversation.participants?.filter((p: any) => !p.kickedAt && !p.leftAt).length || Math.max(0, (prev.participantsCount || 0) - 1),
+                    participants: data.conversation.participants?.map((p: any) => ({
+                        user: {
+                            _id: p.user?._id || p.user,
+                            avatar: p.user?.avatar,
+                            firstName: p.user?.firstName,
+                            lastName: p.user?.lastName,
+                            username: p.user?.username,
+                        },
+                        isAdmin: p.isAdmin,
+                        kickedAt: p.kickedAt,
+                        leftAt: p.leftAt,
+                    })),
+                } : prev);
+            }
+        };
+
+        // Handle group name updated
+        const handleGroupNameUpdated = (data: { conversation: any; name: string }) => {
+            // Update selectedConversation
+            if (selectedConversation && data.conversation?._id === selectedConversation._id) {
+                setSelectConversation((prev: any) => prev ? {
+                    ...prev,
+                    fullName: data.name,
+                    groupName: data.name,
+                } : prev);
+            }
+            // Update sidebar cache directly
+            queryClient.setQueryData<{ data: ConversationResponseData[] }>(
+                [QUERY_KEYS.CONVERSATION_BY_USER, user?.id],
+                (oldData) => {
+                    if (!oldData) return oldData;
+                    const updatedConversations = oldData.data.map(conv => {
+                        if (conv._id === data.conversation?._id) {
+                            return { ...conv, fullName: data.name, nickname: data.name };
+                        }
+                        return conv;
+                    });
+                    return { ...oldData, data: updatedConversations };
+                }
+            );
+        };
+
+        // Handle group avatar updated
+        const handleGroupAvatarUpdated = (data: { conversation: any; updatedBy: string }) => {
+            const eventConvId = String(data.conversation?._id);
+            // Update selectedConversation
+            if (selectedConversation && eventConvId === selectedConversation._id) {
+                setSelectConversation((prev: any) => prev ? {
+                    ...prev,
+                    avatar: data.conversation.avatar || prev.avatar,
+                } : prev);
+            }
+            // Update sidebar cache directly
+            queryClient.setQueryData<{ data: ConversationResponseData[] }>(
+                [QUERY_KEYS.CONVERSATION_BY_USER, user?.id],
+                (oldData) => {
+                    if (!oldData) return oldData;
+                    const updatedConversations = oldData.data.map(conv => {
+                        if (conv._id === eventConvId) {
+                            return { ...conv, avatar: data.conversation.avatar };
+                        }
+                        return conv;
+                    });
+                    return { ...oldData, data: updatedConversations };
+                }
+            );
+        };
+
+        // Handle conversation pinned/unpinned
+        const handleConversationPinned = (data: { conversationId: string; isPinned: boolean; userId?: string }) => {
+            const currentUserId = user?.id;
+            if (!currentUserId) return;
+
+            // Only process if this event is for current user or no userId specified
+            if (data.userId && data.userId !== currentUserId) {
+                return;
+            }
+
+            // Update selectedConversation immediately if it matches
+            if (selectedConversation && data.conversationId === selectedConversation._id) {
+                setSelectConversation((prev: any) => {
+                    if (!prev) return prev;
+                    return {
+                        ...prev,
+                        participants: prev.participants?.map((p: any) =>
+                            p.user._id === currentUserId ? { ...p, isPinned: data.isPinned } : p
+                        ),
+                    };
+                });
+            }
+
+            // Force refresh conversation list immediately for sidebar sync
+            refetchConversations();
+
+            // Update sidebar cache for conversation list as backup
+            queryClient.setQueryData<{ data: ConversationResponseData[] }>(
+                [QUERY_KEYS.CONVERSATION_BY_USER, currentUserId],
+                (oldData) => {
+                    if (!oldData?.data) return oldData;
+
+                    const updatedConversations = oldData.data.map(conv => {
+                        if (conv._id === data.conversationId) {
+                            return {
+                                ...conv,
+                                participants: conv.participants?.map(p =>
+                                    p.user._id === currentUserId ? { ...p, isPinned: data.isPinned } : p
+                                ),
+                            };
+                        }
+                        return conv;
+                    });
+
+                    return { ...oldData, data: updatedConversations };
+                }
+            );
+        };
+
+        // Handle conversation deleted (history cleared)
+        const handleConversationDeleted = (data: { conversationId: string }) => {
+            console.log('🗑️ Conversation deleted:', data);
+            // Remove from sidebar
+            queryClient.setQueryData<{ data: ConversationResponseData[] }>(
+                [QUERY_KEYS.CONVERSATION_BY_USER, user?.id],
+                (oldData) => {
+                    if (!oldData) return oldData;
+                    const updatedConversations = oldData.data.filter(conv => conv._id !== data.conversationId);
+                    return { ...oldData, data: updatedConversations };
+                }
+            );
+            // Navigate away if current conversation was deleted
+            if (selectedConversation && data.conversationId === selectedConversation._id) {
+                setSelectConversation(null);
+                router.push('/chat');
+            }
+        };
+
+        // Handle conversation settings updated
+        const handleSettingsUpdated = (data: { conversation: any; settings: { allowMembersToAdd?: boolean; onlyAdminCanChat?: boolean } }) => {
+            console.log('⚙️ Group settings updated:', data);
+            // Update selectedConversation
+            if (selectedConversation && data.conversation?._id === selectedConversation._id) {
+                setSelectConversation((prev: any) => prev ? {
+                    ...prev,
+                    settings: {
+                        ...prev.settings,
+                        ...data.settings,
+                    },
+                } : prev);
+            }
+            // Update sidebar cache
+            queryClient.setQueryData<{ data: ConversationResponseData[] }>(
+                [QUERY_KEYS.CONVERSATION_BY_USER, user?.id],
+                (oldData) => {
+                    if (!oldData) return oldData;
+                    const updatedConversations = oldData.data.map(conv => {
+                        if (conv._id === data.conversation?._id) {
+                            return {
+                                ...conv,
+                                settings: {
+                                    allowMembersToAdd: data.settings.allowMembersToAdd ?? conv.settings?.allowMembersToAdd ?? true,
+                                    onlyAdminCanChat: data.settings.onlyAdminCanChat ?? conv.settings?.onlyAdminCanChat ?? false,
+                                },
+                            };
+                        }
+                        return conv;
+                    });
+                    return { ...oldData, data: updatedConversations };
+                }
+            );
+        };
+
         socketChat.on("message:new", handleNewMessage);
         socketChat.on("conversation:read", handleConversationRead);
         socketChat.on("conversation:muted", handleConversationMuted);
+        socketChat.on("conversation:created", handleConversationCreated);
+        socketChat.on("conversation:member:added", handleMemberAdded);
+        socketChat.on("conversation:member:removed", handleMemberRemoved);
+        socketChat.on("conversation:member:left", handleMemberLeft);
+        socketChat.on("conversation:kicked", handleKicked);
+        socketChat.on("conversation:name:updated", handleGroupNameUpdated);
+        socketChat.on("conversation:avatar:updated", handleGroupAvatarUpdated);
+        socketChat.on("conversation:pinned", handleConversationPinned);
+        socketChat.on("conversation:deleted", handleConversationDeleted);
+        socketChat.on("conversation:settings:updated", handleSettingsUpdated);
 
         return () => {
             socketChat.off("message:new", handleNewMessage);
             socketChat.off("conversation:read", handleConversationRead);
             socketChat.off("conversation:muted", handleConversationMuted);
+            socketChat.off("conversation:created", handleConversationCreated);
+            socketChat.off("conversation:member:added", handleMemberAdded);
+            socketChat.off("conversation:member:removed", handleMemberRemoved);
+            socketChat.off("conversation:member:left", handleMemberLeft);
+            socketChat.off("conversation:kicked", handleKicked);
+            socketChat.off("conversation:name:updated", handleGroupNameUpdated);
+            socketChat.off("conversation:avatar:updated", handleGroupAvatarUpdated);
+            socketChat.off("conversation:pinned", handleConversationPinned);
+            socketChat.off("conversation:deleted", handleConversationDeleted);
+            socketChat.off("conversation:settings:updated", handleSettingsUpdated);
         };
-    }, [socketChat, user?.id, queryClient, selectedConversation, listConversation]);
+    }, [socketChat, user?.id, queryClient, selectedConversation, listConversation, refetchConversations, router]);
 
     return (
-        <Box
-            suppressHydrationWarning
-            sx={{
-                display: "flex",
-                height: "100vh",
-                bgcolor: "#f0f2f5",
-                overflow: "hidden"
-            }}
-        >
-            {/* Sidebar */}
-            <ChatSidebar
-                conversations={listConversation?.data || []}
-                isLoading={isLoadingConversations}
-                selectedConversationId={selectedConversation?._id}
-                onSelectConversation={(conv) => {
-                    setSelectConversation(conv);
-                    router.push(`/chat/${conv._id}`);
+        <>
+            {/* Left Navigation Sidebar */}
+            <LeftNavigationSidebar />
+
+            <Box
+                suppressHydrationWarning
+                sx={{
+                    display: "flex",
+                    height: "100vh",
+                    width: "100vw",
+                    bgcolor: "#f0f2f5",
+                    overflow: "hidden",
+                    position: "relative",
+                    pl: "60px", // Padding left để tránh bị che bởi fixed sidebar
                 }}
-            />
-
-            {/* Main Chat Area */}
-            {selectedConversation ? (
-                <AreaChatMessages
-                    selectedConversation={selectedConversation}
-                    userId={user?.id || ""}
-                    userFullName={user?.fullName || ""}
-                    userAvatar={user?.avatar || ""}
-                    onVideoCall={() => initiateCall(selectedConversation.otherId, 'video')}
-                    onVoiceCall={() => initiateCall(selectedConversation.otherId, 'audio')}
-                />
-            ) : (
-                <Box
-                    sx={{
-                        flex: 1,
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        bgcolor: "white",
+            >
+                {/* Sidebar */}
+                <ChatSidebar
+                    conversations={listConversation?.data || []}
+                    isLoading={isLoadingConversations}
+                    selectedConversationId={selectedConversation?._id}
+                    onSelectConversation={(conv) => {
+                        setSelectConversation(conv);
+                        router.push(`/chat/${conv._id}`);
                     }}
-                >
-                    <Box sx={{ textAlign: "center", color: "#65676b" }}>
-                        <svg
-                            width="100"
-                            height="100"
-                            viewBox="0 0 100 100"
-                            fill="none"
-                            xmlns="http://www.w3.org/2000/svg"
-                            style={{ margin: "0 auto 20px" }}
-                        >
-                            <circle cx="50" cy="50" r="40" stroke="currentColor" strokeWidth="3" />
-                            <path
-                                d="M30 60 Q35 45, 50 50 T70 60"
-                                stroke="currentColor"
-                                strokeWidth="3"
+                />
+
+                {/* Main Chat Area */}
+                {selectedConversation ? (
+                    <AreaChatMessages
+                        selectedConversation={selectedConversation}
+                        userId={user?.id || ""}
+                        userFullName={user?.fullName || ""}
+                        userAvatar={user?.avatar || ""}
+                        onVideoCall={() => initiateCall(selectedConversation.otherId || '', 'video')}
+                        onConversationUpdate={setSelectConversation}
+                    />
+                ) : (
+                    <Box
+                        sx={{
+                            flex: 1,
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            bgcolor: "white",
+                        }}
+                    >
+                        <Box sx={{ textAlign: "center", color: "#65676b" }}>
+                            <svg
+                                width="100"
+                                height="100"
+                                viewBox="0 0 100 100"
                                 fill="none"
-                            />
-                            <circle cx="35" cy="40" r="3" fill="currentColor" />
-                            <circle cx="65" cy="40" r="3" fill="currentColor" />
-                        </svg>
-                        <p style={{ fontSize: "20px", fontWeight: 600, marginBottom: "8px", color: "#050505" }}>
-                            Chọn một cuộc trò chuyện
-                        </p>
-                        <p style={{ fontSize: "14px", color: "#65676b" }}>
-                            Chọn một người từ danh sách để bắt đầu trò chuyện
-                        </p>
+                                xmlns="http://www.w3.org/2000/svg"
+                                style={{ margin: "0 auto 20px" }}
+                            >
+                                <circle cx="50" cy="50" r="40" stroke="currentColor" strokeWidth="3" />
+                                <path
+                                    d="M30 60 Q35 45, 50 50 T70 60"
+                                    stroke="currentColor"
+                                    strokeWidth="3"
+                                    fill="none"
+                                />
+                                <circle cx="35" cy="40" r="3" fill="currentColor" />
+                                <circle cx="65" cy="40" r="3" fill="currentColor" />
+                            </svg>
+                            <p style={{ fontSize: "20px", fontWeight: 600, marginBottom: "8px", color: "#050505" }}>
+                                Chọn một cuộc trò chuyện
+                            </p>
+                            <p style={{ fontSize: "14px", color: "#65676b" }}>
+                                Chọn một người từ danh sách để bắt đầu trò chuyện
+                            </p>
+                        </Box>
                     </Box>
-                </Box>
 
-            )}
-            <VideoCallDialog
-                open={callDialogOpen}
-                onClose={() => setCallDialogOpen(false)}
-                localStream={localStream}
-                remoteStream={remoteStream}
-                connectionState={connectionState}
-                calleeName={selectedConversation?.fullName || ""}
-                calleeAvatar={selectedConversation?.avatar || ""}
-                onEndCall={handleEndCall}
-                onToggleMic={toggleMic}
-                onToggleCamera={toggleCamera}
-            />
+                )}
+                <VideoCallDialog
+                    open={callDialogOpen}
+                    onClose={() => setCallDialogOpen(false)}
+                    localStream={localStream}
+                    remoteStream={remoteStream}
+                    connectionState={connectionState}
+                    calleeName={selectedConversation?.fullName || ""}
+                    calleeAvatar={selectedConversation?.avatar || ""}
+                    onEndCall={handleEndCall}
+                    onToggleMic={toggleMic}
+                    onToggleCamera={toggleCamera}
+                />
 
-            {/* Incoming Call Modal */}
-            <IncomingCallModal
-                open={incomingCallOpen}
-                callerName={incomingCallData?.callerName || ""}
-                callerAvatar={incomingCallData?.callerAvatar || ""}
-                callType={incomingCallData?.callType || "video"}
-                onAnswer={handleAnswerCall}
-                onReject={handleRejectCall}
-            />
-        </Box>
+                {socketCall && selectedConversation && (
+                    <GroupCallDialog
+                        open={groupCallOpen}
+                        onClose={() => {
+                            setGroupCallOpen(false);
+                            endCall();
+                        }}
+                        socketCall={socketCall}
+                        localStream={localStream}
+                        conversationId={selectedConversation._id}
+                        userId={user?.id || ""}
+                        isInitiator={isGroupCallInitiator}
+                        participants={(selectedConversation.participants || []).map((p) => ({
+                            _id: p.user._id,
+                            firstName: p.user.firstName,
+                            lastName: p.user.lastName,
+                            username: p.user.username,
+                            avatar: p.user.avatar,
+                        }))}
+                        groupName={selectedConversation.groupName || selectedConversation.fullName || "Nhóm"}
+                        groupAvatar={selectedConversation.avatar}
+                        callType={groupCallType}
+                    />
+                )}
 
+                {/* Incoming Call Modal */}
+                <IncomingCallModal
+                    open={incomingCallOpen}
+                    callerName={incomingCallData?.callerName || ""}
+                    callerAvatar={incomingCallData?.callerAvatar || ""}
+                    callType={incomingCallData?.callType || "video"}
+                    onAnswer={handleAnswerCall}
+                    onReject={handleRejectCall}
+                />
+            </Box>
+        </>
     );
 }

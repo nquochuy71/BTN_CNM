@@ -13,9 +13,10 @@ class UserService extends BaseService<User> {
     // Tìm kiếm user (Hiện tại Backend chưa có API search riêng, dùng tạm getAll)
     // Cần backend bổ sung: GET /account/search?q=keyword
     async searchUser(keyword: string) {
-        // Tạm thời trả về rỗng hoặc logic tự chế
-        console.warn("Backend chưa hỗ trợ tìm kiếm user");
-        return [];
+        if (!keyword.trim()) return [];
+        const axiosClient = require('../api/axiosClient').default;
+        const response = await axiosClient.get(`${this.endpoint}/search`, { params: { q: keyword } });
+        return response.data?.data || response.data;
     }
 }
 

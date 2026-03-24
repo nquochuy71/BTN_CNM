@@ -1,135 +1,419 @@
-import React, { useState } from 'react';
+import { SearchHeader } from '@/src/components/common/SearchHeader';
+import { chatDB } from '@/src/db/database';
+import { conversationService } from '@/src/services/conversationService';
+import { onLocalConversationRead, onNewMessage, onUnreadReset } from '@/src/socket/message-emitter';
+import { useAuthStore } from '@/src/store/useAuthStore'; // Sửa từ AuthContext sang useAuthStore
+import { parseSystemMessage } from '@/src/utils/messageParser';
+import { unreadCountCache } from '@/src/utils/unreadCountCache';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  View,
-  Text,
+  ActivityIndicator,
   FlatList,
-  TextInput,
-  TouchableOpacity,
   Image,
   StyleSheet,
+  Text,
+  TouchableOpacity,
+  useColorScheme,
+  View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
-import { useColorScheme } from 'react-native';
 
-interface Conversation {
-  id: string;
-  name: string;
-  avatar: string;
-  lastMessage: string;
-  time: string;
-  unread: number;
-  isGroup?: boolean;
+interface Participant {
+  nickname?: string;
+  user: {
+    _id: string;
+    firstName: string;
+    lastName: string;
+    avatar: string;
+    status: string;
+  };
 }
 
-const MOCK_CONVERSATIONS: Conversation[] = [
-  {
-    id: '1',
-    name: 'An Nguyễn',
-    avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=An',
-    lastMessage: 'Chào bạn, dự thính lễ iPhone 16 thế nào?',
-    time: '10:30',
-    unread: 1,
-  },
-  {
-    id: '2',
-    name: 'Công ty - Dự án X',
-    avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Company',
-    lastMessage: 'Linh Trần: Đã gửi file thêm tài liệu mới trong nhóm',
-    time: 'Hôm qua',
-    unread: 0,
-    isGroup: true,
-  },
-  {
-    id: '3',
-    name: 'Minh Tú',
-    avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Minh',
-    lastMessage: 'Tối nay đi café không ơi?',
-    time: '9:15',
-    unread: 0,
-  },
-];
+interface Conversation {
+  _id: string;
+  name?: string;
+  avatar?: string;
+  lastMessage?: {
+    content: string;
+    createdAt: string;
+    senderId: string;
+  };
+  unreadCount: number | { [userId: string]: number }; // Can be object from backend or number from local state
+  isGroup: boolean;
+  participants: Participant[];
+}
 
 export default function MessagesScreen() {
   const router = useRouter();
+  const { user } = useAuthStore(); // Lấy thông tin user hiện tại từ store
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
   const [searchText, setSearchText] = useState('');
   const [selectedTab, setSelectedTab] = useState<'all' | 'unread'>('all');
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [loading, setLoading] = useState(true);
+  
+  // Track conversations that were marked as read by current user
+  // to prevent message:new from resetting unreadCount back
+  const readConversationsRef = useRef<Set<string>>(new Set());
 
-  const filteredConversations = selectedTab === 'unread'
-    ? MOCK_CONVERSATIONS.filter(c => c.unread > 0)
-    : MOCK_CONVERSATIONS;
+  const fetchConversations = async () => {
+    console.log('[MessageList] fetchConversations called');
+    
+    try {
+      // 1. LOAD FROM CACHE (SQLite) - for offline support
+      console.log('[MessageList] Loading conversations from cache...');
+      
+      // Retry logic for DB initialization race condition
+      let cachedConversations = [];
+      let retries = 0;
+      const maxRetries = 5;
+      
+      while (retries < maxRetries) {
+        try {
+          cachedConversations = await chatDB.getConversations();
+          break; // Success
+        } catch (dbError: any) {
+          if (dbError?.message?.includes('not initialized') && retries < maxRetries - 1) {
+            retries++;
+            console.log(`[MessageList] DB not ready, retrying (${retries}/${maxRetries})...`);
+            await new Promise(resolve => setTimeout(resolve, 100 * retries)); // Exponential backoff
+            continue;
+          } else {
+            throw dbError; // Fail after retries
+          }
+        }
+      }
+      
+      if (cachedConversations.length > 0) {
+        console.log('[MessageList] Displaying', cachedConversations.length, 'cached conversations');
+        setConversations(cachedConversations);
+      }
+      
+      // 2. FETCH FROM API (in background)
+      console.log('[MessageList] Fetching fresh data from API...');
+      const apiConversations = await conversationService.getMyConversations();
+      
+      // 4. MERGE WITH SMART LOGIC (before caching to DB)
+      console.log('[MessageList] Merging with current state');
+      const mergedConversations = apiConversations.map((apiConversation: any) => {
+        const prevConversation = cachedConversations.find(c => c._id === apiConversation._id);
+        
+        // Check cache - nếu server đã confirm unreadCount = 0 nhưng API còn trả về data cũ
+        if (unreadCountCache.shouldUseCacheSync(apiConversation._id, apiConversation.unreadCount, user?._id)) {
+          console.log(`[MessageList] Sử dụng cached unreadCount cho conversation ${apiConversation._id}`);
+          const cached = unreadCountCache.getCacheSync(apiConversation._id);
+          return { ...apiConversation, unreadCount: cached };
+        }
+        
+        // If this conversation was marked as read by user AND current state shows 0
+        if (readConversationsRef.current.has(apiConversation._id) && prevConversation) {
+          const prevUnread = typeof prevConversation.unreadCount === 'object'
+            ? (prevConversation.unreadCount as any)[user?._id || ''] || 0
+            : (prevConversation.unreadCount || 0);
+          
+          if (prevUnread === 0) {
+            console.log(`[MessageList] Sử dụng local state unreadCount=0 cho conversation ${apiConversation._id}`);
+            return { ...apiConversation, unreadCount: 0 };
+          }
+        }
+        
+        return apiConversation;
+      });
+      
+      // 3. CACHE MERGED DATA TO DATABASE (after applying cache logic)
+      console.log('[MessageList] Caching merged data to database...');
+      try {
+        await chatDB.cacheConversations(mergedConversations);
+      } catch (cacheError: any) {
+        if (cacheError?.message?.includes('not initialized')) {
+          console.warn('[MessageList] DB not ready for caching yet, will retry on next load');
+        } else {
+          console.error('[MessageList] Failed to cache conversations:', cacheError);
+        }
+      }
+      
+      // 5. UPDATE STATE WITH MERGED DATA
+      console.log('[MessageList] Updating state with merged data');
+      setConversations(mergedConversations);
+    } catch (error) {
+      console.error('[MessageList] Failed to fetch conversations:', error);
+      // If API fails but cache exists, that's ok (offline scenario)
+      // User can still see cached conversations
+    } finally {
+      setLoading(false);
+    }
+  };
 
-  const renderConversationItem = ({ item }: { item: Conversation }) => (
-    <TouchableOpacity
-      style={[
-        styles.conversationItem,
-        { backgroundColor: isDark ? '#1a1a1a' : '#ffffff' },
-      ]}
-      activeOpacity={0.7}
-      onPress={() => router.push(`/(tabs)/messages/${item.id}`)}
-    >
-      <View style={styles.avatarContainer}>
-        <Image source={{ uri: item.avatar }} style={styles.avatar} />
-        {item.unread > 0 && (
-          <View style={styles.unreadBadge}>
-            <Text style={styles.unreadText}>
-              {item.unread > 9 ? '9+' : item.unread}
+  useEffect(() => {
+    fetchConversations();
+  }, []);
+
+  useEffect(() => {
+    // Setup event emitter listeners - these persist across screen transitions
+    console.log('[MessageList] Setting up message emitter listeners');
+    
+    // Inline callbacks
+    const handleNewMessage = (msg: any) => {
+      console.log('[MessageList] Received message:new event', msg);
+      console.log('[MessageList] Current user ID:', user?._id);
+      console.log('[MessageList] Message sender ID:', msg.senderId);
+      
+      if (!msg?.conversationId) {
+        console.log('[MessageList] No conversationId in message, skipping');
+        return;
+      }
+      
+      setConversations(prev => {
+        const index = prev.findIndex(c => c._id === msg.conversationId);
+        console.log('[MessageList] Found conversation index:', index);
+        
+        if (index !== -1) {
+          const updated = [...prev];
+          const conversation = { ...updated[index] };
+          
+          conversation.lastMessage = {
+            content: msg.content || '',
+            createdAt: msg.createdAt || new Date().toISOString(),
+            senderId: msg.senderId
+          };
+          
+          // Backend sends unreadCount as object with user IDs as keys
+          // Extract the current user's unreadCount value
+          let currentUnreadCount = 0;
+          if (typeof conversation.unreadCount === 'object' && conversation.unreadCount !== null) {
+            currentUnreadCount = (conversation.unreadCount as any)[user?._id || ''] || 0;
+          } else {
+            currentUnreadCount = conversation.unreadCount || 0;
+          }
+          
+          console.log('[MessageList] Extracted unreadCount for current user:', currentUnreadCount);
+          
+          // Only increment unreadCount if message is from others, not from current user
+          console.log('[MessageList] Is message from current user?', msg.senderId === user?._id);
+          console.log('[MessageList] Current unreadCount before:', currentUnreadCount);
+          
+          if (msg.senderId !== user?._id) {
+            // Check if this conversation was marked as read by current user
+            const wasMarkedAsRead = readConversationsRef.current.has(msg.conversationId);
+            
+            if (wasMarkedAsRead && currentUnreadCount === 0) {
+              // Still 0 - user viewed but didn't reply
+              console.log('[MessageList] Conversation was marked as read, not incrementing unreadCount');
+              conversation.unreadCount = 1;
+            } else {
+              // Increment normally
+              conversation.unreadCount = currentUnreadCount + 1;
+            }
+          } else {
+            // Keep as number for current user's messages
+            conversation.unreadCount = currentUnreadCount;
+          }
+          
+          console.log('[MessageList] Current unreadCount after:', conversation.unreadCount);
+          console.log('[MessageList] Updated conversation:', conversation);
+          
+          updated.splice(index, 1);
+          return [conversation, ...updated];
+        }
+        return prev;
+      });
+    };
+
+    const handleUnreadReset = (data: { conversationId: string; unreadCount: any }) => {
+      console.log('[MessageList] Nhận unread:reset event từ server', data);
+      
+      // 1. Lưu unreadCount từ server vào cache (async, fire-and-forget)
+      if (typeof data.unreadCount === 'object' && data.unreadCount !== null) {
+        unreadCountCache.setCacheFromServer(data.conversationId, data.unreadCount).catch((error) => {
+          console.warn('[MessageList] Failed to cache unread data:', error);
+        });
+      }
+      
+      // 2. Update SQLite database to persist correct unreadCount
+      const unreadCountForUser = typeof data.unreadCount === 'object' && data.unreadCount !== null
+        ? ((data.unreadCount as any)[user?._id || ''] || 0)
+        : (data.unreadCount || 0);
+      
+      chatDB.updateUnreadCount(data.conversationId, data.unreadCount).catch((error) => {
+        console.warn('[MessageList] Failed to update unreadCount in database:', error);
+      });
+      
+      console.log('[MessageList] Extracted unreadCount cho user hiện tại:', unreadCountForUser);
+      
+      // 3. Update local state
+      setConversations(prev => {
+        const index = prev.findIndex(c => c._id === data.conversationId);
+        if (index !== -1) {
+          const updated = [...prev];
+          updated[index] = { ...updated[index], unreadCount: unreadCountForUser };
+          return updated;
+        }
+        return prev;
+      });
+    };
+
+    const handleLocalConversationRead = (conversationId: string) => {
+      console.log('[MessageList] Local conversation read event cho:', conversationId);
+      
+      // Track this conversation as marked-as-read
+      readConversationsRef.current.add(conversationId);
+      
+      // Immediately set unreadCount to 0 in UI
+      setConversations(prev => {
+        const index = prev.findIndex(c => c._id === conversationId);
+        if (index !== -1) {
+          const updated = [...prev];
+          updated[index] = { ...updated[index], unreadCount: 0 };
+          console.log('[MessageList] Updated local state - unreadCount set to 0');
+          return updated;
+        }
+        return prev;
+      });
+      
+      // DON'T fetch from API - backend API returns stale data
+      // Trust the server-sent unread:reset event instead
+    };
+
+    // Subscribe to emitter events - these return cleanup functions that work reliably
+    const unsubscribeMessage = onNewMessage(handleNewMessage);
+    const unsubscribeUnread = onUnreadReset(handleUnreadReset);
+    const unsubscribeLocalRead = onLocalConversationRead(handleLocalConversationRead);
+    
+    return () => {
+      console.log('[MessageList] Cleaning up message emitter listeners');
+      unsubscribeMessage();
+      unsubscribeUnread();
+      unsubscribeLocalRead();
+    };
+  }, []);
+
+  const filteredConversations = useMemo(() => {
+    let list = conversations;
+    if (selectedTab === 'unread') {
+      list = list.filter(c => {
+         const uc = typeof c.unreadCount === 'object' && c.unreadCount !== null
+            ? (c.unreadCount as any)[user?._id || ''] || 0
+            : (c.unreadCount || 0);
+         return uc > 0;
+      });
+    }
+    if (searchText.trim()) {
+      const searchLower = searchText.toLowerCase();
+      list = list.filter(c => {
+        const otherParticipant = c.participants.find(p => p.user._id !== user?._id);
+        const nickname = otherParticipant?.nickname;
+        const name = c.isGroup ? c.name : (nickname || `${otherParticipant?.user.firstName} ${otherParticipant?.user.lastName}`);
+        return name?.toLowerCase().includes(searchLower);
+      });
+    }
+    return list;
+  }, [conversations, selectedTab, searchText, user?._id]);
+
+  const renderConversationItem = ({ item }: { item: Conversation }) => {
+    const otherParticipantParams = item.participants.find(p => p.user._id !== user?._id);
+    const otherUser = otherParticipantParams?.user;
+    const activeNickname = otherParticipantParams?.nickname;
+
+    const displayName = item.isGroup ? item.name : (activeNickname || `${otherUser?.firstName} ${otherUser?.lastName}`);
+    const displayAvatar = item.isGroup ? item.avatar : otherUser?.avatar;
+    const isOnline = otherUser?.status === 'ACTIVE';
+
+    const isMe = item.lastMessage?.senderId === user?._id;
+    let lastMessageContentRaw = item.lastMessage?.content || 'Bắt đầu cuộc trò chuyện';
+    let lastMessageContentDisplay = parseSystemMessage(lastMessageContentRaw, item.participants || [], user?._id);
+    let isSystemNicknameMsg = lastMessageContentRaw !== lastMessageContentDisplay;
+    
+    // Extract unreadCount - backend sends object with user IDs as keys
+    const unreadCountValue = typeof item.unreadCount === 'object' && item.unreadCount !== null
+      ? (item.unreadCount as any)[user?._id || ''] || 0
+      : (item.unreadCount || 0);
+    
+    // Debug logging
+    console.log(`[Render] ${displayName} - unreadCount raw: ${JSON.stringify(item.unreadCount)}, extracted: ${unreadCountValue}, isMe: ${isMe}, should bold: ${unreadCountValue > 0 && !isMe}`);
+
+    return (
+      <TouchableOpacity
+        style={[
+          styles.conversationItem,
+          { backgroundColor: isDark ? '#1a1a1a' : '#ffffff' },
+        ]}
+        activeOpacity={0.7}
+        onPress={() => router.push({
+          pathname: `/(tabs)/messages/${item._id}`,
+          params: {
+            name: displayName,
+            avatar: displayAvatar,
+            status: isOnline ? 'ACTIVE' : 'OFFLINE'
+          }
+        } as any)}
+      >
+        <View style={styles.avatarContainer}>
+          <Image 
+            source={{ uri: displayAvatar || 'https://api.dicebear.com/7.x/avataaars/svg?seed=default' }} 
+            style={styles.avatar} 
+          />
+          {isOnline && <View style={styles.onlineBadge} />}
+          {unreadCountValue > 0 && (
+            <View style={styles.unreadBadge}>
+              <Text style={styles.unreadText}>
+                {unreadCountValue > 9 ? '9+' : unreadCountValue}
+              </Text>
+            </View>
+          )}
+        </View>
+ 
+        <View style={styles.contentContainer}>
+          <View style={styles.headerRow}>
+            <Text
+              style={[
+                styles.name,
+                { color: isDark ? '#fff' : '#000' },
+                unreadCountValue > 0 && styles.nameUnread,
+              ]}
+              numberOfLines={1}
+            >
+              {displayName}
+            </Text>
+            <Text style={[styles.time, { color: isDark ? '#999' : '#666' }]}>
+              {item.lastMessage?.createdAt ? new Date(item.lastMessage.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : ''}
             </Text>
           </View>
-        )}
-      </View>
-
-      <View style={styles.contentContainer}>
-        <View style={styles.headerRow}>
-          <Text
-            style={[
-              styles.name,
-              { color: isDark ? '#fff' : '#000' },
-              item.unread > 0 && styles.nameUnread,
-            ]}
-            numberOfLines={1}
-          >
-            {item.name}
-          </Text>
-          <Text style={[styles.time, { color: isDark ? '#999' : '#666' }]}>
-            {item.time}
-          </Text>
+            <Text 
+              style={[
+                styles.message, 
+                { color: isDark ? '#ccc' : '#666' },
+                unreadCountValue > 0 && !isMe && {
+                  fontWeight: 'bold',
+                  color: isDark ? '#fff' : '#000', // Bold + darker color for unread
+                }
+              ]} 
+              numberOfLines={1}
+            >
+              {isMe && !isSystemNicknameMsg ? `Bạn: ${lastMessageContentDisplay}` : lastMessageContentDisplay}
+            </Text>
         </View>
-        <Text style={[styles.message, { color: isDark ? '#ccc' : '#666' }]} numberOfLines={1}>
-          {item.lastMessage}
-        </Text>
-      </View>
-    </TouchableOpacity>
-  );
+      </TouchableOpacity>
+    );
+  };
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#000' : '#fff' }]}>
-      {/* Header */}
-      <View style={[styles.header, { backgroundColor: isDark ? '#0a0a0a' : '#f5f5f5' }]}>
-        <Text style={[styles.headerTitle, { color: isDark ? '#fff' : '#000' }]}>Tin nhắn</Text>
-        <TouchableOpacity style={styles.headerButton} onPress={() => router.push('/(tabs)/messages/create-group')}>
-          <Ionicons name="people" size={24} color="#0084ff" />
-        </TouchableOpacity>
-      </View>
-
-      {/* Search Bar */}
-      <View style={styles.searchContainer}>
-        <Ionicons name="search" size={18} color="#999" style={styles.searchIcon} />
-        <TextInput
-          style={[
-            styles.searchInput,
-            { backgroundColor: isDark ? '#1a1a1a' : '#f0f0f0' },
-            { color: isDark ? '#fff' : '#000' },
-          ]}
-          placeholder="Tìm bạn, tin nhắn..."
-          placeholderTextColor={isDark ? '#666' : '#999'}
-          value={searchText}
-          onChangeText={setSearchText}
-        />
-      </View>
+    <View style={[styles.container, { backgroundColor: isDark ? '#000' : '#fff' }]}>
+      <SearchHeader
+        searchText={searchText}
+        setSearchText={setSearchText}
+        rightAction={
+          <>
+            <TouchableOpacity onPress={() => {}}>
+              <Ionicons name="qr-code-outline" size={22} color="#fff" />
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => router.push('/(tabs)/messages/create-group' as any)}>
+              <Ionicons name="add" size={28} color="#fff" />
+            </TouchableOpacity>
+          </>
+        }
+      />
 
       {/* Tabs */}
       <View style={[styles.tabsContainer, { borderBottomColor: isDark ? '#333' : '#e5e5e5' }]}>
@@ -163,73 +447,71 @@ export default function MessagesScreen() {
       </View>
 
       {/* Conversation List */}
-      <FlatList
-        data={filteredConversations}
-        renderItem={renderConversationItem}
-        keyExtractor={(item) => item.id}
-        ItemSeparatorComponent={() => (
-          <View style={{ height: 1, backgroundColor: isDark ? '#1a1a1a' : '#e5e5e5' }} />
-        )}
-        ListEmptyComponent={
-          <View style={styles.emptyContainer}>
-            <MaterialCommunityIcons name="chat-outline" size={48} color={isDark ? '#666' : '#ccc'} />
-            <Text style={{ color: isDark ? '#999' : '#666', marginTop: 8 }}>Không có tin nhắn</Text>
-          </View>
-        }
-      />
-    </SafeAreaView>
+      {loading ? (
+        <View style={styles.centerContainer}>
+          <ActivityIndicator size="large" color="#0084ff" />
+        </View>
+      ) : (
+        <FlatList
+          data={filteredConversations}
+          renderItem={renderConversationItem}
+          keyExtractor={(item) => item._id}
+          ItemSeparatorComponent={() => (
+            <View style={{ height: 1, backgroundColor: isDark ? '#1a1a1a' : '#e5e5e5' }} />
+          )}
+          ListEmptyComponent={
+            <View style={styles.emptyContainer}>
+              <MaterialCommunityIcons name="chat-outline" size={48} color={isDark ? '#666' : '#ccc'} />
+              <Text style={{ color: isDark ? '#999' : '#666', marginTop: 8 }}>Không có tin nhắn</Text>
+            </View>
+          }
+          refreshing={loading}
+          onRefresh={fetchConversations}
+        />
+      )}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#e5e5e5',
-  },
-  headerTitle: { fontSize: 28, fontWeight: '700' },
-  headerButton: { padding: 8 },
-  searchContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginHorizontal: 12,
-    marginVertical: 12,
-    paddingHorizontal: 12,
-    borderRadius: 20,
-    backgroundColor: '#f0f0f0',
-  },
-  searchIcon: { marginRight: 8 },
-  searchInput: { flex: 1, paddingVertical: 8, fontSize: 14 },
   tabsContainer: { flexDirection: 'row', borderBottomWidth: 1, paddingHorizontal: 16 },
   tabActive: { borderBottomWidth: 2, borderBottomColor: '#0084ff' },
   tabText: { fontSize: 14, fontWeight: '500', paddingVertical: 12, marginRight: 24 },
-  conversationItem: { flexDirection: 'row', paddingHorizontal: 12, paddingVertical: 8 },
+  conversationItem: { flexDirection: 'row', paddingHorizontal: 12, paddingVertical: 12 },
   avatarContainer: { position: 'relative', marginRight: 12 },
   avatar: { width: 56, height: 56, borderRadius: 28 },
-  unreadBadge: {
+  onlineBadge: {
     position: 'absolute',
-    right: -4,
-    bottom: -4,
-    backgroundColor: '#0084ff',
-    borderRadius: 12,
-    width: 24,
-    height: 24,
-    justifyContent: 'center',
-    alignItems: 'center',
+    right: 2,
+    bottom: 2,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    backgroundColor: '#44b700',
     borderWidth: 2,
     borderColor: '#fff',
   },
-  unreadText: { color: '#fff', fontSize: 11, fontWeight: '700' },
+  unreadBadge: {
+    position: 'absolute',
+    right: -4,
+    top: -4,
+    backgroundColor: '#ff3b30',
+    borderRadius: 10,
+    minWidth: 20,
+    height: 20,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1.5,
+    borderColor: '#fff',
+  },
+  unreadText: { color: '#fff', fontSize: 10, fontWeight: '700', paddingHorizontal: 4 },
   contentContainer: { flex: 1, justifyContent: 'center' },
   headerRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 },
-  name: { fontSize: 15, fontWeight: '500', flex: 1 },
+  name: { fontSize: 16, fontWeight: '500', flex: 1 },
   nameUnread: { fontWeight: '700' },
-  message: { fontSize: 13 },
-  time: { fontSize: 13, marginLeft: 8 },
-  emptyContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingVertical: 40 },
+  message: { fontSize: 14 },
+  time: { fontSize: 12, marginLeft: 8 },
+  centerContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  emptyContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingVertical: 100 },
 });

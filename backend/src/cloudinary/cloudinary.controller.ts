@@ -22,31 +22,30 @@ export class CloudinaryController {
   constructor(private readonly cloudinaryService: CloudinaryService) {}
 
   /**
-   * Upload multiple media files to Cloudinary
-   * Protected route - requires authentication
+   * Upload single file to Cloudinary
    */
   @Post('upload')
   @UseGuards(JwtAuthGuard)
-  @UseInterceptors(FilesInterceptor('files', 10))
-  async uploadMedia(@UploadedFiles() files) {
-    if (!files || files.length === 0) {
-      return { success: false, error: 'No files provided', results: [] };
+  @UseInterceptors(FileInterceptor('file'))
+  async uploadFile(@UploadedFile() file: Express.Multer.File) {
+    if (!file) {
+      throw new Error('No file provided');
     }
+    return this.cloudinaryService.uploadFile(file);
+  }
 
-    try {
-      const results = await this.cloudinaryService.uploadMultipleMedia(files);
-      return {
-        success: true,
-        message: `Successfully uploaded ${results.length} files`,
-        results,
-      };
-    } catch (error) {
-      return {
-        success: false,
-        error: 'Upload failed',
-        results: [],
-      };
+  /**
+   * Upload multiple files to Cloudinary
+   */
+  @Post('upload-multiple')
+  @UseGuards(JwtAuthGuard)
+  @UseInterceptors(FilesInterceptor('files', 10)) // max 10 files
+  async uploadMultiple(@UploadedFiles() files: Express.Multer.File[]) {
+    if (!files || files.length === 0) {
+      throw new Error('No files provided');
     }
+    const results = await Promise.all(files.map((file) => this.cloudinaryService.uploadFile(file)));
+    return results;
   }
 
   /**
@@ -73,18 +72,5 @@ export class CloudinaryController {
         : `Deleted ${results.length - failedCount} files, ${failedCount} failed`,
       results,
     };
-  }
-
-  // Thêm endpoint (trong CloudinaryController class)
-  @Post('upload')
-  @UseInterceptors(FileInterceptor('file'))
-  async uploadFile(@UploadedFile() file: Express.Multer.File) {
-    return this.cloudinaryService.uploadFile(file);
-  }
-  @Post('upload-multiple')
-  @UseInterceptors(FilesInterceptor('files', 10)) // max 10 files
-  async uploadMultiple(@UploadedFiles() files: Express.Multer.File[]) {
-    const results = await Promise.all(files.map((file) => this.cloudinaryService.uploadFile(file)));
-    return results;
   }
 }

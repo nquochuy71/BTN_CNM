@@ -1,0 +1,605 @@
+import React, { useState, useMemo, useRef } from 'react';
+import {
+  View,
+  Text,
+  Image,
+  TouchableOpacity,
+  StyleSheet,
+  useColorScheme,
+  ActivityIndicator,
+  Alert,
+  Dimensions,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
+import { Post } from '@/src/types/post';
+import { formatDistanceToNow } from 'date-fns';
+import { vi } from 'date-fns/locale';
+import { useAuthStore } from '@/src/store/useAuthStore';
+import { useFeedStore } from '@/src/store/useFeedStore';
+import { postService } from '@/src/services/postService';
+import { PostMoreMenu, PostMenuAction } from './PostMoreMenu';
+import { HorizontalReactionPicker, ReactionType } from '../common/HorizontalReactionPicker';
+
+interface PostItemProps {
+  post: Post;
+  onReactionPress?: (postId: string, type?: ReactionType, fromPicker?: boolean) => void;
+  onCommentPress?: (postId: string) => void;
+  onPostDeleted?: (postId: string) => void;
+  onPostUpdated?: (postId: string, updatedPost: Post) => void;
+  isLoadingReaction?: boolean;
+}
+
+export const PostItem = React.memo(({
+  post,
+  onReactionPress,
+  onCommentPress,
+  onPostDeleted,
+  onPostUpdated,
+  isLoadingReaction = false,
+}: PostItemProps) => {
+  const router = useRouter();
+  const colorScheme = useColorScheme();
+  const isDark = colorScheme === 'dark';
+  const { user: currentUser } = useAuthStore();
+  const { updatePost, removePost } = useFeedStore();
+
+  const [currentMediaIndex, setCurrentMediaIndex] = useState(0);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [showReactionPicker, setShowReactionPicker] = useState(false);
+  const [reactionPickerPosition, setReactionPickerPosition] = useState({
+    x: Dimensions.get('window').width / 2,
+    y: 0,
+    anchorBottomY: 0,
+  });
+  const moreMenuRef = useRef<{ show: () => void; hide: () => void }>(null);
+  const reactionPickerRef = useRef<any>(null);
+  const reactionButtonRef = useRef<View>(null);
+  const pressTimerRef = useRef<any>(null);
+  const isLongPressRef = useRef(false);
+
+  // Format timestamp
+  const formattedTime = useMemo(() => {
+    try {
+      return formatDistanceToNow(new Date(post.createdAt), {
+        addSuffix: true,
+        locale: vi,
+      });
+    } catch {
+      return 'Vừa xong';
+    }
+  }, [post.createdAt]);
+
+  const currentMedia = post.media?.[currentMediaIndex];
+  const hasMultipleMedia = post.media?.length > 1;
+  const authorName = `${post.userId.firstName} ${post.userId.lastName}`.trim();
+  const isUserReacted = post.reactInfo.isReact;
+  const userReactionType = post.reactInfo.type;
+
+  const currentReactionVisual = useMemo(() => {
+    if (!isUserReacted || !userReactionType) {
+      return {
+        iconName: 'heart-outline' as const,
+        emoji: null as string | null,
+        color: isDark ? '#aaa' : '#666',
+      };
+    }
+
+    switch (userReactionType) {
+      case 'LIKE':
+        return {
+          iconName: null,
+          emoji: '👍',
+          color: '#0084ff',
+        };
+      case 'LOVE':
+        return { iconName: null, emoji: '❤️', color: '#ff4757' };
+      case 'HAHA':
+        return { iconName: null, emoji: '😂', color: '#f39c12' };
+      case 'WOW':
+        return { iconName: null, emoji: '😮', color: '#f1c40f' };
+      case 'SAD':
+        return { iconName: null, emoji: '😢', color: '#f5b041' };
+      case 'ANGRY':
+        return { iconName: null, emoji: '😠', color: '#e74c3c' };
+      default:
+        return {
+          iconName: 'heart-outline' as const,
+          emoji: null as string | null,
+          color: isDark ? '#aaa' : '#666',
+        };
+    }
+  }, [isUserReacted, userReactionType, isDark]);
+
+  const topReactionEmojis = useMemo(() => {
+    const reactionToEmoji: Record<ReactionType, string> = {
+      LIKE: '👍',
+      LOVE: '❤️',
+      HAHA: '😂',
+      WOW: '😮',
+      SAD: '😢',
+      ANGRY: '😠',
+    };
+
+    return (post.topReactions || [])
+      .filter((reaction) => reaction.count > 0)
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 3)
+      .map((reaction) => reactionToEmoji[reaction.type]);
+  }, [post.topReactions]);
+
+  // Check if current user is the post owner
+  const isOwnPost = currentUser?._id === post.userId._id;
+
+  // Handle reactions (with picker on long press)
+  const handleReactionPressIn = () => {
+    isLongPressRef.current = false;
+    pressTimerRef.current = setTimeout(() => {
+      isLongPressRef.current = true;
+      reactionButtonRef.current?.measureInWindow((pageX, pageY, width, height) => {
+        const screenCenterX = Dimensions.get('window').width / 2;
+        setReactionPickerPosition({
+          x: screenCenterX,
+          y: pageY,
+          anchorBottomY: pageY + height,
+        });
+        setShowReactionPicker(true);
+      });
+    }, 300);
+  };
+
+  const handleReactionPressOut = () => {
+    if (pressTimerRef.current) {
+      clearTimeout(pressTimerRef.current);
+      pressTimerRef.current = null;
+    }
+  };
+
+  const handleReactionPress = () => {
+    handleReactionPressOut();
+    if (!isLongPressRef.current) {
+      onReactionPress?.(post._id, 'LIKE', false);
+    }
+  };
+
+  const handleReactionSelect = async (reactionType: ReactionType) => {
+    setShowReactionPicker(false);
+    try {
+      onReactionPress?.(post._id, reactionType, true);
+    } catch (error) {
+      console.error('Error selecting reaction:', error);
+    }
+  };
+
+  // Navigate to author profile
+  const handleAuthorPress = () => {
+    if (post.userId._id === currentUser?._id) {
+      router.push('/(tabs)/profile' as any);
+    } else {
+      router.push(`/(tabs)/profile/${post.userId._id}` as any);
+    }
+  };
+
+  // Handle more menu actions
+  const handleMoreMenuAction = async (action: PostMenuAction) => {
+    switch (action) {
+      case 'view-detail':
+        router.push(`/(tabs)/explore/${post._id}` as any);
+        break;
+      case 'edit':
+        router.push(`/(tabs)/post/${post._id}/edit` as any);
+        break;
+      case 'delete':
+        await handleDeletePost();
+        break;
+      case 'report':
+        handleReportPost();
+        break;
+    }
+  };
+
+  const handleDeletePost = async () => {
+    Alert.alert(
+      'Xoá bài viết',
+      'Bạn có chắc muốn xoá bài viết này? Hành động này không thể được hoàn tác.',
+      [
+        {
+          text: 'Huỷ',
+          onPress: () => {},
+          style: 'cancel',
+        },
+        {
+          text: 'Xoá',
+          onPress: async () => {
+            setIsDeleting(true);
+            try {
+              await postService.delete(post._id);
+              removePost(post._id);
+              onPostDeleted?.(post._id);
+              Alert.alert('Thành công', 'Bài viết đã được xoá');
+            } catch (error: any) {
+              const errorMsg = error.response?.data?.message || 'Không thể xoá bài viết';
+              Alert.alert('Lỗi', errorMsg);
+            } finally {
+              setIsDeleting(false);
+            }
+          },
+          style: 'destructive',
+        },
+      ]
+    );
+  };
+
+  const handleReportPost = () => {
+    Alert.alert(
+      'Báo cáo bài viết',
+      'Vui lòng chọn lý do báo cáo:',
+      [
+        { text: 'Spam', onPress: () => {} },
+        { text: 'Nội dung độc hại', onPress: () => {} },
+        { text: 'Bài viết sai lạc', onPress: () => {} },
+        { text: 'Khác', onPress: () => {} },
+        { text: 'Huỷ', style: 'cancel' },
+      ]
+    );
+  };
+
+  const handleCommentPress = () => {
+    onCommentPress?.(post._id);
+    // Navigate to comments screen
+    router.push(`/(tabs)/explore/${post._id}/comments` as any);
+  };
+
+  const handleMoreMenuPress = () => {
+    moreMenuRef.current?.show();
+  };
+
+  return (
+    <View
+      style={[
+        styles.container,
+        { backgroundColor: isDark ? '#1a1a1a' : '#fff' },
+      ]}
+    >
+      {/* Header - Avatar, Author, Timestamp, More Menu */}
+      <View style={styles.header}>
+        <TouchableOpacity onPress={handleAuthorPress} activeOpacity={0.7}>
+          <Image
+            source={{
+              uri: post.userId.avatar || 'https://via.placeholder.com/40',
+            }}
+            style={styles.authorAvatar}
+          />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.authorInfo}
+          onPress={handleAuthorPress}
+          activeOpacity={0.7}
+        >
+          <Text style={[styles.authorName, { color: isDark ? '#fff' : '#000' }]}>
+            {authorName}
+          </Text>
+          {post.userId.username && (
+            <Text style={[styles.username, { color: isDark ? '#aaa' : '#666' }]}>
+              @{post.userId.username}
+            </Text>
+          )}
+          <Text style={[styles.timestamp, { color: isDark ? '#999' : '#888' }]}>
+            {formattedTime}
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.moreButton}
+          onPress={handleMoreMenuPress}
+          disabled={isDeleting}
+        >
+          {isDeleting ? (
+            <ActivityIndicator size="small" color={isDark ? '#aaa' : '#666'} />
+          ) : (
+            <Ionicons
+              name="ellipsis-vertical"
+              size={20}
+              color={isDark ? '#aaa' : '#666'}
+            />
+          )}
+        </TouchableOpacity>
+      </View>
+
+      {/* Content */}
+      <Text style={[styles.content, { color: isDark ? '#fff' : '#000' }]}>
+        {post.content}
+      </Text>
+
+      {/* Media Carousel */}
+      {currentMedia && (
+        <View style={styles.mediaContainer}>
+          {currentMedia.mediaType === 'IMAGE' ? (
+            <Image
+              source={{ uri: currentMedia.url }}
+              style={styles.mediaImage}
+              resizeMode="cover"
+            />
+          ) : (
+            <View
+              style={[
+                styles.mediaImage,
+                { backgroundColor: isDark ? '#333' : '#f0f0f0' },
+              ]}
+            >
+              <Ionicons name="play-circle" size={60} color="#ff4757" />
+            </View>
+          )}
+
+          {/* Media Navigation Dots */}
+          {hasMultipleMedia && (
+            <View style={styles.mediaDotsContainer}>
+              {post.media.map((_, index) => (
+                <TouchableOpacity
+                  key={index}
+                  onPress={() => setCurrentMediaIndex(index)}
+                  style={[
+                    styles.mediaDot,
+                    {
+                      backgroundColor:
+                        index === currentMediaIndex ? '#ff4757' : 'rgba(255,255,255,0.5)',
+                    },
+                  ]}
+                />
+              ))}
+            </View>
+          )}
+
+          {/* Media Counter */}
+          {hasMultipleMedia && (
+            <View style={styles.mediaCounter}>
+              <Text style={styles.mediaCounterText}>
+                {currentMediaIndex + 1} / {post.media.length}
+              </Text>
+            </View>
+          )}
+        </View>
+      )}
+
+      {/* Action Buttons */}
+      <View
+        style={[
+          styles.actionsContainer,
+          { borderTopColor: isDark ? '#333' : '#e5e5e5' },
+        ]}
+      >
+        <View ref={reactionButtonRef} style={styles.actionButton}>
+          <TouchableOpacity
+            style={styles.actionButtonContent}
+            onPress={handleReactionPress}
+            onPressIn={handleReactionPressIn}
+            onPressOut={handleReactionPressOut}
+            disabled={isLoadingReaction}
+            activeOpacity={0.7}
+          >
+            {isLoadingReaction ? (
+              <ActivityIndicator size="small" color="#ff4757" />
+            ) : (
+              <>
+                {currentReactionVisual.emoji ? (
+                  <Text style={styles.reactionEmoji}>{currentReactionVisual.emoji}</Text>
+                ) : (
+                  <Ionicons
+                    name={currentReactionVisual.iconName || 'heart-outline'}
+                    size={20}
+                    color={currentReactionVisual.color}
+                  />
+                )}
+                <Text style={[styles.actionText, { color: currentReactionVisual.color }]}>
+                  {post.totalReacts}
+                </Text>
+              </>
+            )}
+          </TouchableOpacity>
+        </View>
+
+        <TouchableOpacity
+          style={[styles.actionButton, styles.actionInlineContent]}
+          onPress={handleCommentPress}
+          activeOpacity={0.7}
+        >
+          <Ionicons
+            name="chatbubble-outline"
+            size={20}
+            color={isDark ? '#aaa' : '#666'}
+          />
+          <Text style={[styles.actionText, { color: isDark ? '#aaa' : '#666' }]}>
+            {post.totalComments}
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.actionButton, styles.actionInlineContent]}
+          onPress={() => {
+            Alert.alert(
+              'Chia sẻ',
+              'Tính năng chia sẻ sẽ được cập nhật trong phiên bản tiếp theo',
+              [{ text: 'OK' }]
+            );
+          }}
+          activeOpacity={0.7}
+        >
+          <Ionicons
+            name="share-social-outline"
+            size={20}
+            color={isDark ? '#aaa' : '#666'}
+          />
+          <Text style={[styles.actionText, { color: isDark ? '#aaa' : '#666' }]}>
+            {post.totalShares}
+          </Text>
+        </TouchableOpacity>
+
+        <View style={[styles.actionButton, styles.topReactionContainer]}>
+          {topReactionEmojis.length > 0 ? (
+            topReactionEmojis.map((emoji, index) => (
+              <Text
+                key={`${emoji}-${index}`}
+                style={[styles.topReactionEmoji, index > 0 ? styles.topReactionOverlap : null]}
+              >
+                {emoji}
+              </Text>
+            ))
+          ) : (
+            <Ionicons
+              name="happy-outline"
+              size={20}
+              color={isDark ? '#aaa' : '#666'}
+            />
+          )}
+        </View>
+      </View>
+
+      {/* More Menu */}
+      <PostMoreMenu
+        ref={moreMenuRef}
+        postId={post._id}
+        isOwnPost={isOwnPost}
+        onAction={handleMoreMenuAction}
+        onDelete={async () => await handleDeletePost()}
+        isDeleting={isDeleting}
+      />
+
+      <HorizontalReactionPicker
+        ref={reactionPickerRef}
+        visible={showReactionPicker}
+        renderMode="screen"
+        position={reactionPickerPosition}
+        onSelectReaction={handleReactionSelect}
+        userReactionType={userReactionType as ReactionType | null | undefined}
+        onRequestClose={() => setShowReactionPicker(false)}
+      />
+
+    </View>
+  );
+});
+
+PostItem.displayName = 'PostItem';
+
+const styles = StyleSheet.create({
+  container: {
+    marginBottom: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f0f0f0',
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    padding: 12,
+  },
+  authorAvatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    marginRight: 12,
+  },
+  authorInfo: {
+    flex: 1,
+  },
+  authorName: {
+    fontSize: 14,
+    fontWeight: '600',
+    marginBottom: 2,
+  },
+  username: {
+    fontSize: 12,
+    marginBottom: 2,
+  },
+  timestamp: {
+    fontSize: 11,
+  },
+  moreButton: {
+    padding: 8,
+    marginRight: -8,
+  },
+  content: {
+    fontSize: 14,
+    lineHeight: 20,
+    paddingHorizontal: 12,
+    paddingBottom: 8,
+  },
+  mediaContainer: {
+    position: 'relative',
+    backgroundColor: '#000',
+  },
+  mediaImage: {
+    width: '100%',
+    height: 300,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  mediaDotsContainer: {
+    position: 'absolute',
+    bottom: 10,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    gap: 6,
+  },
+  mediaDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  mediaCounter: {
+    position: 'absolute',
+    top: 10,
+    right: 10,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 4,
+  },
+  mediaCounterText: {
+    color: '#fff',
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  actionsContainer: {
+    flexDirection: 'row',
+    paddingHorizontal: 6,
+    paddingVertical: 6,
+    borderTopWidth: 1,
+  },
+  actionButton: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  actionInlineContent: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  actionButtonContent: {
+    width: '100%',
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: 8,
+    gap: 6,
+  },
+  actionText: {
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  reactionEmoji: {
+    fontSize: 18,
+    lineHeight: 20,
+  },
+  topReactionContainer: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  topReactionEmoji: {
+    fontSize: 18,
+    lineHeight: 20,
+  },
+  topReactionOverlap: {
+    marginLeft: -4,
+  },
+});

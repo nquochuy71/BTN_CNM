@@ -1,5 +1,5 @@
-import { BaseService } from './baseService';
 import axiosClient from '../api/axiosClient';
+import { BaseService } from './baseService';
 
 class RelationshipService extends BaseService<any> {
     constructor() {
@@ -12,15 +12,9 @@ class RelationshipService extends BaseService<any> {
         return response.data?.data || response.data;
     }
 
-    // Cập nhật trạng thái (Hủy kết bạn, block...)
+    // Cập nhật trạng thái (Generic)
     async updateStatus(userId: string, friendId: string, status: string) {
         const response = await axiosClient.patch(`${this.endpoint}/update-status`, { userId, friendId, status });
-        return response.data?.data || response.data;
-    }
-
-    // Chấp nhận lời mời kết bạn
-    async acceptFriend(userId: string, friendId: string) {
-        const response = await axiosClient.patch(`${this.endpoint}/accept-friend`, { userId, friendId });
         return response.data?.data || response.data;
     }
 
@@ -29,6 +23,7 @@ class RelationshipService extends BaseService<any> {
         const response = await axiosClient.get(`${this.endpoint}/received-requests`);
         return response.data?.data || response.data;
     }
+
 
     // Lấy danh sách lời mời đã gửi
     async getSentRequests() {

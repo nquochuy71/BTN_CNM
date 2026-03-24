@@ -16,6 +16,7 @@ import {
   TextField,
   InputAdornment,
   Switch,
+  Divider,
 } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
@@ -30,9 +31,16 @@ import EditIcon from "@mui/icons-material/Edit";
 import CheckIcon from "@mui/icons-material/Check";
 import NotificationsOffIcon from "@mui/icons-material/NotificationsOff";
 import BlockIcon from "@mui/icons-material/Block";
+import PushPinIcon from "@mui/icons-material/PushPin";
+import GroupAddIcon from "@mui/icons-material/GroupAdd";
+import SettingsIcon from "@mui/icons-material/Settings";
 import { Socket } from "socket.io-client";
 import BlockUserModal from "./BlockUserModal";
 import ThemePickerDialog from "./ThemePickerDialog";
+import { conversationService } from "@/services/conversation.service";
+import { useRouter } from "next/navigation";
+import { uploadService } from "@/services/upload.service";
+import PhotoCameraIcon from "@mui/icons-material/PhotoCamera";
 
 interface SelectedConversation {
   _id: string;
@@ -44,6 +52,7 @@ interface SelectedConversation {
   quickReaction?: string;
   nickname?: string;
   myNickname?: string;
+  type?: "DIRECT" | "GROUP";
 }
 
 interface ParticipantNickname {
@@ -105,6 +114,8 @@ export default function ChatInfoSidebar({
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [editNicknameValue, setEditNicknameValue] = useState("");
   const [isMuted, setIsMuted] = useState(initialMuted);
+  const [isEditingGroupName, setIsEditingGroupName] = useState(false);
+  const [groupNameValue, setGroupNameValue] = useState(conversation.nickname || "");
 
   // Nicknames state (initialized from props, updated via socket)
   const [nicknames, setNicknames] = useState<Record<string, string>>({});
@@ -223,7 +234,74 @@ export default function ChatInfoSidebar({
     }
   };
 
+  const router = useRouter();
+  const handleSaveGroupName = () => {
+    if (!groupNameValue.trim()) {
+      alert("Tên nhóm không được để trống");
+      return;
+    }
+    if (!socketChat) {
+      alert("Không có kết nối. Vui lòng thử lại.");
+      return;
+    }
+    socketChat.emit(
+      "conversation:name",
+      { conversationId: conversation._id, name: groupNameValue.trim() },
+      (response: { success: boolean; error?: string }) => {
+        if (response?.success) {
+          setIsEditingGroupName(false);
+        } else {
+          alert(response?.error || "Không thể đổi tên nhóm. Vui lòng thử lại.");
+        }
+      }
+    );
+  };
+
+  const handleLeaveGroup = () => {
+    if (conversation.type !== "GROUP" || !socketChat) return;
+    if (typeof window !== "undefined") {
+      const confirmLeave = window.confirm("Bạn có chắc chắn muốn rời nhóm này?");
+      if (!confirmLeave) return;
+    }
+
+    socketChat.emit(
+      "conversation:leave",
+      { conversationId: conversation._id },
+      (res: { success: boolean; error?: string }) => {
+        if (!res || !res.success) {
+          alert(res?.error || "Không thể rời nhóm. Vui lòng thử lại.");
+          return;
+        }
+        router.push("/chat");
+        router.refresh();
+        onClose();
+      }
+    );
+  };
+
+  const handleDeleteConversation = async () => {
+    if (typeof window !== "undefined") {
+      const confirmDelete = window.confirm(
+        "Xóa lịch sử trò chuyện sẽ xóa toàn bộ cuộc trò chuyện cho tất cả thành viên. Bạn có chắc chắn?"
+      );
+      if (!confirmDelete) return;
+    }
+
+    try {
+      await conversationService.deleteConversation(conversation._id);
+      router.push("/chat");
+      router.refresh();
+      onClose();
+    } catch (error: any) {
+      console.error("Failed to delete conversation:", error);
+      alert(error?.response?.data?.message || "Không thể xóa lịch sử trò chuyện. Vui lòng thử lại.");
+    }
+  };
+
   if (!isOpen) return null;
+
+  // Debug: log conversation type
+  console.log("ChatInfoSidebar - conversation.type:", conversation.type, "conversation:", conversation);
 
   return (
     <>
@@ -250,7 +328,7 @@ export default function ChatInfoSidebar({
           }}
         >
           <Typography fontWeight={600} fontSize={16}>
-            Thông tin về cuộc trò chuyện
+            {conversation.type === "GROUP" ? "Thông tin nhóm" : "Thông tin hội thoại"}
           </Typography>
           <IconButton
             size="small"
@@ -271,17 +349,257 @@ export default function ChatInfoSidebar({
             px: 2,
           }}
         >
-          <Avatar
-            src={conversation.avatar}
-            sx={{ width: 80, height: 80, mb: 1.5 }}
-          />
-          <Typography fontWeight={600} fontSize={17} color="#050505">
-            {nicknames[conversation.otherId] || conversation.fullName}
-          </Typography>
-          {nicknames[conversation.otherId] && (
-            <Typography fontSize={13} color="#65676b">
-              {conversation.fullName}
-            </Typography>
+          <Box sx={{ position: 'relative' }}>
+            <Avatar
+              src={conversation.avatar}
+              sx={{ width: 80, height: 80, mb: 1.5 }}
+            />
+            {conversation.type === "GROUP" && (
+              <IconButton
+                sx={{
+                  position: 'absolute',
+                  bottom: 8,
+                  right: 0,
+                  bgcolor: '#1877f2',
+                  color: 'white',
+                  width: 32,
+                  height: 32,
+                  '&:hover': { bgcolor: '#1565c0' },
+                }}
+                component="label"
+              >
+                <PhotoCameraIcon fontSize="small" />
+                <input
+                  type="file"
+                  hidden
+                  accept="image/*"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file || !socketChat) return;
+                    try {
+                      const uploadResult = await uploadService.uploadFile(file);
+                      socketChat.emit(
+                        "conversation:avatar",
+                        { conversationId: conversation._id, avatar: uploadResult.url },
+                        (response: { success: boolean; error?: string }) => {
+                          if (!response?.success) {
+                            alert(response?.error || "Không thể đổi hình nhóm. Vui lòng thử lại.");
+                          }
+                        }
+                      );
+                    } catch (error: any) {
+                      console.error("Failed to update group avatar:", error);
+                      alert(error?.response?.data?.message || "Không thể đổi hình nhóm. Vui lòng thử lại.");
+                    }
+                  }}
+                />
+              </IconButton>
+            )}
+          </Box>
+          {conversation.type === "GROUP" ? (
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, width: '100%', justifyContent: 'center' }}>
+              {isEditingGroupName ? (
+                <>
+                  <TextField
+                    value={groupNameValue}
+                    onChange={(e) => setGroupNameValue(e.target.value)}
+                    size="small"
+                    autoFocus
+                    onKeyPress={(e) => {
+                      if (e.key === 'Enter') {
+                        handleSaveGroupName();
+                      } else if (e.key === 'Escape') {
+                        setIsEditingGroupName(false);
+                        setGroupNameValue(conversation.nickname || "");
+                      }
+                    }}
+                    sx={{ flex: 1, maxWidth: 200 }}
+                  />
+                  <IconButton
+                    size="small"
+                    onClick={handleSaveGroupName}
+                    sx={{ color: '#1877f2' }}
+                  >
+                    <CheckIcon fontSize="small" />
+                  </IconButton>
+                  <IconButton
+                    size="small"
+                    onClick={() => {
+                      setIsEditingGroupName(false);
+                      setGroupNameValue(conversation.nickname || "");
+                    }}
+                  >
+                    <CloseIcon fontSize="small" />
+                  </IconButton>
+                </>
+              ) : (
+                <>
+                  <Typography fontWeight={600} fontSize={17} color="#050505">
+                    {conversation.nickname || conversation.fullName}
+                  </Typography>
+                  <IconButton
+                    size="small"
+                    onClick={() => setIsEditingGroupName(true)}
+                    sx={{ color: '#65676b' }}
+                  >
+                    <EditIcon fontSize="small" />
+                  </IconButton>
+                </>
+              )}
+            </Box>
+          ) : (
+            <>
+              <Typography fontWeight={600} fontSize={17} color="#050505">
+                {nicknames[conversation.otherId] || conversation.fullName}
+              </Typography>
+              {nicknames[conversation.otherId] && (
+                <Typography fontSize={13} color="#65676b">
+                  {conversation.fullName}
+                </Typography>
+              )}
+            </>
+          )}
+        </Box>
+
+        {/* Hàng nút hành động trên đầu (giống Zalo) */}
+        <Box
+          sx={{
+            display: "flex",
+            justifyContent: "space-around",
+            px: 2,
+            pb: 2,
+          }}
+        >
+          {conversation.type === "GROUP" ? (
+            <>
+              {/* Bật / Tắt thông báo */}
+              <Box
+                sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 0.5 }}
+                onClick={handleMuteToggle}
+              >
+                <IconButton
+                  sx={{
+                    bgcolor: "#f0f2f5",
+                    "&:hover": { bgcolor: "#e4e6eb" },
+                  }}
+                >
+                  <NotificationsOffIcon sx={{ color: "#050505" }} />
+                </IconButton>
+                <Typography fontSize={12}>
+                  {isMuted ? "Bật thông báo" : "Tắt thông báo"}
+                </Typography>
+              </Box>
+
+              {/* Ghim hội thoại - placeholder */}
+              <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 0.5 }}>
+                <IconButton
+                  sx={{
+                    bgcolor: "#f0f2f5",
+                    "&:hover": { bgcolor: "#e4e6eb" },
+                  }}
+                  onClick={() => {
+                    if (typeof window !== "undefined") {
+                      window.alert("Chức năng ghim hội thoại sẽ được bổ sung sau.");
+                    }
+                  }}
+                >
+                  <PushPinIcon sx={{ color: "#050505" }} />
+                </IconButton>
+                <Typography fontSize={12}>Ghim hội thoại</Typography>
+              </Box>
+
+              {/* Thêm thành viên - placeholder */}
+              <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 0.5 }}>
+                <IconButton
+                  sx={{
+                    bgcolor: "#f0f2f5",
+                    "&:hover": { bgcolor: "#e4e6eb" },
+                  }}
+                  onClick={() => {
+                    if (typeof window !== "undefined") {
+                      window.alert("Chức năng thêm thành viên sẽ được bổ sung sau.");
+                    }
+                  }}
+                >
+                  <GroupAddIcon sx={{ color: "#050505" }} />
+                </IconButton>
+                <Typography fontSize={12}>Thêm thành viên</Typography>
+              </Box>
+
+              {/* Quản lý nhóm - placeholder */}
+              <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 0.5 }}>
+                <IconButton
+                  sx={{
+                    bgcolor: "#f0f2f5",
+                    "&:hover": { bgcolor: "#e4e6eb" },
+                  }}
+                  onClick={() => {
+                    if (typeof window !== "undefined") {
+                      window.alert("Màn hình quản lý nhóm sẽ được bổ sung sau.");
+                    }
+                  }}
+                >
+                  <SettingsIcon sx={{ color: "#050505" }} />
+                </IconButton>
+                <Typography fontSize={12}>Quản lý nhóm</Typography>
+              </Box>
+            </>
+          ) : (
+            <>
+              {/* Tắt / Bật thông báo cho chat đơn */}
+              <Box
+                sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 0.5 }}
+                onClick={handleMuteToggle}
+              >
+                <IconButton
+                  sx={{
+                    bgcolor: "#f0f2f5",
+                    "&:hover": { bgcolor: "#e4e6eb" },
+                  }}
+                >
+                  <NotificationsOffIcon sx={{ color: "#050505" }} />
+                </IconButton>
+                <Typography fontSize={12}>
+                  {isMuted ? "Bật thông báo" : "Tắt thông báo"}
+                </Typography>
+              </Box>
+
+              {/* Ghim hội thoại - placeholder */}
+              <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 0.5 }}>
+                <IconButton
+                  sx={{
+                    bgcolor: "#f0f2f5",
+                    "&:hover": { bgcolor: "#e4e6eb" },
+                  }}
+                  onClick={() => {
+                    if (typeof window !== "undefined") {
+                      window.alert("Chức năng ghim hội thoại sẽ được bổ sung sau.");
+                    }
+                  }}
+                >
+                  <PushPinIcon sx={{ color: "#050505" }} />
+                </IconButton>
+                <Typography fontSize={12}>Ghim hội thoại</Typography>
+              </Box>
+
+              {/* Tạo nhóm trò chuyện - placeholder */}
+              <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 0.5 }}>
+                <IconButton
+                  sx={{
+                    bgcolor: "#f0f2f5",
+                    "&:hover": { bgcolor: "#e4e6eb" },
+                  }}
+                  onClick={() => {
+                    if (typeof window !== "undefined") {
+                      window.alert("Chức năng tạo nhóm trò chuyện sẽ được bổ sung sau.");
+                    }
+                  }}
+                >
+                  <GroupAddIcon sx={{ color: "#050505" }} />
+                </IconButton>
+                <Typography fontSize={12}>Tạo nhóm trò chuyện</Typography>
+              </Box>
+            </>
           )}
         </Box>
 
@@ -493,6 +811,60 @@ export default function ChatInfoSidebar({
                 <ListItemText
                   primary="Chặn"
                   primaryTypographyProps={{ fontSize: 14 }}
+                />
+              </ListItemButton>
+
+              {/* Rời nhóm (chỉ cho nhóm) */}
+              {conversation.type === "GROUP" && (
+                <ListItemButton
+                  onClick={handleLeaveGroup}
+                  sx={{
+                    borderRadius: 2,
+                    py: 1,
+                    "&:hover": { bgcolor: "#fee2e2" },
+                  }}
+                >
+                  <ListItemIcon sx={{ minWidth: 36 }}>
+                    <Typography
+                      sx={{
+                        fontWeight: 600,
+                        fontSize: 14,
+                        color: "#b91c1c",
+                      }}
+                    >
+                      ⬅
+                    </Typography>
+                  </ListItemIcon>
+                  <ListItemText
+                    primary="Rời nhóm"
+                    primaryTypographyProps={{ fontSize: 14, color: "#b91c1c" }}
+                  />
+                </ListItemButton>
+              )}
+
+              {/* Xóa lịch sử trò chuyện */}
+              <ListItemButton
+                onClick={handleDeleteConversation}
+                sx={{
+                  borderRadius: 2,
+                  py: 1,
+                  "&:hover": { bgcolor: "#fee2e2" },
+                }}
+              >
+                <ListItemIcon sx={{ minWidth: 36 }}>
+                  <Typography
+                    sx={{
+                      fontWeight: 600,
+                      fontSize: 14,
+                      color: "#b91c1c",
+                    }}
+                  >
+                    🗑
+                  </Typography>
+                </ListItemIcon>
+                <ListItemText
+                  primary="Xóa lịch sử trò chuyện"
+                  primaryTypographyProps={{ fontSize: 14, color: "#b91c1c" }}
                 />
               </ListItemButton>
             </List>

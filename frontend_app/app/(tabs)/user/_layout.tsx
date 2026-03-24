@@ -8,7 +8,8 @@ export default function UserLayout() {
         headerShown: false,
       }}
     >
-      <Stack.Screen name="[userId]" />
+      <Stack.Screen name="[userId]/index" />
+      <Stack.Screen name="[userId]/settings" />
     </Stack>
   );
 }

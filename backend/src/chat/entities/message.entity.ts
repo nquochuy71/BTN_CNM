@@ -1,6 +1,5 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document, Types } from 'mongoose';
-import { Account } from 'src/account/entities/account.entity';
 
 export type MessageDocument = Message & Document;
 
@@ -11,7 +10,17 @@ export enum MessageType {
   FILE = 'FILE',
   SYSTEM = 'SYSTEM', // Thông báo hệ thống (vd: X đã tham gia nhóm)
   POST = 'POST', // Bài viết được chia sẻ
-  EMOJI = 'EMOJI', // Quick reaction emoji
+  EMOJI = 'EMOJI', // Emoji nhanh (quick reaction)
+  STORY_REPLY = 'STORY_REPLY', // Trả lời story
+  CHATBOT = 'CHATBOT', // Tin nhắn từ AI chatbot
+  CALL = 'CALL', // Cuộc gọi (voice/video call log)
+}
+
+export enum CallStatus {
+  MISSED = 'MISSED', // Cuộc gọi nhỡ (không ai nhấc máy)
+  CANCELLED = 'CANCELLED', // Người gọi hủy trước khi có người nhấc
+  REJECTED = 'REJECTED', // Người nhận từ chối cuộc gọi
+  ENDED = 'ENDED', // Cuộc gọi kết thúc bình thường
 }
 
 export enum MessageStatus {
@@ -26,6 +35,7 @@ export enum EmotionType {
   FUNNY = 'FUNNY',
   SAD = 'SAD',
   ANGRY = 'ANGRY',
+  WOW = 'WOW',
 }
 
 @Schema({ timestamps: true })
@@ -34,19 +44,21 @@ export class Message {
   conversationId: Types.ObjectId;
 
   @Prop({ type: Types.ObjectId, ref: 'Account', required: true })
-  senderId: Types.ObjectId;
+  senderId: Types.ObjectId; // For CHATBOT type, this is the user who triggered the bot
 
   @Prop({ type: String, enum: MessageType, default: MessageType.TEXT })
   type: MessageType;
 
-  @Prop({ type: String, required: true, maxlength: 5000 })
+  @Prop({ type: String, required: false, default: '', maxlength: 5000 })
   content: string; // Nội dung text hoặc URL của file/image (max 5000 chars)
 
-  @Prop({ type: [{ userId: Types.ObjectId, emotionType: String }], default: [] })
-  emotions?: {
-    userId: Types.ObjectId;
-    emotionType: EmotionType; // Loại cảm xúc, ví dụ: 'LIKE', 'LOVE', 'FUNNY', 'SAD', 'ANGRY'
-  }[];
+  @Prop({ type: [{ userId: Types.ObjectId, emotionType: String }] })
+  emotions?: [
+    {
+      userId: Types.ObjectId;
+      emotionType: EmotionType; // Loại cảm xúc, ví dụ: 'LIKE', 'LOVE', 'FUNNY', 'SAD', 'ANGRY'
+    },
+  ];
 
   @Prop({
     type: [
@@ -71,14 +83,49 @@ export class Message {
   @Prop({ type: Types.ObjectId, ref: 'Post' })
   postId?: Types.ObjectId; // ID của bài viết được chia sẻ (cho type=POST)
 
+  @Prop({ type: [{ type: Types.ObjectId, ref: 'Post' }], default: [] })
+  postIdsRecommendationfromAI?: Types.ObjectId[]; // Danh sách posts được AI gợi ý (cho type=CHATBOT)
+
+  // Story reply data (cho type=STORY_REPLY)
+  @Prop({
+    type: {
+      storyId: String,
+      storyMediaUrl: String,
+      storyOwnerId: String,
+      storyOwnerName: String,
+      storyCaption: String,
+    },
+  })
+  storyReply?: {
+    storyId: string;
+    storyMediaUrl: string;
+    storyOwnerId: string;
+    storyOwnerName: string;
+    storyCaption?: string;
+  };
+
   // @Prop({ type: Object })
   // postData?: any; // Dữ liệu bài viết được cache (để hiển thị nhanh)
 
+  @Prop({ type: Number })
+  emojiSize?: number; // Size của emoji (24-64px) cho type=EMOJI
+
+  // Call data (cho type=CALL)
+  @Prop({
+    type: {
+      callType: { type: String, enum: ['video', 'audio'] },
+      callStatus: { type: String, enum: ['MISSED', 'CANCELLED', 'REJECTED', 'ENDED'] },
+      callDuration: Number, // Thời lượng cuộc gọi (giây), chỉ có khi callStatus=ENDED
+    },
+  })
+  callData?: {
+    callType: 'video' | 'audio';
+    callStatus: 'MISSED' | 'CANCELLED' | 'REJECTED' | 'ENDED';
+    callDuration?: number;
+  };
+
   @Prop({ type: String, enum: MessageStatus, default: MessageStatus.SENT })
   status: MessageStatus;
-
-  @Prop({ type: [{ type: Types.ObjectId, ref: Account.name }], default: [] })
-  readBy: Types.ObjectId[]; // Danh sách user đã đọc
 
   @Prop({ type: Date, default: Date.now })
   createdAt: Date;
@@ -90,24 +137,22 @@ export class Message {
   @Prop({ type: Boolean, default: false })
   isEdited: boolean;
 
-  @Prop({ type: Number })
-  emojiSize?: number; // Size của emoji (24-64px) tính từ thời gian hold
-
-  // Thu hồi tin nhắn
-  @Prop({ type: [Types.ObjectId], ref: 'Account', default: [] })
-  hiddenFor?: Types.ObjectId[]; // Danh sách user đã ẩn tin nhắn này (thu hồi phía mình)
-
-  @Prop({ type: Boolean, default: false })
-  isRecalled: boolean; // Tin nhắn đã bị thu hồi với mọi người
-
-  @Prop({ type: Types.ObjectId, ref: 'Account' })
-  recalledBy?: Types.ObjectId; // Ai đã thu hồi tin nhắn
-
-  @Prop({ type: Date })
-  recalledAt?: Date; // Thời gian thu hồi
-
   @Prop({ type: Date })
   deletedAt?: Date;
+
+  // Thu hồi tin nhắn (recall) - khác với xóa (delete)
+  @Prop({ type: Boolean, default: false })
+  isRecalled: boolean;
+
+  @Prop({ type: Types.ObjectId, ref: 'Account' })
+  recalledBy?: Types.ObjectId; // Người thu hồi tin nhắn
+
+  @Prop({ type: Date })
+  recalledAt?: Date; // Thời điểm thu hồi
+
+  // Ẩn tin nhắn với những user cụ thể (thu hồi phía mình)
+  @Prop({ type: [{ type: Types.ObjectId, ref: 'Account' }], default: [] })
+  hiddenFor?: Types.ObjectId[]; // Danh sách userId đã ẩn tin nhắn này
 }
 
 export const MessageSchema = SchemaFactory.createForClass(Message);
