@@ -35,10 +35,19 @@ type UserRef = {
   avatar?: string;
 };
 
+type ReplyTarget = {
+  commentId: string;
+  authorName: string;
+  authorId?: string;
+  authorMention: string;
+};
+
 type CommentItem = {
   _id: string;
   postId: string;
+  parentId?: string | null;
   userId: UserRef;
+  mentionUserId?: string;
   content?: string;
   media?: Array<{ mediaType: 'IMAGE' | 'VIDEO'; url: string }>;
   totalReplies?: number;
@@ -90,6 +99,7 @@ export default function PostDetailScreen() {
 
   const [commentInput, setCommentInput] = useState('');
   const [submittingComment, setSubmittingComment] = useState(false);
+  const [replyTarget, setReplyTarget] = useState<ReplyTarget | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [reactionPickerVisible, setReactionPickerVisible] = useState(false);
   const [reactionPickerPosition, setReactionPickerPosition] = useState<{ x: number; y: number; anchorBottomY?: number }>({
@@ -395,10 +405,190 @@ export default function PostDetailScreen() {
   };
 
   const getDisplayName = (user: UserRef) => {
+    if (user?._id && authUser?._id && user._id === authUser._id) {
+      return 'Bạn';
+    }
+
     const fullName = `${user?.firstName ?? ''} ${user?.lastName ?? ''}`.trim();
     if (fullName) return fullName;
     if (user?.username) return user.username;
     return 'Người dùng';
+  };
+
+  const getMentionKey = (user?: UserRef) => {
+    if (!user) return 'user';
+    if (user.username && user.username.trim()) return user.username.trim();
+    const fullName = `${user.firstName || ''}${user.lastName || ''}`.replace(/\s+/g, '');
+    return fullName || 'user';
+  };
+
+  const normalizeMentionToken = (value: string) => value.replace(/^@/, '').replace(/\s+/g, '').toLowerCase();
+
+  const getMentionKeysForUser = (user?: UserRef) => {
+    if (!user) return [];
+
+    const keys = new Set<string>();
+    const username = (user.username || '').trim();
+    const firstName = (user.firstName || '').trim();
+    const lastName = (user.lastName || '').trim();
+
+    if (username) keys.add(normalizeMentionToken(username));
+    if (firstName || lastName) {
+      keys.add(normalizeMentionToken(`${firstName}${lastName}`));
+      keys.add(normalizeMentionToken(`${lastName}${firstName}`));
+    }
+
+    return Array.from(keys).filter(Boolean);
+  };
+
+  const mentionUserByKey = useMemo(() => {
+    const map = new Map<string, UserRef>();
+
+    const registerUser = (user?: UserRef) => {
+      if (!user?._id) return;
+      const keys = getMentionKeysForUser(user);
+      keys.forEach((key) => {
+        if (!map.has(key)) {
+          map.set(key, user);
+        }
+      });
+    };
+
+    registerUser(post?.userId as unknown as UserRef | undefined);
+    comments.forEach((comment) => {
+      registerUser(comment.userId);
+      (repliesByComment[comment._id] || []).forEach((reply) => registerUser(reply.userId));
+    });
+
+    return map;
+  }, [comments, post?.userId, repliesByComment]);
+
+  const userById = useMemo(() => {
+    const map = new Map<string, UserRef>();
+
+    const registerUser = (user?: UserRef) => {
+      if (!user?._id) return;
+      if (!map.has(user._id)) {
+        map.set(user._id, user);
+      }
+    };
+
+    registerUser(post?.userId as unknown as UserRef | undefined);
+    comments.forEach((comment) => {
+      registerUser(comment.userId);
+      (repliesByComment[comment._id] || []).forEach((reply) => registerUser(reply.userId));
+    });
+
+    return map;
+  }, [comments, post?.userId, repliesByComment]);
+
+  const getInitials = (user?: UserRef) => {
+    const first = user?.firstName?.trim() || '';
+    const last = user?.lastName?.trim() || '';
+    const initials = `${first.charAt(0)}${last.charAt(0)}`.toUpperCase();
+
+    if (initials.trim()) return initials;
+
+    const username = user?.username?.trim() || 'U';
+    return username.slice(0, 2).toUpperCase();
+  };
+
+  const getAvatarUri = (user?: UserRef, size: number = 64) => {
+    if (user?.avatar && user.avatar.trim()) {
+      return user.avatar;
+    }
+
+    const seed = user?._id || user?.username || `${user?.firstName || ''}${user?.lastName || ''}` || 'user';
+    return `https://api.dicebear.com/7.x/avataaars/png?seed=${encodeURIComponent(seed)}&size=${size}`;
+  };
+
+  const navigateToUserProfile = (userId?: string) => {
+    if (!userId) return;
+    if (authUser?._id && userId === authUser._id) {
+      router.push('/(tabs)/user/me' as any);
+      return;
+    }
+
+    router.push({
+      pathname: '/(tabs)/user/[userId]',
+      params: { userId },
+    } as any);
+  };
+
+  const renderAvatar = (user: UserRef | undefined, size: number, style?: any) => {
+    if (user?.avatar && user.avatar.trim()) {
+      return (
+        <Image
+          source={{ uri: user.avatar }}
+          style={[{ width: size, height: size, borderRadius: size / 2 }, style]}
+        />
+      );
+    }
+
+    return (
+      <View
+        style={[
+          {
+            width: size,
+            height: size,
+            borderRadius: size / 2,
+            backgroundColor: '#0084ff',
+            alignItems: 'center',
+            justifyContent: 'center',
+          },
+          style,
+        ]}
+      >
+        <Text style={{ color: '#fff', fontWeight: '700', fontSize: Math.max(10, Math.floor(size * 0.38)) }}>
+          {getInitials(user)}
+        </Text>
+      </View>
+    );
+  };
+
+  const resolveMentionUser = (item: CommentItem, mentionToken: string, fallbackMentionUser?: UserRef) => {
+    if (item.mentionUserId) {
+      const explicitUser = userById.get(item.mentionUserId);
+      if (explicitUser) return explicitUser;
+
+      if (authUser?._id && item.mentionUserId === authUser._id) {
+        return {
+          _id: authUser._id,
+          firstName: authUser.firstName,
+          lastName: authUser.lastName,
+          username: authUser.username,
+          avatar: authUser.avatar,
+        };
+      }
+    }
+
+    const key = normalizeMentionToken(mentionToken);
+    return mentionUserByKey.get(key) || fallbackMentionUser;
+  };
+
+  const renderCommentContent = (item: CommentItem, fallbackMentionUser?: UserRef) => {
+    const text = item.content || '';
+    const match = text.match(/^@([^\s]+)\s+(.*)$/s);
+
+    if (!match) {
+      return <Text style={[styles.commentText, { color: isDark ? '#e2e2e2' : '#222' }]}>{text}</Text>;
+    }
+
+    const mentionToken = match[1];
+    const remaining = match[2] || '';
+    const mentionUser = resolveMentionUser(item, mentionToken, fallbackMentionUser);
+
+    return (
+      <Text style={[styles.commentText, { color: isDark ? '#e2e2e2' : '#222' }]}>
+        <Text
+          style={styles.mentionText}
+          onPress={() => navigateToUserProfile(mentionUser?._id)}
+        >
+          @{mentionToken}
+        </Text>
+        {remaining ? ` ${remaining}` : ''}
+      </Text>
+    );
   };
 
   const handleToggleReplies = async (comment: CommentItem) => {
@@ -435,9 +625,18 @@ export default function PostDetailScreen() {
     if (!content || !postId || submittingComment) return;
 
     const optimisticId = `temp-${Date.now()}`;
+    const replyParentId = replyTarget?.commentId;
+    const mentionPrefix = replyTarget ? `@${replyTarget.authorMention}` : '';
+    const payloadContent = replyTarget
+      ? content.startsWith(`${mentionPrefix} `) || content === mentionPrefix
+        ? content
+        : `${mentionPrefix} ${content}`
+      : content;
     const optimisticComment: CommentItem = {
       _id: optimisticId,
       postId,
+      parentId: replyParentId || null,
+      mentionUserId: replyTarget?.authorId,
       userId: {
         _id: authUser?._id || 'me',
         firstName: authUser?.firstName,
@@ -445,7 +644,7 @@ export default function PostDetailScreen() {
         username: authUser?.username,
         avatar: authUser?.avatar,
       },
-      content,
+      content: payloadContent,
       media: [],
       createdAt: new Date().toISOString(),
       totalReplies: 0,
@@ -454,7 +653,25 @@ export default function PostDetailScreen() {
 
     setSubmittingComment(true);
     setCommentInput('');
-    setComments((prev) => [optimisticComment, ...prev]);
+    setReplyTarget(null);
+
+    if (replyParentId) {
+      setExpandedReplies((prev) => ({ ...prev, [replyParentId]: true }));
+      setRepliesByComment((prev) => ({
+        ...prev,
+        [replyParentId]: [...(prev[replyParentId] || []), optimisticComment],
+      }));
+      setComments((prev) =>
+        prev.map((comment) =>
+          comment._id === replyParentId
+            ? { ...comment, totalReplies: (comment.totalReplies || 0) + 1 }
+            : comment
+        )
+      );
+    } else {
+      setComments((prev) => [optimisticComment, ...prev]);
+    }
+
     setPost((prev) =>
       prev
         ? {
@@ -475,24 +692,58 @@ export default function PostDetailScreen() {
     try {
       const created = await commentService.create({
         postId,
-        content,
+        parentId: replyParentId,
+        content: payloadContent,
         media: [],
       });
 
-      setComments((prev) =>
-        prev.map((comment) =>
-          comment._id === optimisticId
-            ? {
-                ...created,
-                isOptimistic: false,
-                totalLikes: created?.totalLikes || 0,
-                reactInfo: { isReact: false, type: null },
-              }
-            : comment
-        )
-      );
+      if (replyParentId) {
+        setRepliesByComment((prev) => ({
+          ...prev,
+          [replyParentId]: (prev[replyParentId] || []).map((reply) =>
+            reply._id === optimisticId
+              ? {
+                  ...created,
+                  parentId: replyParentId,
+                  mentionUserId: replyTarget?.authorId,
+                  isOptimistic: false,
+                  totalLikes: created?.totalLikes || 0,
+                  reactInfo: { isReact: false, type: null },
+                }
+              : reply
+          ),
+        }));
+      } else {
+        setComments((prev) =>
+          prev.map((comment) =>
+            comment._id === optimisticId
+              ? {
+                  ...created,
+                  isOptimistic: false,
+                  totalLikes: created?.totalLikes || 0,
+                  reactInfo: { isReact: false, type: null },
+                }
+              : comment
+          )
+        );
+      }
     } catch (error) {
-      setComments((prev) => prev.filter((comment) => comment._id !== optimisticId));
+      if (replyParentId) {
+        setRepliesByComment((prev) => ({
+          ...prev,
+          [replyParentId]: (prev[replyParentId] || []).filter((reply) => reply._id !== optimisticId),
+        }));
+        setComments((prev) =>
+          prev.map((comment) =>
+            comment._id === replyParentId
+              ? { ...comment, totalReplies: Math.max((comment.totalReplies || 1) - 1, 0) }
+              : comment
+          )
+        );
+      } else {
+        setComments((prev) => prev.filter((comment) => comment._id !== optimisticId));
+      }
+
       setPost((prev) =>
         prev
           ? {
@@ -511,6 +762,16 @@ export default function PostDetailScreen() {
       }
 
       setCommentInput(content);
+      setReplyTarget(
+        replyParentId
+          ? {
+              commentId: replyParentId,
+              authorName: replyTarget?.authorName || 'người dùng',
+              authorId: replyTarget?.authorId,
+              authorMention: replyTarget?.authorMention || 'user',
+            }
+          : null
+      );
       console.error('[PostDetail] create comment error', error);
     } finally {
       setSubmittingComment(false);
@@ -519,17 +780,19 @@ export default function PostDetailScreen() {
 
   const renderReplyItem = (parentCommentId: string) => ({ item }: { item: CommentItem }) => {
     const reactionVisual = getCommentReactionVisual(item.reactInfo);
+    const parentComment = comments.find((comment) => comment._id === parentCommentId);
 
     return (
       <View style={styles.replyItemRow}>
-        <Image
-          source={{ uri: item.userId?.avatar || 'https://via.placeholder.com/32' }}
-          style={styles.replyAvatar}
-        />
+        {renderAvatar(item.userId, 32, styles.replyAvatar)}
         <View style={styles.replyBody}>
           <View style={[styles.commentBubble, { backgroundColor: isDark ? '#2a2a2a' : '#f2f3f5' }]}>
-            <Text style={[styles.commentAuthor, { color: isDark ? '#fff' : '#000' }]}>{getDisplayName(item.userId)}</Text>
-            <Text style={[styles.commentText, { color: isDark ? '#e2e2e2' : '#222' }]}>{item.content || ''}</Text>
+            <TouchableOpacity
+              onPress={() => navigateToUserProfile(item.userId?._id)}
+            >
+              <Text style={[styles.commentAuthor, styles.commentAuthorLink, { color: isDark ? '#fff' : '#000' }]}>{getDisplayName(item.userId)}</Text>
+            </TouchableOpacity>
+            {renderCommentContent(item, parentComment?.userId)}
           </View>
           <View style={styles.commentMetaRow}>
             <Text style={[styles.commentMetaText, { color: isDark ? '#999' : '#777' }]}>{formatTime(item.createdAt)}</Text>
@@ -555,7 +818,19 @@ export default function PostDetailScreen() {
               <Text style={[styles.commentMetaAction, { color: reactionVisual.color }]}>{reactionVisual.label}</Text>
             </TouchableOpacity>
             <TouchableOpacity>
-              <Text style={[styles.commentMetaAction, { color: isDark ? '#999' : '#666' }]}>Reply</Text>
+              <Text
+                style={[styles.commentMetaAction, { color: isDark ? '#999' : '#666' }]}
+                onPress={() =>
+                  setReplyTarget({
+                    commentId: parentCommentId,
+                    authorName: getDisplayName(item.userId),
+                    authorId: item.userId?._id,
+                    authorMention: getMentionKey(item.userId),
+                  })
+                }
+              >
+                Reply
+              </Text>
             </TouchableOpacity>
             <Text style={[styles.commentMetaText, { color: isDark ? '#999' : '#777' }]}>{item.totalLikes || 0}</Text>
           </View>
@@ -572,14 +847,15 @@ export default function PostDetailScreen() {
 
     return (
       <View style={styles.commentItemContainer}>
-        <Image
-          source={{ uri: item.userId?.avatar || 'https://via.placeholder.com/36' }}
-          style={styles.commentAvatar}
-        />
+        {renderAvatar(item.userId, 36, styles.commentAvatar)}
         <View style={styles.commentMainBody}>
           <View style={[styles.commentBubble, { backgroundColor: isDark ? '#2f2f2f' : '#f2f3f5' }]}>
-            <Text style={[styles.commentAuthor, { color: isDark ? '#fff' : '#000' }]}>{getDisplayName(item.userId)}</Text>
-            <Text style={[styles.commentText, { color: isDark ? '#e2e2e2' : '#222' }]}>{item.content || ''}</Text>
+            <TouchableOpacity
+              onPress={() => navigateToUserProfile(item.userId?._id)}
+            >
+              <Text style={[styles.commentAuthor, styles.commentAuthorLink, { color: isDark ? '#fff' : '#000' }]}>{getDisplayName(item.userId)}</Text>
+            </TouchableOpacity>
+            {renderCommentContent(item)}
           </View>
 
           <View style={styles.commentMetaRow}>
@@ -606,7 +882,19 @@ export default function PostDetailScreen() {
               <Text style={[styles.commentMetaAction, { color: reactionVisual.color }]}>{reactionVisual.label}</Text>
             </TouchableOpacity>
             <TouchableOpacity>
-              <Text style={[styles.commentMetaAction, { color: isDark ? '#999' : '#666' }]}>Reply</Text>
+              <Text
+                style={[styles.commentMetaAction, { color: isDark ? '#999' : '#666' }]}
+                onPress={() =>
+                  setReplyTarget({
+                    commentId: item._id,
+                    authorName: getDisplayName(item.userId),
+                    authorId: item.userId?._id,
+                    authorMention: getMentionKey(item.userId),
+                  })
+                }
+              >
+                Reply
+              </Text>
             </TouchableOpacity>
             <Text style={[styles.commentMetaText, { color: isDark ? '#999' : '#777' }]}>{item.totalLikes || 0}</Text>
             {item.isOptimistic && (
@@ -749,11 +1037,27 @@ export default function PostDetailScreen() {
         />
 
         <View style={[styles.inputContainer, { backgroundColor: isDark ? '#121212' : '#fff', borderTopColor: isDark ? '#252525' : '#e7e7e7' }]}>
+          {replyTarget && (
+            <View style={[styles.replyTargetBar, { backgroundColor: isDark ? '#1d2b36' : '#e8f3ff' }]}>
+              {renderAvatar(comments.find((comment) => comment._id === replyTarget.commentId)?.userId, 24, styles.replyTargetAvatar)}
+              <TouchableOpacity
+                onPress={() => navigateToUserProfile(replyTarget.authorId)}
+                style={styles.replyTargetNameButton}
+              >
+                <Text style={[styles.replyTargetText, { color: isDark ? '#8ac6ff' : '#0b66c3' }]}>
+                  Đang trả lời @{replyTarget.authorMention}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => setReplyTarget(null)}>
+                <Ionicons name="close" size={16} color={isDark ? '#8ac6ff' : '#0b66c3'} />
+              </TouchableOpacity>
+            </View>
+          )}
           <TextInput
             style={[styles.input, { backgroundColor: isDark ? '#232323' : '#f2f3f5', color: isDark ? '#fff' : '#000' }]}
             value={commentInput}
             onChangeText={setCommentInput}
-            placeholder="Viết bình luận..."
+            placeholder={replyTarget ? `Trả lời @${replyTarget.authorName}...` : 'Viết bình luận...'}
             placeholderTextColor={isDark ? '#777' : '#999'}
             multiline
             maxLength={500}
@@ -882,8 +1186,8 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   commentItemContainer: {
-    flex: 1,
     flexDirection: 'row',
+    alignItems: 'flex-start',
     paddingHorizontal: 12,
     marginBottom: 14,
   },
@@ -895,6 +1199,7 @@ const styles = StyleSheet.create({
   },
   commentMainBody: {
     flex: 1,
+    minWidth: 0,
   },
   commentBubble: {
     borderRadius: 12,
@@ -905,6 +1210,9 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     marginBottom: 3,
+  },
+  commentAuthorLink: {
+    textDecorationLine: 'underline',
   },
   commentText: {
     fontSize: 14,
@@ -918,6 +1226,11 @@ const styles = StyleSheet.create({
   },
   commentMetaText: {
     fontSize: 12,
+  },
+  mentionText: {
+    color: '#0084ff',
+    fontWeight: '700',
+    textDecorationLine: 'underline',
   },
   commentMetaAction: {
     fontSize: 12,
@@ -938,6 +1251,7 @@ const styles = StyleSheet.create({
   replyItemRow: {
     marginTop: 8,
     flexDirection: 'row',
+    alignItems: 'flex-start',
     paddingLeft: 4,
   },
   replyAvatar: {
@@ -948,6 +1262,7 @@ const styles = StyleSheet.create({
   },
   replyBody: {
     flex: 1,
+    minWidth: 0,
   },
   inputContainer: {
     borderTopWidth: 1,
@@ -955,6 +1270,30 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     flexDirection: 'row',
     alignItems: 'flex-end',
+    flexWrap: 'wrap',
+  },
+  replyTargetBar: {
+    width: '100%',
+    marginBottom: 8,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  replyTargetAvatar: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    marginRight: 8,
+  },
+  replyTargetNameButton: {
+    flex: 1,
+  },
+  replyTargetText: {
+    fontSize: 12,
+    fontWeight: '600',
   },
   input: {
     flex: 1,
