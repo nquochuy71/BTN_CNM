@@ -74,10 +74,36 @@ class ReactionService extends BaseService<any> {
      * Get reactions summary for post
      * Backend: GET /reaction/post/:postId
      */
-    async getPostReactions(postId: string) {
+    async getPostReactions(postId: string, page: number = 1, limit: number = 30) {
         const axiosClient = require('../api/axiosClient').default;
-        const response = await axiosClient.get(`${this.endpoint}/post/${postId}`);
-        return response?.data?.data || response?.data || response;
+        const response = await axiosClient.get(`${this.endpoint}/post/${postId}`, {
+            params: { page, limit },
+        });
+
+        const payload = response?.data ? response.data : response;
+        const source = payload?.data && (Array.isArray(payload.data) || payload.data?.data || payload.data?.counts)
+            ? payload.data
+            : payload;
+
+        if (Array.isArray(source)) {
+            return {
+                data: source,
+                counts: { LIKE: 0, LOVE: 0, HAHA: 0, WOW: 0, SAD: 0, ANGRY: 0 },
+                pagination: { page, limit, total: source.length, totalPages: 1 },
+            };
+        }
+
+        const list = Array.isArray(source?.data)
+            ? source.data
+            : Array.isArray(source?.reactions)
+                ? source.reactions
+                : [];
+
+        return {
+            ...source,
+            data: list,
+            counts: source?.counts || { LIKE: 0, LOVE: 0, HAHA: 0, WOW: 0, SAD: 0, ANGRY: 0 },
+        };
     }
 
     /**

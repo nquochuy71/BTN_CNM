@@ -81,9 +81,11 @@ type ReactionActor = {
 };
 
 type ReactionDetailsPayload = {
-  data: any[];
+  data: ReactionActor[];
   counts: Record<ReactionType, number>;
 };
+
+type ReactionFilter = 'ALL' | ReactionType;
 
 const COMMENT_LIMIT = 10;
 const REPLY_LIMIT = 5;
@@ -123,6 +125,7 @@ export default function PostDetailScreen() {
   const [reactionDetailsVisible, setReactionDetailsVisible] = useState(false);
   const [reactionDetailsLoading, setReactionDetailsLoading] = useState(false);
   const [reactionDetailsTitle, setReactionDetailsTitle] = useState('Tương tác');
+  const [reactionFilter, setReactionFilter] = useState<ReactionFilter>('ALL');
   const [reactionDetailsCounts, setReactionDetailsCounts] = useState<Record<ReactionType, number>>({
     LIKE: 0,
     LOVE: 0,
@@ -223,7 +226,7 @@ export default function PostDetailScreen() {
     }
   };
 
-  const normalizeReactionDetails = (payload: any): ReactionDetailsPayload => {
+  const normalizeReactionDetails = useCallback((payload: any, fallbackIdPrefix: string): ReactionDetailsPayload => {
     const defaultCounts: Record<ReactionType, number> = {
       LIKE: 0,
       LOVE: 0,
@@ -245,14 +248,60 @@ export default function PostDetailScreen() {
           ? source.reactions
           : [];
 
+    const actors: ReactionActor[] = list.map((item: any, index: number) => {
+      const rawUser = item?.userId || item?.user || null;
+      const userObj = rawUser && typeof rawUser === 'object'
+        ? rawUser
+        : rawUser
+          ? { _id: String(rawUser) }
+          : undefined;
+
+      return {
+        _id: item?._id || `${fallbackIdPrefix}-${index}`,
+        type: (item?.type || 'LIKE') as ReactionType,
+        userId: userObj,
+      };
+    });
+
+    const countedFromActors: Record<ReactionType, number> = {
+      LIKE: 0,
+      LOVE: 0,
+      HAHA: 0,
+      WOW: 0,
+      SAD: 0,
+      ANGRY: 0,
+    };
+    actors.forEach((actor) => {
+      countedFromActors[actor.type] = (countedFromActors[actor.type] || 0) + 1;
+    });
+
+    const serverCounts = {
+      ...defaultCounts,
+      ...(source?.counts || {}),
+    };
+
     return {
-      data: list,
+      data: actors,
       counts: {
-        ...defaultCounts,
-        ...(source?.counts || {}),
+        LIKE: Math.max(serverCounts.LIKE || 0, countedFromActors.LIKE || 0),
+        LOVE: Math.max(serverCounts.LOVE || 0, countedFromActors.LOVE || 0),
+        HAHA: Math.max(serverCounts.HAHA || 0, countedFromActors.HAHA || 0),
+        WOW: Math.max(serverCounts.WOW || 0, countedFromActors.WOW || 0),
+        SAD: Math.max(serverCounts.SAD || 0, countedFromActors.SAD || 0),
+        ANGRY: Math.max(serverCounts.ANGRY || 0, countedFromActors.ANGRY || 0),
       },
     };
-  };
+  }, []);
+
+  const filteredReactionActors = useMemo(() => {
+    if (reactionFilter === 'ALL') return reactionDetailsActors;
+    return reactionDetailsActors.filter((actor) => actor.type === reactionFilter);
+  }, [reactionDetailsActors, reactionFilter]);
+
+  const totalReactionCount = useMemo(
+    () => Object.values(reactionDetailsCounts).reduce((sum, n) => sum + (n || 0), 0),
+    [reactionDetailsCounts]
+  );
 
   const enrichCommentsWithReactionsSummary = useCallback(async (items: CommentItem[]) => {
     if (!items.length) return items;
@@ -339,28 +388,15 @@ export default function PostDetailScreen() {
   const openCommentReactionDetails = useCallback(async (comment: CommentItem, parentId?: string) => {
     setReactionDetailsVisible(true);
     setReactionDetailsLoading(true);
+    setReactionFilter('ALL');
     setReactionDetailsTitle(`Tương tác (${comment.totalLikes || 0})`);
 
     try {
       const details = await reactionService.getCommentReactions(comment._id, 1, 50);
-      const normalized = normalizeReactionDetails(details);
-      const data = normalized.data.map((item: any, index: number) => {
-        const rawUser = item?.userId || item?.user || null;
-        const userObj = rawUser && typeof rawUser === 'object'
-          ? rawUser
-          : rawUser
-            ? { _id: String(rawUser) }
-            : undefined;
-
-        return {
-          _id: item?._id || `${comment._id}-reactor-${index}`,
-          type: (item?.type || 'LIKE') as ReactionType,
-          userId: userObj,
-        } as ReactionActor;
-      });
+      const normalized = normalizeReactionDetails(details, `${comment._id}-reactor`);
 
       setReactionDetailsCounts(normalized.counts);
-      setReactionDetailsActors(data);
+      setReactionDetailsActors(normalized.data);
       await syncCommentReactionSummary(comment._id, parentId);
     } catch {
       setReactionDetailsCounts({ LIKE: 0, LOVE: 0, HAHA: 0, WOW: 0, SAD: 0, ANGRY: 0 });
@@ -368,7 +404,55 @@ export default function PostDetailScreen() {
     } finally {
       setReactionDetailsLoading(false);
     }
-  }, [syncCommentReactionSummary]);
+  }, [normalizeReactionDetails, syncCommentReactionSummary]);
+
+  const syncPostTopReactions = useCallback(async () => {
+    if (!postId) return;
+
+    try {
+      const summary = await reactionService.getFactorReactionsSummary('POST', [postId]);
+      const summaryItem = summary?.[postId];
+      if (!summaryItem) return;
+
+      setPost((prev) =>
+        prev
+          ? {
+              ...prev,
+              topReactions: Array.isArray(summaryItem.topReactions) ? summaryItem.topReactions : prev.topReactions,
+              reactInfo: {
+                isReact: !!summaryItem.userReaction,
+                type: summaryItem.userReaction || null,
+              },
+            }
+          : prev
+      );
+    } catch {
+      // ignore summary sync errors
+    }
+  }, [postId]);
+
+  const openPostReactionDetails = useCallback(async () => {
+    if (!post?._id) return;
+
+    setReactionDetailsVisible(true);
+    setReactionDetailsLoading(true);
+    setReactionFilter('ALL');
+    setReactionDetailsTitle(`Tương tác bài viết (${post.totalReacts || 0})`);
+
+    try {
+      const details = await reactionService.getPostReactions(post._id, 1, 80);
+      const normalized = normalizeReactionDetails(details, `${post._id}-reactor`);
+
+      setReactionDetailsCounts(normalized.counts);
+      setReactionDetailsActors(normalized.data);
+      await syncPostTopReactions();
+    } catch {
+      setReactionDetailsCounts({ LIKE: 0, LOVE: 0, HAHA: 0, WOW: 0, SAD: 0, ANGRY: 0 });
+      setReactionDetailsActors([]);
+    } finally {
+      setReactionDetailsLoading(false);
+    }
+  }, [normalizeReactionDetails, post, syncPostTopReactions]);
 
   const getCurrentCommentByTarget = useCallback(
     (commentId: string, parentId?: string) => {
@@ -473,6 +557,22 @@ export default function PostDetailScreen() {
     try {
       const response = await postService.getOne(postId);
       setPost(response);
+      const summary = await reactionService.getFactorReactionsSummary('POST', [postId]);
+      const summaryItem = summary?.[postId];
+      if (summaryItem) {
+        setPost((prev) =>
+          prev
+            ? {
+                ...prev,
+                topReactions: Array.isArray(summaryItem.topReactions) ? summaryItem.topReactions : prev.topReactions,
+                reactInfo: {
+                  isReact: !!summaryItem.userReaction,
+                  type: summaryItem.userReaction || null,
+                },
+              }
+            : prev
+        );
+      }
     } catch (error: any) {
       const message = error?.response?.data?.message || error?.message || 'Không tải được bài viết';
       setPostError(message);
@@ -1113,6 +1213,19 @@ export default function PostDetailScreen() {
           <Image source={{ uri: post.media[0].url }} style={styles.postImage} resizeMode="cover" />
         )}
 
+        {!!post?.topReactions?.length && (
+          <TouchableOpacity onPress={openPostReactionDetails} activeOpacity={0.75}>
+            <View style={styles.reactionSummaryRow}>
+              {post.topReactions.slice(0, 3).map((reaction) => (
+                <View key={`post-top-${reaction.type}`} style={[styles.reactionSummaryChip, { backgroundColor: isDark ? '#222' : '#eef2f7' }]}>
+                  <Text style={styles.reactionSummaryEmoji}>{getReactionEmoji(reaction.type)}</Text>
+                  <Text style={[styles.reactionSummaryCount, { color: isDark ? '#ddd' : '#333' }]}>{reaction.count}</Text>
+                </View>
+              ))}
+            </View>
+          </TouchableOpacity>
+        )}
+
         <View style={[styles.postStatsRow, { borderTopColor: isDark ? '#333' : '#e6e6e6' }]}>
           <Text style={[styles.postStatText, { color: isDark ? '#aaa' : '#666' }]}>{post?.totalReacts || 0} reactions</Text>
           <Text style={[styles.postStatText, { color: isDark ? '#aaa' : '#666' }]}>{post?.totalComments || 0} comments</Text>
@@ -1283,11 +1396,29 @@ export default function PostDetailScreen() {
               </View>
 
               <View style={styles.reactionCountsRow}>
+                <TouchableOpacity
+                  style={[
+                    styles.reactionCountChip,
+                    { backgroundColor: reactionFilter === 'ALL' ? '#0084ff' : isDark ? '#232323' : '#f0f2f5' },
+                  ]}
+                  onPress={() => setReactionFilter('ALL')}
+                  activeOpacity={0.8}
+                >
+                  <Text style={[styles.reactionCountChipText, { color: reactionFilter === 'ALL' ? '#fff' : isDark ? '#ddd' : '#333' }]}>Tất cả {totalReactionCount}</Text>
+                </TouchableOpacity>
                 {(['LIKE', 'LOVE', 'HAHA', 'WOW', 'SAD', 'ANGRY'] as ReactionType[]).map((type) => (
-                  <View key={type} style={[styles.reactionCountChip, { backgroundColor: isDark ? '#232323' : '#f0f2f5' }]}>
+                  <TouchableOpacity
+                    key={type}
+                    style={[
+                      styles.reactionCountChip,
+                      { backgroundColor: reactionFilter === type ? '#0084ff' : isDark ? '#232323' : '#f0f2f5' },
+                    ]}
+                    onPress={() => setReactionFilter(type)}
+                    activeOpacity={0.8}
+                  >
                     <Text>{getReactionEmoji(type)}</Text>
-                    <Text style={[styles.reactionCountChipText, { color: isDark ? '#ddd' : '#333' }]}>{reactionDetailsCounts[type] || 0}</Text>
-                  </View>
+                    <Text style={[styles.reactionCountChipText, { color: reactionFilter === type ? '#fff' : isDark ? '#ddd' : '#333' }]}>{reactionDetailsCounts[type] || 0}</Text>
+                  </TouchableOpacity>
                 ))}
               </View>
 
@@ -1297,16 +1428,18 @@ export default function PostDetailScreen() {
                 </View>
               ) : (
                 <FlatList
-                  data={reactionDetailsActors}
+                  data={filteredReactionActors}
                   keyExtractor={(item) => item._id}
-                  ListEmptyComponent={<Text style={[styles.reactionModalEmptyText, { color: isDark ? '#aaa' : '#777' }]}>Chưa có dữ liệu người tương tác.</Text>}
+                  ListEmptyComponent={<Text style={[styles.reactionModalEmptyText, { color: isDark ? '#aaa' : '#777' }]}>Không có dữ liệu cho loại reaction này.</Text>}
                   renderItem={({ item }) => (
                     <View style={styles.reactorRow}>
                       {renderAvatar(item.userId, 28, styles.reactorAvatar)}
                       <View style={styles.reactorInfo}>
-                        <Text style={[styles.reactorName, { color: isDark ? '#fff' : '#111' }]}>
-                          {getDisplayName((item.userId || { _id: '' }) as UserRef)}
-                        </Text>
+                        <TouchableOpacity onPress={() => navigateToUserProfile(item.userId?._id)}>
+                          <Text style={[styles.reactorName, styles.reactorNameLink, { color: isDark ? '#fff' : '#111' }]}>
+                            {getDisplayName((item.userId || { _id: '' }) as UserRef)}
+                          </Text>
+                        </TouchableOpacity>
                       </View>
                       <Text style={styles.reactorEmoji}>{getReactionEmoji(item.type)}</Text>
                     </View>
@@ -1644,6 +1777,9 @@ const styles = StyleSheet.create({
   reactorName: {
     fontSize: 14,
     fontWeight: '600',
+  },
+  reactorNameLink: {
+    textDecorationLine: 'underline',
   },
   reactorEmoji: {
     fontSize: 18,
