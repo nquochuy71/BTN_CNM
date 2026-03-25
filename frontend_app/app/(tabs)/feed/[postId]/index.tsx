@@ -5,6 +5,7 @@ import {
   Image,
   KeyboardAvoidingView,
   Platform,
+  RefreshControl,
   StyleSheet,
   Text,
   TextInput,
@@ -89,6 +90,7 @@ export default function PostDetailScreen() {
 
   const [commentInput, setCommentInput] = useState('');
   const [submittingComment, setSubmittingComment] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [reactionPickerVisible, setReactionPickerVisible] = useState(false);
   const [reactionPickerPosition, setReactionPickerPosition] = useState<{ x: number; y: number; anchorBottomY?: number }>({
     x: 0,
@@ -361,6 +363,20 @@ export default function PostDetailScreen() {
     loadPost();
     loadComments(1, false);
   }, [loadPost, loadComments]);
+
+  const handleRefresh = useCallback(async () => {
+    if (isRefreshing) return;
+
+    setIsRefreshing(true);
+    try {
+      setExpandedReplies({});
+      setRepliesByComment({});
+      setRepliesLoading({});
+      await Promise.all([loadPost(), loadComments(1, false)]);
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [isRefreshing, loadComments, loadPost]);
 
   const handleLoadMoreComments = () => {
     if (commentsLoadingMore || !canLoadMore) return;
@@ -715,6 +731,14 @@ export default function PostDetailScreen() {
           contentContainerStyle={styles.listContentContainer}
           onEndReached={handleLoadMoreComments}
           onEndReachedThreshold={0.3}
+          refreshControl={
+            <RefreshControl
+              refreshing={isRefreshing}
+              onRefresh={handleRefresh}
+              tintColor="#0084ff"
+              colors={['#0084ff']}
+            />
+          }
           ListFooterComponent={
             commentsLoadingMore ? (
               <View style={styles.inlineLoadingContainer}>
