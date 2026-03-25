@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -20,9 +20,11 @@ import { vi } from 'date-fns/locale';
 
 import { postService } from '@/src/services/postService';
 import { commentService } from '@/src/services/commentService';
+import { reactionService } from '@/src/services/reactionService';
 import { Post } from '@/src/types/post';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { useFeedStore } from '@/src/store/useFeedStore';
+import { HorizontalReactionPicker, ReactionType } from '@/src/components/common/HorizontalReactionPicker';
 
 type UserRef = {
   _id: string;
@@ -39,6 +41,11 @@ type CommentItem = {
   content?: string;
   media?: Array<{ mediaType: 'IMAGE' | 'VIDEO'; url: string }>;
   totalReplies?: number;
+  totalLikes?: number;
+  reactInfo?: {
+    isReact: boolean;
+    type?: ReactionType | null;
+  };
   createdAt: string;
   isOptimistic?: boolean;
 };
@@ -82,6 +89,13 @@ export default function PostDetailScreen() {
 
   const [commentInput, setCommentInput] = useState('');
   const [submittingComment, setSubmittingComment] = useState(false);
+  const [reactionPickerVisible, setReactionPickerVisible] = useState(false);
+  const [reactionPickerPosition, setReactionPickerPosition] = useState<{ x: number; y: number; anchorBottomY?: number }>({
+    x: 0,
+    y: 0,
+  });
+  const [reactionPickerTarget, setReactionPickerTarget] = useState<{ commentId: string; parentId?: string } | null>(null);
+  const isLongPressReactionRef = useRef(false);
 
   const canLoadMore = commentsPage < commentsTotalPages;
 
@@ -130,6 +144,173 @@ export default function PostDetailScreen() {
     };
   };
 
+  const getCommentReactionVisual = (reactInfo?: { isReact: boolean; type?: ReactionType | null }) => {
+    if (!reactInfo?.isReact || !reactInfo.type) {
+      return { label: 'Like', color: isDark ? '#999' : '#666' };
+    }
+
+    switch (reactInfo.type) {
+      case 'LIKE':
+        return { label: '👍 Like', color: '#0084ff' };
+      case 'LOVE':
+        return { label: '❤️ Love', color: '#ff4757' };
+      case 'HAHA':
+        return { label: '😂 Haha', color: '#f39c12' };
+      case 'WOW':
+        return { label: '😮 Wow', color: '#f1c40f' };
+      case 'SAD':
+        return { label: '😢 Sad', color: '#f5b041' };
+      case 'ANGRY':
+        return { label: '😠 Angry', color: '#e74c3c' };
+      default:
+        return { label: 'Like', color: isDark ? '#999' : '#666' };
+    }
+  };
+
+  const enrichCommentsWithUserReaction = useCallback(async (items: CommentItem[]) => {
+    const enriched = await Promise.all(
+      items.map(async (item) => {
+        try {
+          const userReaction = await reactionService.getCommentUserReaction(item._id);
+          return {
+            ...item,
+            reactInfo: {
+              isReact: !!userReaction,
+              type: userReaction?.type || null,
+            },
+          };
+        } catch {
+          return {
+            ...item,
+            reactInfo: {
+              isReact: false,
+              type: null,
+            },
+          };
+        }
+      })
+    );
+
+    return enriched;
+  }, []);
+
+  const updateCommentReactionState = useCallback(
+    (
+      commentId: string,
+      patch: Partial<CommentItem>,
+      parentId?: string
+    ) => {
+      if (parentId) {
+        setRepliesByComment((prev) => {
+          const nextReplies = (prev[parentId] || []).map((reply) =>
+            reply._id === commentId ? { ...reply, ...patch } : reply
+          );
+          return { ...prev, [parentId]: nextReplies };
+        });
+        return;
+      }
+
+      setComments((prev) =>
+        prev.map((comment) => (comment._id === commentId ? { ...comment, ...patch } : comment))
+      );
+    },
+    []
+  );
+
+  const getCurrentCommentByTarget = useCallback(
+    (commentId: string, parentId?: string) => {
+      if (parentId) {
+        return (repliesByComment[parentId] || []).find((reply) => reply._id === commentId) || null;
+      }
+      return comments.find((comment) => comment._id === commentId) || null;
+    },
+    [comments, repliesByComment]
+  );
+
+  const handleToggleCommentReaction = useCallback(
+    async (
+      commentId: string,
+      parentId?: string,
+      type: ReactionType = 'LIKE',
+      fromPicker: boolean = false
+    ) => {
+      const targetComment = getCurrentCommentByTarget(commentId, parentId);
+      if (!targetComment) return;
+
+      const currentIsReact = targetComment.reactInfo?.isReact || false;
+      const currentType = targetComment.reactInfo?.type || null;
+      const currentLikes = targetComment.totalLikes || 0;
+
+      let nextIsReact = currentIsReact;
+      let nextType = currentType;
+      let nextTotalLikes = currentLikes;
+
+      if (fromPicker) {
+        if (!currentIsReact) {
+          nextIsReact = true;
+          nextType = type;
+          nextTotalLikes = currentLikes + 1;
+        } else if (currentType !== type) {
+          nextIsReact = true;
+          nextType = type;
+          nextTotalLikes = currentLikes;
+        }
+      } else {
+        const toggledOn = !currentIsReact;
+        nextIsReact = toggledOn;
+        nextType = toggledOn ? 'LIKE' : null;
+        nextTotalLikes = toggledOn ? currentLikes + 1 : Math.max(currentLikes - 1, 0);
+      }
+
+      updateCommentReactionState(
+        commentId,
+        {
+          totalLikes: nextTotalLikes,
+          reactInfo: {
+            isReact: nextIsReact,
+            type: nextType,
+          },
+        },
+        parentId
+      );
+
+      try {
+        const response = await reactionService.toggleCommentReaction(commentId, type);
+        const serverType = response?.reaction?.type || null;
+        const serverAction = response?.action;
+
+        updateCommentReactionState(
+          commentId,
+          {
+            totalLikes:
+              typeof response?.totalReacts === 'number'
+                ? response.totalReacts
+                : nextTotalLikes,
+            reactInfo:
+              serverAction === 'removed'
+                ? { isReact: false, type: null }
+                : { isReact: true, type: serverType || type },
+          },
+          parentId
+        );
+      } catch (error) {
+        updateCommentReactionState(
+          commentId,
+          {
+            totalLikes: currentLikes,
+            reactInfo: {
+              isReact: currentIsReact,
+              type: currentType,
+            },
+          },
+          parentId
+        );
+        console.error('[PostDetail] toggle comment reaction error', error);
+      }
+    },
+    [getCurrentCommentByTarget, updateCommentReactionState]
+  );
+
   const loadPost = useCallback(async () => {
     if (!postId) return;
     setPostLoading(true);
@@ -159,10 +340,11 @@ export default function PostDetailScreen() {
       try {
         const raw = await commentService.getByPostId(postId, page, COMMENT_LIMIT);
         const parsed = parseCommentResponse(raw);
+        const parsedWithReaction = await enrichCommentsWithUserReaction(parsed.data);
         const nextPage = parsed.pagination?.page ?? page;
         const nextTotalPages = parsed.pagination?.totalPages ?? 1;
 
-        setComments((prev) => (append ? [...prev, ...parsed.data] : parsed.data));
+        setComments((prev) => (append ? [...prev, ...parsedWithReaction] : parsedWithReaction));
         setCommentsPage(nextPage);
         setCommentsTotalPages(nextTotalPages);
       } catch (error) {
@@ -172,7 +354,7 @@ export default function PostDetailScreen() {
         setCommentsLoadingMore(false);
       }
     },
-    [postId]
+    [enrichCommentsWithUserReaction, postId]
   );
 
   useEffect(() => {
@@ -222,7 +404,8 @@ export default function PostDetailScreen() {
     try {
       const raw = await commentService.getReplies(commentId, 1, REPLY_LIMIT);
       const parsed = parseCommentResponse(raw);
-      setRepliesByComment((prev) => ({ ...prev, [commentId]: parsed.data }));
+      const parsedWithReaction = await enrichCommentsWithUserReaction(parsed.data);
+      setRepliesByComment((prev) => ({ ...prev, [commentId]: parsedWithReaction }));
     } catch (error) {
       console.error('[PostDetail] load replies error', error);
       setRepliesByComment((prev) => ({ ...prev, [commentId]: [] }));
@@ -281,7 +464,16 @@ export default function PostDetailScreen() {
       });
 
       setComments((prev) =>
-        prev.map((comment) => (comment._id === optimisticId ? { ...created, isOptimistic: false } : comment))
+        prev.map((comment) =>
+          comment._id === optimisticId
+            ? {
+                ...created,
+                isOptimistic: false,
+                totalLikes: created?.totalLikes || 0,
+                reactInfo: { isReact: false, type: null },
+              }
+            : comment
+        )
       );
     } catch (error) {
       setComments((prev) => prev.filter((comment) => comment._id !== optimisticId));
@@ -309,34 +501,58 @@ export default function PostDetailScreen() {
     }
   };
 
-  const renderReplyItem = ({ item }: { item: CommentItem }) => (
-    <View style={styles.replyItemRow}>
-      <Image
-        source={{ uri: item.userId?.avatar || 'https://via.placeholder.com/32' }}
-        style={styles.replyAvatar}
-      />
-      <View style={styles.replyBody}>
-        <View style={[styles.commentBubble, { backgroundColor: isDark ? '#2a2a2a' : '#f2f3f5' }]}>
-          <Text style={[styles.commentAuthor, { color: isDark ? '#fff' : '#000' }]}>{getDisplayName(item.userId)}</Text>
-          <Text style={[styles.commentText, { color: isDark ? '#e2e2e2' : '#222' }]}>{item.content || ''}</Text>
-        </View>
-        <View style={styles.commentMetaRow}>
-          <Text style={[styles.commentMetaText, { color: isDark ? '#999' : '#777' }]}>{formatTime(item.createdAt)}</Text>
-          <TouchableOpacity>
-            <Text style={[styles.commentMetaAction, { color: isDark ? '#999' : '#666' }]}>Like</Text>
-          </TouchableOpacity>
-          <TouchableOpacity>
-            <Text style={[styles.commentMetaAction, { color: isDark ? '#999' : '#666' }]}>Reply</Text>
-          </TouchableOpacity>
+  const renderReplyItem = (parentCommentId: string) => ({ item }: { item: CommentItem }) => {
+    const reactionVisual = getCommentReactionVisual(item.reactInfo);
+
+    return (
+      <View style={styles.replyItemRow}>
+        <Image
+          source={{ uri: item.userId?.avatar || 'https://via.placeholder.com/32' }}
+          style={styles.replyAvatar}
+        />
+        <View style={styles.replyBody}>
+          <View style={[styles.commentBubble, { backgroundColor: isDark ? '#2a2a2a' : '#f2f3f5' }]}>
+            <Text style={[styles.commentAuthor, { color: isDark ? '#fff' : '#000' }]}>{getDisplayName(item.userId)}</Text>
+            <Text style={[styles.commentText, { color: isDark ? '#e2e2e2' : '#222' }]}>{item.content || ''}</Text>
+          </View>
+          <View style={styles.commentMetaRow}>
+            <Text style={[styles.commentMetaText, { color: isDark ? '#999' : '#777' }]}>{formatTime(item.createdAt)}</Text>
+            <TouchableOpacity
+              onPressIn={(event) => {
+                isLongPressReactionRef.current = false;
+                setReactionPickerPosition({
+                  x: event.nativeEvent.pageX,
+                  y: event.nativeEvent.pageY,
+                  anchorBottomY: event.nativeEvent.pageY + 10,
+                });
+              }}
+              onLongPress={() => {
+                isLongPressReactionRef.current = true;
+                setReactionPickerTarget({ commentId: item._id, parentId: parentCommentId });
+                setReactionPickerVisible(true);
+              }}
+              onPress={() => {
+                if (isLongPressReactionRef.current) return;
+                handleToggleCommentReaction(item._id, parentCommentId, 'LIKE', false);
+              }}
+            >
+              <Text style={[styles.commentMetaAction, { color: reactionVisual.color }]}>{reactionVisual.label}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity>
+              <Text style={[styles.commentMetaAction, { color: isDark ? '#999' : '#666' }]}>Reply</Text>
+            </TouchableOpacity>
+            <Text style={[styles.commentMetaText, { color: isDark ? '#999' : '#777' }]}>{item.totalLikes || 0}</Text>
+          </View>
         </View>
       </View>
-    </View>
-  );
+    );
+  };
 
   const renderCommentItem = ({ item }: { item: CommentItem }) => {
     const hasReplies = (item.totalReplies || 0) > 0;
     const isRepliesExpanded = expandedReplies[item._id];
     const replies = repliesByComment[item._id] || [];
+    const reactionVisual = getCommentReactionVisual(item.reactInfo);
 
     return (
       <View style={styles.commentItemContainer}>
@@ -352,12 +568,31 @@ export default function PostDetailScreen() {
 
           <View style={styles.commentMetaRow}>
             <Text style={[styles.commentMetaText, { color: isDark ? '#999' : '#777' }]}>{formatTime(item.createdAt)}</Text>
-            <TouchableOpacity>
-              <Text style={[styles.commentMetaAction, { color: isDark ? '#999' : '#666' }]}>Like</Text>
+            <TouchableOpacity
+              onPressIn={(event) => {
+                isLongPressReactionRef.current = false;
+                setReactionPickerPosition({
+                  x: event.nativeEvent.pageX,
+                  y: event.nativeEvent.pageY,
+                  anchorBottomY: event.nativeEvent.pageY + 10,
+                });
+              }}
+              onLongPress={() => {
+                isLongPressReactionRef.current = true;
+                setReactionPickerTarget({ commentId: item._id });
+                setReactionPickerVisible(true);
+              }}
+              onPress={() => {
+                if (isLongPressReactionRef.current) return;
+                handleToggleCommentReaction(item._id, undefined, 'LIKE', false);
+              }}
+            >
+              <Text style={[styles.commentMetaAction, { color: reactionVisual.color }]}>{reactionVisual.label}</Text>
             </TouchableOpacity>
             <TouchableOpacity>
               <Text style={[styles.commentMetaAction, { color: isDark ? '#999' : '#666' }]}>Reply</Text>
             </TouchableOpacity>
+            <Text style={[styles.commentMetaText, { color: isDark ? '#999' : '#777' }]}>{item.totalLikes || 0}</Text>
             {item.isOptimistic && (
               <Text style={[styles.commentMetaText, { color: '#0084ff' }]}>Đang gửi...</Text>
             )}
@@ -381,7 +616,7 @@ export default function PostDetailScreen() {
             <FlatList
               data={replies}
               keyExtractor={(reply) => reply._id}
-              renderItem={renderReplyItem}
+              renderItem={renderReplyItem(item._id)}
               scrollEnabled={false}
             />
           )}
@@ -515,6 +750,31 @@ export default function PostDetailScreen() {
             )}
           </TouchableOpacity>
         </View>
+
+        <HorizontalReactionPicker
+          visible={reactionPickerVisible}
+          position={reactionPickerPosition}
+          userReactionType={
+            reactionPickerTarget
+              ? (getCurrentCommentByTarget(reactionPickerTarget.commentId, reactionPickerTarget.parentId)?.reactInfo?.type || null)
+              : null
+          }
+          onSelectReaction={(type) => {
+            if (!reactionPickerTarget) return;
+            handleToggleCommentReaction(
+              reactionPickerTarget.commentId,
+              reactionPickerTarget.parentId,
+              type,
+              true
+            );
+            setReactionPickerVisible(false);
+            setReactionPickerTarget(null);
+          }}
+          onRequestClose={() => {
+            setReactionPickerVisible(false);
+            setReactionPickerTarget(null);
+          }}
+        />
       </KeyboardAvoidingView>
     </SafeAreaView>
   );

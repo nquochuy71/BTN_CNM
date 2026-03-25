@@ -45,6 +45,16 @@ class ReactionService extends BaseService<any> {
     }
 
     /**
+     * Get current user's reaction on a comment
+     * Backend: GET /reaction/comment/:commentId/user
+     */
+    async getCommentUserReaction(commentId: string) {
+        const axiosClient = require('../api/axiosClient').default;
+        const response = await axiosClient.get(`${this.endpoint}/comment/${commentId}/user`);
+        return response?.data?.data || response?.data || response;
+    }
+
+    /**
      * React to story
      * Backend currently has no dedicated story route.
      * Use generic endpoint if backend supports story as a factor type.
