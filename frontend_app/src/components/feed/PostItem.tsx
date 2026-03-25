@@ -184,7 +184,10 @@ export const PostItem = React.memo(({
   const handleMoreMenuAction = async (action: PostMenuAction) => {
     switch (action) {
       case 'view-detail':
-        router.push(`/(tabs)/explore/${post._id}` as any);
+        router.push({
+          pathname: '/(tabs)/feed/[postId]',
+          params: { postId: post._id },
+        } as any);
         break;
       case 'edit':
         router.push(`/(tabs)/post/${post._id}/edit` as any);
@@ -245,9 +248,15 @@ export const PostItem = React.memo(({
   };
 
   const handleCommentPress = () => {
-    onCommentPress?.(post._id);
-    // Navigate to comments screen
-    router.push(`/(tabs)/explore/${post._id}/comments` as any);
+    if (onCommentPress) {
+      onCommentPress(post._id);
+      return;
+    }
+
+    router.push({
+      pathname: '/(tabs)/feed/[postId]',
+      params: { postId: post._id },
+    } as any);
   };
 
   const handleMoreMenuPress = () => {
