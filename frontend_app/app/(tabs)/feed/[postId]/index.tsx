@@ -22,6 +22,7 @@ import { postService } from '@/src/services/postService';
 import { commentService } from '@/src/services/commentService';
 import { Post } from '@/src/types/post';
 import { useAuthStore } from '@/src/store/useAuthStore';
+import { useFeedStore } from '@/src/store/useFeedStore';
 
 type UserRef = {
   _id: string;
@@ -63,6 +64,7 @@ export default function PostDetailScreen() {
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
   const authUser = useAuthStore((state) => state.user);
+  const updateFeedPost = useFeedStore((state) => state.updatePost);
 
   const [post, setPost] = useState<Post | null>(null);
   const [postLoading, setPostLoading] = useState(true);
@@ -263,6 +265,14 @@ export default function PostDetailScreen() {
         : prev
     );
 
+    const feedPost = useFeedStore.getState().posts.find((item) => item._id === postId);
+    if (feedPost) {
+      updateFeedPost(postId, {
+        ...feedPost,
+        totalComments: (feedPost.totalComments || 0) + 1,
+      });
+    }
+
     try {
       const created = await commentService.create({
         postId,
@@ -283,6 +293,15 @@ export default function PostDetailScreen() {
             }
           : prev
       );
+
+      const rollbackFeedPost = useFeedStore.getState().posts.find((item) => item._id === postId);
+      if (rollbackFeedPost) {
+        updateFeedPost(postId, {
+          ...rollbackFeedPost,
+          totalComments: Math.max((rollbackFeedPost.totalComments || 1) - 1, 0),
+        });
+      }
+
       setCommentInput(content);
       console.error('[PostDetail] create comment error', error);
     } finally {
