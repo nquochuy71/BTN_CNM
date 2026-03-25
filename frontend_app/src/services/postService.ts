@@ -68,6 +68,14 @@ class PostService extends BaseService<Post> {
     }
 
     /**
+     * Lấy chi tiết 1 bài post (alias theo naming yêu cầu màn hình)
+     * Backend: GET /post/:id
+     */
+    async getOne(postId: string): Promise<Post> {
+        return this.getById(postId);
+    }
+
+    /**
      * Tạo bài post mới
      * Backend: POST /post
      */

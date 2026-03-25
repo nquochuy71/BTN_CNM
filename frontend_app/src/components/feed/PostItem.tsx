@@ -9,6 +9,8 @@ import {
   ActivityIndicator,
   Alert,
   Dimensions,
+  Modal,
+  FlatList,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -18,8 +20,23 @@ import { vi } from 'date-fns/locale';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { useFeedStore } from '@/src/store/useFeedStore';
 import { postService } from '@/src/services/postService';
+import { reactionService } from '@/src/services/reactionService';
 import { PostMoreMenu, PostMenuAction } from './PostMoreMenu';
 import { HorizontalReactionPicker, ReactionType } from '../common/HorizontalReactionPicker';
+
+type ReactionActor = {
+  _id: string;
+  type: ReactionType;
+  userId?: {
+    _id?: string;
+    firstName?: string;
+    lastName?: string;
+    username?: string;
+    avatar?: string;
+  };
+};
+
+type ReactionFilter = 'ALL' | ReactionType;
 
 interface PostItemProps {
   post: Post;
@@ -47,6 +64,18 @@ export const PostItem = React.memo(({
   const [currentMediaIndex, setCurrentMediaIndex] = useState(0);
   const [isDeleting, setIsDeleting] = useState(false);
   const [showReactionPicker, setShowReactionPicker] = useState(false);
+  const [showReactionDetails, setShowReactionDetails] = useState(false);
+  const [reactionDetailsLoading, setReactionDetailsLoading] = useState(false);
+  const [reactionDetailsActors, setReactionDetailsActors] = useState<ReactionActor[]>([]);
+  const [reactionFilter, setReactionFilter] = useState<ReactionFilter>('ALL');
+  const [reactionDetailsCounts, setReactionDetailsCounts] = useState<Record<ReactionType, number>>({
+    LIKE: 0,
+    LOVE: 0,
+    HAHA: 0,
+    WOW: 0,
+    SAD: 0,
+    ANGRY: 0,
+  });
   const [reactionPickerPosition, setReactionPickerPosition] = useState({
     x: Dimensions.get('window').width / 2,
     y: 0,
@@ -131,6 +160,175 @@ export const PostItem = React.memo(({
   // Check if current user is the post owner
   const isOwnPost = currentUser?._id === post.userId._id;
 
+  const getReactionEmoji = (type?: ReactionType | null) => {
+    switch (type) {
+      case 'LIKE':
+        return '👍';
+      case 'LOVE':
+        return '❤️';
+      case 'HAHA':
+        return '😂';
+      case 'WOW':
+        return '😮';
+      case 'SAD':
+        return '😢';
+      case 'ANGRY':
+        return '😠';
+      default:
+        return '👍';
+    }
+  };
+
+  const getDisplayName = (actor?: ReactionActor) => {
+    const user = actor?.userId;
+    if (!user) return 'Người dùng';
+    if (currentUser?._id && user._id === currentUser._id) return 'Bạn';
+
+    const fullName = `${user.firstName || ''} ${user.lastName || ''}`.trim();
+    if (fullName) return fullName;
+    if (user.username) return user.username;
+    return 'Người dùng';
+  };
+
+  const getActorInitials = (actor?: ReactionActor) => {
+    const first = actor?.userId?.firstName?.trim() || '';
+    const last = actor?.userId?.lastName?.trim() || '';
+    const initials = `${first.charAt(0)}${last.charAt(0)}`.toUpperCase();
+    if (initials.trim()) return initials;
+
+    const username = actor?.userId?.username?.trim() || 'U';
+    return username.slice(0, 2).toUpperCase();
+  };
+
+  const renderReactorAvatar = (actor: ReactionActor) => {
+    const avatar = actor.userId?.avatar?.trim();
+
+    if (avatar) {
+      return (
+        <Image
+          source={{ uri: avatar }}
+          style={styles.reactorAvatar}
+        />
+      );
+    }
+
+    return (
+      <View style={[styles.reactorAvatar, styles.reactorAvatarFallback]}>
+        <Text style={styles.reactorAvatarText}>{getActorInitials(actor)}</Text>
+      </View>
+    );
+  };
+
+  const handleReactorPress = (actor?: ReactionActor) => {
+    const userId = actor?.userId?._id;
+    if (!userId) return;
+
+    if (currentUser?._id && userId === currentUser._id) {
+      router.push('/(tabs)/user/me' as any);
+      return;
+    }
+
+    router.push({
+      pathname: '/(tabs)/user/[userId]',
+      params: { userId },
+    } as any);
+  };
+
+  const normalizeReactionDetails = (payload: any) => {
+    const defaultCounts: Record<ReactionType, number> = {
+      LIKE: 0,
+      LOVE: 0,
+      HAHA: 0,
+      WOW: 0,
+      SAD: 0,
+      ANGRY: 0,
+    };
+
+    const source = payload?.data && (Array.isArray(payload.data) || payload.data?.data || payload.data?.counts)
+      ? payload.data
+      : payload;
+
+    const list = Array.isArray(source)
+      ? source
+      : Array.isArray(source?.data)
+        ? source.data
+        : Array.isArray(source?.reactions)
+          ? source.reactions
+          : [];
+
+    const actors: ReactionActor[] = list.map((item: any, index: number) => {
+      const rawUser = item?.userId || item?.user || null;
+      const userObj = rawUser && typeof rawUser === 'object'
+        ? rawUser
+        : rawUser
+          ? { _id: String(rawUser) }
+          : undefined;
+
+      return {
+        _id: item?._id || `${post._id}-reactor-${index}`,
+        type: (item?.type || 'LIKE') as ReactionType,
+        userId: userObj,
+      };
+    });
+
+    const countedFromActors: Record<ReactionType, number> = {
+      LIKE: 0,
+      LOVE: 0,
+      HAHA: 0,
+      WOW: 0,
+      SAD: 0,
+      ANGRY: 0,
+    };
+    actors.forEach((actor) => {
+      countedFromActors[actor.type] = (countedFromActors[actor.type] || 0) + 1;
+    });
+
+    const serverCounts = {
+      ...defaultCounts,
+      ...(source?.counts || {}),
+    };
+
+    return {
+      data: actors,
+      counts: {
+        LIKE: Math.max(serverCounts.LIKE || 0, countedFromActors.LIKE || 0),
+        LOVE: Math.max(serverCounts.LOVE || 0, countedFromActors.LOVE || 0),
+        HAHA: Math.max(serverCounts.HAHA || 0, countedFromActors.HAHA || 0),
+        WOW: Math.max(serverCounts.WOW || 0, countedFromActors.WOW || 0),
+        SAD: Math.max(serverCounts.SAD || 0, countedFromActors.SAD || 0),
+        ANGRY: Math.max(serverCounts.ANGRY || 0, countedFromActors.ANGRY || 0),
+      },
+    };
+  };
+
+  const filteredReactionActors = useMemo(() => {
+    if (reactionFilter === 'ALL') return reactionDetailsActors;
+    return reactionDetailsActors.filter((actor) => actor.type === reactionFilter);
+  }, [reactionDetailsActors, reactionFilter]);
+
+  const totalReactionCount = useMemo(
+    () => Object.values(reactionDetailsCounts).reduce((sum, n) => sum + (n || 0), 0),
+    [reactionDetailsCounts]
+  );
+
+  const handleTopReactionsPress = async () => {
+    setShowReactionDetails(true);
+    setReactionDetailsLoading(true);
+    setReactionFilter('ALL');
+
+    try {
+      const details = await reactionService.getPostReactions(post._id, 1, 80);
+      const normalized = normalizeReactionDetails(details);
+      setReactionDetailsCounts(normalized.counts);
+      setReactionDetailsActors(normalized.data);
+    } catch {
+      setReactionDetailsCounts({ LIKE: 0, LOVE: 0, HAHA: 0, WOW: 0, SAD: 0, ANGRY: 0 });
+      setReactionDetailsActors([]);
+    } finally {
+      setReactionDetailsLoading(false);
+    }
+  };
+
   // Handle reactions (with picker on long press)
   const handleReactionPressIn = () => {
     isLongPressRef.current = false;
@@ -184,7 +382,10 @@ export const PostItem = React.memo(({
   const handleMoreMenuAction = async (action: PostMenuAction) => {
     switch (action) {
       case 'view-detail':
-        router.push(`/(tabs)/explore/${post._id}` as any);
+        router.push({
+          pathname: '/(tabs)/feed/[postId]',
+          params: { postId: post._id },
+        } as any);
         break;
       case 'edit':
         router.push(`/(tabs)/post/${post._id}/edit` as any);
@@ -245,9 +446,15 @@ export const PostItem = React.memo(({
   };
 
   const handleCommentPress = () => {
-    onCommentPress?.(post._id);
-    // Navigate to comments screen
-    router.push(`/(tabs)/explore/${post._id}/comments` as any);
+    if (onCommentPress) {
+      onCommentPress(post._id);
+      return;
+    }
+
+    router.push({
+      pathname: '/(tabs)/feed/[postId]',
+      params: { postId: post._id },
+    } as any);
   };
 
   const handleMoreMenuPress = () => {
@@ -435,7 +642,11 @@ export const PostItem = React.memo(({
           </Text>
         </TouchableOpacity>
 
-        <View style={[styles.actionButton, styles.topReactionContainer]}>
+        <TouchableOpacity
+          style={[styles.actionButton, styles.topReactionContainer]}
+          activeOpacity={0.7}
+          onPress={handleTopReactionsPress}
+        >
           {topReactionEmojis.length > 0 ? (
             topReactionEmojis.map((emoji, index) => (
               <Text
@@ -452,7 +663,7 @@ export const PostItem = React.memo(({
               color={isDark ? '#aaa' : '#666'}
             />
           )}
-        </View>
+        </TouchableOpacity>
       </View>
 
       {/* More Menu */}
@@ -474,6 +685,70 @@ export const PostItem = React.memo(({
         userReactionType={userReactionType as ReactionType | null | undefined}
         onRequestClose={() => setShowReactionPicker(false)}
       />
+
+      <Modal visible={showReactionDetails} transparent animationType="fade" onRequestClose={() => setShowReactionDetails(false)}>
+        <View style={styles.modalBackdrop}>
+          <TouchableOpacity style={styles.modalDismissArea} activeOpacity={1} onPress={() => setShowReactionDetails(false)} />
+          <View style={[styles.modalCard, { backgroundColor: isDark ? '#171717' : '#fff' }]}>
+            <View style={styles.modalHeader}>
+              <Text style={[styles.modalTitle, { color: isDark ? '#fff' : '#111' }]}>Tương tác bài viết ({post.totalReacts || 0})</Text>
+              <TouchableOpacity onPress={() => setShowReactionDetails(false)}>
+                <Ionicons name="close" size={20} color={isDark ? '#bbb' : '#666'} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.modalCountsRow}>
+              <TouchableOpacity
+                style={[
+                  styles.modalCountChip,
+                  { backgroundColor: reactionFilter === 'ALL' ? '#ff4757' : isDark ? '#232323' : '#f0f2f5' },
+                ]}
+                onPress={() => setReactionFilter('ALL')}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.modalCountText, { color: reactionFilter === 'ALL' ? '#fff' : isDark ? '#ddd' : '#333' }]}>Tất cả {totalReactionCount}</Text>
+              </TouchableOpacity>
+              {(['LIKE', 'LOVE', 'HAHA', 'WOW', 'SAD', 'ANGRY'] as ReactionType[]).map((type) => (
+                <TouchableOpacity
+                  key={type}
+                  style={[
+                    styles.modalCountChip,
+                    { backgroundColor: reactionFilter === type ? '#ff4757' : isDark ? '#232323' : '#f0f2f5' },
+                  ]}
+                  onPress={() => setReactionFilter(type)}
+                  activeOpacity={0.8}
+                >
+                  <Text>{getReactionEmoji(type)}</Text>
+                  <Text style={[styles.modalCountText, { color: reactionFilter === type ? '#fff' : isDark ? '#ddd' : '#333' }]}>{reactionDetailsCounts[type] || 0}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            {reactionDetailsLoading ? (
+              <View style={styles.modalLoading}>
+                <ActivityIndicator size="small" color="#ff4757" />
+              </View>
+            ) : (
+              <FlatList
+                data={filteredReactionActors}
+                keyExtractor={(item) => item._id}
+                ListEmptyComponent={<Text style={[styles.modalEmptyText, { color: isDark ? '#aaa' : '#777' }]}>Không có dữ liệu cho loại reaction này.</Text>}
+                renderItem={({ item }) => (
+                  <View style={styles.reactorRow}>
+                    {renderReactorAvatar(item)}
+                    <View style={styles.reactorInfo}>
+                      <TouchableOpacity onPress={() => handleReactorPress(item)}>
+                        <Text style={[styles.reactorName, styles.reactorNameLink, { color: isDark ? '#fff' : '#111' }]}>{getDisplayName(item)}</Text>
+                      </TouchableOpacity>
+                    </View>
+                    <Text style={styles.reactorEmoji}>{getReactionEmoji(item.type)}</Text>
+                  </View>
+                )}
+              />
+            )}
+          </View>
+        </View>
+      </Modal>
 
     </View>
   );
@@ -601,5 +876,93 @@ const styles = StyleSheet.create({
   },
   topReactionOverlap: {
     marginLeft: -4,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.35)',
+    justifyContent: 'flex-end',
+  },
+  modalDismissArea: {
+    flex: 1,
+  },
+  modalCard: {
+    minHeight: 260,
+    maxHeight: '70%',
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    paddingBottom: 20,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+  modalTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  modalCountsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 12,
+  },
+  modalCountChip: {
+    borderRadius: 14,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  modalCountText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  modalLoading: {
+    paddingVertical: 16,
+    alignItems: 'center',
+  },
+  modalEmptyText: {
+    fontSize: 13,
+    textAlign: 'center',
+    marginTop: 14,
+  },
+  reactorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 8,
+  },
+  reactorAvatar: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    marginRight: 10,
+  },
+  reactorAvatarFallback: {
+    backgroundColor: '#0084ff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  reactorAvatarText: {
+    color: '#fff',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  reactorInfo: {
+    flex: 1,
+  },
+  reactorName: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  reactorNameLink: {
+    textDecorationLine: 'underline',
+  },
+  reactorEmoji: {
+    fontSize: 18,
   },
 });

@@ -127,7 +127,7 @@ function CustomTabBar({ state, descriptors, navigation, colorScheme }: TabBarPro
       {/* Create Post Button */}
       <TouchableOpacity
         style={styles.createButton}
-        onPress={() => navigation.navigate('feed', { screen: 'create' })}
+        onPress={() => navigation.navigate('post', { screen: 'create' })}
         activeOpacity={0.8}
       >
         <MaterialCommunityIcons name="plus" size={28} color="#fff" />
@@ -212,6 +212,7 @@ export default function TabsLayout() {
       <Tabs.Screen name="messages" options={{ title: 'Tin nhắn' }} />
       <Tabs.Screen name="contacts" options={{ title: 'Danh bạ' }} />
       <Tabs.Screen name="feed" options={{ title: 'Khám phá' }} />
+      <Tabs.Screen name="post" options={{ href: null }} />
       <Tabs.Screen name="profile" options={{ title: 'Cá nhân' }} />
     </Tabs>
   );
