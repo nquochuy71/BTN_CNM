@@ -55,6 +55,13 @@ const PRIVACY_OPTIONS: Array<{ key: PrivacyOption; label: string; icon: keyof ty
 const HASHTAG_REGEX = /(#[A-Za-z0-9_]+)/g;
 const MAX_IMAGE_FILES = 10;
 const MAX_VIDEO_DURATION_SECONDS = 15;
+const DEFAULT_HASHTAG_SUGGESTIONS: HashtagSearchItem[] = [
+  { id: 'fallback-1', tag: '#zalo', usageCount: 0 },
+  { id: 'fallback-2', tag: '#congnghemoi', usageCount: 0 },
+  { id: 'fallback-3', tag: '#news', usageCount: 0 },
+  { id: 'fallback-4', tag: '#trend', usageCount: 0 },
+  { id: 'fallback-5', tag: '#foryou', usageCount: 0 },
+];
 
 export default function CreatePostScreen() {
   const inputRef = useRef<TextInput>(null);
@@ -73,6 +80,7 @@ export default function CreatePostScreen() {
   const [triggerStart, setTriggerStart] = useState<number | null>(null);
   const [mentionSuggestions, setMentionSuggestions] = useState<MentionUser[]>([]);
   const [hashtagSuggestions, setHashtagSuggestions] = useState<HashtagSearchItem[]>([]);
+  const [exactHashtagSuggestion, setExactHashtagSuggestion] = useState<HashtagSearchItem | null>(null);
   const [isSuggesting, setIsSuggesting] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -92,6 +100,27 @@ export default function CreatePostScreen() {
 
   const selectedPrivacy = PRIVACY_OPTIONS.find((item) => item.key === privacy);
   const activeSuggestions = activeTrigger === 'mention' ? mentionSuggestions : hashtagSuggestions;
+  const visibleHashtagSuggestions = useMemo(() => {
+    if (activeTrigger !== 'hashtag') return hashtagSuggestions;
+
+    if (exactHashtagSuggestion) {
+      const hasExactInList = hashtagSuggestions.some(
+        (item) => (item.tag || '').toLowerCase() === (exactHashtagSuggestion.tag || '').toLowerCase()
+      );
+
+      if (hasExactInList) return hashtagSuggestions;
+      return [exactHashtagSuggestion, ...hashtagSuggestions];
+    }
+
+    const q = triggerQuery.trim().toLowerCase();
+    if (!q) return hashtagSuggestions;
+
+    const typedTag = `#${q}`;
+    const alreadyExists = hashtagSuggestions.some((item) => (item.tag || '').toLowerCase() === typedTag);
+    if (alreadyExists) return hashtagSuggestions;
+
+    return [{ id: `typed-${q}`, tag: typedTag, usageCount: 0 }, ...hashtagSuggestions];
+  }, [activeTrigger, triggerQuery, hashtagSuggestions, exactHashtagSuggestion]);
 
   const highlightedContent = useMemo(() => {
     const value = content || '';
@@ -115,7 +144,9 @@ export default function CreatePostScreen() {
       return;
     }
 
-    const beforeCursor = content.slice(0, selection.start);
+    // Android đôi khi không cập nhật selection kịp khi đang gõ ở cuối dòng.
+    const safeCursor = selection.start === 0 && content.length > 0 ? content.length : selection.start;
+    const beforeCursor = content.slice(0, safeCursor);
     const triggerMatch = beforeCursor.match(/(?:^|\s)([@#])([A-Za-z0-9_]*)$/);
 
     if (!triggerMatch) {
@@ -125,7 +156,7 @@ export default function CreatePostScreen() {
 
     const symbol = triggerMatch[1];
     const query = triggerMatch[2] || '';
-    const start = selection.start - query.length - 1;
+    const start = safeCursor - query.length - 1;
 
     setTriggerStart(start);
     setTriggerQuery(query);
@@ -141,23 +172,52 @@ export default function CreatePostScreen() {
       setIsSuggesting(true);
       try {
         if (activeTrigger === 'mention') {
+          setExactHashtagSuggestion(null);
           const users = await userService.searchUser(triggerQuery, 8);
           if (mounted) setMentionSuggestions(Array.isArray(users) ? users : []);
           return;
         }
 
         if (!triggerQuery.trim()) {
+          setExactHashtagSuggestion(null);
           const trending = await hashtagService.getTrendingHashtags(8);
-          if (mounted) setHashtagSuggestions(Array.isArray(trending) ? trending : []);
+          if (mounted) {
+            const normalized = Array.isArray(trending) ? trending : [];
+            setHashtagSuggestions(normalized.length ? normalized : DEFAULT_HASHTAG_SUGGESTIONS);
+          }
           return;
         }
 
-        const tags = await hashtagService.searchHashtags(triggerQuery, 8);
-        if (mounted) setHashtagSuggestions(Array.isArray(tags) ? tags : []);
+        const [tags, exact] = await Promise.all([
+          hashtagService.searchHashtags(triggerQuery, 8),
+          hashtagService.getHashtag(triggerQuery),
+        ]);
+
+        if (mounted) {
+          setExactHashtagSuggestion(exact || null);
+          const normalized = Array.isArray(tags) ? tags : [];
+          if (normalized.length) {
+            setHashtagSuggestions(normalized);
+          } else {
+            const lower = triggerQuery.toLowerCase();
+            setHashtagSuggestions(
+              DEFAULT_HASHTAG_SUGGESTIONS.filter((item) => item.tag.toLowerCase().includes(lower))
+            );
+          }
+        }
       } catch {
         if (mounted) {
           setMentionSuggestions([]);
-          setHashtagSuggestions([]);
+          setExactHashtagSuggestion(null);
+          if (activeTrigger === 'hashtag') {
+            const lower = triggerQuery.toLowerCase();
+            const fallback = !lower
+              ? DEFAULT_HASHTAG_SUGGESTIONS
+              : DEFAULT_HASHTAG_SUGGESTIONS.filter((item) => item.tag.toLowerCase().includes(lower));
+            setHashtagSuggestions(fallback);
+          } else {
+            setHashtagSuggestions([]);
+          }
         }
       } finally {
         if (mounted) setIsSuggesting(false);
@@ -522,10 +582,10 @@ export default function CreatePostScreen() {
           >
             {isSuggesting ? (
               <Text style={[styles.suggestionHint, { color: isDark ? '#999' : '#666' }]}>Đang gợi ý...</Text>
-            ) : activeSuggestions.length === 0 ? (
+            ) : (activeTrigger === 'hashtag' ? visibleHashtagSuggestions : activeSuggestions).length === 0 ? (
               <Text style={[styles.suggestionHint, { color: isDark ? '#999' : '#666' }]}>Không có gợi ý phù hợp</Text>
             ) : (
-              activeSuggestions.map((item: any) => {
+              (activeTrigger === 'hashtag' ? visibleHashtagSuggestions : activeSuggestions).map((item: any, index: number) => {
                 if (activeTrigger === 'mention') {
                   const mention = item as MentionUser;
                   const fullName = `${mention.firstName || ''} ${mention.lastName || ''}`.trim() || mention.username;
@@ -533,7 +593,7 @@ export default function CreatePostScreen() {
 
                   return (
                     <TouchableOpacity
-                      key={mention._id || mention.username}
+                      key={`${mention._id || mention.username || 'mention'}-${index}`}
                       style={styles.suggestionItem}
                       onPress={() => insertSuggestion(mention.username)}
                     >
@@ -548,9 +608,12 @@ export default function CreatePostScreen() {
 
                 const hashtag = item as HashtagSearchItem;
                 const plainTag = (hashtag.tag || '').replace(/^#/, '');
+                const isLocalSuggestion =
+                  (hashtag.id || '').startsWith('typed-') ||
+                  (hashtag.id || '').startsWith('fallback-');
                 return (
                   <TouchableOpacity
-                    key={hashtag.id || hashtag.tag}
+                    key={`${hashtag.id || hashtag.tag || 'hashtag'}-${index}`}
                     style={styles.suggestionItem}
                     onPress={() => insertSuggestion(plainTag)}
                   >
@@ -560,7 +623,9 @@ export default function CreatePostScreen() {
                     <View style={styles.suggestionContent}>
                       <Text style={[styles.suggestionMain, { color: isDark ? '#fff' : '#111' }]}>{hashtag.tag}</Text>
                       <Text style={[styles.suggestionSub, { color: isDark ? '#aaa' : '#666' }]}>
-                        {hashtag.usageCount || 0} lượt sử dụng
+                        {isLocalSuggestion
+                          ? 'Hashtag mới hoặc chưa đồng bộ thống kê'
+                          : `${hashtag.usageCount || 0} lượt sử dụng`}
                       </Text>
                     </View>
                   </TouchableOpacity>
