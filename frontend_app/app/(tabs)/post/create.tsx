@@ -21,6 +21,8 @@ import { useAuthStore } from '@/src/store/useAuthStore';
 import { userService } from '@/src/services/userService';
 import { hashtagService, HashtagSearchItem } from '@/src/services/hashtagService';
 import { uploadService } from '@/src/services/uploadService';
+import { postService } from '@/src/services/postService';
+import { MediaItem } from '@/src/types/post';
 import * as ImageManipulator from 'expo-image-manipulator';
 
 type PrivacyOption = 'PUBLIC' | 'FRIEND' | 'PRIVATE';
@@ -73,6 +75,7 @@ export default function CreatePostScreen() {
   const [hashtagSuggestions, setHashtagSuggestions] = useState<HashtagSearchItem[]>([]);
   const [isSuggesting, setIsSuggesting] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const canSubmit = useMemo(() => content.trim().length > 0 || medias.length > 0, [content, medias.length]);
 
@@ -331,7 +334,7 @@ export default function CreatePostScreen() {
     return media.mediaType === 'VIDEO' ? 'video/mp4' : 'image/jpeg';
   };
 
-  const uploadAndBuildMediaDtos = async () => {
+  const uploadAndBuildMediaDtos = async (): Promise<MediaItem[]> => {
     if (!medias.length) return [];
 
     const prepared = await Promise.all(
@@ -356,7 +359,7 @@ export default function CreatePostScreen() {
     const uploadResults = await uploadService.uploadMultipleFiles(prepared.map((item) => item.file));
 
     return uploadResults.map((upload, index) => ({
-      mediaType: upload.mediaType === 'VIDEO' ? 'VIDEO' : 'IMAGE',
+      mediaType: (upload.mediaType === 'VIDEO' ? 'VIDEO' : 'IMAGE') as 'IMAGE' | 'VIDEO',
       url: upload.url,
       publicId: upload.publicId,
       width: prepared[index]?.localMeta?.width,
@@ -369,28 +372,52 @@ export default function CreatePostScreen() {
     setMedias((prev) => prev.filter((item) => item.id !== id));
   };
 
-  const onPressPost = () => {
-    if (!canSubmit || isUploading) return;
-
-    (async () => {
-      try {
-        setIsUploading(true);
-
-        const mediaDtos = await uploadAndBuildMediaDtos();
-        const createPostDto = {
-          content: content.trim(),
-          media: mediaDtos,
-          privacy,
-        };
-
-        console.log('[CreatePost] Prepared DTO:', createPostDto);
-        Alert.alert('Upload thành công', `Đã upload ${mediaDtos.length} media và build MediaItemDto[] thành công.`);
-      } catch (error: any) {
-        Alert.alert('Upload thất bại', error?.message || 'Không thể upload media lên Cloudinary.');
-      } finally {
-        setIsUploading(false);
+  const submitPost = async () => {
+    if (!canSubmit || isUploading) {
+      if (!isUploading) {
+        Alert.alert('Thông báo', 'Hãy nhập nội dung hoặc thêm ảnh');
       }
-    })();
+      return;
+    }
+
+    setErrorMessage(null);
+
+    try {
+      setIsUploading(true);
+
+      const mediaDtos = await uploadAndBuildMediaDtos();
+      const createPostDto = {
+        userId: currentUser?._id,
+        content: content.trim(),
+        media: mediaDtos,
+        privacy,
+      };
+
+      const createdPost = await postService.create(createPostDto);
+      if (!createdPost?._id) {
+        throw new Error('Không nhận được dữ liệu bài viết sau khi tạo.');
+      }
+
+      setContent('');
+      setMedias([]);
+      setErrorMessage(null);
+
+      Alert.alert('Thành công', 'Đăng bài thành công!', [
+        {
+          text: 'OK',
+          onPress: () => router.replace('/(tabs)/feed'),
+        },
+      ]);
+    } catch (error: any) {
+      const message = error?.message || 'Có lỗi mạng khi tạo bài viết. Vui lòng thử lại.';
+      setErrorMessage(message);
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const onPressPost = () => {
+    void submitPost();
   };
 
   const renderMediaItem = ({ item }: { item: LocalMedia }) => (
@@ -563,6 +590,15 @@ export default function CreatePostScreen() {
             </Text>
             <Text style={[styles.previewMeta, { color: isDark ? '#888' : '#888' }]}>Media đã chọn: {medias.length}</Text>
           </View>
+        </View>
+      )}
+
+      {!!errorMessage && (
+        <View style={[styles.errorWrap, { backgroundColor: isDark ? '#32191a' : '#ffecec', borderColor: isDark ? '#6a2e31' : '#ffcccc' }]}>
+          <Text style={[styles.errorText, { color: isDark ? '#ffb8b8' : '#c9212b' }]}>{errorMessage}</Text>
+          <TouchableOpacity style={styles.retryButton} onPress={() => void submitPost()} disabled={isUploading}>
+            <Text style={styles.retryButtonText}>{isUploading ? 'Đang thử lại...' : 'Thử lại'}</Text>
+          </TouchableOpacity>
         </View>
       )}
 
@@ -826,6 +862,31 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     flexDirection: 'row',
     justifyContent: 'space-between',
+  },
+  errorWrap: {
+    marginHorizontal: 14,
+    marginBottom: 8,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+  },
+  errorText: {
+    fontSize: 13,
+    lineHeight: 18,
+    marginBottom: 8,
+  },
+  retryButton: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: '#0084ff',
+  },
+  retryButtonText: {
+    color: '#fff',
+    fontSize: 12,
+    fontWeight: '700',
   },
   toolBtn: {
     alignItems: 'center',
