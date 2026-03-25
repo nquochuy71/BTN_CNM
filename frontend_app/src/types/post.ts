@@ -89,6 +89,7 @@ export interface GetNewsFeedResponse {
  * Create Post DTO (request body)
  */
 export interface CreatePostRequest {
+  userId?: string;
   content: string;
   media: MediaItem[];
   privacy: 'PUBLIC' | 'FRIEND' | 'PRIVATE';

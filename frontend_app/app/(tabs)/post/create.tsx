@@ -1,9 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   FlatList,
   Image,
+  NativeSyntheticEvent,
   Modal,
+  TextInputSelectionChangeEventData,
   StyleSheet,
   Text,
   TextInput,
@@ -15,6 +18,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useAuthStore } from '@/src/store/useAuthStore';
+import { userService } from '@/src/services/userService';
+import { hashtagService, HashtagSearchItem } from '@/src/services/hashtagService';
+import { uploadService } from '@/src/services/uploadService';
+import { postService } from '@/src/services/postService';
+import { MediaItem } from '@/src/types/post';
+import * as ImageManipulator from 'expo-image-manipulator';
 
 type PrivacyOption = 'PUBLIC' | 'FRIEND' | 'PRIVATE';
 
@@ -22,15 +31,40 @@ type LocalMedia = {
   id: string;
   uri: string;
   mediaType: 'IMAGE' | 'VIDEO';
+  width?: number;
+  height?: number;
+  duration?: number;
+  mimeType?: string;
+  fileName?: string;
+};
+
+type MentionUser = {
+  _id?: string;
+  username: string;
+  firstName?: string;
+  lastName?: string;
+  avatar?: string;
 };
 
 const PRIVACY_OPTIONS: Array<{ key: PrivacyOption; label: string; icon: keyof typeof Ionicons.glyphMap }> = [
-  { key: 'PUBLIC', label: 'Công khai', icon: 'earth-outline' },
-  { key: 'FRIEND', label: 'Bạn bè', icon: 'people-outline' },
-  { key: 'PRIVATE', label: 'Chỉ mình tôi', icon: 'lock-closed-outline' },
+  { key: 'PUBLIC', label: 'PUBLIC', icon: 'earth-outline' },
+  { key: 'FRIEND', label: 'FRIEND', icon: 'people-outline' },
+  { key: 'PRIVATE', label: 'PRIVATE', icon: 'lock-closed-outline' },
+];
+
+const HASHTAG_REGEX = /(#[A-Za-z0-9_]+)/g;
+const MAX_IMAGE_FILES = 10;
+const MAX_VIDEO_DURATION_SECONDS = 15;
+const DEFAULT_HASHTAG_SUGGESTIONS: HashtagSearchItem[] = [
+  { id: 'fallback-1', tag: '#zalo', usageCount: 0 },
+  { id: 'fallback-2', tag: '#congnghemoi', usageCount: 0 },
+  { id: 'fallback-3', tag: '#news', usageCount: 0 },
+  { id: 'fallback-4', tag: '#trend', usageCount: 0 },
+  { id: 'fallback-5', tag: '#foryou', usageCount: 0 },
 ];
 
 export default function CreatePostScreen() {
+  const inputRef = useRef<TextInput>(null);
   const router = useRouter();
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
@@ -40,6 +74,16 @@ export default function CreatePostScreen() {
   const [privacy, setPrivacy] = useState<PrivacyOption>('PUBLIC');
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
   const [medias, setMedias] = useState<LocalMedia[]>([]);
+  const [selection, setSelection] = useState({ start: 0, end: 0 });
+  const [activeTrigger, setActiveTrigger] = useState<'mention' | 'hashtag' | null>(null);
+  const [triggerQuery, setTriggerQuery] = useState('');
+  const [triggerStart, setTriggerStart] = useState<number | null>(null);
+  const [mentionSuggestions, setMentionSuggestions] = useState<MentionUser[]>([]);
+  const [hashtagSuggestions, setHashtagSuggestions] = useState<HashtagSearchItem[]>([]);
+  const [exactHashtagSuggestion, setExactHashtagSuggestion] = useState<HashtagSearchItem | null>(null);
+  const [isSuggesting, setIsSuggesting] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const canSubmit = useMemo(() => content.trim().length > 0 || medias.length > 0, [content, medias.length]);
 
@@ -55,6 +99,209 @@ export default function CreatePostScreen() {
   }, [currentUser?.avatar, currentUser?._id, currentUser?.username, displayName]);
 
   const selectedPrivacy = PRIVACY_OPTIONS.find((item) => item.key === privacy);
+  const activeSuggestions = activeTrigger === 'mention' ? mentionSuggestions : hashtagSuggestions;
+  const visibleHashtagSuggestions = useMemo(() => {
+    if (activeTrigger !== 'hashtag') return hashtagSuggestions;
+
+    if (exactHashtagSuggestion) {
+      const hasExactInList = hashtagSuggestions.some(
+        (item) => (item.tag || '').toLowerCase() === (exactHashtagSuggestion.tag || '').toLowerCase()
+      );
+
+      if (hasExactInList) return hashtagSuggestions;
+      return [exactHashtagSuggestion, ...hashtagSuggestions];
+    }
+
+    const q = triggerQuery.trim().toLowerCase();
+    if (!q) return hashtagSuggestions;
+
+    const typedTag = `#${q}`;
+    const alreadyExists = hashtagSuggestions.some((item) => (item.tag || '').toLowerCase() === typedTag);
+    if (alreadyExists) return hashtagSuggestions;
+
+    return [{ id: `typed-${q}`, tag: typedTag, usageCount: 0 }, ...hashtagSuggestions];
+  }, [activeTrigger, triggerQuery, hashtagSuggestions, exactHashtagSuggestion]);
+
+  const highlightedContent = useMemo(() => {
+    const value = content || '';
+    const parts = value.split(HASHTAG_REGEX);
+
+    return parts.map((part, index) => {
+      const isTag = HASHTAG_REGEX.test(part);
+      HASHTAG_REGEX.lastIndex = 0;
+
+      return {
+        id: `${index}-${part}`,
+        text: part,
+        isHashtag: isTag,
+      };
+    });
+  }, [content]);
+
+  useEffect(() => {
+    if (selection.start !== selection.end) {
+      setActiveTrigger(null);
+      return;
+    }
+
+    // Android đôi khi không cập nhật selection kịp khi đang gõ ở cuối dòng.
+    const safeCursor = selection.start === 0 && content.length > 0 ? content.length : selection.start;
+    const beforeCursor = content.slice(0, safeCursor);
+    const triggerMatch = beforeCursor.match(/(?:^|\s)([@#])([A-Za-z0-9_]*)$/);
+
+    if (!triggerMatch) {
+      setActiveTrigger(null);
+      return;
+    }
+
+    const symbol = triggerMatch[1];
+    const query = triggerMatch[2] || '';
+    const start = safeCursor - query.length - 1;
+
+    setTriggerStart(start);
+    setTriggerQuery(query);
+    setActiveTrigger(symbol === '@' ? 'mention' : 'hashtag');
+  }, [content, selection]);
+
+  useEffect(() => {
+    let mounted = true;
+
+    const fetchSuggestions = async () => {
+      if (!activeTrigger) return;
+
+      setIsSuggesting(true);
+      try {
+        if (activeTrigger === 'mention') {
+          setExactHashtagSuggestion(null);
+          const users = await userService.searchUser(triggerQuery, 8);
+          if (mounted) setMentionSuggestions(Array.isArray(users) ? users : []);
+          return;
+        }
+
+        if (!triggerQuery.trim()) {
+          setExactHashtagSuggestion(null);
+          const trending = await hashtagService.getTrendingHashtags(8);
+          if (mounted) {
+            const normalized = Array.isArray(trending) ? trending : [];
+            setHashtagSuggestions(normalized.length ? normalized : DEFAULT_HASHTAG_SUGGESTIONS);
+          }
+          return;
+        }
+
+        const [tags, exact] = await Promise.all([
+          hashtagService.searchHashtags(triggerQuery, 8),
+          hashtagService.getHashtag(triggerQuery),
+        ]);
+
+        if (mounted) {
+          setExactHashtagSuggestion(exact || null);
+          const normalized = Array.isArray(tags) ? tags : [];
+          if (normalized.length) {
+            setHashtagSuggestions(normalized);
+          } else {
+            const lower = triggerQuery.toLowerCase();
+            setHashtagSuggestions(
+              DEFAULT_HASHTAG_SUGGESTIONS.filter((item) => item.tag.toLowerCase().includes(lower))
+            );
+          }
+        }
+      } catch {
+        if (mounted) {
+          setMentionSuggestions([]);
+          setExactHashtagSuggestion(null);
+          if (activeTrigger === 'hashtag') {
+            const lower = triggerQuery.toLowerCase();
+            const fallback = !lower
+              ? DEFAULT_HASHTAG_SUGGESTIONS
+              : DEFAULT_HASHTAG_SUGGESTIONS.filter((item) => item.tag.toLowerCase().includes(lower));
+            setHashtagSuggestions(fallback);
+          } else {
+            setHashtagSuggestions([]);
+          }
+        }
+      } finally {
+        if (mounted) setIsSuggesting(false);
+      }
+    };
+
+    const timer = setTimeout(fetchSuggestions, 220);
+    return () => {
+      mounted = false;
+      clearTimeout(timer);
+    };
+  }, [activeTrigger, triggerQuery]);
+
+  const insertSuggestion = (value: string) => {
+    if (!activeTrigger || triggerStart === null) return;
+
+    const symbol = activeTrigger === 'mention' ? '@' : '#';
+    const token = `${symbol}${value}`;
+    const before = content.slice(0, triggerStart);
+    const after = content.slice(selection.start);
+    const normalizedAfter = after.startsWith(' ') ? after.slice(1) : after;
+    const nextText = `${before}${token} ${normalizedAfter}`;
+    const nextCursor = (before + token + ' ').length;
+
+    setContent(nextText);
+    setSelection({ start: nextCursor, end: nextCursor });
+    setActiveTrigger(null);
+    setMentionSuggestions([]);
+    setHashtagSuggestions([]);
+
+    requestAnimationFrame(() => inputRef.current?.focus());
+  };
+
+  const onSelectionChange = (event: NativeSyntheticEvent<TextInputSelectionChangeEventData>) => {
+    setSelection(event.nativeEvent.selection);
+  };
+
+  const appendSelectedAssets = (assets: any[]) => {
+    let skippedLongVideos = 0;
+    let skippedImagesOverLimit = 0;
+
+    setMedias((prev) => {
+      const next = [...prev];
+      let imageCount = next.filter((item) => item.mediaType === 'IMAGE').length;
+
+      for (const asset of assets) {
+        const isVideo = asset?.type === 'video';
+        const durationMs = typeof asset?.duration === 'number' ? asset.duration : 0;
+
+        if (isVideo && durationMs > MAX_VIDEO_DURATION_SECONDS * 1000) {
+          skippedLongVideos += 1;
+          continue;
+        }
+
+        if (!isVideo && imageCount >= MAX_IMAGE_FILES) {
+          skippedImagesOverLimit += 1;
+          continue;
+        }
+
+        next.push({
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          uri: asset.uri,
+          mediaType: isVideo ? 'VIDEO' : 'IMAGE',
+          width: asset.width,
+          height: asset.height,
+          duration: typeof asset?.duration === 'number' ? Math.round(asset.duration / 1000) : undefined,
+          mimeType: asset.mimeType,
+          fileName: asset.fileName,
+        });
+
+        if (!isVideo) imageCount += 1;
+      }
+
+      return next;
+    });
+
+    if (skippedLongVideos > 0) {
+      Alert.alert('Giới hạn video', `Đã bỏ qua ${skippedLongVideos} video dài hơn ${MAX_VIDEO_DURATION_SECONDS}s.`);
+    }
+
+    if (skippedImagesOverLimit > 0) {
+      Alert.alert('Giới hạn ảnh', `Tối đa ${MAX_IMAGE_FILES} ảnh. Đã bỏ qua ${skippedImagesOverLimit} ảnh.`);
+    }
+  };
 
   const openGallery = async () => {
     try {
@@ -70,18 +317,13 @@ export default function CreatePostScreen() {
         allowsEditing: false,
         allowsMultipleSelection: true,
         quality: 0.9,
-        selectionLimit: 10,
+        selectionLimit: 20,
+        videoMaxDuration: MAX_VIDEO_DURATION_SECONDS,
       });
 
       if (result.canceled) return;
 
-      const picked = (result.assets || []).map((asset: any, index: number) => ({
-        id: `${Date.now()}-${index}`,
-        uri: asset.uri,
-        mediaType: asset.type === 'video' ? 'VIDEO' : 'IMAGE',
-      })) as LocalMedia[];
-
-      setMedias((prev) => [...prev, ...picked].slice(0, 10));
+      appendSelectedAssets(result.assets || []);
     } catch {
       Alert.alert('Thông báo', 'Thiết bị chưa hỗ trợ mở thư viện trong môi trường hiện tại.');
     }
@@ -100,6 +342,7 @@ export default function CreatePostScreen() {
         mediaTypes: ['images', 'videos'],
         allowsEditing: false,
         quality: 0.9,
+        videoMaxDuration: MAX_VIDEO_DURATION_SECONDS,
       });
 
       if (result.canceled) return;
@@ -107,25 +350,134 @@ export default function CreatePostScreen() {
       const asset = result.assets?.[0];
       if (!asset) return;
 
-      const media: LocalMedia = {
-        id: `${Date.now()}`,
-        uri: asset.uri,
-        mediaType: asset.type === 'video' ? 'VIDEO' : 'IMAGE',
-      };
-
-      setMedias((prev) => [...prev, media].slice(0, 10));
+      appendSelectedAssets([asset]);
     } catch {
       Alert.alert('Thông báo', 'Thiết bị chưa hỗ trợ mở camera trong môi trường hiện tại.');
     }
+  };
+
+  const compressImageIfNeeded = async (media: LocalMedia) => {
+    if (media.mediaType !== 'IMAGE') {
+      return {
+        uri: media.uri,
+        width: media.width,
+        height: media.height,
+      };
+    }
+
+    const targetWidth = media.width && media.width > 1920 ? 1920 : media.width;
+    const actions = targetWidth ? [{ resize: { width: targetWidth } }] : [];
+
+    const manipulated = await ImageManipulator.manipulateAsync(media.uri, actions, {
+      compress: 0.82,
+      format: ImageManipulator.SaveFormat.JPEG,
+    });
+
+    return {
+      uri: manipulated.uri,
+      width: manipulated.width,
+      height: manipulated.height,
+    };
+  };
+
+  const buildUploadFileName = (media: LocalMedia, index: number) => {
+    if (media.fileName?.trim()) return media.fileName;
+
+    const extFromMime = media.mimeType?.split('/')[1];
+    const fallbackExt = media.mediaType === 'VIDEO' ? 'mp4' : 'jpg';
+    const ext = extFromMime || fallbackExt;
+    return `post-media-${Date.now()}-${index}.${ext}`;
+  };
+
+  const buildUploadMimeType = (media: LocalMedia) => {
+    if (media.mimeType?.trim()) return media.mimeType;
+    return media.mediaType === 'VIDEO' ? 'video/mp4' : 'image/jpeg';
+  };
+
+  const uploadAndBuildMediaDtos = async (): Promise<MediaItem[]> => {
+    if (!medias.length) return [];
+
+    const prepared = await Promise.all(
+      medias.map(async (media, index) => {
+        const compressed = await compressImageIfNeeded(media);
+        return {
+          file: {
+            uri: compressed.uri,
+            name: buildUploadFileName(media, index),
+            type: buildUploadMimeType(media),
+          },
+          localMeta: {
+            mediaType: media.mediaType,
+            width: compressed.width,
+            height: compressed.height,
+            duration: media.duration,
+          },
+        };
+      })
+    );
+
+    const uploadResults = await uploadService.uploadMultipleFiles(prepared.map((item) => item.file));
+
+    return uploadResults.map((upload, index) => ({
+      mediaType: (upload.mediaType === 'VIDEO' ? 'VIDEO' : 'IMAGE') as 'IMAGE' | 'VIDEO',
+      url: upload.url,
+      publicId: upload.publicId,
+      width: prepared[index]?.localMeta?.width,
+      height: prepared[index]?.localMeta?.height,
+      duration: prepared[index]?.localMeta?.duration,
+    }));
   };
 
   const removeMedia = (id: string) => {
     setMedias((prev) => prev.filter((item) => item.id !== id));
   };
 
+  const submitPost = async () => {
+    if (!canSubmit || isUploading) {
+      if (!isUploading) {
+        Alert.alert('Thông báo', 'Hãy nhập nội dung hoặc thêm ảnh');
+      }
+      return;
+    }
+
+    setErrorMessage(null);
+
+    try {
+      setIsUploading(true);
+
+      const mediaDtos = await uploadAndBuildMediaDtos();
+      const createPostDto = {
+        userId: currentUser?._id,
+        content: content.trim(),
+        media: mediaDtos,
+        privacy,
+      };
+
+      const createdPost = await postService.create(createPostDto);
+      if (!createdPost?._id) {
+        throw new Error('Không nhận được dữ liệu bài viết sau khi tạo.');
+      }
+
+      setContent('');
+      setMedias([]);
+      setErrorMessage(null);
+
+      Alert.alert('Thành công', 'Đăng bài thành công!', [
+        {
+          text: 'OK',
+          onPress: () => router.replace('/(tabs)/feed'),
+        },
+      ]);
+    } catch (error: any) {
+      const message = error?.message || 'Có lỗi mạng khi tạo bài viết. Vui lòng thử lại.';
+      setErrorMessage(message);
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
   const onPressPost = () => {
-    if (!canSubmit) return;
-    Alert.alert('Tạo bài viết', 'UI Create Post đã sẵn sàng. Sẽ tích hợp API create ở bước tiếp theo.');
+    void submitPost();
   };
 
   const renderMediaItem = ({ item }: { item: LocalMedia }) => (
@@ -150,11 +502,14 @@ export default function CreatePostScreen() {
         </TouchableOpacity>
         <Text style={[styles.headerTitle, { color: isDark ? '#fff' : '#111' }]}>Tạo bài viết</Text>
         <TouchableOpacity
-          disabled={!canSubmit}
+          disabled={!canSubmit || isUploading}
           onPress={onPressPost}
-          style={[styles.postBtn, { opacity: canSubmit ? 1 : 0.45 }]}
+          style={[styles.postBtn, { opacity: canSubmit && !isUploading ? 1 : 0.45 }]}
         >
-          <Text style={styles.postBtnText}>Đăng</Text>
+          <View style={styles.postBtnContent}>
+            {isUploading && <ActivityIndicator size="small" color="#0084ff" style={{ marginRight: 6 }} />}
+            <Text style={styles.postBtnText}>{isUploading ? 'Đang upload...' : 'Đăng'}</Text>
+          </View>
         </TouchableOpacity>
       </View>
 
@@ -177,14 +532,109 @@ export default function CreatePostScreen() {
         </View>
       </View>
 
-      <TextInput
-        multiline
-        value={content}
-        onChangeText={setContent}
-        placeholder="Bạn đang nghĩ gì?"
-        placeholderTextColor={isDark ? '#777' : '#9a9a9a'}
-        style={[styles.contentInput, { color: isDark ? '#fff' : '#111' }]}
-      />
+      <View style={styles.contentInputWrap}>
+        {!content.length && (
+          <Text
+            pointerEvents="none"
+            style={[styles.inputPlaceholder, { color: isDark ? '#777' : '#9a9a9a' }]}
+          >
+            Bạn đang nghĩ gì?
+          </Text>
+        )}
+
+        <Text pointerEvents="none" style={[styles.highlightText, { color: isDark ? '#fff' : '#111' }]}> 
+          {highlightedContent.map((chunk) => (
+            <Text
+              key={chunk.id}
+              style={chunk.isHashtag ? styles.hashtagText : undefined}
+            >
+              {chunk.text}
+            </Text>
+          ))}
+        </Text>
+
+        <TextInput
+          ref={inputRef}
+          multiline
+          value={content}
+          onChangeText={setContent}
+          selection={selection}
+          onSelectionChange={onSelectionChange}
+          selectionColor={isDark ? '#fff' : '#111'}
+          style={[
+            styles.contentInput,
+            styles.contentInputOverlay,
+            {
+              color: 'transparent',
+            },
+          ]}
+        />
+
+        {activeTrigger && (
+          <View
+            style={[
+              styles.suggestionWrap,
+              {
+                backgroundColor: isDark ? '#161616' : '#fff',
+                borderColor: isDark ? '#2c2c2c' : '#e9e9e9',
+              },
+            ]}
+          >
+            {isSuggesting ? (
+              <Text style={[styles.suggestionHint, { color: isDark ? '#999' : '#666' }]}>Đang gợi ý...</Text>
+            ) : (activeTrigger === 'hashtag' ? visibleHashtagSuggestions : activeSuggestions).length === 0 ? (
+              <Text style={[styles.suggestionHint, { color: isDark ? '#999' : '#666' }]}>Không có gợi ý phù hợp</Text>
+            ) : (
+              (activeTrigger === 'hashtag' ? visibleHashtagSuggestions : activeSuggestions).map((item: any, index: number) => {
+                if (activeTrigger === 'mention') {
+                  const mention = item as MentionUser;
+                  const fullName = `${mention.firstName || ''} ${mention.lastName || ''}`.trim() || mention.username;
+                  const avatar = mention.avatar || `https://api.dicebear.com/7.x/avataaars/png?seed=${encodeURIComponent(mention.username)}&size=64`;
+
+                  return (
+                    <TouchableOpacity
+                      key={`${mention._id || mention.username || 'mention'}-${index}`}
+                      style={styles.suggestionItem}
+                      onPress={() => insertSuggestion(mention.username)}
+                    >
+                      <Image source={{ uri: avatar }} style={styles.suggestionAvatar} />
+                      <View style={styles.suggestionContent}>
+                        <Text style={[styles.suggestionMain, { color: isDark ? '#fff' : '#111' }]}>{fullName}</Text>
+                        <Text style={[styles.suggestionSub, { color: isDark ? '#aaa' : '#666' }]}>@{mention.username}</Text>
+                      </View>
+                    </TouchableOpacity>
+                  );
+                }
+
+                const hashtag = item as HashtagSearchItem;
+                const plainTag = (hashtag.tag || '').replace(/^#/, '');
+                const isLocalSuggestion =
+                  (hashtag.id || '').startsWith('typed-') ||
+                  (hashtag.id || '').startsWith('fallback-');
+                return (
+                  <TouchableOpacity
+                    key={`${hashtag.id || hashtag.tag || 'hashtag'}-${index}`}
+                    style={styles.suggestionItem}
+                    onPress={() => insertSuggestion(plainTag)}
+                  >
+                    <View style={[styles.suggestionTagIcon, { backgroundColor: isDark ? '#243146' : '#e9f2ff' }]}>
+                      <Text style={styles.suggestionTagIconText}>#</Text>
+                    </View>
+                    <View style={styles.suggestionContent}>
+                      <Text style={[styles.suggestionMain, { color: isDark ? '#fff' : '#111' }]}>{hashtag.tag}</Text>
+                      <Text style={[styles.suggestionSub, { color: isDark ? '#aaa' : '#666' }]}>
+                        {isLocalSuggestion
+                          ? 'Hashtag mới hoặc chưa đồng bộ thống kê'
+                          : `${hashtag.usageCount || 0} lượt sử dụng`}
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+                );
+              })
+            )}
+          </View>
+        )}
+      </View>
 
       {!!medias.length && (
         <View style={styles.mediaSection}>
@@ -205,6 +655,15 @@ export default function CreatePostScreen() {
             </Text>
             <Text style={[styles.previewMeta, { color: isDark ? '#888' : '#888' }]}>Media đã chọn: {medias.length}</Text>
           </View>
+        </View>
+      )}
+
+      {!!errorMessage && (
+        <View style={[styles.errorWrap, { backgroundColor: isDark ? '#32191a' : '#ffecec', borderColor: isDark ? '#6a2e31' : '#ffcccc' }]}>
+          <Text style={[styles.errorText, { color: isDark ? '#ffb8b8' : '#c9212b' }]}>{errorMessage}</Text>
+          <TouchableOpacity style={styles.retryButton} onPress={() => void submitPost()} disabled={isUploading}>
+            <Text style={styles.retryButtonText}>{isUploading ? 'Đang thử lại...' : 'Thử lại'}</Text>
+          </TouchableOpacity>
         </View>
       )}
 
@@ -271,6 +730,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
   },
+  postBtnContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
   postBtnText: {
     color: '#0084ff',
     fontWeight: '700',
@@ -311,11 +774,93 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   contentInput: {
-    minHeight: 140,
+    minHeight: 160,
     fontSize: 16,
     paddingHorizontal: 14,
     paddingVertical: 12,
     textAlignVertical: 'top',
+    lineHeight: 24,
+  },
+  contentInputOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 2,
+  },
+  contentInputWrap: {
+    minHeight: 160,
+    position: 'relative',
+  },
+  inputPlaceholder: {
+    position: 'absolute',
+    left: 14,
+    top: 14,
+    fontSize: 16,
+    zIndex: 1,
+  },
+  highlightText: {
+    minHeight: 160,
+    fontSize: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    lineHeight: 24,
+    zIndex: 1,
+  },
+  hashtagText: {
+    color: '#0A84FF',
+    fontWeight: '700',
+  },
+  suggestionWrap: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    top: 122,
+    borderRadius: 12,
+    borderWidth: 1,
+    zIndex: 20,
+    maxHeight: 260,
+    overflow: 'hidden',
+  },
+  suggestionHint: {
+    fontSize: 13,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+  },
+  suggestionItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#d9d9d9',
+  },
+  suggestionAvatar: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    marginRight: 10,
+  },
+  suggestionContent: {
+    flex: 1,
+  },
+  suggestionMain: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  suggestionSub: {
+    fontSize: 12,
+    marginTop: 2,
+  },
+  suggestionTagIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+  },
+  suggestionTagIconText: {
+    color: '#0A84FF',
+    fontSize: 16,
+    fontWeight: '700',
   },
   mediaSection: {
     paddingHorizontal: 14,
@@ -382,6 +927,31 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     flexDirection: 'row',
     justifyContent: 'space-between',
+  },
+  errorWrap: {
+    marginHorizontal: 14,
+    marginBottom: 8,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+  },
+  errorText: {
+    fontSize: 13,
+    lineHeight: 18,
+    marginBottom: 8,
+  },
+  retryButton: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: '#0084ff',
+  },
+  retryButtonText: {
+    color: '#fff',
+    fontSize: 12,
+    fontWeight: '700',
   },
   toolBtn: {
     alignItems: 'center',
