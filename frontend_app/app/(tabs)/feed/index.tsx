@@ -250,9 +250,9 @@ export default function FeedScreen() {
   const handleCommentPress = useCallback(
     (postId: string) => {
       router.push({
-        pathname: `/(tabs)/feed/[postId]/comments`,
+        pathname: '/(tabs)/feed/[postId]',
         params: { postId },
-      });
+      } as any);
     },
     [router]
   );
