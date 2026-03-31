@@ -369,24 +369,24 @@ export default function PostDetailScreen() {
 
   const getCommentReactionVisual = (reactInfo?: { isReact: boolean; type?: ReactionType | null }) => {
     if (!reactInfo?.isReact || !reactInfo.type) {
-      return { label: 'Like', color: isDark ? '#999' : '#666' };
+      return { label: 'Thích', color: isDark ? '#999' : '#666' };
     }
 
     switch (reactInfo.type) {
       case 'LIKE':
-        return { label: '👍 Like', color: '#0084ff' };
+        return { label: '👍 Thích', color: '#0084ff' };
       case 'LOVE':
-        return { label: '❤️ Love', color: '#ff4757' };
+        return { label: '❤️ Yêu thích', color: '#ff4757' };
       case 'HAHA':
-        return { label: '😂 Haha', color: '#f39c12' };
+        return { label: '😂 Cười', color: '#f39c12' };
       case 'WOW':
-        return { label: '😮 Wow', color: '#f1c40f' };
+        return { label: '😮 Bất ngờ', color: '#f1c40f' };
       case 'SAD':
-        return { label: '😢 Sad', color: '#f5b041' };
+        return { label: '😢 Buồn', color: '#f5b041' };
       case 'ANGRY':
-        return { label: '😠 Angry', color: '#e74c3c' };
+        return { label: '😠 Phẫn nộ', color: '#e74c3c' };
       default:
-        return { label: 'Like', color: isDark ? '#999' : '#666' };
+        return { label: 'Thích', color: isDark ? '#999' : '#666' };
     }
   };
 
@@ -1402,7 +1402,7 @@ export default function PostDetailScreen() {
                   })
                 }
               >
-                Reply
+                Trả lời
               </Text>
             </TouchableOpacity>
           </View>
@@ -1478,7 +1478,7 @@ export default function PostDetailScreen() {
                   })
                 }
               >
-                Reply
+                Trả lời
               </Text>
             </TouchableOpacity>
             {item.isOptimistic && (
@@ -1500,7 +1500,7 @@ export default function PostDetailScreen() {
           {hasReplies && (
             <TouchableOpacity onPress={() => handleToggleReplies(item)} style={styles.viewRepliesButton}>
               <Text style={styles.viewRepliesText}>
-                {isRepliesExpanded ? 'Ẩn replies' : `View ${item.totalReplies} replies`}
+                {isRepliesExpanded ? 'Ẩn phản hồi' : `Xem ${item.totalReplies} phản hồi`}
               </Text>
             </TouchableOpacity>
           )}
@@ -1562,8 +1562,8 @@ export default function PostDetailScreen() {
         )}
 
         <View style={[styles.postStatsRow, { borderTopColor: isDark ? '#333' : '#e6e6e6' }]}>
-          <Text style={[styles.postStatText, { color: isDark ? '#aaa' : '#666' }]}>{post?.totalReacts || 0} reactions</Text>
-          <Text style={[styles.postStatText, { color: isDark ? '#aaa' : '#666' }]}>{post?.totalComments || 0} comments</Text>
+          <Text style={[styles.postStatText, { color: isDark ? '#aaa' : '#666' }]}>{post?.totalReacts || 0} lượt tương tác</Text>
+          <Text style={[styles.postStatText, { color: isDark ? '#aaa' : '#666' }]}>{post?.totalComments || 0} bình luận</Text>
         </View>
       </View>
 
