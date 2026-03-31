@@ -1200,7 +1200,7 @@ export default function PostDetailScreen() {
     <View style={styles.listHeaderContainer}>
       <View style={[styles.postCard, { backgroundColor: isDark ? '#1a1a1a' : '#fff' }]}>
         <View style={styles.postHeader}>
-          <Image source={{ uri: post?.userId?.avatar || 'https://via.placeholder.com/44' }} style={styles.postAvatar} />
+          {renderAvatar(post?.userId as unknown as UserRef | undefined, 44, styles.postAvatar)}
           <View style={styles.postAuthorInfo}>
             <Text style={[styles.postAuthorName, { color: isDark ? '#fff' : '#000' }]}>{authorName}</Text>
             <Text style={[styles.postTime, { color: isDark ? '#999' : '#666' }]}>{formattedPostTime}</Text>

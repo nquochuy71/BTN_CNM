@@ -190,6 +190,20 @@ export const PostItem = React.memo(({
     return 'Người dùng';
   };
 
+  const getUserInitials = (user?: {
+    firstName?: string;
+    lastName?: string;
+    username?: string;
+  }) => {
+    const first = user?.firstName?.trim() || '';
+    const last = user?.lastName?.trim() || '';
+    const initials = `${first.charAt(0)}${last.charAt(0)}`.toUpperCase();
+    if (initials.trim()) return initials;
+
+    const username = user?.username?.trim() || 'U';
+    return username.slice(0, 2).toUpperCase();
+  };
+
   const getActorInitials = (actor?: ReactionActor) => {
     const first = actor?.userId?.firstName?.trim() || '';
     const last = actor?.userId?.lastName?.trim() || '';
@@ -215,6 +229,24 @@ export const PostItem = React.memo(({
     return (
       <View style={[styles.reactorAvatar, styles.reactorAvatarFallback]}>
         <Text style={styles.reactorAvatarText}>{getActorInitials(actor)}</Text>
+      </View>
+    );
+  };
+
+  const renderAuthorAvatar = () => {
+    const avatar = post.userId.avatar?.trim();
+    if (avatar) {
+      return (
+        <Image
+          source={{ uri: avatar }}
+          style={styles.authorAvatar}
+        />
+      );
+    }
+
+    return (
+      <View style={[styles.authorAvatar, styles.authorAvatarFallback]}>
+        <Text style={styles.authorAvatarText}>{getUserInitials(post.userId)}</Text>
       </View>
     );
   };
@@ -471,12 +503,7 @@ export const PostItem = React.memo(({
       {/* Header - Avatar, Author, Timestamp, More Menu */}
       <View style={styles.header}>
         <TouchableOpacity onPress={handleAuthorPress} activeOpacity={0.7}>
-          <Image
-            source={{
-              uri: post.userId.avatar || 'https://via.placeholder.com/40',
-            }}
-            style={styles.authorAvatar}
-          />
+          {renderAuthorAvatar()}
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -772,6 +799,16 @@ const styles = StyleSheet.create({
     height: 40,
     borderRadius: 20,
     marginRight: 12,
+  },
+  authorAvatarFallback: {
+    backgroundColor: '#0084ff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  authorAvatarText: {
+    color: '#fff',
+    fontWeight: '700',
+    fontSize: 14,
   },
   authorInfo: {
     flex: 1,
