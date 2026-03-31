@@ -21,6 +21,7 @@ import { Post } from '@/src/types/post';
 import { SearchHeader } from '@/src/components/common/SearchHeader';
 import { reactionSocket, type ReactionUpdatePayload } from '@/src/socket';
 import { useAuthStore } from '@/src/store/useAuthStore';
+import { useNotificationStore } from '@/src/store/useNotificationStore';
 
 const ITEMS_PER_PAGE = 10;
 
@@ -39,6 +40,7 @@ export default function FeedScreen() {
   const [searchText, setSearchText] = useState('');
   const [activePostId, setActivePostId] = useState<string | null>(null);
   const currentUser = useAuthStore((state) => state.user);
+  const unreadNotifications = useNotificationStore((state) => state.unreadCount);
 
   // Stores
   const {
@@ -134,6 +136,25 @@ export default function FeedScreen() {
       } as any);
     },
     [router]
+  );
+
+  const handleOpenNotifications = useCallback(() => {
+    router.push('/(tabs)/notifications');
+  }, [router]);
+
+  const renderNotificationButton = (
+    <TouchableOpacity style={styles.headerIconButton} onPress={handleOpenNotifications}>
+      <View style={styles.notificationIconWrap}>
+        <Ionicons name="notifications-outline" size={24} color="#fff" />
+        {unreadNotifications > 0 && (
+          <View style={styles.notificationBadge}>
+            <Text style={styles.notificationBadgeText}>
+              {unreadNotifications > 99 ? '99+' : unreadNotifications}
+            </Text>
+          </View>
+        )}
+      </View>
+    </TouchableOpacity>
   );
 
   /**
@@ -322,9 +343,7 @@ export default function FeedScreen() {
           onSubmitSearch={handleSubmitSearch}
           rightAction={
             <>
-              <TouchableOpacity style={styles.headerIconButton}>
-                <Ionicons name="settings-outline" size={22} color="#fff" />
-              </TouchableOpacity>
+              {renderNotificationButton}
             </>
           }
         />
@@ -348,9 +367,7 @@ export default function FeedScreen() {
         onSubmitSearch={handleSubmitSearch}
         rightAction={
           <>
-            <TouchableOpacity style={styles.headerIconButton}>
-              <Ionicons name="settings-outline" size={22} color="#fff" />
-            </TouchableOpacity>
+            {renderNotificationButton}
           </>
         }
       />
@@ -420,6 +437,26 @@ const styles = StyleSheet.create({
   },
   headerIconButton: {
     padding: 4,
+  },
+  notificationIconWrap: {
+    position: 'relative',
+  },
+  notificationBadge: {
+    position: 'absolute',
+    top: -6,
+    right: -10,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    paddingHorizontal: 4,
+    backgroundColor: '#ff3b30',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  notificationBadgeText: {
+    color: '#fff',
+    fontSize: 10,
+    fontWeight: '700',
   },
   loadingContainer: {
     flex: 1,

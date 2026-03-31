@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AppState,
   ActivityIndicator,
   Dimensions,
   FlatList,
@@ -31,6 +32,19 @@ import { Post } from '@/src/types/post';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { useFeedStore } from '@/src/store/useFeedStore';
 import { HorizontalReactionPicker, ReactionType } from '@/src/components/common/HorizontalReactionPicker';
+
+const safePlayVideo = (playFn: () => unknown) => {
+  try {
+    const maybePromise = playFn();
+    if (maybePromise && typeof (maybePromise as Promise<unknown>).catch === 'function') {
+      (maybePromise as Promise<unknown>).catch(() => {
+        // Ignore transient native playback errors (e.g., keep-awake activation race).
+      });
+    }
+  } catch {
+    // Ignore transient native playback errors (e.g., keep-awake activation race).
+  }
+};
 
 type UserRef = {
   _id: string;
@@ -120,7 +134,7 @@ const DetailViewerVideoPlayer = React.memo(({ url }: { url: string }) => {
     setHasEnded(false);
     setShowControls(false);
     player.currentTime = 0;
-    player.play();
+    safePlayVideo(() => player.play());
   };
 
   const handleVideoTap = () => {
@@ -164,10 +178,21 @@ DetailViewerVideoPlayer.displayName = 'DetailViewerVideoPlayer';
 const DetailInlineVideoActivePlayer = React.memo(({ url, shouldPlay }: { url: string; shouldPlay: boolean }) => {
   const [hasEnded, setHasEnded] = useState(false);
   const [showControls, setShowControls] = useState(false);
+  const [isAppActive, setIsAppActive] = useState(AppState.currentState === 'active');
   const player = useVideoPlayer({ uri: url }, (p) => {
     p.loop = false;
     p.muted = false;
   });
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      setIsAppActive(nextState === 'active');
+    });
+
+    return () => {
+      subscription.remove();
+    };
+  }, []);
 
   useEffect(() => {
     const subscription = player.addListener('playToEnd', () => {
@@ -183,20 +208,20 @@ const DetailInlineVideoActivePlayer = React.memo(({ url, shouldPlay }: { url: st
   }, [player]);
 
   useEffect(() => {
-    if (shouldPlay && !hasEnded) {
-      player.play();
+    if (shouldPlay && !hasEnded && isAppActive) {
+      safePlayVideo(() => player.play());
       return;
     }
 
     setShowControls(false);
     player.pause();
-  }, [player, shouldPlay, hasEnded]);
+  }, [player, shouldPlay, hasEnded, isAppActive]);
 
   const handleReplay = () => {
     setHasEnded(false);
     setShowControls(false);
     player.currentTime = 0;
-    player.play();
+    safePlayVideo(() => player.play());
   };
 
   const handleVideoTap = () => {
