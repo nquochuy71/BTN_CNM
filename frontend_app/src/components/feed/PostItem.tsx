@@ -12,6 +12,7 @@ import {
   Modal,
   FlatList,
 } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { Post } from '@/src/types/post';
@@ -23,6 +24,7 @@ import { postService } from '@/src/services/postService';
 import { reactionService } from '@/src/services/reactionService';
 import { PostMoreMenu, PostMenuAction } from './PostMoreMenu';
 import { HorizontalReactionPicker, ReactionType } from '../common/HorizontalReactionPicker';
+import { API_CONFIG } from '@/src/config/api.config';
 
 type ReactionActor = {
   _id: string;
@@ -59,7 +61,7 @@ export const PostItem = React.memo(({
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
   const { user: currentUser } = useAuthStore();
-  const { updatePost, removePost } = useFeedStore();
+  const { removePost } = useFeedStore();
 
   const [currentMediaIndex, setCurrentMediaIndex] = useState(0);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -428,7 +430,32 @@ export const PostItem = React.memo(({
       case 'report':
         handleReportPost();
         break;
+      case 'copy-link':
+        await handleCopyLink();
+        break;
+      case 'hide-post':
+        handleHidePost();
+        break;
     }
+  };
+
+  const buildPostLink = () => {
+    const baseOrigin = API_CONFIG.API_BASE_URL.replace('/api/v1', '');
+    return `${baseOrigin}/post/${post._id}`;
+  };
+
+  const handleCopyLink = async () => {
+    try {
+      await Clipboard.setStringAsync(buildPostLink());
+      Alert.alert('Thành công', 'Đã sao chép liên kết bài viết');
+    } catch {
+      Alert.alert('Lỗi', 'Không thể sao chép liên kết. Vui lòng thử lại.');
+    }
+  };
+
+  const handleHidePost = () => {
+    removePost(post._id);
+    Alert.alert('Đã ẩn bài viết', 'Bài viết sẽ không còn hiển thị trong bảng tin của bạn.');
   };
 
   const handleDeletePost = async () => {
@@ -464,14 +491,30 @@ export const PostItem = React.memo(({
   };
 
   const handleReportPost = () => {
+    const submitReport = async (reason: string) => {
+      try {
+        await postService.reportPost(post._id, reason);
+        Alert.alert('Cảm ơn bạn', 'Báo cáo đã được gửi thành công.');
+      } catch (error: any) {
+        const status = error?.response?.status;
+        if (status === 404) {
+          Alert.alert('Thông báo', 'Backend chưa hỗ trợ endpoint báo cáo bài viết.');
+          return;
+        }
+
+        const errorMessage = error?.response?.data?.message || 'Không thể gửi báo cáo lúc này.';
+        Alert.alert('Lỗi', errorMessage);
+      }
+    };
+
     Alert.alert(
       'Báo cáo bài viết',
       'Vui lòng chọn lý do báo cáo:',
       [
-        { text: 'Spam', onPress: () => {} },
-        { text: 'Nội dung độc hại', onPress: () => {} },
-        { text: 'Bài viết sai lạc', onPress: () => {} },
-        { text: 'Khác', onPress: () => {} },
+        { text: 'Spam', onPress: () => void submitReport('SPAM') },
+        { text: 'Nội dung độc hại', onPress: () => void submitReport('HARMFUL_CONTENT') },
+        { text: 'Bài viết sai lạc', onPress: () => void submitReport('MISLEADING') },
+        { text: 'Khác', onPress: () => void submitReport('OTHER') },
         { text: 'Huỷ', style: 'cancel' },
       ]
     );
