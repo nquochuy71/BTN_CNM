@@ -1,6 +1,7 @@
 import React, { useEffect, useCallback, useRef, useState } from 'react';
 import {
   FlatList,
+  ViewToken,
   View,
   Text,
   ActivityIndicator,
@@ -11,6 +12,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import { useIsFocused } from '@react-navigation/native';
 import { useFeedStore } from '@/src/store/useFeedStore';
 import { postService } from '@/src/services/postService';
 import { reactionService } from '@/src/services/reactionService';
@@ -31,9 +33,11 @@ const ITEMS_PER_PAGE = 10;
  */
 export default function FeedScreen() {
   const router = useRouter();
+  const isFeedFocused = useIsFocused();
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
   const [searchText, setSearchText] = useState('');
+  const [activePostId, setActivePostId] = useState<string | null>(null);
   const currentUser = useAuthStore((state) => state.user);
 
   // Stores
@@ -59,6 +63,16 @@ export default function FeedScreen() {
   // Refs
   const isFirstLoad = useRef(true);
   const isFetchingRef = useRef(false);
+  const viewabilityConfigRef = useRef({ itemVisiblePercentThreshold: 70 });
+  const onViewableItemsChangedRef = useRef(
+    ({ viewableItems }: { viewableItems: ViewToken[] }) => {
+      const firstVisible = viewableItems.find(
+        (entry) => entry.isViewable && entry.item && (entry.item as Post)._id
+      );
+      const nextActiveId = (firstVisible?.item as Post | undefined)?._id ?? null;
+      setActivePostId(nextActiveId);
+    }
+  );
 
   /**
    * Fetch feed từ backend
@@ -338,10 +352,13 @@ export default function FeedScreen() {
           renderItem={({ item }) => (
             <PostItem
               post={item}
+              shouldAutoPlay={isFeedFocused && activePostId === item._id}
               onReactionPress={handleReactionToggle}
               onCommentPress={handleCommentPress}
             />
           )}
+          onViewableItemsChanged={onViewableItemsChangedRef.current}
+          viewabilityConfig={viewabilityConfigRef.current}
           onEndReached={handleLoadMore}
           onEndReachedThreshold={0.5}
           ItemSeparatorComponent={() => (
