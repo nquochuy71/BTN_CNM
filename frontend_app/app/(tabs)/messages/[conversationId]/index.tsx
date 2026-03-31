@@ -1,83 +1,246 @@
-import React, { useState } from 'react';
+import { conversationService } from '@/src/services/conversationService';
+import { messageService } from '@/src/services/messageService';
+import { chatSocket } from '@/src/socket/chat.socket';
+import { emitLocalConversationRead, onNewMessage } from '@/src/socket/message-emitter';
+import { useAuthStore } from '@/src/store/useAuthStore';
+import { parseSystemMessage } from '@/src/utils/messageParser';
+import { Ionicons } from '@expo/vector-icons';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  View,
-  Text,
-  FlatList,
-  TextInput,
-  TouchableOpacity,
-  StyleSheet,
-  Image,
-  KeyboardAvoidingView,
-  Platform,
+    ActivityIndicator,
+    FlatList,
+    KeyboardAvoidingView,
+    Platform,
+    StyleSheet,
+    Text,
+    TextInput,
+    TouchableOpacity,
+    useColorScheme,
+    View
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter, useLocalSearchParams } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import { useColorScheme } from 'react-native';
 
 interface Message {
-  id: string;
-  text: string;
-  sender: 'user' | 'other';
-  timestamp: string;
+  _id: string;
+  content: string;
+  senderId: string;
+  type: string;
+  createdAt: string;
+  sender?: {
+    firstName: string;
+    lastName: string;
+    avatar: string;
+  };
 }
 
-const MOCK_MESSAGES: Message[] = [
-  { id: '1', text: 'Chào bạn!', sender: 'other', timestamp: '10:00' },
-  { id: '2', text: 'Chào, bạn khỏe không?', sender: 'user', timestamp: '10:02' },
-  { id: '3', text: 'Tôi khỏe lắm, cảm ơn bạn', sender: 'other', timestamp: '10:03' },
-];
-
-export default function ChatDetailScreen() {
-  const router = useRouter();
-  const { conversationId } = useLocalSearchParams();
+const TypingIndicator = () => {
+  const [dots, setDots] = React.useState('');
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
-  const [messageText, setMessageText] = useState('');
-  const [messages, setMessages] = useState(MOCK_MESSAGES);
 
-  const handleSendMessage = () => {
-    if (messageText.trim()) {
-      const newMessage: Message = {
-        id: (messages.length + 1).toString(),
-        text: messageText,
-        sender: 'user',
-        timestamp: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
-      };
-      setMessages([...messages, newMessage]);
-      setMessageText('');
-    }
-  };
+  React.useEffect(() => {
+    const interval = setInterval(() => {
+      setDots(prev => (prev.length < 3 ? prev + '.' : ''));
+    }, 400);
+    return () => clearInterval(interval);
+  }, []);
 
-  const renderMessageItem = ({ item }: { item: Message }) => (
-    <View
-      style={[
-        styles.messageContainer,
-        item.sender === 'user' ? styles.userMessageContainer : styles.otherMessageContainer,
-      ]}
-    >
-      <View
-        style={[
-          styles.messageBubble,
-          {
-            backgroundColor: item.sender === 'user' ? '#0084ff' : isDark ? '#333' : '#e5e5e5',
-          },
-        ]}
-      >
-        <Text
-          style={[
-            styles.messageText,
-            { color: item.sender === 'user' ? '#fff' : isDark ? '#fff' : '#000' },
-          ]}
-        >
-          {item.text}
-        </Text>
-      </View>
-      <Text style={[styles.messageTime, { color: isDark ? '#999' : '#666' }]}>
-        {item.timestamp}
+  return (
+    <View style={styles.typingContainer}>
+      <Text style={[styles.typingText, { color: isDark ? '#999' : '#666' }]}>
+        Đang soạn tin nhắn{dots}
       </Text>
     </View>
   );
+};
+
+export default function ChatDetailScreen() {
+  const router = useRouter();
+  const { conversationId, name: initialName, avatar: initialAvatar, status: initialStatus } = useLocalSearchParams<any>();
+  const { user } = useAuthStore();
+  const colorScheme = useColorScheme();
+  const isDark = colorScheme === 'dark';
+  const [messageText, setMessageText] = useState('');
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [conversation, setConversation] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [isTyping, setIsTyping] = useState(false);
+  const flatListRef = useRef<FlatList>(null);
+
+  // Derived header data with Instant UI support
+  const otherParticipant = conversation?.participants?.find((p: any) => p.user._id !== user?._id)?.user;
+  const displayName = initialName || (conversation?.isGroup ? conversation.name : (otherParticipant ? `${otherParticipant.firstName} ${otherParticipant.lastName}` : ''));
+  const displayStatus = conversation ? (otherParticipant?.status === 'ACTIVE' ? 'Đang hoạt động' : 'Ngoại tuyến') : (initialStatus === 'ACTIVE' ? 'Đang hoạt động' : 'Ngoại tuyến');
+  const displayAvatar = initialAvatar || (conversation?.isGroup ? conversation.avatar : otherParticipant?.avatar);
+  const isOnline = conversation ? otherParticipant?.status === 'ACTIVE' : initialStatus === 'ACTIVE';
+
+  const fetchMessages = useCallback(async () => {
+    if (!conversationId) return;
+    try {
+      const res = await messageService.getMessages(conversationId);
+      if (res && res.data) {
+        setMessages(res.data.sort((a: any, b: any) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()));
+      }
+    } catch (error) {
+      console.error('Failed to fetch messages:', error);
+    } finally {
+      setLoading(false);
+    }
+  }, [conversationId]);
+
+  const fetchConversationInfo = useCallback(async () => {
+    if (!conversationId) return;
+    try {
+      const info = await conversationService.getById(conversationId);
+      // Backend returns structure with data or direct object depending on workaround
+      const actualInfo = info?.data ? info.data : info;
+      setConversation(actualInfo);
+    } catch (error) {
+      console.error('Failed to fetch conversation info:', error);
+    }
+  }, [conversationId]);
+
+  useEffect(() => {
+    fetchMessages();
+    fetchConversationInfo();
+
+    // Đảm bảo socket đã connect trước khi join room
+    if (conversationId) {
+      // Add delay to ensure socket is connected
+      const timer = setTimeout(() => {
+        chatSocket.joinRoom(conversationId);
+        chatSocket.markRead(conversationId); // Mark as read khi vào cuộc trò chuyện
+        
+        // Emit local event to immediately reset unreadCount in messages list
+        emitLocalConversationRead(conversationId);
+      }, 100);
+
+      return () => clearTimeout(timer);
+    }
+  }, [conversationId, fetchMessages, fetchConversationInfo]);
+
+  useEffect(() => {
+    const handleNewMessage = (msg: any) => {
+      // Kiểm tra nếu tin nhắn là cho cuộc trò chuyện này
+      if (msg.conversationId === conversationId) {
+        console.log('[ChatDetail] New message received:', msg);
+        setMessages(prev => {
+          const updated = [...prev, msg];
+          // Auto scroll to end khi có tin nhắn mới
+          // Delay để đảm bảo FlatList đã render
+          setTimeout(() => {
+            flatListRef.current?.scrollToEnd({ animated: true });
+          }, 50);
+          return updated;
+        });
+      }
+    };
+
+    const handleTypingStart = (data: any) => {
+      if (data.conversationId === conversationId && data.userId !== user?._id) {
+        setIsTyping(true);
+      }
+    };
+
+    const handleTypingStop = (data: any) => {
+      if (data.conversationId === conversationId && data.userId !== user?._id) {
+        setIsTyping(false);
+      }
+    };
+
+    // Use emitter for message:new events
+    const unsubscribeMessage = onNewMessage(handleNewMessage);
+    
+    // Keep socket methods for typing and sending
+    chatSocket.onTypingStart(handleTypingStart);
+    chatSocket.onTypingStop(handleTypingStop);
+
+    return () => {
+      unsubscribeMessage();
+      chatSocket.offTypingStart(handleTypingStart);
+      chatSocket.offTypingStop(handleTypingStop);
+      if (conversationId) {
+        chatSocket.emitTypingStop(conversationId);
+      }
+    };
+  }, [conversationId, user?._id]);
+
+  const handleSendMessage = () => {
+    if (messageText.trim() && conversationId) {
+      const payload = {
+        conversationId,
+        content: messageText,
+        type: 'TEXT',
+        senderId: user?._id,
+      };
+
+      // Gửi qua socket để nhanh hơn (hoặc dùng API tùy kiến trúc)
+      chatSocket.sendMessage(payload, (res: any) => {
+        if (!res.success) {
+          console.error('Failed to send message:', res.error);
+        }
+      });
+
+      setMessageText('');
+      chatSocket.emitTypingStop(conversationId);
+    }
+  };
+
+  const handleInputFocus = () => {
+    if (conversationId) {
+      chatSocket.emitTypingStart(conversationId);
+    }
+  };
+
+  const handleInputBlur = () => {
+    if (conversationId) {
+      chatSocket.emitTypingStop(conversationId);
+    }
+  };
+
+  const renderMessageItem = ({ item }: { item: Message }) => {
+    if (item.type === 'SYSTEM') {
+      const contentDisplay = parseSystemMessage(item.content, conversation?.participants || [], user?._id);
+
+      return (
+        <View style={styles.systemMessageContainer}>
+           <Text style={styles.systemMessageText}>{contentDisplay}</Text>
+        </View>
+      );
+    }
+
+    const isMe = item.senderId === user?._id;
+    return (
+      <View
+        style={[
+          styles.messageContainer,
+          isMe ? styles.userMessageContainer : styles.otherMessageContainer,
+        ]}
+      >
+        <View
+          style={[
+            styles.messageBubble,
+            {
+              backgroundColor: isMe ? '#0084ff' : isDark ? '#333' : '#f0f0f0',
+            },
+          ]}
+        >
+          <Text
+            style={[
+              styles.messageText,
+              { color: isMe ? '#fff' : isDark ? '#fff' : '#000' },
+            ]}
+          >
+            {item.content}
+          </Text>
+        </View>
+        <Text style={[styles.messageTime, { color: isDark ? '#999' : '#666' }]}>
+          {new Date(item.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
+        </Text>
+      </View>
+    );
+  };
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#000' : '#fff' }]}>
@@ -95,11 +258,11 @@ export default function ChatDetailScreen() {
           <Ionicons name="chevron-back" size={28} color="#0084ff" />
         </TouchableOpacity>
         <View style={styles.headerInfo}>
-          <Text style={[styles.headerTitle, { color: isDark ? '#fff' : '#000' }]}>
-            An Nguyễn
+          <Text style={[styles.headerTitle, { color: isDark ? '#fff' : '#000' }]} numberOfLines={1}>
+            {displayName || 'Đang tải...'}
           </Text>
-          <Text style={[styles.headerSubtitle, { color: isDark ? '#999' : '#666' }]}>
-            Đang hoạt động
+          <Text style={[styles.headerSubtitle, { color: isOnline ? '#44b700' : isDark ? '#999' : '#666' }]}>
+            {displayStatus}
           </Text>
         </View>
         <TouchableOpacity style={styles.headerButton}>
@@ -109,17 +272,37 @@ export default function ChatDetailScreen() {
           <Ionicons name="videocam" size={20} color="#0084ff" />
         </TouchableOpacity>
         <TouchableOpacity style={styles.headerButton} onPress={() => router.push(`/(tabs)/messages/${conversationId}/info`)}>
-          <Ionicons name="information-circle" size={20} color="#0084ff" />
+          <Ionicons name="information-circle" size={22} color="#0084ff" />
         </TouchableOpacity>
       </View>
 
       {/* Messages List */}
-      <FlatList
-        data={messages}
-        renderItem={renderMessageItem}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={styles.messagesList}
-      />
+      {loading ? (
+        <View style={styles.centerContainer}>
+          <ActivityIndicator size="small" color="#0084ff" />
+        </View>
+      ) : (
+        <FlatList
+          ref={flatListRef}
+          data={messages}
+          renderItem={renderMessageItem}
+          keyExtractor={(item) => item._id}
+          contentContainerStyle={styles.messagesList}
+          // Auto scroll to end only on initial load, new messages handle their own scroll
+          onLayout={() => {
+            if (messages.length > 0) {
+              flatListRef.current?.scrollToEnd({ animated: false });
+            }
+          }}
+        />
+      )}
+
+      {/* Typing Indicator */}
+      {isTyping && (
+        <View style={styles.typingIndicator}>
+          <TypingIndicator />
+        </View>
+      )}
 
       {/* Message Input */}
       <KeyboardAvoidingView
@@ -130,7 +313,7 @@ export default function ChatDetailScreen() {
           style={[
             styles.inputContainer,
             {
-              backgroundColor: isDark ? '#1a1a1a' : '#f5f5f5',
+              backgroundColor: isDark ? '#1a1a1a' : '#fff',
               borderTopColor: isDark ? '#333' : '#e5e5e5',
             },
           ]}
@@ -143,19 +326,25 @@ export default function ChatDetailScreen() {
             style={[
               styles.messageInput,
               {
-                backgroundColor: isDark ? '#333' : '#fff',
+                backgroundColor: isDark ? '#333' : '#f0f2f5',
                 color: isDark ? '#fff' : '#000',
               },
             ]}
             placeholder="Nhập tin nhắn..."
-            placeholderTextColor={isDark ? '#666' : '#999'}
+            placeholderTextColor={isDark ? '#888' : '#999'}
             value={messageText}
             onChangeText={setMessageText}
+            onFocus={handleInputFocus}
+            onBlur={handleInputBlur}
             multiline
           />
 
-          <TouchableOpacity onPress={handleSendMessage} style={styles.sendButton}>
-            <Ionicons name="send" size={20} color="#0084ff" />
+          <TouchableOpacity 
+            onPress={handleSendMessage} 
+            style={[styles.sendButton, !messageText.trim() && { opacity: 0.5 }]}
+            disabled={!messageText.trim()}
+          >
+            <Ionicons name="send" size={22} color="#0084ff" />
           </TouchableOpacity>
         </View>
       </KeyboardAvoidingView>
@@ -168,24 +357,31 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
+    paddingHorizontal: 8,
     paddingVertical: 10,
     borderBottomWidth: 1,
+    height: 60,
   },
   backButton: { padding: 8 },
-  headerInfo: { flex: 1, marginLeft: 8 },
+  headerInfo: { flex: 1, marginLeft: 4 },
   headerTitle: { fontSize: 16, fontWeight: '700' },
   headerSubtitle: { fontSize: 12 },
   headerButton: { padding: 8 },
   messagesList: { paddingHorizontal: 12, paddingVertical: 12 },
-  messageContainer: { flexDirection: 'row', marginBottom: 8, alignItems: 'flex-end' },
-  userMessageContainer: { justifyContent: 'flex-end' },
-  otherMessageContainer: { justifyContent: 'flex-start' },
-  messageBubble: { maxWidth: '80%', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 16 },
-  messageText: { fontSize: 14 },
-  messageTime: { fontSize: 11, marginLeft: 4 },
-  inputContainer: { flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: 8, paddingVertical: 8, borderTopWidth: 1 },
+  messageContainer: { marginBottom: 12, alignItems: 'flex-end' },
+  userMessageContainer: { alignItems: 'flex-end' },
+  otherMessageContainer: { alignItems: 'flex-start' },
+  messageBubble: { maxWidth: '75%', paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20 },
+  messageText: { fontSize: 15, lineHeight: 20 },
+  messageTime: { fontSize: 11, marginTop: 4, marginHorizontal: 4 },
+  inputContainer: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8, paddingVertical: 10, borderTopWidth: 1 },
   actionButton: { padding: 8 },
-  messageInput: { flex: 1, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 20, fontSize: 14, marginHorizontal: 4 },
+  messageInput: { flex: 1, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20, fontSize: 15, maxHeight: 100, marginHorizontal: 4 },
   sendButton: { padding: 8 },
+  centerContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  typingIndicator: { paddingHorizontal: 16, paddingVertical: 4 },
+  typingText: { fontSize: 13, fontStyle: 'italic', fontWeight: '500' },
+  typingContainer: { flexDirection: 'row', alignItems: 'center' },
+  systemMessageContainer: { marginVertical: 12, alignItems: 'center', paddingHorizontal: 16 },
+  systemMessageText: { fontSize: 13, color: '#888', textAlign: 'center' },
 });

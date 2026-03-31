@@ -1,298 +1,456 @@
-import React, { useState } from 'react';
+import React, { useEffect, useCallback, useRef, useState } from 'react';
 import {
+  FlatList,
+  ViewToken,
   View,
   Text,
-  ScrollView,
-  FlatList,
-  TouchableOpacity,
+  ActivityIndicator,
   StyleSheet,
-  Image,
-  TextInput,
+  useColorScheme,
+  TouchableOpacity,
+  RefreshControl,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { useColorScheme } from 'react-native';
+import { useRouter } from 'expo-router';
+import { useIsFocused } from '@react-navigation/native';
+import { useFeedStore } from '@/src/store/useFeedStore';
+import { postService } from '@/src/services/postService';
+import { reactionService } from '@/src/services/reactionService';
+import { PostItem } from '@/src/components/feed/PostItem';
+import { Post } from '@/src/types/post';
+import { SearchHeader } from '@/src/components/common/SearchHeader';
+import { reactionSocket, type ReactionUpdatePayload } from '@/src/socket';
+import { useAuthStore } from '@/src/store/useAuthStore';
 
-interface Post {
-  id: string;
-  authorName: string;
-  authorAvatar: string;
-  timestamp: string;
-  content: string;
-  image?: string;
-  likes: number;
-  comments: number;
-  shares: number;
-  liked?: boolean;
-}
+const ITEMS_PER_PAGE = 10;
 
-const MOCK_POSTS: Post[] = [
-  {
-    id: '1',
-    authorName: 'An Nguyễn',
-    authorAvatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=An',
-    timestamp: '2 giờ trước',
-    content: 'Hôm nay thời tiết đẹp lắm!',
-    image: 'https://images.unsplash.com/photo-1495462310493-b6fef2ff216f?w=400&h=300&fit=crop',
-    likes: 124,
-    comments: 23,
-    shares: 8,
-    liked: false,
-  },
-  {
-    id: '2',
-    authorName: 'Linh Phương',
-    authorAvatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Linh',
-    timestamp: '4 giờ trước',
-    content: 'Vừa hoàn thành project mới! 🎉',
-    likes: 256,
-    comments: 42,
-    shares: 15,
-    liked: true,
-  },
-];
-
+/**
+ * Màn hình Explore / News Feed
+ * - Load feed từ bạn bè
+ * - Infinite scroll
+ * - Pull-to-refresh
+ * - Reaction / Comment interactions
+ */
 export default function FeedScreen() {
   const router = useRouter();
+  const isFeedFocused = useIsFocused();
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
-  const [posts, setPosts] = useState(MOCK_POSTS);
   const [searchText, setSearchText] = useState('');
+  const [activePostId, setActivePostId] = useState<string | null>(null);
+  const currentUser = useAuthStore((state) => state.user);
 
-  const handleLike = (postId: string) => {
-    setPosts(posts.map(post =>
-      post.id === postId
-        ? { ...post, liked: !post.liked, likes: post.liked ? post.likes - 1 : post.likes + 1 }
-        : post
-    ));
-  };
+  // Stores
+  const {
+    posts,
+    currentPage,
+    isLoading,
+    isRefreshing,
+    isLoadingMore,
+    hasMore,
+    error,
+    setPosts,
+    appendPosts,
+    setLoading,
+    setRefreshing,
+    setLoadingMore,
+    setError,
+    setPageInfo,
+    resetPagination,
+    updatePost,
+  } = useFeedStore();
 
-  const renderPostItem = ({ item }: { item: Post }) => (
-    <View
-      style={[
-        styles.postCard,
-        { backgroundColor: isDark ? '#1a1a1a' : '#fff' },
-      ]}
-    >
-      {/* Post Header */}
-      <View style={styles.postHeader}>
-        <Image source={{ uri: item.authorAvatar }} style={styles.authorAvatar} />
-        <View style={styles.authorInfo}>
-          <Text style={[styles.authorName, { color: isDark ? '#fff' : '#000' }]}>
-            {item.authorName}
-          </Text>
-          <Text style={[styles.timestamp, { color: isDark ? '#999' : '#666' }]}>
-            {item.timestamp}
-          </Text>
-        </View>
-        <TouchableOpacity>
-          <Ionicons name="ellipsis-vertical" size={18} color={isDark ? '#999' : '#666'} />
-        </TouchableOpacity>
-      </View>
+  // Refs
+  const isFirstLoad = useRef(true);
+  const isFetchingRef = useRef(false);
+  const viewabilityConfigRef = useRef({ itemVisiblePercentThreshold: 70 });
+  const onViewableItemsChangedRef = useRef(
+    ({ viewableItems }: { viewableItems: ViewToken[] }) => {
+      const firstVisible = viewableItems.find(
+        (entry) => entry.isViewable && entry.item && (entry.item as Post)._id
+      );
+      const nextActiveId = (firstVisible?.item as Post | undefined)?._id ?? null;
+      setActivePostId(nextActiveId);
+    }
+  );
 
-      {/* Post Content */}
-      <Text style={[styles.content, { color: isDark ? '#fff' : '#000' }]}>
-        {item.content}
+  /**
+   * Fetch feed từ backend
+   */
+  const loadFeed = useCallback(
+    async (page: number, isRefresh: boolean = false) => {
+      if (isFetchingRef.current) return;
+
+      isFetchingRef.current = true;
+      const setType = isRefresh ? setRefreshing : page === 1 ? setLoading : setLoadingMore;
+      setType(true);
+
+      try {
+        setError(null);
+        const response = await postService.getNewsFeed(page, ITEMS_PER_PAGE);
+
+        if (page === 1 || isRefresh) {
+          // First page or refresh
+          setPosts(response.data);
+        } else {
+          // Append for pagination
+          appendPosts(response.data);
+        }
+
+        setPageInfo(response.page, response.total, response.totalPages);
+      } catch (err: any) {
+        const errorMsg = err?.response?.data?.message || err?.message || 'Lỗi tải feed';
+        setError(errorMsg);
+        console.error('[Feed] Error loading posts:', err);
+      } finally {
+        setType(false);
+        isFetchingRef.current = false;
+      }
+    },
+    [setPosts, appendPosts, setPageInfo, setLoading, setRefreshing, setLoadingMore, setError]
+  );
+
+  /**
+   * Initial load
+   */
+  useEffect(() => {
+    if (isFirstLoad.current) {
+      isFirstLoad.current = false;
+      loadFeed(1, false);
+    }
+  }, [loadFeed]);
+
+  /**
+   * Subscribe all visible posts to realtime reaction updates
+   */
+  useEffect(() => {
+    if (!currentUser || posts.length === 0) return;
+
+    const subscribedPostIds: string[] = [];
+    posts.forEach((post) => {
+      if (!post._id) return;
+      reactionSocket.subscribeToFactor(post._id, 'POST');
+      subscribedPostIds.push(post._id);
+    });
+
+    return () => {
+      subscribedPostIds.forEach((postId) => {
+        reactionSocket.unsubscribeFromFactor(postId, 'POST');
+      });
+    };
+  }, [posts, currentUser]);
+
+  /**
+   * Listen to realtime reaction updates and sync feed state
+   */
+  useEffect(() => {
+    if (!currentUser) return;
+
+    const handleReactionUpdate = (data: ReactionUpdatePayload) => {
+      if (data.typeFactor !== 'POST') return;
+
+      const postId = data.factorId || data.postId;
+      if (!postId) return;
+
+      const state = useFeedStore.getState();
+      const postToUpdate = state.posts.find((post) => post._id === postId);
+      if (!postToUpdate) return;
+
+      let nextReactInfo = postToUpdate.reactInfo;
+      if (data.userId === currentUser._id) {
+        if (data.action === 'added' || data.action === 'updated') {
+          nextReactInfo = { isReact: true, type: (data.type as Post['reactInfo']['type']) || 'LIKE' };
+        } else if (data.action === 'removed') {
+          nextReactInfo = { isReact: false, type: null };
+        }
+      }
+
+      state.updatePost(postId, {
+        ...postToUpdate,
+        totalReacts: typeof data.totalReacts === 'number' ? data.totalReacts : postToUpdate.totalReacts,
+        topReactions: data.topReactions || postToUpdate.topReactions,
+        reactInfo: nextReactInfo,
+      });
+    };
+
+    reactionSocket.onReactionUpdated(handleReactionUpdate);
+    return () => {
+      reactionSocket.offReactionUpdated(handleReactionUpdate);
+    };
+  }, [currentUser]);
+
+  /**
+   * Handle pull-to-refresh
+   */
+  const handleRefresh = useCallback(() => {
+    resetPagination();
+    loadFeed(1, true);
+  }, [loadFeed, resetPagination]);
+
+  /**
+   * Handle infinite scroll (load more)
+   */
+  const handleLoadMore = useCallback(() => {
+    if (!isLoadingMore && !isRefreshing && hasMore && currentPage < Number.MAX_SAFE_INTEGER) {
+      loadFeed(currentPage + 1, false);
+    }
+  }, [isLoadingMore, isRefreshing, hasMore, currentPage, loadFeed]);
+
+  /**
+   * Handle reaction toggle
+   */
+  const handleReactionToggle = useCallback(
+    async (postId: string, type: Post['reactInfo']['type'] = 'LIKE', fromPicker: boolean = false) => {
+      if (!currentUser) return;
+
+      try {
+        const postToUpdate = posts.find((p) => p._id === postId);
+        if (!postToUpdate) return;
+
+        const currentIsReact = postToUpdate.reactInfo.isReact;
+        const currentType = postToUpdate.reactInfo.type;
+
+        let nextIsReact = currentIsReact;
+        let nextType = currentType;
+        let nextTotalReacts = postToUpdate.totalReacts;
+
+        if (fromPicker) {
+          if (!currentIsReact) {
+            nextIsReact = true;
+            nextType = type || 'LIKE';
+            nextTotalReacts = postToUpdate.totalReacts + 1;
+          } else if (currentType !== type) {
+            nextIsReact = true;
+            nextType = type || 'LIKE';
+            nextTotalReacts = postToUpdate.totalReacts;
+          } else {
+            nextIsReact = true;
+            nextType = type || 'LIKE';
+            nextTotalReacts = postToUpdate.totalReacts;
+          }
+        } else {
+          const toggledOn = !currentIsReact;
+          nextIsReact = toggledOn;
+          nextType = toggledOn ? 'LIKE' : null;
+          nextTotalReacts = toggledOn
+            ? postToUpdate.totalReacts + 1
+            : Math.max(postToUpdate.totalReacts - 1, 0);
+        }
+
+        updatePost(postId, {
+          ...postToUpdate,
+          totalReacts: nextTotalReacts,
+          reactInfo: {
+            isReact: nextIsReact,
+            type: nextType,
+          },
+        } as Post);
+
+        const reactionType = (type || 'LIKE') as NonNullable<Post['reactInfo']['type']>;
+        const emitted = reactionSocket.emitToggleReaction(postId, 'POST', reactionType);
+        if (!emitted) {
+          await reactionService.toggleReaction(postId, reactionType);
+        }
+      } catch (err) {
+        console.error('[Feed] Error toggling reaction:', err);
+      }
+    },
+    [posts, updatePost, currentUser]
+  );
+
+  /**
+   * Handle comment press
+   */
+  const handleCommentPress = useCallback(
+    (postId: string) => {
+      router.push({
+        pathname: '/(tabs)/feed/[postId]',
+        params: { postId },
+      } as any);
+    },
+    [router]
+  );
+
+  /**
+   * Render empty state
+   */
+  const renderEmptyState = () => (
+    <View style={[styles.emptyStateContainer, { backgroundColor: isDark ? '#000' : '#f5f5f5' }]}>
+      <Ionicons name="document-text-outline" size={64} color={isDark ? '#666' : '#999'} />
+      <Text style={[styles.emptyStateTitle, { color: isDark ? '#fff' : '#000' }]}>
+        Chưa có bài viết
       </Text>
-
-      {/* Post Image */}
-      {item.image && (
-        <Image source={{ uri: item.image }} style={styles.postImage} />
-      )}
-
-      {/* Post Stats */}
-      <View
-        style={[
-          styles.statsContainer,
-          { borderTopColor: isDark ? '#333' : '#e5e5e5' },
-        ]}
+      <Text style={[styles.emptyStateSubtitle, { color: isDark ? '#aaa' : '#666' }]}>
+        Hãy kết bạn để xem bài viết từ họ
+      </Text>
+      <TouchableOpacity
+        style={styles.emptyStateButton}
+        onPress={() => router.push('/(tabs)/profile')}
       >
-        <Text style={[styles.statText, { color: isDark ? '#999' : '#666' }]}>
-          {item.likes} lượt thích
-        </Text>
-        <View style={{ flexDirection: 'row' }}>
-          <Text style={[styles.statText, { color: isDark ? '#999' : '#666', marginRight: 12 }]}>
-            {item.comments} bình luận
-          </Text>
-          <Text style={[styles.statText, { color: isDark ? '#999' : '#666' }]}>
-            {item.shares} chia sẻ
-          </Text>
-        </View>
-      </View>
-
-      {/* Post Actions */}
-      <View style={[styles.actionsContainer, { borderTopColor: isDark ? '#333' : '#e5e5e5' }]}>
-        <TouchableOpacity
-          style={styles.actionButton}
-          onPress={() => handleLike(item.id)}
-        >
-          <Ionicons
-            name={item.liked ? 'heart' : 'heart-outline'}
-            size={18}
-            color={item.liked ? '#ff4757' : isDark ? '#999' : '#666'}
-          />
-          <Text style={[styles.actionText, { color: item.liked ? '#ff4757' : isDark ? '#999' : '#666' }]}>
-            Thích
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.actionButton}
-          onPress={() => router.push(`/(tabs)/feed/${item.id}/comments`)}
-        >
-          <Ionicons name="chatbubble-outline" size={18} color={isDark ? '#999' : '#666'} />
-          <Text style={[styles.actionText, { color: isDark ? '#999' : '#666' }]}>
-            Bình luận
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.actionButton}
-          onPress={() => router.push(`/(tabs)/feed/${item.id}/shares`)}
-        >
-          <Ionicons name="share-social-outline" size={18} color={isDark ? '#999' : '#666'} />
-          <Text style={[styles.actionText, { color: isDark ? '#999' : '#666' }]}>
-            Chia sẻ
-          </Text>
-        </TouchableOpacity>
-      </View>
+        <Text style={styles.emptyStateButtonText}>Tìm bạn bè</Text>
+      </TouchableOpacity>
     </View>
   );
 
-  return (
-    <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#000' : '#f5f5f5' }]}>
-      {/* Search Bar */}
-      <View
-        style={[
-          styles.searchContainer,
-          {
-            backgroundColor: isDark ? '#1a1a1a' : '#fff',
-            borderBottomColor: isDark ? '#333' : '#e5e5e5',
-          },
-        ]}
-      >
-        <View
-          style={[
-            styles.searchInput,
-            { backgroundColor: isDark ? '#333' : '#f0f0f0' },
-          ]}
-        >
-          <Ionicons name="search" size={18} color={isDark ? '#666' : '#999'} />
-          <TextInput
-            style={[styles.searchText, { color: isDark ? '#fff' : '#000' }]}
-            placeholder="Tìm kiếm bài viết, mọi người..."
-            placeholderTextColor={isDark ? '#666' : '#999'}
-            value={searchText}
-            onChangeText={setSearchText}
-          />
+  /**
+   * Render loading state
+   */
+  if (isLoading && posts.length === 0) {
+    return (
+      <View style={[styles.container, { backgroundColor: isDark ? '#000' : '#fff' }]}>
+        <SearchHeader
+          searchText={searchText}
+          setSearchText={setSearchText}
+          placeholder="Tìm bài viết, bạn bè..."
+          rightAction={
+            <>
+              <TouchableOpacity style={styles.headerIconButton}>
+                <Ionicons name="settings-outline" size={22} color="#fff" />
+              </TouchableOpacity>
+            </>
+          }
+        />
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color="#ff4757" />
         </View>
       </View>
+    );
+  }
 
-      {/* Create Post Button */}
-      <TouchableOpacity
-        style={[
-          styles.createPostButton,
-          { backgroundColor: isDark ? '#1a1a1a' : '#fff' },
-        ]}
-        onPress={() => router.push('/(tabs)/feed/create')}
-      >
-        <Image
-          source={{ uri: 'https://api.dicebear.com/7.x/avataaars/svg?seed=User' }}
-          style={styles.createAvatar}
-        />
-        <View
-          style={[
-            styles.createInputField,
-            { backgroundColor: isDark ? '#333' : '#f0f0f0' },
-          ]}
-        >
-          <Text style={[styles.createPlaceholder, { color: isDark ? '#666' : '#999' }]}>
-            Bạn đang nghĩ gì?
-          </Text>
-        </View>
-        <TouchableOpacity style={styles.createPhotoButton}>
-          <Ionicons name="image" size={20} color="#0084ff" />
-        </TouchableOpacity>
-      </TouchableOpacity>
+  /**
+   * Main render
+   */
+  return (
+    <View style={[styles.container, { backgroundColor: isDark ? '#000' : '#fff' }]}>
+      <SearchHeader
+        searchText={searchText}
+        setSearchText={setSearchText}
+        placeholder="Tìm bài viết, bạn bè..."
+        rightAction={
+          <>
+            <TouchableOpacity style={styles.headerIconButton}>
+              <Ionicons name="settings-outline" size={22} color="#fff" />
+            </TouchableOpacity>
+          </>
+        }
+      />
 
       {/* Posts List */}
-      <FlatList
-        data={posts}
-        renderItem={renderPostItem}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={styles.postsList}
-        scrollEnabled={false}
-      />
-    </SafeAreaView>
+      {posts.length === 0 && !isLoading ? (
+        renderEmptyState()
+      ) : (
+        <FlatList
+          data={posts}
+          keyExtractor={(item, index) => {
+            // Use _id if available, otherwise fallback to index
+            // Combine both to ensure absolute uniqueness
+            if (item._id) {
+              return `${item._id}-${index}`;
+            }
+            return `post-${index}`;
+          }}
+          renderItem={({ item }) => (
+            <PostItem
+              post={item}
+              shouldAutoPlay={isFeedFocused && activePostId === item._id}
+              onReactionPress={handleReactionToggle}
+              onCommentPress={handleCommentPress}
+            />
+          )}
+          onViewableItemsChanged={onViewableItemsChangedRef.current}
+          viewabilityConfig={viewabilityConfigRef.current}
+          onEndReached={handleLoadMore}
+          onEndReachedThreshold={0.5}
+          ItemSeparatorComponent={() => (
+            <View style={{ height: 8, backgroundColor: isDark ? '#000' : '#f4f5f7' }} />
+          )}
+          refreshControl={
+            <RefreshControl
+              refreshing={isRefreshing}
+              onRefresh={handleRefresh}
+              tintColor="#ff4757"
+              colors={['#ff4757']}
+            />
+          }
+          ListFooterComponent={
+            isLoadingMore ? (
+              <View style={styles.loadingMoreContainer}>
+                <ActivityIndicator size="small" color="#ff4757" />
+              </View>
+            ) : null
+          }
+          style={{ backgroundColor: isDark ? '#000' : '#f4f5f7' }}
+          contentContainerStyle={!posts.length ? { flex: 1 } : undefined}
+        />
+      )}
+
+      {/* Error Toast */}
+      {error && (
+        <View style={[styles.errorContainer, { backgroundColor: '#f8d7da' }]}>
+          <Text style={styles.errorText}>{error}</Text>
+        </View>
+      )}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  searchContainer: {
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
+  container: {
+    flex: 1,
   },
-  searchInput: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 20,
+  headerIconButton: {
+    padding: 4,
   },
-  searchText: { flex: 1, marginLeft: 8, fontSize: 14 },
-  createPostButton: {
-    flexDirection: 'row',
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 12,
+  },
+  loadingMoreContainer: {
+    paddingVertical: 16,
+    alignItems: 'center',
+  },
+  emptyStateContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+  },
+  emptyStateTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    marginTop: 16,
     marginBottom: 8,
   },
-  createAvatar: { width: 40, height: 40, borderRadius: 20, marginRight: 8 },
-  createInputField: {
-    flex: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 20,
-    justifyContent: 'center',
-    marginRight: 8,
+  emptyStateSubtitle: {
+    fontSize: 14,
+    textAlign: 'center',
+    marginBottom: 24,
   },
-  createPlaceholder: { fontSize: 14 },
-  createPhotoButton: { padding: 8 },
-  postsList: { paddingVertical: 8 },
-  postCard: { marginBottom: 8, paddingHorizontal: 12 },
-  postHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  emptyStateButton: {
+    backgroundColor: '#ff4757',
+    paddingHorizontal: 24,
     paddingVertical: 12,
+    borderRadius: 8,
   },
-  authorAvatar: { width: 40, height: 40, borderRadius: 20, marginRight: 8 },
-  authorInfo: { flex: 1 },
-  authorName: { fontSize: 14, fontWeight: '600' },
-  timestamp: { fontSize: 12, marginTop: 2 },
-  content: { fontSize: 14, lineHeight: 20, marginBottom: 8 },
-  postImage: { width: '100%', height: 200, borderRadius: 8, marginBottom: 12 },
-  statsContainer: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingVertical: 8,
-    borderTopWidth: 1,
+  emptyStateButtonText: {
+    color: '#fff',
+    fontWeight: '600',
+    fontSize: 14,
   },
-  statText: { fontSize: 12 },
-  actionsContainer: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    paddingVertical: 8,
-    borderTopWidth: 1,
+  errorContainer: {
+    position: 'absolute',
+    bottom: 16,
+    left: 16,
+    right: 16,
+    padding: 12,
+    borderRadius: 8,
+    borderLeftWidth: 4,
+    borderLeftColor: '#f5222d',
   },
-  actionButton: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 8,
+  errorText: {
+    color: '#721c24',
+    fontSize: 13,
+    fontWeight: '500',
   },
-  actionText: { marginLeft: 4, fontSize: 13, fontWeight: '500' },
 });

@@ -1,43 +1,89 @@
 import { BaseService } from './baseService';
 import axiosClient from '../api/axiosClient';
-import { LoginResponse, SignupResponse } from '../types/auth';
+import { LoginResponse, SignUpRequest } from '../types/auth';
 
 class AuthService extends BaseService<any> {
     constructor() {
         super('/auth');
     }
 
-    async login(credentials: { username: string; password: string }): Promise<LoginResponse> {
+    async login(usernameOrPayload: string | { username: string; password: string }, passwordArg?: string): Promise<LoginResponse> {
         try {
-            const response = await axiosClient.post(`${this.endpoint}/login`, credentials);
-            // Response structure: response.data = { access_token, refresh_token, payload }
-            const data = response.data?.data || response.data;
+            const username = typeof usernameOrPayload === 'string' ? usernameOrPayload : usernameOrPayload.username;
+            const password = typeof usernameOrPayload === 'string' ? (passwordArg || '') : usernameOrPayload.password;
+
+            const response = await axiosClient.post(`${this.endpoint}/login`, {
+                username,
+                password,
+            });
+            // Response structure: axiosClient already unwraps to response.data
+            // Backend returns: { access_token, refresh_token, user }
+            const data = response?.data || response;
             
             // Validate that we have the required tokens
             if (!data.access_token || !data.refresh_token) {
-                console.error('Invalid login response:', data);
+                console.log('Invalid login response:', data);
                 throw new Error('Missing tokens in login response');
             }
             
             return data;
         } catch (error) {
-            console.error('Login service error:', error);
+            console.log('Login service error:', error);
             throw error;
         }
     }
 
-    async signup(data: { username: string; password: string; firstName: string; lastName: string }): Promise<SignupResponse> {
-        const response = await axiosClient.post(`${this.endpoint}/signup`, data);
-        return response.data?.data || response.data;
+    async signup(data: SignUpRequest): Promise<LoginResponse> {
+        try {
+            const response = await axiosClient.post(`${this.endpoint}/signup`, data);
+            // Response structure: axiosClient already unwraps to response.data
+            // Backend returns: { access_token, refresh_token, user }
+            const responseData = response?.data || response;
+            
+            // Validate that we have the required tokens
+            if (!responseData.access_token || !responseData.refresh_token) {
+                console.log('Invalid signup response:', responseData);
+                throw new Error('Missing tokens in signup response');
+            }
+            
+            return responseData;
+        } catch (error) {
+            console.log('Signup service error:', error);
+            throw error;
+        }
     }
 
     async logout(): Promise<void> {
-        await axiosClient.post(`${this.endpoint}/logout`);
+        try {
+            await axiosClient.post(`${this.endpoint}/logout`);
+        } catch (error) {
+            console.log('Logout service error:', error);
+            // Don't throw - logout should always succeed even if API fails
+        }
+    }
+
+    async refreshToken(refreshToken: string): Promise<{ access_token: string }> {
+        try {
+            const response = await axiosClient.post(`${this.endpoint}/refresh-token`, {
+                refreshToken,
+            });
+            // Response already unwrapped by axiosClient interceptor
+            const data = response?.data || response;
+            
+            if (!data.access_token) {
+                throw new Error('Missing access_token in refresh response');
+            }
+            
+            return { access_token: data.access_token };
+        } catch (error) {
+            console.log('Refresh token service error:', error);
+            throw error;
+        }
     }
 
     async getProfile(): Promise<any> {
         const response = await axiosClient.get(`${this.endpoint}/profile`);
-        return response.data?.data || response.data;
+        return response?.data || response;
     }
 }
 

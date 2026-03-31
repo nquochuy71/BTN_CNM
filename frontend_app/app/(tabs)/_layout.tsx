@@ -1,7 +1,7 @@
-import React, { useEffect, useRef } from 'react';
-import { View, TouchableOpacity, StyleSheet, useColorScheme, Animated, Text } from 'react-native';
-import { Tabs } from 'expo-router';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
+import { Tabs } from 'expo-router';
+import React, { useEffect, useRef } from 'react';
+import { Animated, StyleSheet, TouchableOpacity, useColorScheme, View } from 'react-native';
 
 interface TabButtonProps {
   tab: any;
@@ -64,7 +64,7 @@ interface TabBarProps {
   state: any;
   descriptors: any;
   navigation: any;
-  colorScheme: string | null;
+  colorScheme: 'light' | 'dark' | null | undefined;
 }
 
 function CustomTabBar({ state, descriptors, navigation, colorScheme }: TabBarProps) {
@@ -127,7 +127,7 @@ function CustomTabBar({ state, descriptors, navigation, colorScheme }: TabBarPro
       {/* Create Post Button */}
       <TouchableOpacity
         style={styles.createButton}
-        onPress={() => navigation.navigate('feed', { screen: 'create' })}
+        onPress={() => navigation.navigate('post', { screen: 'create' })}
         activeOpacity={0.8}
       >
         <MaterialCommunityIcons name="plus" size={28} color="#fff" />
@@ -149,8 +149,58 @@ function CustomTabBar({ state, descriptors, navigation, colorScheme }: TabBarPro
   );
 }
 
+import * as SecureStore from 'expo-secure-store';
+import { chatDB } from '../../src/db/database';
+import { chatSocket, reactionSocket, socketCore } from '../../src/socket';
+import { useAuthStore } from '../../src/store/useAuthStore';
+import { unreadCountCache } from '../../src/utils/unreadCountCache';
+
 export default function TabsLayout() {
   const colorScheme = useColorScheme();
+  const { user, isAuthenticated } = useAuthStore();
+
+  useEffect(() => {
+    const initializeApp = async () => {
+      // Initialize database first
+      try {
+        await chatDB.initialize();
+        console.log('[TabsLayout] Database initialized');
+
+        // Restore unreadCountCache from database
+        try {
+          const unreadCounts = await chatDB.getAllUnreadCounts();
+          for (const [conversationId, unreadCount] of Object.entries(unreadCounts)) {
+            await unreadCountCache.setCacheFromServer(conversationId, unreadCount);
+          }
+          console.log('[TabsLayout] Restored unreadCountCache from database');
+        } catch (cacheError) {
+          console.warn('[TabsLayout] Failed to restore unreadCountCache:', cacheError);
+        }
+      } catch (error) {
+        console.warn('[TabsLayout] Database initialization failed:', error);
+      }
+
+      // Then connect sockets
+      if (isAuthenticated && user?._id) {
+        const token = await SecureStore.getItemAsync('access_token');
+        if (token) {
+          console.log('[TabsLayout] Initializing sockets for user:', user._id);
+          chatSocket.connect(user._id, token);
+          socketCore.connect(user._id, token); // Kích hoạt friendSocket và các module dùng core
+          reactionSocket.connect(user._id, token);
+        }
+      }
+    };
+
+    initializeApp();
+
+    return () => {
+      // Tùy chọn: ngắt kết nối khi thoát
+      // chatSocket.disconnect();
+      // socketCore.disconnect();
+      // reactionSocket.disconnect();
+    };
+  }, [isAuthenticated, user]);
 
   return (
     <Tabs
@@ -162,6 +212,7 @@ export default function TabsLayout() {
       <Tabs.Screen name="messages" options={{ title: 'Tin nhắn' }} />
       <Tabs.Screen name="contacts" options={{ title: 'Danh bạ' }} />
       <Tabs.Screen name="feed" options={{ title: 'Khám phá' }} />
+      <Tabs.Screen name="post" options={{ href: null }} />
       <Tabs.Screen name="profile" options={{ title: 'Cá nhân' }} />
     </Tabs>
   );

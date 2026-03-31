@@ -1,0 +1,544 @@
+import React, { useState, useRef } from 'react';
+import {
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  StyleSheet,
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  ScrollView,
+  Platform,
+  Keyboard,
+  TouchableWithoutFeedback,
+} from 'react-native';
+import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import { useAuthStore } from '../../src/store/useAuthStore';
+import { SignUpRequest } from '../../src/types/auth';
+import { validateSignUpForm, SignUpFormErrors } from '../../src/utils/validation';
+import PasswordStrengthIndicator from '../../src/components/auth/PasswordStrengthIndicator';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+export default function SignUpScreen() {
+  const [lastName, setLastName] = useState('');
+  const [firstName, setFirstName] = useState('');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<SignUpFormErrors>({});
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
+
+  const firstNameInputRef = useRef<TextInput>(null);
+  const usernameInputRef = useRef<TextInput>(null);
+  const passwordInputRef = useRef<TextInput>(null);
+  const confirmPasswordInputRef = useRef<TextInput>(null);
+
+  const { signup, isLoading, error, clearError } = useAuthStore();
+  const router = useRouter();
+
+  const handleClearError = () => {
+    clearError();
+  };
+
+  const handleFieldChange = (field: string, value: string) => {
+    handleClearError();
+
+    if (field === 'lastName') {
+      setLastName(value);
+    } else if (field === 'firstName') {
+      setFirstName(value);
+    } else if (field === 'username') {
+      setUsername(value);
+    } else if (field === 'password') {
+      setPassword(value);
+    } else if (field === 'confirmPassword') {
+      setConfirmPassword(value);
+      // Real-time validation for confirmPassword
+      if (password) {
+        const errors = validateSignUpForm({
+          lastName,
+          firstName,
+          username,
+          password,
+          confirmPassword: value,
+        });
+        setFieldErrors((prev) => ({
+          ...prev,
+          confirmPassword: errors.confirmPassword,
+        }));
+      }
+    }
+  };
+
+  const handleBlur = (field: string) => {
+    setTouched((prev) => ({ ...prev, [field]: true }));
+    const errors = validateSignUpForm({
+      lastName,
+      firstName,
+      username,
+      password,
+      confirmPassword,
+    });
+    setFieldErrors(errors);
+  };
+
+  const handleSignUp = async () => {
+    // Validate all fields
+    const errors = validateSignUpForm({
+      lastName,
+      firstName,
+      username,
+      password,
+      confirmPassword,
+    });
+
+    // Mark all fields as touched
+    setTouched({
+      lastName: true,
+      firstName: true,
+      username: true,
+      password: true,
+      confirmPassword: true,
+    });
+
+    setFieldErrors(errors);
+
+    if (Object.keys(errors).length > 0) {
+      return;
+    }
+
+    try {
+      // Call signup action (confirmPassword is NOT sent)
+      await signup({
+        username: username.trim(),
+        password,
+        firstName: firstName.trim(),
+        lastName: lastName.trim(),
+      } as SignUpRequest);
+
+      // Auto-navigate on success
+      router.replace('/(tabs)/messages');
+    } catch (e: any) {
+      // Error is already set in store by signup action
+      // If server error mentions username already exists → highlight username field
+      const serverMsg: string = e?.response?.data?.message || '';
+      if (
+        serverMsg.toLowerCase().includes('username') ||
+        serverMsg.toLowerCase().includes('already')
+      ) {
+        setFieldErrors((prev) => ({
+          ...prev,
+          username: 'Tên đăng nhập đã được sử dụng',
+        }));
+        setTouched((prev) => ({ ...prev, username: true }));
+      }
+    }
+  };
+
+  const isFormEmpty =
+    !lastName.trim() ||
+    !firstName.trim() ||
+    !username.trim() ||
+    !password ||
+    !confirmPassword;
+  const hasClientErrors = Object.values(fieldErrors).some(Boolean);
+  const isButtonDisabled = isFormEmpty || hasClientErrors || isLoading;
+
+  return (
+    <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
+      <SafeAreaView style={styles.safeArea}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.container}
+        >
+          <ScrollView
+            contentContainerStyle={styles.scrollContent}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+          >
+            {/* Header Row */}
+            <View style={styles.headerRow}>
+              <TouchableOpacity onPress={() => router.back()}>
+                <Ionicons
+                  name="arrow-back-outline"
+                  size={24}
+                  color="#000"
+                />
+              </TouchableOpacity>
+              <Text style={styles.headerTitle}>Tạo tài khoản</Text>
+              <View style={{ width: 24 }} />
+            </View>
+
+            {/* Subtitle */}
+            <Text style={styles.subtitle}>Điền thông tin để bắt đầu</Text>
+
+            {/* Server Error Banner */}
+            {error && (
+              <View style={styles.errorBanner}>
+                <Ionicons
+                  name="warning-outline"
+                  size={16}
+                  color="#FF4444"
+                  style={{ marginRight: 8 }}
+                />
+                <Text style={styles.errorBannerText}>{error}</Text>
+              </View>
+            )}
+
+            {/* Last Name Input */}
+            <View style={styles.inputWrapper}>
+              <Text style={styles.label}>Họ</Text>
+              <View style={styles.inputContainer}>
+                <Ionicons
+                  name="person-outline"
+                  size={18}
+                  color="#666"
+                  style={styles.inputIcon}
+                />
+                <TextInput
+                  style={styles.input}
+                  placeholder="Nhập họ của bạn"
+                  placeholderTextColor="#999"
+                  value={lastName}
+                  onChangeText={(text) =>
+                    handleFieldChange('lastName', text)
+                  }
+                  onBlur={() => handleBlur('lastName')}
+                  returnKeyType="next"
+                  onSubmitEditing={() =>
+                    firstNameInputRef.current?.focus()
+                  }
+                  editable={!isLoading}
+                />
+              </View>
+              {touched.lastName && fieldErrors.lastName && (
+                <Text style={styles.errorText}>
+                  {fieldErrors.lastName}
+                </Text>
+              )}
+            </View>
+
+            {/* First Name Input */}
+            <View style={styles.inputWrapper}>
+              <Text style={styles.label}>Tên</Text>
+              <View style={styles.inputContainer}>
+                <Ionicons
+                  name="person-outline"
+                  size={18}
+                  color="#666"
+                  style={styles.inputIcon}
+                />
+                <TextInput
+                  ref={firstNameInputRef}
+                  style={styles.input}
+                  placeholder="Nhập tên của bạn"
+                  placeholderTextColor="#999"
+                  value={firstName}
+                  onChangeText={(text) =>
+                    handleFieldChange('firstName', text)
+                  }
+                  onBlur={() => handleBlur('firstName')}
+                  returnKeyType="next"
+                  onSubmitEditing={() =>
+                    usernameInputRef.current?.focus()
+                  }
+                  editable={!isLoading}
+                />
+              </View>
+              {touched.firstName && fieldErrors.firstName && (
+                <Text style={styles.errorText}>
+                  {fieldErrors.firstName}
+                </Text>
+              )}
+            </View>
+
+            {/* Username Input */}
+            <View style={styles.inputWrapper}>
+              <Text style={styles.label}>Tên đăng nhập</Text>
+              <View style={styles.inputContainer}>
+                <Ionicons
+                  name="at-outline"
+                  size={18}
+                  color="#666"
+                  style={styles.inputIcon}
+                />
+                <TextInput
+                  ref={usernameInputRef}
+                  style={styles.input}
+                  placeholder="abc123 hoặc abc_123"
+                  placeholderTextColor="#999"
+                  value={username}
+                  onChangeText={(text) =>
+                    handleFieldChange('username', text)
+                  }
+                  onBlur={() => handleBlur('username')}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  returnKeyType="next"
+                  onSubmitEditing={() =>
+                    passwordInputRef.current?.focus()
+                  }
+                  editable={!isLoading}
+                />
+              </View>
+              {touched.username && fieldErrors.username && (
+                <Text style={styles.errorText}>
+                  {fieldErrors.username}
+                </Text>
+              )}
+            </View>
+
+            {/* Password Input */}
+            <View style={styles.inputWrapper}>
+              <Text style={styles.label}>Mật khẩu</Text>
+              <View style={styles.inputContainer}>
+                <Ionicons
+                  name="lock-closed-outline"
+                  size={18}
+                  color="#666"
+                  style={styles.inputIcon}
+                />
+                <TextInput
+                  ref={passwordInputRef}
+                  style={styles.input}
+                  placeholder="Tối thiểu 6 ký tự"
+                  placeholderTextColor="#999"
+                  value={password}
+                  onChangeText={(text) =>
+                    handleFieldChange('password', text)
+                  }
+                  onBlur={() => handleBlur('password')}
+                  secureTextEntry={!showPassword}
+                  returnKeyType="next"
+                  onSubmitEditing={() =>
+                    confirmPasswordInputRef.current?.focus()
+                  }
+                  editable={!isLoading}
+                />
+                <TouchableOpacity
+                  onPress={() => setShowPassword(!showPassword)}
+                  style={styles.eyeIcon}
+                >
+                  <Ionicons
+                    name={
+                      showPassword ? 'eye-off-outline' : 'eye-outline'
+                    }
+                    size={18}
+                    color="#666"
+                  />
+                </TouchableOpacity>
+              </View>
+              {touched.password && fieldErrors.password && (
+                <Text style={styles.errorText}>
+                  {fieldErrors.password}
+                </Text>
+              )}
+
+              {/* Password Strength Indicator */}
+              {password && (
+                <PasswordStrengthIndicator password={password} />
+              )}
+            </View>
+
+            {/* Confirm Password Input */}
+            <View style={styles.inputWrapper}>
+              <Text style={styles.label}>Xác nhận mật khẩu</Text>
+              <View style={styles.inputContainer}>
+                <Ionicons
+                  name="lock-closed-outline"
+                  size={18}
+                  color="#666"
+                  style={styles.inputIcon}
+                />
+                <TextInput
+                  ref={confirmPasswordInputRef}
+                  style={styles.input}
+                  placeholder="Nhập lại mật khẩu"
+                  placeholderTextColor="#999"
+                  value={confirmPassword}
+                  onChangeText={(text) =>
+                    handleFieldChange('confirmPassword', text)
+                  }
+                  onBlur={() => handleBlur('confirmPassword')}
+                  secureTextEntry={!showConfirmPassword}
+                  returnKeyType="done"
+                  onSubmitEditing={handleSignUp}
+                  editable={!isLoading}
+                />
+                <TouchableOpacity
+                  onPress={() =>
+                    setShowConfirmPassword(!showConfirmPassword)
+                  }
+                  style={styles.eyeIcon}
+                >
+                  <Ionicons
+                    name={
+                      showConfirmPassword ? 'eye-off-outline' : 'eye-outline'
+                    }
+                    size={18}
+                    color="#666"
+                  />
+                </TouchableOpacity>
+              </View>
+              {touched.confirmPassword &&
+                fieldErrors.confirmPassword && (
+                  <Text style={styles.errorText}>
+                    {fieldErrors.confirmPassword}
+                  </Text>
+                )}
+            </View>
+
+            {/* Sign Up Button */}
+            <TouchableOpacity
+              style={[
+                styles.button,
+                isButtonDisabled && styles.buttonDisabled,
+              ]}
+              onPress={handleSignUp}
+              disabled={isButtonDisabled}
+            >
+              {isLoading ? (
+                <ActivityIndicator color="#fff" size="small" />
+              ) : (
+                <Text style={styles.buttonText}>Đăng ký</Text>
+              )}
+            </TouchableOpacity>
+
+            {/* Login Link */}
+            <View style={styles.loginLinkContainer}>
+              <Text style={styles.loginLinkText}>
+                Đã có tài khoản?{' '}
+              </Text>
+              <TouchableOpacity onPress={() => router.back()}>
+                <Text style={styles.loginLink}>Đăng nhập ngay</Text>
+              </TouchableOpacity>
+            </View>
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </TouchableWithoutFeedback>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: '#fff',
+  },
+  container: {
+    flex: 1,
+    backgroundColor: '#fff',
+  },
+  scrollContent: {
+    flexGrow: 1,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 24,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 20,
+  },
+  headerTitle: {
+    fontSize: 20,
+    fontWeight: '600',
+    color: '#000',
+    textAlign: 'center',
+    flex: 1,
+  },
+  subtitle: {
+    fontSize: 14,
+    color: '#8A8A8A',
+    textAlign: 'center',
+    marginBottom: 20,
+  },
+  errorBanner: {
+    flexDirection: 'row',
+    backgroundColor: '#FFF0F0',
+    borderWidth: 1,
+    borderColor: '#FF4444',
+    borderRadius: 8,
+    padding: 12,
+    marginBottom: 20,
+    alignItems: 'flex-start',
+  },
+  errorBannerText: {
+    flex: 1,
+    fontSize: 13,
+    color: '#FF4444',
+    fontWeight: '500',
+  },
+  inputWrapper: {
+    marginBottom: 16,
+  },
+  label: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#000',
+    marginBottom: 6,
+  },
+  inputContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#e0e0e0',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    backgroundColor: '#f9f9f9',
+  },
+  inputIcon: {
+    marginRight: 8,
+  },
+  input: {
+    flex: 1,
+    height: 48,
+    fontSize: 14,
+    color: '#000',
+  },
+  eyeIcon: {
+    padding: 8,
+    marginLeft: 4,
+  },
+  errorText: {
+    fontSize: 12,
+    color: '#FF4444',
+    marginTop: 6,
+    marginLeft: 4,
+  },
+  button: {
+    height: 50,
+    backgroundColor: '#0068FF',
+    borderRadius: 8,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginTop: 24,
+    marginBottom: 20,
+  },
+  buttonDisabled: {
+    backgroundColor: '#B0D4FF',
+  },
+  buttonText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  loginLinkContainer: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loginLinkText: {
+    fontSize: 14,
+    color: '#8A8A8A',
+  },
+  loginLink: {
+    fontSize: 14,
+    color: '#0068FF',
+    fontWeight: '600',
+  },
+});

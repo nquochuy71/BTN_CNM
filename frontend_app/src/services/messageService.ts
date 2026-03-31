@@ -19,9 +19,17 @@ class MessageService extends BaseService<any> {
 
     // Lấy lịch sử tin nhắn của 1 cuộc trò chuyện
     // Backend: GET /chat/messages/:id
-    async getMessages(conversationId: string, page: number = 1, limit: number = 15) {
+    async getMessages(conversationId: string, page: number = 1, limit: number = 20, before?: string) {
         const response = await axiosClient.get(`${this.endpoint}/messages/${conversationId}`, {
-            params: { page, limit }
+            params: { page, limit, before }
+        });
+        return response.data; // Returns { data: Message[], pagination: {...} }
+    }
+
+    // Đánh dấu đã đọc
+    async markAsRead(conversationId: string, messageId?: string) {
+        const response = await axiosClient.put(`${this.endpoint}/conversations/${conversationId}/read`, {
+            messageId
         });
         return response.data?.data || response.data;
     }

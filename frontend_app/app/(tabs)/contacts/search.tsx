@@ -51,7 +51,14 @@ export default function ContactSearchScreen() {
         styles.userItem,
         { backgroundColor: isDark ? '#1a1a1a' : '#fff' },
       ]}
-      onPress={() => router.push(`/(tabs)/user/${item.id}`)}
+      onPress={() => router.push({
+        pathname: `/(tabs)/user/${item.id}`,
+        params: { 
+          initialStatus: item.isFriend ? 'FRIEND' : 'NONE',
+          initialName: item.name,
+          initialAvatar: item.avatar
+        }
+      } as any)}
     >
       <Image source={{ uri: item.avatar }} style={styles.avatar} />
       <View style={styles.userInfo}>
