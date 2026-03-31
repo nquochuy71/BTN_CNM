@@ -1,5 +1,7 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
 import {
+  AppState,
+  Pressable,
   View,
   Text,
   Image,
@@ -27,6 +29,19 @@ import { PostMoreMenu, PostMenuAction } from './PostMoreMenu';
 import { HorizontalReactionPicker, ReactionType } from '../common/HorizontalReactionPicker';
 import { API_CONFIG } from '@/src/config/api.config';
 
+const safePlayVideo = (playFn: () => unknown) => {
+  try {
+    const maybePromise = playFn();
+    if (maybePromise && typeof (maybePromise as Promise<unknown>).catch === 'function') {
+      (maybePromise as Promise<unknown>).catch(() => {
+        // Ignore transient native playback errors (e.g., keep-awake activation race).
+      });
+    }
+  } catch {
+    // Ignore transient native playback errors (e.g., keep-awake activation race).
+  }
+};
+
 type ReactionActor = {
   _id: string;
   type: ReactionType;
@@ -53,49 +68,153 @@ interface PostItemProps {
 }
 
 const PostViewerVideoPlayer = React.memo(({ url }: { url: string }) => {
+  const [hasEnded, setHasEnded] = useState(false);
+  const [showControls, setShowControls] = useState(false);
   const player = useVideoPlayer({ uri: url });
 
+  useEffect(() => {
+    const subscription = player.addListener('playToEnd', () => {
+      setHasEnded(true);
+      setShowControls(false);
+      player.pause();
+      player.currentTime = 0;
+    });
+
+    return () => {
+      subscription.remove();
+    };
+  }, [player]);
+
+  const handleReplay = () => {
+    setHasEnded(false);
+    setShowControls(false);
+    player.currentTime = 0;
+    safePlayVideo(() => player.play());
+  };
+
+  const handleVideoTap = () => {
+    if (hasEnded || !player.playing) return;
+    setShowControls(true);
+  };
+
+  useEffect(() => {
+    if (!showControls) return;
+    const timeout = setTimeout(() => setShowControls(false), 2500);
+    return () => clearTimeout(timeout);
+  }, [showControls]);
+
   return (
-    <VideoView
-      player={player}
-      style={styles.viewerVideoPlayer}
-      nativeControls
-      contentFit="contain"
-      allowsFullscreen
-      allowsPictureInPicture
-    />
+    <View style={styles.videoPlayerContainer}>
+      <VideoView
+        player={player}
+        style={styles.viewerVideoPlayer}
+        nativeControls={showControls && !hasEnded}
+        contentFit="contain"
+        allowsFullscreen
+        allowsPictureInPicture
+      />
+
+      {!showControls && !hasEnded && (
+        <Pressable style={styles.videoTapLayer} onPress={handleVideoTap} />
+      )}
+
+      {hasEnded && (
+        <Pressable style={styles.videoReplayOverlay} onPress={handleReplay}>
+          <Ionicons name="refresh-circle" size={58} color="#fff" />
+          <Text style={styles.videoReplayText}>Phát lại</Text>
+        </Pressable>
+      )}
+    </View>
   );
 });
 
 PostViewerVideoPlayer.displayName = 'PostViewerVideoPlayer';
 
 const PostInlineVideoActivePlayer = React.memo(({ url, shouldPlay }: { url: string; shouldPlay: boolean }) => {
+  const [hasEnded, setHasEnded] = useState(false);
+  const [showControls, setShowControls] = useState(false);
+  const [isAppActive, setIsAppActive] = useState(AppState.currentState === 'active');
   const player = useVideoPlayer(
     { uri: url },
     (p) => {
-      p.loop = true;
+      p.loop = false;
       p.muted = false;
     }
   );
 
   useEffect(() => {
-    if (shouldPlay) {
-      player.play();
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      setIsAppActive(nextState === 'active');
+    });
+
+    return () => {
+      subscription.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    const subscription = player.addListener('playToEnd', () => {
+      setHasEnded(true);
+      setShowControls(false);
+      player.pause();
+      player.currentTime = 0;
+    });
+
+    return () => {
+      subscription.remove();
+    };
+  }, [player]);
+
+  useEffect(() => {
+    if (shouldPlay && !hasEnded && isAppActive) {
+      safePlayVideo(() => player.play());
       return;
     }
 
+    setShowControls(false);
     player.pause();
-  }, [player, shouldPlay]);
+  }, [player, shouldPlay, hasEnded, isAppActive]);
+
+  const handleReplay = () => {
+    setHasEnded(false);
+    setShowControls(false);
+    player.currentTime = 0;
+    safePlayVideo(() => player.play());
+  };
+
+  const handleVideoTap = () => {
+    if (hasEnded || !player.playing) return;
+    setShowControls(true);
+  };
+
+  useEffect(() => {
+    if (!showControls) return;
+    const timeout = setTimeout(() => setShowControls(false), 2500);
+    return () => clearTimeout(timeout);
+  }, [showControls]);
 
   return (
-    <VideoView
-      player={player}
-      style={styles.mediaInlineVideo}
-      contentFit="cover"
-      nativeControls
-      allowsFullscreen
-      allowsPictureInPicture
-    />
+    <View style={styles.videoPlayerContainer}>
+      <VideoView
+        player={player}
+        style={styles.mediaInlineVideo}
+        contentFit="cover"
+        nativeControls={showControls && !hasEnded}
+        allowsFullscreen
+        allowsPictureInPicture
+      />
+
+      {!showControls && !hasEnded && (
+        <Pressable style={styles.videoTapLayer} onPress={handleVideoTap} />
+      )}
+
+      {hasEnded && (
+        <Pressable style={styles.videoReplayOverlay} onPress={handleReplay}>
+          <Ionicons name="refresh-circle" size={52} color="#fff" />
+          <Text style={styles.videoReplayText}>Phát lại</Text>
+        </Pressable>
+      )}
+    </View>
   );
 });
 
@@ -201,9 +320,10 @@ export const PostItem = React.memo(({
   const mediaHalf = (mediaWidth - mediaGap) / 2;
   const displayedMedia = post.media?.slice(0, 4) || [];
   const hiddenMediaCount = Math.max((post.media?.length || 0) - 4, 0);
+  const reactInfo = post.reactInfo ?? { isReact: false, type: null };
   const authorName = `${post.userId.firstName} ${post.userId.lastName}`.trim();
-  const isUserReacted = post.reactInfo.isReact;
-  const userReactionType = post.reactInfo.type;
+  const isUserReacted = reactInfo.isReact;
+  const userReactionType = reactInfo.type;
 
   const currentReactionVisual = useMemo(() => {
     if (!isUserReacted || !userReactionType) {
@@ -1150,6 +1270,25 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
     backgroundColor: '#000',
+  },
+  videoPlayerContainer: {
+    width: '100%',
+    height: '100%',
+  },
+  videoTapLayer: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  videoReplayOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.25)',
+  },
+  videoReplayText: {
+    marginTop: 6,
+    color: '#fff',
+    fontWeight: '700',
+    fontSize: 13,
   },
   mediaInlineVideoPreview: {
     backgroundColor: '#0f1115',

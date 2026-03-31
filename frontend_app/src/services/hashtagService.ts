@@ -8,6 +8,13 @@ export type HashtagSearchItem = {
   usageCount?: number;
 };
 
+export type HashtagPostsResponse = {
+  postIds: string[];
+  total: number;
+  page: number;
+  totalPages: number;
+};
+
 class HashtagService extends BaseService<HashtagSearchItem> {
   constructor() {
     super('/hashtags');
@@ -66,6 +73,26 @@ class HashtagService extends BaseService<HashtagSearchItem> {
 
     const response = await axiosClient.get(`${this.endpoint}/${cleanTag}`);
     return this.extractItemPayload(response);
+  }
+
+  async getPostsByHashtag(tag: string, page: number = 1, limit: number = 10): Promise<HashtagPostsResponse> {
+    const cleanTag = (tag || '').replace(/^#/, '').trim();
+    if (!cleanTag) {
+      return { postIds: [], total: 0, page: 1, totalPages: 0 };
+    }
+
+    const response = await axiosClient.get(`${this.endpoint}/${cleanTag}/posts`, {
+      params: { page, limit },
+    });
+
+    const payload = this.unwrapData(response) || {};
+
+    return {
+      postIds: Array.isArray(payload.postIds) ? payload.postIds : [],
+      total: Number(payload.total || 0),
+      page: Number(payload.page || page),
+      totalPages: Number(payload.totalPages || 0),
+    };
   }
 }
 
