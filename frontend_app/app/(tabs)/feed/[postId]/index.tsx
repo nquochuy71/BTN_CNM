@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Dimensions,
   FlatList,
   Image,
   KeyboardAvoidingView,
   Modal,
+  Pressable,
   Platform,
   RefreshControl,
   StyleSheet,
@@ -15,10 +17,12 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useIsFocused } from '@react-navigation/native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { formatDistanceToNow } from 'date-fns';
 import { vi } from 'date-fns/locale';
+import { VideoView, useVideoPlayer } from 'expo-video';
 
 import { postService } from '@/src/services/postService';
 import { commentService } from '@/src/services/commentService';
@@ -86,12 +90,180 @@ type ReactionDetailsPayload = {
 };
 
 type ReactionFilter = 'ALL' | ReactionType;
+type PostMediaItem = Post['media'][number];
 
 const COMMENT_LIMIT = 10;
 const REPLY_LIMIT = 5;
 
+const DetailViewerVideoPlayer = React.memo(({ url }: { url: string }) => {
+  const [hasEnded, setHasEnded] = useState(false);
+  const [showControls, setShowControls] = useState(false);
+  const player = useVideoPlayer({ uri: url }, (p) => {
+    p.loop = false;
+    p.muted = false;
+  });
+
+  useEffect(() => {
+    const subscription = player.addListener('playToEnd', () => {
+      setHasEnded(true);
+      setShowControls(false);
+      player.pause();
+      player.currentTime = 0;
+    });
+
+    return () => {
+      subscription.remove();
+    };
+  }, [player]);
+
+  const handleReplay = () => {
+    setHasEnded(false);
+    setShowControls(false);
+    player.currentTime = 0;
+    player.play();
+  };
+
+  const handleVideoTap = () => {
+    if (hasEnded || !player.playing) return;
+    setShowControls(true);
+  };
+
+  useEffect(() => {
+    if (!showControls) return;
+    const timeout = setTimeout(() => setShowControls(false), 2500);
+    return () => clearTimeout(timeout);
+  }, [showControls]);
+
+  return (
+    <View style={styles.videoPlayerContainer}>
+      <VideoView
+        player={player}
+        style={styles.viewerVideoPlayer}
+        nativeControls={showControls && !hasEnded}
+        contentFit="contain"
+        allowsFullscreen
+        allowsPictureInPicture
+      />
+
+      {!showControls && !hasEnded && (
+        <Pressable style={styles.videoTapLayer} onPress={handleVideoTap} />
+      )}
+
+      {hasEnded && (
+        <Pressable style={styles.videoReplayOverlay} onPress={handleReplay}>
+          <Ionicons name="refresh-circle" size={58} color="#fff" />
+          <Text style={styles.videoReplayText}>Phát lại</Text>
+        </Pressable>
+      )}
+    </View>
+  );
+});
+
+DetailViewerVideoPlayer.displayName = 'DetailViewerVideoPlayer';
+
+const DetailInlineVideoActivePlayer = React.memo(({ url, shouldPlay }: { url: string; shouldPlay: boolean }) => {
+  const [hasEnded, setHasEnded] = useState(false);
+  const [showControls, setShowControls] = useState(false);
+  const player = useVideoPlayer({ uri: url }, (p) => {
+    p.loop = false;
+    p.muted = false;
+  });
+
+  useEffect(() => {
+    const subscription = player.addListener('playToEnd', () => {
+      setHasEnded(true);
+      setShowControls(false);
+      player.pause();
+      player.currentTime = 0;
+    });
+
+    return () => {
+      subscription.remove();
+    };
+  }, [player]);
+
+  useEffect(() => {
+    if (shouldPlay && !hasEnded) {
+      player.play();
+      return;
+    }
+
+    setShowControls(false);
+    player.pause();
+  }, [player, shouldPlay, hasEnded]);
+
+  const handleReplay = () => {
+    setHasEnded(false);
+    setShowControls(false);
+    player.currentTime = 0;
+    player.play();
+  };
+
+  const handleVideoTap = () => {
+    if (hasEnded || !player.playing) return;
+    setShowControls(true);
+  };
+
+  useEffect(() => {
+    if (!showControls) return;
+    const timeout = setTimeout(() => setShowControls(false), 2500);
+    return () => clearTimeout(timeout);
+  }, [showControls]);
+
+  return (
+    <View style={styles.videoPlayerContainer}>
+      <VideoView
+        player={player}
+        style={styles.postMediaInlineVideo}
+        contentFit="cover"
+        nativeControls={showControls && !hasEnded}
+        allowsFullscreen
+        allowsPictureInPicture
+      />
+
+      {!showControls && !hasEnded && (
+        <Pressable style={styles.videoTapLayer} onPress={handleVideoTap} />
+      )}
+
+      {hasEnded && (
+        <Pressable style={styles.videoReplayOverlay} onPress={handleReplay}>
+          <Ionicons name="refresh-circle" size={52} color="#fff" />
+          <Text style={styles.videoReplayText}>Phát lại</Text>
+        </Pressable>
+      )}
+    </View>
+  );
+});
+
+DetailInlineVideoActivePlayer.displayName = 'DetailInlineVideoActivePlayer';
+
+const DetailInlineVideoPlayer = React.memo(({ url, shouldPlay }: { url?: string; shouldPlay: boolean }) => {
+  if (!url) {
+    return (
+      <View style={[styles.postMediaVideoTile, styles.postMediaVideoPreview]}>
+        <Ionicons name="play-circle" size={46} color="#ff4757" />
+        <Text style={styles.postMediaVideoLabel}>Video không hợp lệ</Text>
+      </View>
+    );
+  }
+
+  if (!shouldPlay) {
+    return (
+      <View style={[styles.postMediaVideoTile, styles.postMediaVideoPreview]}>
+        <Ionicons name="play-circle" size={46} color="#ff4757" />
+        <Text style={styles.postMediaVideoLabel}>Video</Text>
+      </View>
+    );
+  }
+
+  return <DetailInlineVideoActivePlayer url={url} shouldPlay={shouldPlay} />;
+});
+
+DetailInlineVideoPlayer.displayName = 'DetailInlineVideoPlayer';
+
 export default function PostDetailScreen() {
   const router = useRouter();
+  const isDetailFocused = useIsFocused();
   const { postId } = useLocalSearchParams<{ postId: string }>();
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
@@ -115,6 +287,8 @@ export default function PostDetailScreen() {
   const [commentInput, setCommentInput] = useState('');
   const [submittingComment, setSubmittingComment] = useState(false);
   const [replyTarget, setReplyTarget] = useState<ReplyTarget | null>(null);
+  const [showMediaViewer, setShowMediaViewer] = useState(false);
+  const [viewerMediaIndex, setViewerMediaIndex] = useState(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [reactionPickerVisible, setReactionPickerVisible] = useState(false);
   const [reactionPickerPosition, setReactionPickerPosition] = useState<{ x: number; y: number; anchorBottomY?: number }>({
@@ -136,8 +310,16 @@ export default function PostDetailScreen() {
   });
   const [reactionDetailsActors, setReactionDetailsActors] = useState<ReactionActor[]>([]);
   const isLongPressReactionRef = useRef(false);
+  const mediaViewerListRef = useRef<FlatList<PostMediaItem>>(null);
 
   const canLoadMore = commentsPage < commentsTotalPages;
+  // Match media width to post card content width (screen - list padding - card padding)
+  const mediaWidth = Dimensions.get('window').width - 48;
+  const mediaGap = 2;
+  const mediaHalf = (mediaWidth - mediaGap) / 2;
+  const displayedMedia = post?.media?.slice(0, 4) || [];
+  const hiddenMediaCount = Math.max((post?.media?.length || 0) - 4, 0);
+  const shouldAutoPlayInlineVideo = isDetailFocused && !showMediaViewer;
 
   const authorName = useMemo(() => {
     if (!post?.userId) return 'Người dùng';
@@ -757,6 +939,151 @@ export default function PostDetailScreen() {
     } as any);
   };
 
+  const formatVideoDuration = (duration?: number) => {
+    if (!duration || Number.isNaN(duration)) return 'Video';
+    const totalSeconds = Math.max(0, Math.floor(duration));
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds % 60;
+    return `${minutes}:${seconds.toString().padStart(2, '0')}`;
+  };
+
+  const openMediaViewer = (index: number) => {
+    setViewerMediaIndex(index);
+    setShowMediaViewer(true);
+    requestAnimationFrame(() => {
+      mediaViewerListRef.current?.scrollToIndex({ index, animated: false });
+    });
+  };
+
+  const renderPostMediaTile = (
+    item: PostMediaItem,
+    index: number,
+    width: number,
+    height: number,
+    showMoreOverlay: boolean = false
+  ) => {
+    const isVideo = item.mediaType === 'VIDEO';
+
+    if (isVideo && !showMoreOverlay) {
+      return (
+        <View
+          key={`post-detail-media-${index}`}
+          style={[styles.postMediaTile, { width, height }]}
+        >
+          <View style={styles.postMediaVideoTile}>
+            <DetailInlineVideoPlayer url={item.url} shouldPlay={shouldAutoPlayInlineVideo} />
+          </View>
+
+          <View style={styles.postVideoBadge}>
+            <Ionicons name="videocam" size={12} color="#fff" />
+            <Text style={styles.postVideoBadgeText}>{formatVideoDuration(item.duration)}</Text>
+          </View>
+        </View>
+      );
+    }
+
+    return (
+      <TouchableOpacity
+        key={`post-detail-media-${index}`}
+        activeOpacity={0.9}
+        onPress={() => openMediaViewer(index)}
+        style={[styles.postMediaTile, { width, height }]}
+      >
+        {isVideo ? (
+          <View style={styles.postMediaVideoTile}>
+            <DetailInlineVideoPlayer url={item.url} shouldPlay={shouldAutoPlayInlineVideo} />
+          </View>
+        ) : (
+          <Image source={{ uri: item.url }} style={styles.postMediaImage} resizeMode="cover" />
+        )}
+
+        {isVideo && (
+          <View style={styles.postVideoBadge}>
+            <Ionicons name="videocam" size={12} color="#fff" />
+            <Text style={styles.postVideoBadgeText}>{formatVideoDuration(item.duration)}</Text>
+          </View>
+        )}
+
+        {showMoreOverlay && (
+          <View style={styles.postMoreMediaOverlay}>
+            <Text style={styles.postMoreMediaText}>+{hiddenMediaCount}</Text>
+          </View>
+        )}
+      </TouchableOpacity>
+    );
+  };
+
+  const renderPostMediaGrid = () => {
+    const count = displayedMedia.length;
+    if (!count) return null;
+
+    if (count === 1) {
+      return renderPostMediaTile(displayedMedia[0], 0, mediaWidth, 280);
+    }
+
+    if (count === 2) {
+      return (
+        <View style={styles.postMediaRow}>
+          {renderPostMediaTile(displayedMedia[0], 0, mediaHalf, 220)}
+          <View style={{ width: mediaGap }} />
+          {renderPostMediaTile(displayedMedia[1], 1, mediaHalf, 220)}
+        </View>
+      );
+    }
+
+    if (count === 3) {
+      return (
+        <View style={styles.postMediaRow}>
+          {renderPostMediaTile(displayedMedia[0], 0, mediaHalf, mediaHalf * 2 + mediaGap)}
+          <View style={{ width: mediaGap }} />
+          <View>
+            {renderPostMediaTile(displayedMedia[1], 1, mediaHalf, mediaHalf)}
+            <View style={{ height: mediaGap }} />
+            {renderPostMediaTile(displayedMedia[2], 2, mediaHalf, mediaHalf)}
+          </View>
+        </View>
+      );
+    }
+
+    return (
+      <View>
+        <View style={styles.postMediaRow}>
+          {renderPostMediaTile(displayedMedia[0], 0, mediaHalf, mediaHalf)}
+          <View style={{ width: mediaGap }} />
+          {renderPostMediaTile(displayedMedia[1], 1, mediaHalf, mediaHalf)}
+        </View>
+        <View style={{ height: mediaGap }} />
+        <View style={styles.postMediaRow}>
+          {renderPostMediaTile(displayedMedia[2], 2, mediaHalf, mediaHalf)}
+          <View style={{ width: mediaGap }} />
+          {renderPostMediaTile(displayedMedia[3], 3, mediaHalf, mediaHalf, hiddenMediaCount > 0)}
+        </View>
+      </View>
+    );
+  };
+
+  const renderViewerMediaItem = ({ item }: { item: PostMediaItem }) => {
+    const isVideo = item.mediaType === 'VIDEO';
+
+    return (
+      <View style={[styles.viewerMediaSlide, { width: Dimensions.get('window').width }]}>
+        {isVideo ? (
+          <View style={styles.viewerVideoWrap}>
+            {item.url ? (
+              <DetailViewerVideoPlayer url={item.url} />
+            ) : (
+              <View style={styles.viewerVideoUnavailable}>
+                <Text style={styles.viewerVideoHint}>Video không hợp lệ.</Text>
+              </View>
+            )}
+          </View>
+        ) : (
+          <Image source={{ uri: item.url }} style={styles.viewerImage} resizeMode="contain" />
+        )}
+      </View>
+    );
+  };
+
   const renderAvatar = (user: UserRef | undefined, size: number, style?: any) => {
     if (user?.avatar && user.avatar.trim()) {
       return (
@@ -1210,7 +1537,14 @@ export default function PostDetailScreen() {
         <Text style={[styles.postContent, { color: isDark ? '#fff' : '#111' }]}>{post?.content || ''}</Text>
 
         {!!post?.media?.length && (
-          <Image source={{ uri: post.media[0].url }} style={styles.postImage} resizeMode="cover" />
+          <View style={styles.postMediaContainer}>
+            {renderPostMediaGrid()}
+            {post.media.length > 1 && (
+              <View style={styles.postMediaCounter}>
+                <Text style={styles.postMediaCounterText}>{post.media.length} mục media</Text>
+              </View>
+            )}
+          </View>
         )}
 
         {!!post?.topReactions?.length && (
@@ -1449,6 +1783,34 @@ export default function PostDetailScreen() {
             </View>
           </View>
         </Modal>
+
+        <Modal visible={showMediaViewer} transparent={false} animationType="fade" onRequestClose={() => setShowMediaViewer(false)}>
+          <View style={styles.viewerContainer}>
+            <View style={styles.viewerHeader}>
+              <TouchableOpacity onPress={() => setShowMediaViewer(false)} style={styles.viewerCloseButton}>
+                <Ionicons name="close" size={24} color="#fff" />
+              </TouchableOpacity>
+              <Text style={styles.viewerCounterText}>{viewerMediaIndex + 1} / {post.media.length}</Text>
+            </View>
+
+            <FlatList
+              ref={mediaViewerListRef}
+              data={post.media}
+              horizontal
+              pagingEnabled
+              bounces={false}
+              showsHorizontalScrollIndicator={false}
+              keyExtractor={(item, index) => `detail-viewer-${post._id}-${index}-${item.publicId || 'noid'}`}
+              renderItem={renderViewerMediaItem}
+              initialScrollIndex={viewerMediaIndex}
+              onScrollToIndexFailed={() => {}}
+              onMomentumScrollEnd={(event) => {
+                const nextIndex = Math.round(event.nativeEvent.contentOffset.x / Dimensions.get('window').width);
+                setViewerMediaIndex(nextIndex);
+              }}
+            />
+          </View>
+        </Modal>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -1509,11 +1871,87 @@ const styles = StyleSheet.create({
     lineHeight: 24,
     marginBottom: 12,
   },
-  postImage: {
+  postMediaContainer: {
+    position: 'relative',
     width: '100%',
-    height: 260,
+    alignSelf: 'center',
     borderRadius: 12,
+    overflow: 'hidden',
     marginBottom: 10,
+    backgroundColor: '#000',
+  },
+  postMediaRow: {
+    flexDirection: 'row',
+  },
+  postMediaTile: {
+    overflow: 'hidden',
+  },
+  postMediaImage: {
+    width: '100%',
+    height: '100%',
+  },
+  postMediaVideoTile: {
+    width: '100%',
+    height: '100%',
+    backgroundColor: '#0f1115',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  postMediaVideoPreview: {
+    backgroundColor: '#0f1115',
+  },
+  postMediaInlineVideo: {
+    width: '100%',
+    height: '100%',
+    backgroundColor: '#000',
+  },
+  postMediaVideoLabel: {
+    marginTop: 8,
+    color: '#fff',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  postVideoBadge: {
+    position: 'absolute',
+    left: 10,
+    top: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 12,
+    backgroundColor: 'rgba(0,0,0,0.65)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  postVideoBadgeText: {
+    color: '#fff',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  postMoreMediaOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  postMoreMediaText: {
+    color: '#fff',
+    fontSize: 24,
+    fontWeight: '800',
+  },
+  postMediaCounter: {
+    position: 'absolute',
+    top: 10,
+    right: 10,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 4,
+  },
+  postMediaCounterText: {
+    color: '#fff',
+    fontSize: 12,
+    fontWeight: '500',
   },
   postStatsRow: {
     marginTop: 2,
@@ -1783,5 +2221,95 @@ const styles = StyleSheet.create({
   },
   reactorEmoji: {
     fontSize: 18,
+  },
+  viewerContainer: {
+    flex: 1,
+    backgroundColor: '#000',
+  },
+  viewerHeader: {
+    position: 'absolute',
+    top: 46,
+    left: 0,
+    right: 0,
+    zIndex: 5,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  viewerCloseButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.45)',
+  },
+  viewerCounterText: {
+    color: '#fff',
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 12,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  viewerMediaSlide: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  viewerImage: {
+    width: '100%',
+    height: '100%',
+  },
+  viewerVideoWrap: {
+    width: '92%',
+    borderRadius: 18,
+    paddingVertical: 14,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+    backgroundColor: '#101319',
+    borderWidth: 1,
+    borderColor: '#1f2733',
+  },
+  viewerVideoPlayer: {
+    width: '100%',
+    height: 320,
+    borderRadius: 12,
+    backgroundColor: '#000',
+  },
+  viewerVideoUnavailable: {
+    width: '100%',
+    height: 220,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#111',
+    borderRadius: 12,
+  },
+  viewerVideoHint: {
+    marginTop: 6,
+    color: '#9db0c7',
+    fontSize: 13,
+    textAlign: 'center',
+  },
+  videoPlayerContainer: {
+    width: '100%',
+    height: '100%',
+  },
+  videoTapLayer: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  videoReplayOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  videoReplayText: {
+    marginTop: 8,
+    color: '#fff',
+    fontSize: 13,
+    fontWeight: '700',
   },
 });
