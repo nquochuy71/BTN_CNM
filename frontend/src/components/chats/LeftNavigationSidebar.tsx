@@ -116,7 +116,7 @@ export default function LeftNavigationSidebar({ mode = "chat", onModeChange }: L
                         "&:hover": { borderColor: "rgba(255,255,255,0.6)" },
                         transition: "border-color 0.15s",
                     }}
-                    onClick={() => router.push("/profile")}
+                    onClick={() => router.push("/profile/" + user?.username)}
                 >
                     {!user?.avatar && initials}
                 </Avatar>

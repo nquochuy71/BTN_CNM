@@ -4,6 +4,11 @@ export const QUERY_KEYS = {
   CONVERSATION_BY_USER: "conversation_by_user",
   CONVERSATION_DETAIL: "conversation_detail",
 
+  // MESSAGES
+  MESSAGES: "messages",
+  MESSAGES_PAGINATED: "messages_paginated",
+  MESSAGE_DETAIL: "message_detail",
+
   ACCOUNTS_PAGINATED: "accounts-paginated",
   ACCOUNT_BY_ID: "account-by-id",
 

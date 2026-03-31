@@ -14,6 +14,8 @@ import {
     TextField,
     InputAdornment,
     IconButton,
+    Menu,
+    MenuItem,
 } from "@mui/material";
 import { RiContactsLine, RiGroupLine, RiUserAddLine, RiTeamLine } from "react-icons/ri";
 import { IoPersonAddOutline } from "react-icons/io5";
@@ -33,6 +35,8 @@ import { APIResponse } from "@/types/common";
 import { QUERY_KEYS } from "@/constants/query-keys";
 import { ConversationResponseData } from "@/types/conversation";
 import { toast } from "sonner";
+import CreateGroupDialog from "@/components/shared/CreateGroupDialog";
+import AddFriendDialog from "@/components/shared/AddFriendDialog";
 
 const menuItems = [
     { id: 0, label: "Danh sách bạn bè", icon: <RiContactsLine size={20} /> },
@@ -56,6 +60,19 @@ export default function ContactsSidebar({
     const [tabValue, setTabValue] = useState(0);
     const [searchQuery, setSearchQuery] = useState("");
 
+    // Sort & filter state
+    const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
+    const [sortAnchor, setSortAnchor] = useState<HTMLElement | null>(null);
+    const [filterAnchor, setFilterAnchor] = useState<HTMLElement | null>(null);
+    // Group sort
+    const [groupSortOrder, setGroupSortOrder] = useState<"name-asc" | "name-desc" | "recent" | "oldest">("recent");
+    const [groupSortAnchor, setGroupSortAnchor] = useState<HTMLElement | null>(null);
+    const [groupSearchQuery, setGroupSearchQuery] = useState("");
+
+    // Dialog states
+    const [createGroupOpen, setCreateGroupOpen] = useState(false);
+    const [addFriendOpen, setAddFriendOpen] = useState(false);
+
     const { data: listFriends, isLoading: isLoadingListFriends } =
         useDisplayListFriends(user?.id || "");
 
@@ -75,8 +92,35 @@ export default function ContactsSidebar({
 
     const groupConversations = useMemo(() => {
         if (!conversations) return [];
-        return conversations.filter((conv) => conv.type === "GROUP");
-    }, [conversations]);
+        let groups = conversations.filter((conv) => conv.type === "GROUP");
+
+        // Search filter
+        if (groupSearchQuery) {
+            const q = groupSearchQuery.toLowerCase();
+            groups = groups.filter((g) =>
+                (g.nickname || "").toLowerCase().includes(q)
+            );
+        }
+
+        // Sort
+        groups.sort((a, b) => {
+            const nameA = (a.nickname || "").toLowerCase();
+            const nameB = (b.nickname || "").toLowerCase();
+            switch (groupSortOrder) {
+                case "name-asc":
+                    return nameA.localeCompare(nameB, "vi");
+                case "name-desc":
+                    return nameB.localeCompare(nameA, "vi");
+                case "oldest":
+                    return new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime();
+                case "recent":
+                default:
+                    return new Date(b.updatedAt || b.createdAt || 0).getTime() - new Date(a.updatedAt || a.createdAt || 0).getTime();
+            }
+        });
+
+        return groups;
+    }, [conversations, groupSearchQuery, groupSortOrder]);
 
     const groupsWithPendingRequests = useMemo(() => {
         if (!conversations) return [];
@@ -117,7 +161,8 @@ export default function ContactsSidebar({
         filtered.sort((a, b) => {
             const nameA = `${a.firstName || ""} ${a.lastName || ""}`.trim().toLowerCase();
             const nameB = `${b.firstName || ""} ${b.lastName || ""}`.trim().toLowerCase();
-            return nameA.localeCompare(nameB, "vi");
+            const cmp = nameA.localeCompare(nameB, "vi");
+            return sortOrder === "asc" ? cmp : -cmp;
         });
 
         const result: Array<
@@ -134,7 +179,7 @@ export default function ContactsSidebar({
             result.push({ type: "friend", data: friend });
         });
         return result;
-    }, [listFriends, searchQuery]);
+    }, [listFriends, searchQuery, sortOrder]);
 
     const handleApproveJoinRequest = (conversationId: string, requestUserId: string) => {
         if (!socketChat) return;
@@ -198,10 +243,10 @@ export default function ContactsSidebar({
                             }}
                         />
                     </Box>
-                    <IconButton size="small" sx={{ color: "#555e6d", "&:hover": { bgcolor: "#e5efff", color: "#0068ff" } }}>
+                    <IconButton size="small" onClick={() => setAddFriendOpen(true)} sx={{ color: "#555e6d", "&:hover": { bgcolor: "#e5efff", color: "#0068ff" } }}>
                         <IoPersonAddOutline size={20} />
                     </IconButton>
-                    <IconButton size="small" sx={{ color: "#555e6d", "&:hover": { bgcolor: "#e5efff", color: "#0068ff" } }}>
+                    <IconButton size="small" onClick={() => setCreateGroupOpen(true)} sx={{ color: "#555e6d", "&:hover": { bgcolor: "#e5efff", color: "#0068ff" } }}>
                         <HiOutlineUserGroup size={20} />
                     </IconButton>
                 </Box>
@@ -321,13 +366,14 @@ export default function ContactsSidebar({
                                     sx={{ flex: 1 }}
                                 />
                                 <Box
+                                    onClick={(e) => setSortAnchor(e.currentTarget)}
                                     sx={{
                                         display: "flex",
                                         alignItems: "center",
                                         gap: 0.5,
-                                        color: "#555e6d",
+                                        color: sortOrder === "desc" ? "#0068ff" : "#555e6d",
                                         cursor: "pointer",
-                                        border: "1px solid #e4e6eb",
+                                        border: sortOrder === "desc" ? "1px solid #0068ff" : "1px solid #e4e6eb",
                                         borderRadius: 2,
                                         px: 1.5,
                                         py: 0.75,
@@ -337,10 +383,11 @@ export default function ContactsSidebar({
                                     }}
                                 >
                                     <SwapVertIcon sx={{ fontSize: 18 }} />
-                                    <Typography fontSize={13} fontWeight={500} noWrap>Tên (A-Z)</Typography>
+                                    <Typography fontSize={13} fontWeight={500} noWrap>{sortOrder === "asc" ? "Tên (A-Z)" : "Tên (Z-A)"}</Typography>
                                     <KeyboardArrowDownIcon sx={{ fontSize: 16 }} />
                                 </Box>
                                 <Box
+                                    onClick={(e) => setFilterAnchor(e.currentTarget)}
                                     sx={{
                                         display: "flex",
                                         alignItems: "center",
@@ -360,6 +407,44 @@ export default function ContactsSidebar({
                                     <Typography fontSize={13} fontWeight={500} noWrap>Tất cả</Typography>
                                     <KeyboardArrowDownIcon sx={{ fontSize: 16 }} />
                                 </Box>
+
+                                {/* Sort dropdown menu */}
+                                <Menu
+                                    anchorEl={sortAnchor}
+                                    open={Boolean(sortAnchor)}
+                                    onClose={() => setSortAnchor(null)}
+                                    PaperProps={{ sx: { borderRadius: 2, boxShadow: "0 4px 16px rgba(0,0,0,0.1)", minWidth: 180 } }}
+                                >
+                                    <MenuItem
+                                        selected={sortOrder === "asc"}
+                                        onClick={() => { setSortOrder("asc"); setSortAnchor(null); }}
+                                        sx={{ fontSize: 14, py: 1.25 }}
+                                    >
+                                        {sortOrder === "asc" && <Typography color="#0068ff" sx={{ mr: 1 }}>✓</Typography>}
+                                        Tên (A-Z)
+                                    </MenuItem>
+                                    <MenuItem
+                                        selected={sortOrder === "desc"}
+                                        onClick={() => { setSortOrder("desc"); setSortAnchor(null); }}
+                                        sx={{ fontSize: 14, py: 1.25 }}
+                                    >
+                                        {sortOrder === "desc" && <Typography color="#0068ff" sx={{ mr: 1 }}>✓</Typography>}
+                                        Tên (Z-A)
+                                    </MenuItem>
+                                </Menu>
+
+                                {/* Filter dropdown menu */}
+                                <Menu
+                                    anchorEl={filterAnchor}
+                                    open={Boolean(filterAnchor)}
+                                    onClose={() => setFilterAnchor(null)}
+                                    PaperProps={{ sx: { borderRadius: 2, boxShadow: "0 4px 16px rgba(0,0,0,0.1)", minWidth: 160 } }}
+                                >
+                                    <MenuItem selected sx={{ fontSize: 14, py: 1.25 }}>
+                                        <Typography color="#0068ff" sx={{ mr: 1 }}>✓</Typography>
+                                        Tất cả
+                                    </MenuItem>
+                                </Menu>
                             </Box>
 
                             {isLoadingListFriends ? (
@@ -424,6 +509,103 @@ export default function ContactsSidebar({
                             <Typography fontSize={14} fontWeight={600} color="#081c36" sx={{ mb: 2 }}>
                                 Nhóm và cộng đồng ({groupConversations.length})
                             </Typography>
+
+                            {/* Search + Sort bar */}
+                            <Box sx={{ display: "flex", gap: 2, mb: 2.5, alignItems: "center" }}>
+                                <TextField
+                                    placeholder="Tìm kiếm..."
+                                    size="small"
+                                    value={groupSearchQuery}
+                                    onChange={(e) => setGroupSearchQuery(e.target.value)}
+                                    InputProps={{
+                                        startAdornment: (
+                                            <InputAdornment position="start">
+                                                <SearchIcon sx={{ color: "#9ca3af", fontSize: 18 }} />
+                                            </InputAdornment>
+                                        ),
+                                        sx: {
+                                            borderRadius: 2,
+                                            bgcolor: "#f0f2f5",
+                                            fontSize: 13,
+                                            "& .MuiOutlinedInput-notchedOutline": { border: "none" },
+                                        },
+                                    }}
+                                    inputProps={{ sx: { py: 0.85 } }}
+                                    sx={{ flex: 1 }}
+                                />
+                                <Box
+                                    onClick={(e) => setGroupSortAnchor(e.currentTarget)}
+                                    sx={{
+                                        display: "flex",
+                                        alignItems: "center",
+                                        gap: 0.5,
+                                        color: "#555e6d",
+                                        cursor: "pointer",
+                                        border: "1px solid #e4e6eb",
+                                        borderRadius: 2,
+                                        px: 1.5,
+                                        py: 0.75,
+                                        "&:hover": { borderColor: "#0068ff", color: "#0068ff" },
+                                        transition: "all 0.15s",
+                                        flexShrink: 0,
+                                    }}
+                                >
+                                    <SwapVertIcon sx={{ fontSize: 18 }} />
+                                    <Typography fontSize={13} fontWeight={500} noWrap>
+                                        {groupSortOrder === "name-asc" ? "Tên (A-Z)"
+                                            : groupSortOrder === "name-desc" ? "Tên (Z-A)"
+                                                : groupSortOrder === "oldest" ? "Hoạt động (cũ → mới)"
+                                                    : "Hoạt động (mới → cũ)"}
+                                    </Typography>
+                                    <KeyboardArrowDownIcon sx={{ fontSize: 16 }} />
+                                </Box>
+                                <Box
+                                    sx={{
+                                        display: "flex",
+                                        alignItems: "center",
+                                        gap: 0.5,
+                                        color: "#555e6d",
+                                        cursor: "pointer",
+                                        border: "1px solid #e4e6eb",
+                                        borderRadius: 2,
+                                        px: 1.5,
+                                        py: 0.75,
+                                        "&:hover": { borderColor: "#0068ff", color: "#0068ff" },
+                                        transition: "all 0.15s",
+                                        flexShrink: 0,
+                                    }}
+                                >
+                                    <FilterListIcon sx={{ fontSize: 18 }} />
+                                    <Typography fontSize={13} fontWeight={500} noWrap>Tất cả</Typography>
+                                    <KeyboardArrowDownIcon sx={{ fontSize: 16 }} />
+                                </Box>
+
+                                {/* Group sort menu */}
+                                <Menu
+                                    anchorEl={groupSortAnchor}
+                                    open={Boolean(groupSortAnchor)}
+                                    onClose={() => setGroupSortAnchor(null)}
+                                    PaperProps={{ sx: { borderRadius: 2, boxShadow: "0 4px 16px rgba(0,0,0,0.1)", minWidth: 200 } }}
+                                >
+                                    {([
+                                        { value: "name-asc", label: "Tên (A-Z)" },
+                                        { value: "name-desc", label: "Tên (Z-A)" },
+                                        { value: "recent", label: "Hoạt động (mới → cũ)" },
+                                        { value: "oldest", label: "Hoạt động (cũ → mới)" },
+                                    ] as const).map((opt) => (
+                                        <MenuItem
+                                            key={opt.value}
+                                            selected={groupSortOrder === opt.value}
+                                            onClick={() => { setGroupSortOrder(opt.value); setGroupSortAnchor(null); }}
+                                            sx={{ fontSize: 14, py: 1.25 }}
+                                        >
+                                            {groupSortOrder === opt.value && <Typography color="#0068ff" sx={{ mr: 1 }}>✓</Typography>}
+                                            {opt.label}
+                                        </MenuItem>
+                                    ))}
+                                </Menu>
+                            </Box>
+
                             {isLoadingConversations ? (
                                 <Box sx={{ display: "flex", justifyContent: "center", py: 4 }}>
                                     <CircularProgress size={28} />
@@ -556,6 +738,18 @@ export default function ContactsSidebar({
                     )}
                 </Box>
             </Box>
+
+            {/* Create Group Dialog */}
+            <CreateGroupDialog
+                open={createGroupOpen}
+                onClose={() => setCreateGroupOpen(false)}
+            />
+
+            {/* Add Friend Dialog */}
+            <AddFriendDialog
+                open={addFriendOpen}
+                onClose={() => setAddFriendOpen(false)}
+            />
         </>
     );
 }

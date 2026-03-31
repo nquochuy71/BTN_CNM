@@ -39,19 +39,14 @@ import { EditMessagePayload, EmotionType, MessageEditedEvent, MessageReactedEven
 import { Popover } from "@mui/material";
 import InsertPhotoIcon from "@mui/icons-material/InsertPhoto";
 import EmojiEmotionsIcon from "@mui/icons-material/EmojiEmotions";
-import AddCircleIcon from "@mui/icons-material/AddCircle";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
 import ReplyIcon from "@mui/icons-material/Reply";
 import PersonAddIcon from "@mui/icons-material/PersonAdd";
-import PersonRemoveIcon from "@mui/icons-material/PersonRemove";
 import GroupAddOutlinedIcon from "@mui/icons-material/GroupAddOutlined";
 import PhotoCameraIcon from "@mui/icons-material/PhotoCamera";
 import Chip from "@mui/material/Chip";
 import SearchIcon from "@mui/icons-material/Search";
 import AttachFileIcon from "@mui/icons-material/AttachFile";
-import MicIcon from "@mui/icons-material/Mic";
-import CameraAltIcon from "@mui/icons-material/CameraAlt";
-import FormatBoldIcon from "@mui/icons-material/FormatBold";
 import BoltIcon from "@mui/icons-material/Bolt";
 import CloudUploadIcon from "@mui/icons-material/CloudUpload";
 import CloudDownloadIcon from "@mui/icons-material/CloudDownload";
@@ -89,6 +84,8 @@ import "yet-another-react-lightbox/styles.css";
 import dynamic from "next/dynamic";
 import "react-quill-new/dist/quill.snow.css";
 import DOMPurify from "dompurify";
+import CreatePollDialog from "@/components/shared/CreatePollDialog";
+import PollIcon from "@mui/icons-material/Poll";
 
 const ReactQuill = dynamic(() => import("react-quill-new"), { ssr: false });
 
@@ -401,7 +398,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
     onVoiceCall?: () => void;
     onConversationUpdate?: (conversation: any) => void;
 }) {
-    const { socketChat, socketRelationship } = useSocket();
+    const { socketChat } = useSocket();
     const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
     const [editContent, setEditContent] = useState<string>('');
     const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -472,6 +469,12 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
     const [pinnedMessage, setPinnedMessage] = useState<MessageResponse | null>(null);
     const [isPinning, setIsPinning] = useState(false);
     const [pinMenuAnchor, setPinMenuAnchor] = useState<HTMLElement | null>(null);
+
+    // Poll state
+    const [createPollDialogOpen, setCreatePollDialogOpen] = useState(false);
+
+    // Toolbar "..." more menu
+    const [moreMenuAnchor, setMoreMenuAnchor] = useState<HTMLElement | null>(null);
 
     const queryClient = useQueryClient();
     const virtuosoRef = useRef<VirtuosoHandle>(null);
@@ -891,6 +894,27 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         socketChat.on("message:pinned", handleMessagePinned);
         socketChat.on("message:unpinned", handleMessageUnpinned);
 
+        // Poll update handler
+        const handlePollUpdated = (updatedMessage: MessageResponse) => {
+            if (updatedMessage.conversationId?.toString() !== selectedConversation._id) return;
+            queryClient.setQueryData<InfiniteData<MessagesResponse>>(
+                [QUERY_KEYS.MESSAGES, selectedConversation._id],
+                (old) => {
+                    if (!old) return old;
+                    return {
+                        ...old,
+                        pages: old.pages.map((page) => ({
+                            ...page,
+                            messages: page.data.map((msg) =>
+                                msg._id === updatedMessage._id ? updatedMessage : msg
+                            ),
+                        })),
+                    };
+                }
+            );
+        };
+        socketChat.on("poll:updated", handlePollUpdated);
+
         return () => {
             socketChat.off("message:new", handleNewMessage);
             socketChat.off("message:reacted", handleMessageReacted);
@@ -902,6 +926,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
             socketChat.off("conversation:member:added", handleMemberAdded);
             socketChat.off("message:pinned", handleMessagePinned);
             socketChat.off("message:unpinned", handleMessageUnpinned);
+            socketChat.off("poll:updated", handlePollUpdated);
         };
     }, [socketChat, selectedConversation._id, queryClient, handleMessageReacted, handleMessageEdited, userId]);
 
@@ -1375,7 +1400,10 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                         : (selectedConversation.nickname || selectedConversation.fullName)}
                             </Typography>
                             {selectedConversation.type === "GROUP" && selectedConversation.participants ? (
-                                <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mt: 0.25 }}>
+                                <Box
+                                    onClick={() => setSidebarOpen(true)}
+                                    sx={{ display: "flex", alignItems: "center", gap: 0.5, mt: 0.25, cursor: "pointer", "&:hover": { textDecoration: "underline" } }}
+                                >
                                     <PeopleIcon sx={{ fontSize: 14, color: "#7589a3" }} />
                                     <Typography variant="body2" fontSize={12} color="#7589a3">
                                         {selectedConversation.participants.filter((p: any) => !p.kickedAt && !p.leftAt).length} thành viên
@@ -1740,13 +1768,146 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                     );
                                 }
 
+                                // POLL message - bình chọn
+                                if (message.type === 'POLL' && message.pollData) {
+                                    const poll = message.pollData;
+                                    const totalVotes = poll.options.reduce((sum, opt) => sum + (opt.voters?.length || 0), 0);
+                                    return (
+                                        <Box
+                                            key={message._id}
+                                            sx={{
+                                                display: "flex",
+                                                justifyContent: isOwn ? "flex-end" : "flex-start",
+                                                px: 2,
+                                                py: 0.75,
+                                                gap: 1,
+                                            }}
+                                        >
+                                            {!isOwn && (
+                                                <Avatar
+                                                    src={
+                                                        selectedConversation.type === 'GROUP'
+                                                            ? selectedConversation.participants?.find(p => p.user._id === message.senderId?.toString())?.user.avatar
+                                                            : selectedConversation.avatar
+                                                    }
+                                                    sx={{ width: 28, height: 28, visibility: showAvatar ? "visible" : "hidden" }}
+                                                />
+                                            )}
+                                            <Box
+                                                sx={{
+                                                    maxWidth: 360,
+                                                    minWidth: 280,
+                                                    bgcolor: "white",
+                                                    borderRadius: 3,
+                                                    border: "1px solid #e4e6eb",
+                                                    overflow: "hidden",
+                                                    boxShadow: "0 1px 4px rgba(0,0,0,0.06)",
+                                                }}
+                                            >
+                                                <Box sx={{ px: 2, pt: 2, pb: 1.5 }}>
+                                                    <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}>
+                                                        <PollIcon sx={{ fontSize: 20, color: "#0068ff" }} />
+                                                        <Typography fontSize={11} fontWeight={600} color="#0068ff" textTransform="uppercase">
+                                                            Bình chọn
+                                                        </Typography>
+                                                    </Box>
+                                                    <Typography fontSize={15} fontWeight={600} color="#081c36">
+                                                        {poll.question}
+                                                    </Typography>
+                                                    {poll.allowMultiple && (
+                                                        <Typography fontSize={12} color="#65676b" sx={{ mt: 0.5 }}>
+                                                            Được chọn nhiều đáp án
+                                                        </Typography>
+                                                    )}
+                                                </Box>
+                                                <Box sx={{ px: 2, pb: 2 }}>
+                                                    {poll.options.map((option) => {
+                                                        const voterCount = option.voters?.length || 0;
+                                                        const percentage = totalVotes > 0 ? Math.round((voterCount / totalVotes) * 100) : 0;
+                                                        const hasVoted = option.voters?.some((v: string) => v === userId || v?.toString() === userId);
+                                                        return (
+                                                            <Box
+                                                                key={option.id}
+                                                                onClick={() => {
+                                                                    if (!socketChat) return;
+                                                                    socketChat.emit("poll:vote", {
+                                                                        messageId: message._id,
+                                                                        optionId: option.id,
+                                                                        conversationId: selectedConversation._id,
+                                                                    });
+                                                                }}
+                                                                sx={{
+                                                                    position: "relative",
+                                                                    mb: 1,
+                                                                    borderRadius: 2,
+                                                                    border: hasVoted ? "2px solid #0068ff" : "1px solid #e4e6eb",
+                                                                    overflow: "hidden",
+                                                                    cursor: "pointer",
+                                                                    "&:hover": { borderColor: "#0068ff" },
+                                                                    transition: "all 0.15s",
+                                                                }}
+                                                            >
+                                                                {/* Background bar */}
+                                                                <Box
+                                                                    sx={{
+                                                                        position: "absolute",
+                                                                        top: 0,
+                                                                        left: 0,
+                                                                        height: "100%",
+                                                                        width: `${percentage}%`,
+                                                                        bgcolor: hasVoted ? "rgba(0,104,255,0.12)" : "rgba(0,0,0,0.04)",
+                                                                        transition: "width 0.3s ease",
+                                                                    }}
+                                                                />
+                                                                <Box
+                                                                    sx={{
+                                                                        position: "relative",
+                                                                        display: "flex",
+                                                                        justifyContent: "space-between",
+                                                                        alignItems: "center",
+                                                                        px: 1.5,
+                                                                        py: 1,
+                                                                    }}
+                                                                >
+                                                                    <Typography
+                                                                        fontSize={14}
+                                                                        fontWeight={hasVoted ? 600 : 400}
+                                                                        color={hasVoted ? "#0068ff" : "#081c36"}
+                                                                    >
+                                                                        {option.text}
+                                                                    </Typography>
+                                                                    <Typography
+                                                                        fontSize={13}
+                                                                        fontWeight={500}
+                                                                        color="#65676b"
+                                                                    >
+                                                                        {voterCount > 0 ? `${percentage}%` : ""}
+                                                                    </Typography>
+                                                                </Box>
+                                                            </Box>
+                                                        );
+                                                    })}
+                                                    <Typography fontSize={12} color="#65676b" sx={{ mt: 0.5 }}>
+                                                        {totalVotes} lượt bình chọn
+                                                    </Typography>
+                                                </Box>
+                                                <Box sx={{ px: 2, py: 0.75, borderTop: "1px solid #e4e6eb" }}>
+                                                    <Typography fontSize={11} color="#65676b">
+                                                        {formatTime(message.createdAt)}
+                                                    </Typography>
+                                                </Box>
+                                            </Box>
+                                        </Box>
+                                    );
+                                }
+
                                 return (
                                     <Box
                                         key={message._id}
                                         sx={{
                                             display: "flex",
                                             justifyContent: isOwn ? "flex-end" : "flex-start",
-                                            alignItems: "start",
+                                            alignItems: "flex-end",
                                             px: 2,
                                             pt: showAvatar ? 0.75 : 0.15,
                                             pb: 0.15,
@@ -1754,7 +1915,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                         }}
                                     >
                                         {!isOwn && (
-                                            <Box sx={{ position: 'relative', mt: 0.5 }}>
+                                            <Box sx={{ position: 'relative', mb: 0.5 }}>
                                                 <Avatar
                                                     src={
                                                         selectedConversation.type === 'GROUP'
@@ -2696,6 +2857,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                 <IconButton
                                     size="small"
                                     title="Thêm"
+                                    onClick={(e) => setMoreMenuAnchor(e.currentTarget)}
                                     sx={{ color: "#7589a3", "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" }, borderRadius: 1, p: 0.75 }}
                                 >
                                     <MoreHorizIcon sx={{ fontSize: 22 }} />
@@ -3522,6 +3684,41 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                 on={{
                     view: ({ index }) => setLightboxIndex(index),
                 }}
+            />
+
+            {/* Toolbar "..." More Menu */}
+            <Menu
+                anchorEl={moreMenuAnchor}
+                open={Boolean(moreMenuAnchor)}
+                onClose={() => setMoreMenuAnchor(null)}
+                anchorOrigin={{ vertical: "top", horizontal: "center" }}
+                transformOrigin={{ vertical: "bottom", horizontal: "center" }}
+                PaperProps={{
+                    sx: {
+                        borderRadius: 3,
+                        boxShadow: "0 4px 20px rgba(0,0,0,0.12)",
+                        minWidth: 200,
+                        py: 0.5,
+                    },
+                }}
+            >
+                <MenuItem
+                    onClick={() => {
+                        setMoreMenuAnchor(null);
+                        setCreatePollDialogOpen(true);
+                    }}
+                    sx={{ py: 1.25, px: 2, fontSize: 14, gap: 1.5, "&:hover": { bgcolor: "#f0f2f5" } }}
+                >
+                    <PollIcon sx={{ fontSize: 20, color: "#555e6d" }} />
+                    Tạo bình chọn
+                </MenuItem>
+            </Menu>
+
+            {/* Create Poll Dialog */}
+            <CreatePollDialog
+                open={createPollDialogOpen}
+                onClose={() => setCreatePollDialogOpen(false)}
+                conversationId={selectedConversation._id}
             />
         </Box>
     );

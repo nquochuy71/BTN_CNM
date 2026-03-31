@@ -1,21 +1,18 @@
 "use client";
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import {
     Dialog,
     DialogTitle,
     DialogContent,
+    DialogActions,
     Typography,
     IconButton,
     Box,
     TextField,
-    InputAdornment,
-    List,
-    ListItem,
-    ListItemAvatar,
-    ListItemText,
-    Checkbox,
     Avatar,
     Button,
+    Checkbox,
+    CircularProgress,
 } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import SearchIcon from "@mui/icons-material/Search";
@@ -125,175 +122,274 @@ export default function CreateGroupDialog({
         }
     };
 
-    const filteredFriends = friendsList.filter((friend) => {
-        const name =
-            `${friend.firstName || ""} ${friend.lastName || ""}`.trim() ||
-            friend.username ||
-            "";
-        const query = searchQuery.toLowerCase();
-        return (
-            name.toLowerCase().includes(query) ||
-            friend.username?.toLowerCase().includes(query)
+    const toggleFriend = (id: string) => {
+        setSelectedFriends((prev) =>
+            prev.includes(id) ? prev.filter((fid) => fid !== id) : [...prev, id]
         );
-    });
+    };
+
+    // Alphabetically sorted + filtered friends with headers
+    const friendsWithHeaders = useMemo(() => {
+        const query = searchQuery.toLowerCase();
+        const filtered = friendsList.filter((f) => {
+            const name = `${f.firstName || ""} ${f.lastName || ""}`.trim().toLowerCase();
+            return name.includes(query) || f.username?.toLowerCase().includes(query);
+        });
+
+        filtered.sort((a, b) => {
+            const nameA = `${a.firstName || ""} ${a.lastName || ""}`.trim().toLowerCase();
+            const nameB = `${b.firstName || ""} ${b.lastName || ""}`.trim().toLowerCase();
+            return nameA.localeCompare(nameB, "vi");
+        });
+
+        const result: Array<{ type: "header"; letter: string } | { type: "friend"; data: FriendItem }> = [];
+        let lastLetter = "";
+        filtered.forEach((friend) => {
+            const name = `${friend.firstName || ""} ${friend.lastName || ""}`.trim();
+            const firstChar = name.charAt(0).toUpperCase();
+            if (firstChar !== lastLetter) {
+                lastLetter = firstChar;
+                result.push({ type: "header", letter: firstChar });
+            }
+            result.push({ type: "friend", data: friend });
+        });
+        return result;
+    }, [friendsList, searchQuery]);
 
     return (
-        <Dialog open={open} onClose={handleClose} maxWidth="sm" fullWidth>
+        <Dialog
+            open={open}
+            onClose={handleClose}
+            maxWidth="sm"
+            fullWidth
+            PaperProps={{
+                sx: {
+                    borderRadius: 3,
+                    maxHeight: "85vh",
+                    display: "flex",
+                    flexDirection: "column",
+                },
+            }}
+        >
+            {/* Header */}
             <DialogTitle
                 sx={{
                     display: "flex",
                     justifyContent: "space-between",
                     alignItems: "center",
-                    pb: 1,
+                    pb: 1.5,
+                    pt: 2,
+                    px: 3,
+                    borderBottom: "1px solid #e4e6eb",
                 }}
             >
-                <Typography fontWeight={600} fontSize={18}>
+                <Typography fontWeight={700} fontSize={18} color="#081c36">
                     Tạo nhóm
                 </Typography>
-                <IconButton size="small" onClick={handleClose}>
+                <IconButton size="small" onClick={handleClose} sx={{ color: "#65676b" }}>
                     <CloseIcon />
                 </IconButton>
             </DialogTitle>
-            <DialogContent sx={{ pt: 0 }}>
-                <Box sx={{ mt: 1 }}>
-                    <Box sx={{ display: "flex", gap: 2, mb: 2, alignItems: "center" }}>
-                        <IconButton
-                            component="label"
-                            sx={{
-                                width: 56,
-                                height: 56,
-                                borderRadius: "50%",
-                                bgcolor: "#e4e6eb",
-                                border: "2px solid #e4e6eb",
-                                "&:hover": { bgcolor: "#d1d5db" },
-                            }}
-                        >
-                            {groupAvatar ? (
-                                <Avatar src={groupAvatar} sx={{ width: 52, height: 52 }} />
-                            ) : (
-                                <PhotoCameraIcon sx={{ color: "#65676b" }} />
-                            )}
-                            <input
-                                type="file"
-                                hidden
-                                accept="image/*"
-                                onChange={async (e) => {
-                                    const file = e.target.files?.[0];
-                                    if (!file) return;
-                                    try {
-                                        const uploadResult = await uploadService.uploadFile(file);
-                                        setGroupAvatar(uploadResult.url);
-                                    } catch {
-                                        toast.error("Upload ảnh thất bại");
-                                    }
-                                }}
-                            />
-                        </IconButton>
-                        <TextField
-                            fullWidth
-                            placeholder="Nhập tên nhóm..."
-                            value={groupName}
-                            onChange={(e) => setGroupName(e.target.value)}
-                            size="small"
-                        />
-                    </Box>
 
+            <DialogContent sx={{ px: 3, pt: 2, pb: 0, flex: 1, overflow: "hidden", display: "flex", flexDirection: "column" }}>
+                {/* Group name + avatar */}
+                <Box sx={{ display: "flex", gap: 2, mb: 2.5, alignItems: "center" }}>
+                    <IconButton
+                        component="label"
+                        sx={{
+                            width: 48,
+                            height: 48,
+                            borderRadius: "50%",
+                            bgcolor: groupAvatar ? "transparent" : "#e7eaef",
+                            flexShrink: 0,
+                            "&:hover": { bgcolor: groupAvatar ? "transparent" : "#d8dce2" },
+                        }}
+                    >
+                        {groupAvatar ? (
+                            <Avatar src={groupAvatar} sx={{ width: 48, height: 48 }} />
+                        ) : (
+                            <PhotoCameraIcon sx={{ color: "#7589a3", fontSize: 22 }} />
+                        )}
+                        <input
+                            type="file"
+                            hidden
+                            accept="image/*"
+                            onChange={async (e) => {
+                                const file = e.target.files?.[0];
+                                if (!file) return;
+                                try {
+                                    const uploadResult = await uploadService.uploadFile(file);
+                                    setGroupAvatar(uploadResult.url);
+                                } catch {
+                                    toast.error("Upload ảnh thất bại");
+                                }
+                            }}
+                        />
+                    </IconButton>
+                    <TextField
+                        fullWidth
+                        placeholder="Nhập tên nhóm..."
+                        value={groupName}
+                        onChange={(e) => setGroupName(e.target.value)}
+                        variant="standard"
+                        InputProps={{
+                            disableUnderline: false,
+                            sx: { fontSize: 15, color: "#081c36", pb: 0.5 },
+                        }}
+                    />
+                </Box>
+
+                {/* Search */}
+                <Box
+                    sx={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 1,
+                        border: "1px solid #d4d7dc",
+                        borderRadius: 6,
+                        px: 1.5,
+                        py: 0.5,
+                        mb: 2,
+                        "&:focus-within": { borderColor: "#0068ff" },
+                        transition: "border-color 0.15s",
+                    }}
+                >
+                    <SearchIcon sx={{ color: "#9ca3af", fontSize: 20 }} />
                     <TextField
                         fullWidth
                         placeholder="Nhập tên, số điện thoại, hoặc danh sách số điện thoại"
                         size="small"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
+                        variant="standard"
                         InputProps={{
-                            startAdornment: (
-                                <InputAdornment position="start">
-                                    <SearchIcon sx={{ color: "#9ca3af", fontSize: 18 }} />
-                                </InputAdornment>
-                            ),
+                            disableUnderline: true,
+                            sx: { fontSize: 14, color: "#050505" },
                         }}
-                        sx={{ mb: 2 }}
                     />
+                </Box>
 
-                    <Typography
-                        variant="subtitle2"
-                        sx={{ mb: 1, color: "#4b5563", fontWeight: 600 }}
-                    >
-                        Trò chuyện gần đây
-                    </Typography>
-                    <List sx={{ maxHeight: 320, overflow: "auto" }}>
-                        {loadingFriends ? (
-                            <Typography
-                                fontSize={13}
-                                color="text.secondary"
-                                sx={{ py: 2, textAlign: "center" }}
-                            >
-                                Đang tải...
-                            </Typography>
-                        ) : (
-                            filteredFriends.map((friend) => (
-                                <ListItem
+                {/* Friend list - scrollable */}
+                <Box sx={{ flex: 1, overflow: "auto", mx: -1, px: 1 }}>
+                    {loadingFriends ? (
+                        <Box sx={{ display: "flex", justifyContent: "center", py: 6 }}>
+                            <CircularProgress size={28} />
+                        </Box>
+                    ) : friendsWithHeaders.length === 0 ? (
+                        <Typography fontSize={14} color="#65676b" textAlign="center" sx={{ py: 6 }}>
+                            {searchQuery ? "Không tìm thấy kết quả" : "Không có bạn bè"}
+                        </Typography>
+                    ) : (
+                        friendsWithHeaders.map((item) => {
+                            if (item.type === "header") {
+                                return (
+                                    <Typography
+                                        key={`h-${item.letter}`}
+                                        fontSize={13}
+                                        fontWeight={700}
+                                        color="#081c36"
+                                        sx={{ mt: 2, mb: 0.5, px: 0.5 }}
+                                    >
+                                        {item.letter}
+                                    </Typography>
+                                );
+                            }
+                            const friend = item.data;
+                            const fullName = `${friend.firstName || ""} ${friend.lastName || ""}`.trim() || friend.username || "";
+                            const isSelected = selectedFriends.includes(friend._id);
+                            return (
+                                <Box
                                     key={friend._id}
+                                    onClick={() => toggleFriend(friend._id)}
                                     sx={{
-                                        cursor: "pointer",
+                                        display: "flex",
+                                        alignItems: "center",
+                                        gap: 1.5,
+                                        py: 1,
+                                        px: 0.5,
                                         borderRadius: 2,
-                                        "&:hover": { bgcolor: "#f3f4f6" },
-                                    }}
-                                    onClick={() => {
-                                        setSelectedFriends((prev) =>
-                                            prev.includes(friend._id)
-                                                ? prev.filter((id) => id !== friend._id)
-                                                : [...prev, friend._id]
-                                        );
+                                        cursor: "pointer",
+                                        "&:hover": { bgcolor: "#f0f2f5" },
+                                        transition: "all 0.1s",
                                     }}
                                 >
                                     <Checkbox
-                                        checked={selectedFriends.includes(friend._id)}
-                                        sx={{ mr: 1 }}
+                                        checked={isSelected}
+                                        size="small"
+                                        sx={{
+                                            p: 0,
+                                            color: "#d1d5db",
+                                            "&.Mui-checked": { color: "#0068ff" },
+                                        }}
                                     />
-                                    <ListItemAvatar>
-                                        <Avatar src={friend.avatar} />
-                                    </ListItemAvatar>
-                                    <ListItemText
-                                        primary={
-                                            `${friend.firstName || ""} ${friend.lastName || ""}`.trim() ||
-                                            friend.username
-                                        }
-                                        secondary={friend.username}
-                                    />
-                                </ListItem>
-                            ))
-                        )}
-                    </List>
-
-                    <Box
-                        sx={{
-                            display: "flex",
-                            justifyContent: "flex-end",
-                            gap: 1,
-                            pt: 2,
-                            borderTop: "1px solid #e4e6eb",
-                        }}
-                    >
-                        <Button onClick={handleClose} sx={{ color: "#65676b" }}>
-                            Hủy
-                        </Button>
-                        <Button
-                            variant="contained"
-                            disabled={selectedFriends.length < 2 || isCreating}
-                            onClick={handleCreate}
-                            sx={{
-                                bgcolor: "#1877f2",
-                                "&:hover": { bgcolor: "#1565c0" },
-                                "&:disabled": { bgcolor: "#e4e6eb", color: "#bcc0c4" },
-                            }}
-                        >
-                            {isCreating
-                                ? "Đang tạo..."
-                                : `Tạo nhóm (${selectedFriends.length})`}
-                        </Button>
-                    </Box>
+                                    <Avatar
+                                        src={friend.avatar}
+                                        sx={{
+                                            width: 40,
+                                            height: 40,
+                                            bgcolor: "#e4e6eb",
+                                            fontSize: 16,
+                                            fontWeight: 600,
+                                            color: "#65676b",
+                                        }}
+                                    >
+                                        {fullName.charAt(0).toUpperCase()}
+                                    </Avatar>
+                                    <Typography fontSize={14} fontWeight={isSelected ? 600 : 400} color="#081c36">
+                                        {fullName}
+                                    </Typography>
+                                </Box>
+                            );
+                        })
+                    )}
                 </Box>
             </DialogContent>
+
+            {/* Footer */}
+            <DialogActions
+                sx={{
+                    px: 3,
+                    py: 2,
+                    borderTop: "1px solid #e4e6eb",
+                    gap: 1,
+                }}
+            >
+                <Button
+                    onClick={handleClose}
+                    sx={{
+                        color: "#081c36",
+                        textTransform: "none",
+                        fontWeight: 600,
+                        fontSize: 14,
+                        borderRadius: 2,
+                        px: 3,
+                        py: 1,
+                        bgcolor: "#e4e6eb",
+                        "&:hover": { bgcolor: "#d1d5db" },
+                    }}
+                >
+                    Hủy
+                </Button>
+                <Button
+                    variant="contained"
+                    disabled={selectedFriends.length < 2 || isCreating}
+                    onClick={handleCreate}
+                    sx={{
+                        bgcolor: "#0068ff",
+                        "&:hover": { bgcolor: "#0052cc" },
+                        "&:disabled": { bgcolor: "#e4e6eb", color: "#bcc0c4" },
+                        textTransform: "none",
+                        fontWeight: 600,
+                        fontSize: 14,
+                        borderRadius: 2,
+                        px: 3,
+                        py: 1,
+                        boxShadow: "none",
+                    }}
+                >
+                    {isCreating ? "Đang tạo..." : "Tạo nhóm"}
+                </Button>
+            </DialogActions>
         </Dialog>
     );
 }

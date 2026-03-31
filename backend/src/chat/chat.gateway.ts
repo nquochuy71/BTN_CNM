@@ -14,7 +14,7 @@ import { CreateMessageDto } from 'src/chat/dto/create-message.dto';
 import { ConversationService } from 'src/conversation/conversation.service';
 import { InjectModel } from '@nestjs/mongoose';
 import { Account, AccountDocument } from 'src/account/entities/account.entity';
-import { Model } from 'mongoose';
+import { Model, Types } from 'mongoose';
 import { ReactMessageDto } from './dto/react-message.dto';
 import { EditMessageDto } from './dto/edit-message.dto';
 import { ChangeQuickReactionDto } from './dto/change-quick-reaction';
@@ -25,6 +25,7 @@ import {
   MuteConversationDto,
 } from 'src/conversation/dto/update-conversation.dto';
 import { MarkReadDto } from './dto/mark-read.dto';
+import { Message, MessageDocument, MessageType } from './entities/message.entity';
 
 // Map để lưu userId -> Set<socketId> (support multiple connections per user)
 const userSockets = new Map<string, Set<string>>();
@@ -77,7 +78,8 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   constructor(
     private readonly conversationService: ConversationService,
     private readonly chatService: ChatService,
-    @InjectModel(Account.name) private accountModel: Model<AccountDocument>
+    @InjectModel(Account.name) private accountModel: Model<AccountDocument>,
+    @InjectModel(Message.name) private messageModel: Model<MessageDocument>
   ) {}
 
   // Helper: Get user profile (name + avatar) for call notifications
@@ -1820,6 +1822,116 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
           conversationId: data.conversationId,
         });
       });
+    }
+  }
+
+  // ==================== POLL / BÌNH CHỌN ====================
+
+  @SubscribeMessage('poll:create')
+  async handleCreatePoll(
+    @MessageBody()
+    data: {
+      conversationId: string;
+      question: string;
+      options: string[];
+      allowMultiple?: boolean;
+      isAnonymous?: boolean;
+    },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) return { success: false, error: 'User not authenticated' };
+    if (!data.question?.trim() || !data.options || data.options.length < 2) {
+      return { success: false, error: 'Cần ít nhất 2 lựa chọn' };
+    }
+
+    try {
+      const pollOptions = data.options.map((text, i) => ({
+        id: new Types.ObjectId().toString(),
+        text: text.trim(),
+        voters: [],
+      }));
+
+      const pollMessage = new this.messageModel({
+        conversationId: new Types.ObjectId(data.conversationId),
+        senderId: new Types.ObjectId(userId),
+        type: MessageType.POLL,
+        content: data.question.trim(),
+        pollData: {
+          question: data.question.trim(),
+          options: pollOptions,
+          allowMultiple: data.allowMultiple || false,
+          isAnonymous: data.isAnonymous || false,
+        },
+      });
+
+      const saved = await pollMessage.save();
+      const populated = await this.messageModel.findById(saved._id).lean().exec();
+
+      // Broadcast to conversation room
+      this.server.to(data.conversationId).emit('message:new', populated);
+
+      // Update conversation lastMessage
+      await this.conversationService.updateLastMessage(data.conversationId, saved._id.toString());
+
+      return { success: true, message: populated };
+    } catch (error) {
+      this.logger.error('Poll create error:', error);
+      return { success: false, error: 'Không thể tạo bình chọn' };
+    }
+  }
+
+  @SubscribeMessage('poll:vote')
+  async handlePollVote(
+    @MessageBody()
+    data: {
+      messageId: string;
+      optionId: string;
+      conversationId: string;
+    },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) return { success: false, error: 'User not authenticated' };
+
+    try {
+      const message = await this.messageModel.findById(data.messageId);
+      if (!message || message.type !== MessageType.POLL || !message.pollData) {
+        return { success: false, error: 'Bình chọn không tồn tại' };
+      }
+
+      const option = message.pollData.options.find((o) => o.id === data.optionId);
+      if (!option) return { success: false, error: 'Lựa chọn không hợp lệ' };
+
+      const userObjId = new Types.ObjectId(userId);
+
+      if (!message.pollData.allowMultiple) {
+        // Single vote: remove from all other options first
+        message.pollData.options.forEach((opt) => {
+          opt.voters = opt.voters.filter((v) => v.toString() !== userId);
+        });
+      }
+
+      // Toggle vote on selected option
+      const voterIdx = option.voters.findIndex((v) => v.toString() === userId);
+      if (voterIdx >= 0) {
+        option.voters.splice(voterIdx, 1);
+      } else {
+        option.voters.push(userObjId);
+      }
+
+      message.markModified('pollData');
+      await message.save();
+
+      const updated = await this.messageModel.findById(data.messageId).lean().exec();
+
+      // Broadcast updated poll to room
+      this.server.to(data.conversationId).emit('poll:updated', updated);
+
+      return { success: true, message: updated };
+    } catch (error) {
+      this.logger.error('Poll vote error:', error);
+      return { success: false, error: 'Không thể bình chọn' };
     }
   }
 

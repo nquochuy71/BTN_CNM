@@ -79,4 +79,6 @@ export interface ConversationResponseData {
     attachments?: AttachmentData[];
   };
   lastMessageAt?: Date;
+  createdAt: Date;
+  updatedAt: Date;
 }

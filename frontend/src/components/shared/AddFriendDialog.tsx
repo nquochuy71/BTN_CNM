@@ -4,23 +4,16 @@ import {
     Dialog,
     DialogTitle,
     DialogContent,
+    DialogActions,
     Typography,
     IconButton,
     Box,
     TextField,
-    InputAdornment,
-    List,
-    ListItem,
-    ListItemAvatar,
-    ListItemText,
     Avatar,
     Button,
     CircularProgress,
 } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
-import SearchIcon from "@mui/icons-material/Search";
-import PersonAddIcon from "@mui/icons-material/PersonAdd";
-import CheckIcon from "@mui/icons-material/Check";
 import { useSocket } from "@/contexts/SocketContext";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { accountService } from "@/services/account.service";
@@ -33,6 +26,7 @@ interface AccountItem {
     lastName?: string;
     username?: string;
     avatar?: string;
+    phone?: string;
     isFriend?: boolean;
     isPending?: boolean;
 }
@@ -78,7 +72,11 @@ export default function AddFriendDialog({
                     size: 20,
                     search: searchQuery.trim(),
                 });
-                setSearchResults(res.items || []);
+                setSearchResults(
+                    (res.items || []).filter(
+                        (item: AccountItem) => (item._id || item.id) !== user?.id
+                    )
+                );
             } catch {
                 setSearchResults([]);
             } finally {
@@ -108,54 +106,84 @@ export default function AddFriendDialog({
     };
 
     return (
-        <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
+        <Dialog
+            open={open}
+            onClose={onClose}
+            maxWidth="xs"
+            fullWidth
+            PaperProps={{
+                sx: {
+                    borderRadius: 3,
+                    maxHeight: "80vh",
+                },
+            }}
+        >
+            {/* Header */}
             <DialogTitle
                 sx={{
                     display: "flex",
                     justifyContent: "space-between",
                     alignItems: "center",
-                    pb: 1,
+                    pb: 1.5,
+                    pt: 2,
+                    px: 3,
+                    borderBottom: "1px solid #e4e6eb",
                 }}
             >
-                <Typography fontWeight={600} fontSize={18}>
-                    Thêm bạn bè
+                <Typography fontWeight={700} fontSize={18} color="#081c36">
+                    Thêm bạn
                 </Typography>
-                <IconButton size="small" onClick={onClose}>
+                <IconButton size="small" onClick={onClose} sx={{ color: "#65676b" }}>
                     <CloseIcon />
                 </IconButton>
             </DialogTitle>
-            <DialogContent sx={{ pt: 0 }}>
-                <Box sx={{ mt: 1 }}>
+
+            <DialogContent sx={{ px: 3, pt: 2, pb: 1 }}>
+                {/* Phone/Search input with country code */}
+                <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mb: 2.5 }}>
+                    <Box
+                        sx={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 0.5,
+                            px: 1,
+                            py: 0.5,
+                            borderBottom: "1px solid #d1d5db",
+                            flexShrink: 0,
+                        }}
+                    >
+                        <Typography fontSize={20}>🇻🇳</Typography>
+                        <Typography fontSize={14} color="#081c36" fontWeight={500}>
+                            (+84)
+                        </Typography>
+                        <Typography fontSize={12} color="#9ca3af">▾</Typography>
+                    </Box>
                     <TextField
                         fullWidth
-                        placeholder="Tìm kiếm theo tên hoặc username..."
-                        size="small"
+                        placeholder="Số điện thoại"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                         autoFocus
+                        variant="standard"
                         InputProps={{
-                            startAdornment: (
-                                <InputAdornment position="start">
-                                    <SearchIcon sx={{ color: "#9ca3af", fontSize: 18 }} />
-                                </InputAdornment>
-                            ),
+                            disableUnderline: false,
+                            sx: { fontSize: 15, color: "#081c36" },
                         }}
-                        sx={{ mb: 2 }}
                     />
+                </Box>
 
-                    <List sx={{ maxHeight: 400, overflow: "auto" }}>
-                        {loading ? (
-                            <Box
-                                sx={{
-                                    display: "flex",
-                                    justifyContent: "center",
-                                    py: 3,
-                                }}
-                            >
-                                <CircularProgress size={24} />
-                            </Box>
-                        ) : searchResults.length > 0 ? (
-                            searchResults.map((account) => {
+                {/* Results */}
+                <Box sx={{ maxHeight: 380, overflow: "auto" }}>
+                    {loading ? (
+                        <Box sx={{ display: "flex", justifyContent: "center", py: 4 }}>
+                            <CircularProgress size={24} />
+                        </Box>
+                    ) : searchResults.length > 0 ? (
+                        <>
+                            <Typography fontSize={13} fontWeight={600} color="#65676b" sx={{ mb: 1.5 }}>
+                                Kết quả tìm kiếm
+                            </Typography>
+                            {searchResults.map((account) => {
                                 const accountId = account._id || account.id || "";
                                 const isSent = sentRequests.has(accountId);
                                 const fullName =
@@ -164,69 +192,136 @@ export default function AddFriendDialog({
                                     "Unknown";
 
                                 return (
-                                    <ListItem
+                                    <Box
                                         key={accountId}
                                         sx={{
+                                            display: "flex",
+                                            alignItems: "center",
+                                            gap: 1.5,
+                                            py: 1.25,
+                                            px: 0.5,
                                             borderRadius: 2,
-                                            "&:hover": { bgcolor: "#f3f4f6" },
+                                            "&:hover": { bgcolor: "#f0f2f5" },
                                         }}
                                     >
-                                        <ListItemAvatar>
-                                            <Avatar src={account.avatar} />
-                                        </ListItemAvatar>
-                                        <ListItemText
-                                            primary={fullName}
-                                            secondary={account.username}
+                                        <Avatar
+                                            src={account.avatar}
+                                            sx={{ width: 44, height: 44 }}
                                         />
+                                        <Box sx={{ flex: 1, minWidth: 0 }}>
+                                            <Typography fontSize={14} fontWeight={600} color="#081c36" noWrap>
+                                                {fullName}
+                                            </Typography>
+                                            {account.phone && (
+                                                <Typography fontSize={12} color="#65676b">
+                                                    {account.phone}
+                                                </Typography>
+                                            )}
+                                        </Box>
                                         {isSent ? (
                                             <Button
                                                 disabled
-                                                startIcon={<CheckIcon />}
-                                                sx={{ textTransform: "none", fontSize: 12 }}
+                                                size="small"
+                                                variant="outlined"
+                                                sx={{
+                                                    textTransform: "none",
+                                                    fontSize: 13,
+                                                    fontWeight: 600,
+                                                    borderRadius: 2,
+                                                    borderColor: "#d1d5db",
+                                                    color: "#65676b",
+                                                    px: 2,
+                                                }}
                                             >
                                                 Đã gửi
                                             </Button>
                                         ) : (
                                             <Button
-                                                variant="contained"
                                                 size="small"
-                                                startIcon={<PersonAddIcon />}
+                                                variant="outlined"
                                                 onClick={() => handleSendFriendRequest(accountId)}
                                                 sx={{
                                                     textTransform: "none",
-                                                    fontSize: 12,
+                                                    fontSize: 13,
                                                     fontWeight: 600,
-                                                    borderRadius: 1.5,
-                                                    bgcolor: "#1877f2",
-                                                    "&:hover": { bgcolor: "#1565c0" },
+                                                    borderRadius: 2,
+                                                    borderColor: "#0068ff",
+                                                    color: "#0068ff",
+                                                    px: 2,
+                                                    "&:hover": {
+                                                        bgcolor: "#e5efff",
+                                                        borderColor: "#0068ff",
+                                                    },
                                                 }}
                                             >
-                                                Thêm bạn
+                                                Kết bạn
                                             </Button>
                                         )}
-                                    </ListItem>
+                                    </Box>
                                 );
-                            })
-                        ) : searchQuery.trim() ? (
-                            <Typography
-                                fontSize={13}
-                                color="text.secondary"
-                                sx={{ py: 3, textAlign: "center" }}
-                            >
-                                Không tìm thấy kết quả
-                            </Typography>
-                        ) : (
-                            <Typography
-                                fontSize={13}
-                                color="text.secondary"
-                                sx={{ py: 3, textAlign: "center" }}
-                            >
-                                Nhập tên hoặc username để tìm kiếm
-                            </Typography>
-                        )}
-                    </List>
+                            })}
+                        </>
+                    ) : searchQuery.trim() ? (
+                        <Typography fontSize={14} color="#65676b" textAlign="center" sx={{ py: 4 }}>
+                            Không tìm thấy kết quả
+                        </Typography>
+                    ) : (
+                        <Typography fontSize={14} color="#65676b" textAlign="center" sx={{ py: 4 }}>
+                            Nhập số điện thoại hoặc tên để tìm kiếm
+                        </Typography>
+                    )}
                 </Box>
             </DialogContent>
+
+            {/* Footer */}
+            <DialogActions
+                sx={{
+                    px: 3,
+                    py: 2,
+                    borderTop: "1px solid #e4e6eb",
+                    gap: 1,
+                }}
+            >
+                <Button
+                    onClick={onClose}
+                    sx={{
+                        color: "#081c36",
+                        textTransform: "none",
+                        fontWeight: 600,
+                        fontSize: 14,
+                        borderRadius: 2,
+                        px: 3,
+                        py: 1,
+                        bgcolor: "#e4e6eb",
+                        "&:hover": { bgcolor: "#d1d5db" },
+                    }}
+                >
+                    Hủy
+                </Button>
+                <Button
+                    variant="contained"
+                    disabled={!searchQuery.trim()}
+                    onClick={() => {
+                        if (searchQuery.trim()) {
+                            // Trigger search immediately
+                        }
+                    }}
+                    sx={{
+                        bgcolor: "#0068ff",
+                        "&:hover": { bgcolor: "#0052cc" },
+                        "&:disabled": { bgcolor: "#e4e6eb", color: "#bcc0c4" },
+                        textTransform: "none",
+                        fontWeight: 600,
+                        fontSize: 14,
+                        borderRadius: 2,
+                        px: 3,
+                        py: 1,
+                        boxShadow: "none",
+                    }}
+                >
+                    Tìm kiếm
+                </Button>
+            </DialogActions>
         </Dialog>
     );
 }
