@@ -16,7 +16,7 @@ import {
   useColorScheme,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useIsFocused } from '@react-navigation/native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -264,6 +264,7 @@ DetailInlineVideoPlayer.displayName = 'DetailInlineVideoPlayer';
 export default function PostDetailScreen() {
   const router = useRouter();
   const isDetailFocused = useIsFocused();
+  const insets = useSafeAreaInsets();
   const { postId } = useLocalSearchParams<{ postId: string }>();
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
@@ -1602,7 +1603,8 @@ export default function PostDetailScreen() {
     <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#000' : '#f5f5f5' }]} edges={['top']}>
       <KeyboardAvoidingView
         style={styles.container}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}
       >
         <View style={[styles.headerContainer, { backgroundColor: isDark ? '#121212' : '#fff', borderBottomColor: isDark ? '#252525' : '#e7e7e7' }]}>
           <TouchableOpacity onPress={() => router.back()}>
@@ -1650,7 +1652,16 @@ export default function PostDetailScreen() {
           }
         />
 
-        <View style={[styles.inputContainer, { backgroundColor: isDark ? '#121212' : '#fff', borderTopColor: isDark ? '#252525' : '#e7e7e7' }]}>
+        <View
+          style={[
+            styles.inputContainer,
+            {
+              backgroundColor: isDark ? '#121212' : '#fff',
+              borderTopColor: isDark ? '#252525' : '#e7e7e7',
+              paddingBottom: 8 + Math.max(insets.bottom, 0),
+            },
+          ]}
+        >
           {replyTarget && (
             <View style={[styles.replyTargetBar, { backgroundColor: isDark ? '#1d2b36' : '#e8f3ff' }]}>
               {renderAvatar(comments.find((comment) => comment._id === replyTarget.commentId)?.userId, 24, styles.replyTargetAvatar)}
@@ -2079,7 +2090,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 8,
     flexDirection: 'row',
-    alignItems: 'flex-end',
+    alignItems: 'center',
     flexWrap: 'wrap',
   },
   replyTargetBar: {
@@ -2112,6 +2123,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     fontSize: 14,
     maxHeight: 110,
+    textAlignVertical: 'center',
   },
   sendButton: {
     marginLeft: 8,
