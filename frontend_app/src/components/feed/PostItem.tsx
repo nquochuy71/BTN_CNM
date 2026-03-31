@@ -295,9 +295,10 @@ export const PostItem = React.memo(({
   const mediaHalf = (mediaWidth - mediaGap) / 2;
   const displayedMedia = post.media?.slice(0, 4) || [];
   const hiddenMediaCount = Math.max((post.media?.length || 0) - 4, 0);
+  const reactInfo = post.reactInfo ?? { isReact: false, type: null };
   const authorName = `${post.userId.firstName} ${post.userId.lastName}`.trim();
-  const isUserReacted = post.reactInfo.isReact;
-  const userReactionType = post.reactInfo.type;
+  const isUserReacted = reactInfo.isReact;
+  const userReactionType = reactInfo.type;
 
   const currentReactionVisual = useMemo(() => {
     if (!isUserReacted || !userReactionType) {

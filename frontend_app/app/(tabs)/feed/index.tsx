@@ -120,6 +120,22 @@ export default function FeedScreen() {
     }
   }, [loadFeed]);
 
+  useEffect(() => {
+    if (isFeedFocused) {
+      setSearchText('');
+    }
+  }, [isFeedFocused]);
+
+  const handleSubmitSearch = useCallback(
+    (query: string) => {
+      router.push({
+        pathname: '/(tabs)/feed/search',
+        params: { q: query.trim() },
+      } as any);
+    },
+    [router]
+  );
+
   /**
    * Subscribe all visible posts to realtime reaction updates
    */
@@ -302,6 +318,8 @@ export default function FeedScreen() {
           searchText={searchText}
           setSearchText={setSearchText}
           placeholder="Tìm bài viết, bạn bè..."
+          enableDropdownSearch={false}
+          onSubmitSearch={handleSubmitSearch}
           rightAction={
             <>
               <TouchableOpacity style={styles.headerIconButton}>
@@ -326,6 +344,8 @@ export default function FeedScreen() {
         searchText={searchText}
         setSearchText={setSearchText}
         placeholder="Tìm bài viết, bạn bè..."
+        enableDropdownSearch={false}
+        onSubmitSearch={handleSubmitSearch}
         rightAction={
           <>
             <TouchableOpacity style={styles.headerIconButton}>
@@ -364,14 +384,14 @@ export default function FeedScreen() {
           ItemSeparatorComponent={() => (
             <View style={{ height: 8, backgroundColor: isDark ? '#000' : '#f4f5f7' }} />
           )}
-          refreshControl={
+          refreshControl={(
             <RefreshControl
               refreshing={isRefreshing}
               onRefresh={handleRefresh}
               tintColor="#ff4757"
               colors={['#ff4757']}
             />
-          }
+          )}
           ListFooterComponent={
             isLoadingMore ? (
               <View style={styles.loadingMoreContainer}>
@@ -409,6 +429,11 @@ const styles = StyleSheet.create({
   loadingMoreContainer: {
     paddingVertical: 16,
     alignItems: 'center',
+  },
+  searchStateText: {
+    marginTop: 8,
+    fontSize: 13,
+    textAlign: 'center',
   },
   emptyStateContainer: {
     flex: 1,

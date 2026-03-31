@@ -11,6 +11,8 @@ interface SearchHeaderProps {
   setSearchText: (text: string) => void;
   rightAction?: React.ReactNode;
   placeholder?: string;
+  enableDropdownSearch?: boolean;
+  onSubmitSearch?: (query: string) => void;
 }
 
 const { width, height } = Dimensions.get('window');
@@ -19,7 +21,9 @@ export const SearchHeader: React.FC<SearchHeaderProps> = ({
   searchText, 
   setSearchText, 
   rightAction,
-  placeholder = "Tìm kiếm" 
+  placeholder = "Tìm kiếm",
+  enableDropdownSearch = true,
+  onSubmitSearch,
 }) => {
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -36,6 +40,13 @@ export const SearchHeader: React.FC<SearchHeaderProps> = ({
   }, [searchText]);
 
   useEffect(() => {
+    if (!enableDropdownSearch) {
+      setResults([]);
+      setShowDropdown(false);
+      setLoading(false);
+      return;
+    }
+
     if (debouncedText.trim().length === 0) {
       setResults([]);
       setShowDropdown(false);
@@ -55,7 +66,7 @@ export const SearchHeader: React.FC<SearchHeaderProps> = ({
       }
     };
     fetchResults();
-  }, [debouncedText]);
+  }, [debouncedText, enableDropdownSearch]);
 
   const handleResultPress = (user: any) => {
     setShowDropdown(false);
@@ -75,6 +86,14 @@ export const SearchHeader: React.FC<SearchHeaderProps> = ({
         initialAvatar
       }
     } as any);
+  };
+
+  const handleSubmitSearch = () => {
+    const query = searchText.trim();
+    if (!query) return;
+
+    setShowDropdown(false);
+    onSubmitSearch?.(query);
   };
 
   const renderResultItem = ({ item }: { item: any }) => {
@@ -103,18 +122,22 @@ export const SearchHeader: React.FC<SearchHeaderProps> = ({
       >
         <View style={styles.headerContent}>
           <View style={styles.searchBar}>
-            <Ionicons name="search" size={24} color="#fff" />
+            <TouchableOpacity onPress={handleSubmitSearch} activeOpacity={0.8}>
+              <Ionicons name="search" size={24} color="#fff" />
+            </TouchableOpacity>
             <TextInput
               style={styles.searchInput}
               placeholder={placeholder}
               placeholderTextColor="rgba(255,255,255,0.8)"
               value={searchText}
+              returnKeyType="search"
+              onSubmitEditing={handleSubmitSearch}
               onChangeText={(text) => {
                 setSearchText(text);
-                if (text.trim().length > 0) setShowDropdown(true);
+                if (enableDropdownSearch && text.trim().length > 0) setShowDropdown(true);
               }}
               onFocus={() => {
-                if (searchText.trim().length > 0) setShowDropdown(true);
+                if (enableDropdownSearch && searchText.trim().length > 0) setShowDropdown(true);
               }}
             />
             {searchText.length > 0 && (
@@ -135,7 +158,7 @@ export const SearchHeader: React.FC<SearchHeaderProps> = ({
       </LinearGradient>
 
       {/* Dropdown Overlay */}
-      {showDropdown && (
+      {enableDropdownSearch && showDropdown && (
         <View style={[styles.dropdownOverlay, { top: Math.max(insets.top, Platform.OS === 'android' ? 10 : 0) + 52 }]}>
           {loading ? (
             <View style={styles.loadingContainer}>
