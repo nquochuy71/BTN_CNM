@@ -239,6 +239,9 @@ export class ReactionGateway implements OnGatewayConnection, OnGatewayDisconnect
                     userId
                 );
 
+                // Get updated top reactions
+                const topReactions = await this.reactionService.getTopReactionsForFactor(factorId, typeFactor);
+
                 // Emit to all users watching this factor
                 this.server.to(roomKey).emit('reaction:updated', {
                     factorId,
@@ -249,6 +252,7 @@ export class ReactionGateway implements OnGatewayConnection, OnGatewayDisconnect
                     action: result.action,
                     type: pending.type,
                     totalReacts: result.totalReacts,
+                    topReactions,
                 });
 
                 // Emit specifically to sender
@@ -259,6 +263,7 @@ export class ReactionGateway implements OnGatewayConnection, OnGatewayDisconnect
                     postId: typeFactor === TypeFactor.POST ? factorId : undefined,
                     commentId: typeFactor === TypeFactor.COMMENT ? factorId : undefined,
                     ...result,
+                    topReactions,
                 });
 
             } catch (error: any) {

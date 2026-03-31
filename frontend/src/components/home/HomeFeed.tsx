@@ -155,13 +155,21 @@ export default function HomeFeed() {
         const newStorePosts = storePosts.filter((p: PostType) => !apiPostIds.has(p._id));
 
         // Merge: new store posts + API posts (using store version if exists)
-        const allPosts: PostType[] = [
+        const mergedPosts: PostType[] = [
             ...newStorePosts,
             ...apiPosts.map((apiPost: PostType) => {
                 const storePost = storePosts.find((sp: PostType) => sp._id === apiPost._id);
                 return storePost || apiPost;
             })
         ];
+
+        // Deduplicate by _id (keep first occurrence)
+        const seen = new Set<string>();
+        const allPosts = mergedPosts.filter((p: PostType) => {
+            if (seen.has(p._id)) return false;
+            seen.add(p._id);
+            return true;
+        });
 
         // Use URL param directly for sorting (more reliable)
         const postIdToHighlight = highlightedPostIdFromUrl || persistedHighlightedPostId.current;

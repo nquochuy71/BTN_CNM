@@ -79,8 +79,8 @@ export default function ChatSidebar({
                     if (!existing) {
                         if (p.user.status === 'ACTIVE') {
                             setUserOnline(p.user._id);
-                        } else if (p.user.lastActive) {
-                            setUserOffline(p.user._id, p.user.lastActive);
+                        } else {
+                            setUserOffline(p.user._id, p.user.lastActive || undefined);
                         }
                     }
                 }

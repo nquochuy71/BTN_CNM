@@ -2,6 +2,11 @@ import { create } from 'zustand';
 
 export type ReactionType = 'LIKE' | 'LOVE' | 'HAHA' | 'WOW' | 'SAD' | 'ANGRY';
 
+interface TopReaction {
+    type: ReactionType;
+    count: number;
+}
+
 interface PostReactionState {
     totalReacts: number;
     userReaction: ReactionType | null;
@@ -10,6 +15,8 @@ interface PostReactionState {
     hasInteracted: boolean;
     // Track if initial API data has been loaded
     apiLoaded: boolean;
+    // Top 3 reaction types for display
+    topReactions?: TopReaction[];
 }
 
 interface ReactionStore {
@@ -23,13 +30,13 @@ interface ReactionStore {
     getPostReaction: (postId: string) => PostReactionState | undefined;
 
     // Initialize from post data (only if not exists)
-    initPostReaction: (postId: string, totalReacts: number, userReaction?: ReactionType | null) => void;
+    initPostReaction: (postId: string, totalReacts: number, userReaction?: ReactionType | null, topReactions?: TopReaction[]) => void;
 
     // Set from API - ONLY on initial load, NEVER after user interaction
     setFromApi: (postId: string, userReaction: ReactionType | null) => void;
 
-    // Set from server socket response (updates totalReacts)
-    setFromServer: (postId: string, totalReacts: number) => void;
+    // Set from server socket response (updates totalReacts and topReactions)
+    setFromServer: (postId: string, totalReacts: number, topReactions?: TopReaction[]) => void;
 }
 
 export const useReactionStore = create<ReactionStore>((set, get) => ({
@@ -56,7 +63,7 @@ export const useReactionStore = create<ReactionStore>((set, get) => ({
         return get().postReactions[postId];
     },
 
-    initPostReaction: (postId, totalReacts, userReaction = null) => {
+    initPostReaction: (postId, totalReacts, userReaction = null, topReactions) => {
         const current = get().postReactions[postId];
         // Only init if not exists
         if (!current) {
@@ -67,7 +74,8 @@ export const useReactionStore = create<ReactionStore>((set, get) => ({
                         totalReacts: Math.max(0, totalReacts),
                         userReaction,
                         hasInteracted: false,
-                        apiLoaded: false
+                        apiLoaded: false,
+                        topReactions
                     }
                 }
             }));
@@ -101,8 +109,8 @@ export const useReactionStore = create<ReactionStore>((set, get) => ({
         }));
     },
 
-    // Set from server socket response - only updates totalReacts
-    setFromServer: (postId, totalReacts) => {
+    // Set from server socket response - only updates totalReacts and topReactions
+    setFromServer: (postId, totalReacts, topReactions) => {
         set(prev => {
             const current = prev.postReactions[postId];
             return {
@@ -111,6 +119,8 @@ export const useReactionStore = create<ReactionStore>((set, get) => ({
                     [postId]: {
                         ...current,
                         totalReacts: Math.max(0, totalReacts),
+                        // Update topReactions if provided
+                        topReactions: topReactions ?? current?.topReactions,
                         // Keep all other flags unchanged
                         hasInteracted: current?.hasInteracted ?? false,
                         apiLoaded: current?.apiLoaded ?? false
