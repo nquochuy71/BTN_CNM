@@ -1,6 +1,6 @@
 import { AttachmentData, MessageType, MessageResponse } from "@/types/chat";
 
-export type ConversationTypeEnum = "DIRECT" | "GROUP";
+export type ConversationTypeEnum = "DIRECT" | "GROUP" | "CHATBOT" | "ALONE";
 
 export interface ConversationParticipantUser {
   _id: string;

@@ -55,6 +55,7 @@ import FormatBoldIcon from "@mui/icons-material/FormatBold";
 import BoltIcon from "@mui/icons-material/Bolt";
 import CloudUploadIcon from "@mui/icons-material/CloudUpload";
 import CloudDownloadIcon from "@mui/icons-material/CloudDownload";
+import CloudQueueIcon from "@mui/icons-material/CloudQueue";
 import VpnKeyIcon from "@mui/icons-material/VpnKey";
 import PeopleIcon from "@mui/icons-material/People";
 import FolderIcon from "@mui/icons-material/Folder";
@@ -1329,7 +1330,11 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                 >
                     <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
                         {/* Avatar nhóm hoặc avatar cá nhân */}
-                        {selectedConversation.type === "GROUP" ? (
+                        {selectedConversation.fullName === 'My Document' ? (
+                            <Avatar sx={{ width: 44, height: 44, bgcolor: '#e5efff', color: '#1d4ed8' }}>
+                                <CloudQueueIcon />
+                            </Avatar>
+                        ) : selectedConversation.type === "GROUP" ? (
                             selectedConversation.avatar ? (
                                 <Avatar src={selectedConversation.avatar} sx={{ width: 40, height: 40 }} />
                             ) : selectedConversation.participants && selectedConversation.participants.length > 0 ? (
@@ -1365,7 +1370,9 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                             <Typography fontWeight={700} fontSize={16} color="#081c36">
                                 {selectedConversation.type === "GROUP"
                                     ? (selectedConversation.groupName || selectedConversation.nickname || selectedConversation.fullName || 'Nhóm chat')
-                                    : (selectedConversation.nickname || selectedConversation.fullName)}
+                                    : selectedConversation.fullName === 'My Document'
+                                        ? 'My Document'
+                                        : (selectedConversation.nickname || selectedConversation.fullName)}
                             </Typography>
                             {selectedConversation.type === "GROUP" && selectedConversation.participants ? (
                                 <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mt: 0.25 }}>
@@ -1374,6 +1381,10 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                         {selectedConversation.participants.filter((p: any) => !p.kickedAt && !p.leftAt).length} thành viên
                                     </Typography>
                                 </Box>
+                            ) : selectedConversation.fullName === 'My Document' ? (
+                                <Typography variant="body2" fontSize={12} color="#7589a3">
+                                    Lưu trữ cá nhân
+                                </Typography>
                             ) : (
                                 <Typography
                                     variant="body2"
@@ -1737,7 +1748,8 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                             justifyContent: isOwn ? "flex-end" : "flex-start",
                                             alignItems: "start",
                                             px: 2,
-                                            py: 0.5,
+                                            pt: showAvatar ? 0.75 : 0.15,
+                                            pb: 0.15,
                                             gap: 1,
                                         }}
                                     >
@@ -2216,14 +2228,28 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                         <Paper
                                                             sx={{
                                                                 px: 1.75,
-                                                                py: 1,
-                                                                bgcolor: isOwn ? chatTheme.messageBgOwn : "#ffffff",
-                                                                color: "#081c36",
+                                                                py: 0.85,
+                                                                bgcolor: isOwn ? chatTheme.messageBgOwn : chatTheme.messageBgOther,
+                                                                color: (() => {
+                                                                    const bg = isOwn ? chatTheme.messageBgOwn : chatTheme.messageBgOther;
+                                                                    // Dark bg needs white text
+                                                                    if (bg && bg !== '#dbf0ff' && bg !== '#ffffff' && bg !== '#fff') {
+                                                                        const hex = bg.replace('#', '');
+                                                                        if (hex.length === 6) {
+                                                                            const r = parseInt(hex.slice(0, 2), 16);
+                                                                            const g = parseInt(hex.slice(2, 4), 16);
+                                                                            const b = parseInt(hex.slice(4, 6), 16);
+                                                                            const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+                                                                            return luminance < 0.5 ? '#ffffff' : '#081c36';
+                                                                        }
+                                                                    }
+                                                                    return '#081c36';
+                                                                })(),
                                                                 borderRadius: isOwn
                                                                     ? '18px 4px 18px 18px'
                                                                     : '4px 18px 18px 18px',
                                                                 wordBreak: "break-word",
-                                                                boxShadow: "0 1px 2px rgba(0,0,0,0.08)",
+                                                                boxShadow: "none",
                                                                 border: editingMessageId === message._id ? '2px solid #0068ff' : 'none',
                                                                 width: 'fit-content',
                                                                 maxWidth: "100%",
@@ -2261,7 +2287,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                                     dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(message.content) }}
                                                                 />
                                                             ) : (
-                                                                <Typography fontSize={15} sx={{ lineHeight: 1.45, color: '#081c36' }}>
+                                                                <Typography fontSize={15} sx={{ lineHeight: 1.45, color: 'inherit' }}>
                                                                     {message.content}
                                                                 </Typography>
                                                             )}
@@ -2403,32 +2429,33 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                     transformOrigin={{ vertical: 'bottom', horizontal: 'center' }}
                     PaperProps={{
                         sx: {
-                            borderRadius: 2,
-                            boxShadow: '0 2px 12px rgba(0,0,0,0.15)',
-                            minWidth: 150,
-                            bgcolor: "white"
+                            borderRadius: 3,
+                            boxShadow: '0 4px 20px rgba(0,0,0,0.12)',
+                            minWidth: 180,
+                            bgcolor: "white",
+                            py: 0.5,
                         }
                     }}
                 >
                     {menuAnchor.message?.senderId === userId && menuAnchor.message?.type !== 'EMOJI' && canEditOrDelete && !menuAnchor.message?.isRecalled && (
-                        <MenuItem onClick={() => menuAnchor.message && handleStartEdit(menuAnchor.message)}>
-                            <EditIcon sx={{ fontSize: 18, mr: 1.5, color: '#65676b' }} />
+                        <MenuItem onClick={() => menuAnchor.message && handleStartEdit(menuAnchor.message)} sx={{ py: 1.25, px: 2, fontSize: 14, gap: 1.5, '&:hover': { bgcolor: '#f0f2f5' } }}>
+                            <EditIcon sx={{ fontSize: 20, color: '#555e6d' }} />
                             Chỉnh sửa
                         </MenuItem>
                     )}
                     {menuAnchor.message?.senderId === userId && canEditOrDelete && !menuAnchor.message?.isRecalled && (
-                        <MenuItem onClick={handleOpenRecallModal}>
-                            <DeleteIcon sx={{ fontSize: 18, mr: 1.5, color: '#65676b' }} />
+                        <MenuItem onClick={handleOpenRecallModal} sx={{ py: 1.25, px: 2, fontSize: 14, gap: 1.5, '&:hover': { bgcolor: '#f0f2f5' } }}>
+                            <DeleteIcon sx={{ fontSize: 20, color: '#555e6d' }} />
                             Thu hồi
                         </MenuItem>
                     )}
-                    <MenuItem onClick={handleCloseMenu}>
-                        <ForwardIcon sx={{ fontSize: 18, mr: 1.5, color: '#65676b' }} />
+                    <MenuItem onClick={handleCloseMenu} sx={{ py: 1.25, px: 2, fontSize: 14, gap: 1.5, '&:hover': { bgcolor: '#f0f2f5' } }}>
+                        <ForwardIcon sx={{ fontSize: 20, color: '#555e6d' }} />
                         Chuyển tiếp
                     </MenuItem>
                     {!menuAnchor.message?.isRecalled && (
-                        <MenuItem onClick={handlePinMessage} disabled={isPinning}>
-                            <PushPinIcon sx={{ fontSize: 18, mr: 1.5, color: '#65676b' }} />
+                        <MenuItem onClick={handlePinMessage} disabled={isPinning} sx={{ py: 1.25, px: 2, fontSize: 14, gap: 1.5, '&:hover': { bgcolor: '#f0f2f5' } }}>
+                            <PushPinIcon sx={{ fontSize: 20, color: '#555e6d' }} />
                             Ghim
                         </MenuItem>
                     )}

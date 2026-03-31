@@ -329,6 +329,7 @@ export default function NewChatInfoSidebar({
   const [joinRequestsExpanded, setJoinRequestsExpanded] = useState(true);
   const [membersExpanded, setMembersExpanded] = useState(true);
   const [hideChat, setHideChat] = useState(false);
+  const [settingsLoading, setSettingsLoading] = useState(false);
 
   // Edit group name
   const [editingName, setEditingName] = useState(false);
@@ -1466,8 +1467,10 @@ export default function NewChatInfoSidebar({
                   <Switch
                     size="small"
                     checked={conversation.settings?.onlyAdminCanChat ?? false}
+                    disabled={settingsLoading}
                     onChange={(e) => {
-                      if (!socketChat) return;
+                      if (!socketChat || settingsLoading) return;
+                      setSettingsLoading(true);
                       socketChat.emit(
                         "conversation:settings",
                         {
@@ -1475,6 +1478,7 @@ export default function NewChatInfoSidebar({
                           settings: { onlyAdminCanChat: e.target.checked },
                         },
                         (response: any) => {
+                          setSettingsLoading(false);
                           if (response?.success) {
                             toast.success(
                               e.target.checked
@@ -1503,8 +1507,10 @@ export default function NewChatInfoSidebar({
                   <Switch
                     size="small"
                     checked={conversation.settings?.allowMembersToAdd ?? true}
+                    disabled={settingsLoading}
                     onChange={(e) => {
-                      if (!socketChat) return;
+                      if (!socketChat || settingsLoading) return;
+                      setSettingsLoading(true);
                       socketChat.emit(
                         "conversation:settings",
                         {
@@ -1512,6 +1518,7 @@ export default function NewChatInfoSidebar({
                           settings: { allowMembersToAdd: e.target.checked },
                         },
                         (response: any) => {
+                          setSettingsLoading(false);
                           if (response?.success) {
                             toast.success(
                               e.target.checked
@@ -1540,8 +1547,10 @@ export default function NewChatInfoSidebar({
                   <Switch
                     size="small"
                     checked={conversation.settings?.requireApproval ?? false}
+                    disabled={settingsLoading}
                     onChange={(e) => {
-                      if (!socketChat) return;
+                      if (!socketChat || settingsLoading) return;
+                      setSettingsLoading(true);
                       socketChat.emit(
                         "conversation:settings",
                         {
@@ -1549,6 +1558,7 @@ export default function NewChatInfoSidebar({
                           settings: { requireApproval: e.target.checked },
                         },
                         (response: any) => {
+                          setSettingsLoading(false);
                           if (response?.success) {
                             toast.success(
                               e.target.checked

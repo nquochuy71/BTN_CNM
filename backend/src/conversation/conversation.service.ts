@@ -50,35 +50,66 @@ export class ConversationService {
       .sort({ lastMessageAt: -1 })
       .exec();
 
-    // Calculate unread count for each conversation
-    const result = await Promise.all(
-      conversations.map(async (conv) => {
-        const participant = conv.participants.find(
-          (p) => (p.user as any)._id.toString() === userId
-        );
-        const lastReadAt = participant?.lastReadAt || new Date(0);
+    // Batch query: tính unread count cho tất cả conversations trong 1 aggregation (tránh N+1)
+    const conversationData = conversations.map((conv) => {
+      const participant = conv.participants.find((p) => (p.user as any)._id.toString() === userId);
+      return {
+        id: conv._id.toString(),
+        lastReadAt: participant?.lastReadAt || new Date(0),
+      };
+    });
 
-        const unreadCount = await this.messageModel.countDocuments({
-          conversationId: conv._id.toString(),
-          createdAt: { $gt: lastReadAt },
+    // Sử dụng aggregation pipeline để đếm unread cho tất cả conversations cùng lúc
+    const unreadCounts = await this.messageModel.aggregate([
+      {
+        $match: {
+          conversationId: { $in: conversationData.map((c) => c.id) },
           senderId: { $ne: new Types.ObjectId(userId) },
-        });
+        },
+      },
+      {
+        $addFields: {
+          lastReadAt: {
+            $switch: {
+              branches: conversationData.map((c) => ({
+                case: { $eq: ['$conversationId', c.id] },
+                then: c.lastReadAt,
+              })),
+              default: new Date(0),
+            },
+          },
+        },
+      },
+      {
+        $match: {
+          $expr: { $gt: ['$createdAt', '$lastReadAt'] },
+        },
+      },
+      {
+        $group: {
+          _id: '$conversationId',
+          count: { $sum: 1 },
+        },
+      },
+    ]);
 
-        // Ensure participant data includes isPinned, isMuted, etc.
-        const conversationObj = conv.toObject();
-        return {
-          ...conversationObj,
-          unreadCount,
-          // Make sure participants array preserves all fields including isPinned
-          participants: conversationObj.participants.map((p: any) => ({
-            ...p,
-            // Explicitly ensure isPinned is included (default to false if undefined)
-            isPinned: p.isPinned ?? false,
-            isMuted: p.isMuted ?? false,
-          })),
-        };
-      })
-    );
+    const unreadMap = new Map<string, number>();
+    for (const item of unreadCounts) {
+      unreadMap.set(item._id.toString(), item.count);
+    }
+
+    const result = conversations.map((conv) => {
+      const conversationObj = conv.toObject();
+      return {
+        ...conversationObj,
+        unreadCount: unreadMap.get(conv._id.toString()) || 0,
+        participants: conversationObj.participants.map((p: any) => ({
+          ...p,
+          isPinned: p.isPinned ?? false,
+          isMuted: p.isMuted ?? false,
+        })),
+      };
+    });
 
     return result;
   }
@@ -477,8 +508,13 @@ export class ConversationService {
       .exec();
   }
 
-  // Cập nhật settings nhóm
+  // Cập nhật settings nhóm (dùng dot notation để không ghi đè settings khác)
   async updateSettings(conversationId: string, userId: string, settings: Record<string, any>) {
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) {
+      throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+    }
+
     const isInConversation = await this.isUserInConversation(conversationId, userId);
     if (!isInConversation) {
       throw new ForbiddenException('Bạn không phải thành viên của cuộc trò chuyện này');
@@ -496,9 +532,34 @@ export class ConversationService {
       }
     }
 
-    return await this.conversationModel
-      .findByIdAndUpdate(conversationId, { $set: { settings: { ...settings } } }, { new: true })
+    // Lọc ra những settings thực sự thay đổi (tránh tạo system message trùng)
+    const currentSettings = conversation.settings || {};
+    const changedSettings: Record<string, any> = {};
+    for (const key of Object.keys(settings)) {
+      if (currentSettings[key] !== settings[key]) {
+        changedSettings[key] = settings[key];
+      }
+    }
+
+    // Không có gì thay đổi → trả về conversation hiện tại
+    if (Object.keys(changedSettings).length === 0) {
+      return conversation;
+    }
+
+    // Dùng dot notation để chỉ update field cần thiết, không ghi đè toàn bộ settings
+    const setObj: Record<string, any> = {};
+    for (const [key, value] of Object.entries(changedSettings)) {
+      setObj[`settings.${key}`] = value;
+    }
+
+    const updated = await this.conversationModel
+      .findByIdAndUpdate(conversationId, { $set: setObj }, { new: true })
       .exec();
+    if (!updated) {
+      throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+    }
+
+    return { ...updated.toObject(), changedSettings };
   }
 
   // Gửi yêu cầu tham gia nhóm
@@ -645,7 +706,7 @@ export class ConversationService {
 
   // Increment unread count for all participants except sender
   async incrementUnreadCount(conversationId: string, senderId: string): Promise<any> {
-    const conversation = await this.conversationModel.findById(conversationId);
+    const conversation = await this.conversationModel.findById(conversationId).lean();
     if (!conversation) return null;
 
     const updateObj: Record<string, number> = {};
@@ -657,13 +718,12 @@ export class ConversationService {
     });
 
     if (Object.keys(updateObj).length > 0) {
-      await this.conversationModel.updateOne({ _id: conversationId }, { $inc: updateObj });
-
-      const updated = await this.conversationModel.findById(conversationId).lean();
-      return updated;
+      return await this.conversationModel
+        .findOneAndUpdate({ _id: conversationId }, { $inc: updateObj }, { new: true })
+        .lean();
     }
 
-    return null;
+    return conversation;
   }
 
   // Reset unread count for a specific user
@@ -789,6 +849,47 @@ export class ConversationService {
       unreadCount: {
         [userId]: 0,
         [botUser._id.toString()]: 0,
+      },
+    });
+
+    const saved = await newConv.save();
+    return this.findById(saved._id.toString());
+  }
+
+  // Tạo hoặc tìm conversation cá nhân (My Documents) - mỗi user chỉ có 1
+  async findOrCreateAloneConversation(userId: string): Promise<any> {
+    // Tìm conversation ALONE đã tồn tại
+    const existing = await this.conversationModel.findOne({
+      type: 'ALONE',
+      'participants.user': new Types.ObjectId(userId),
+    });
+
+    if (existing) {
+      return this.findById(existing._id.toString());
+    }
+
+    // Tạo mới conversation ALONE
+    const participants = [
+      {
+        user: new Types.ObjectId(userId),
+        joinedAt: new Date(),
+        isAdmin: true,
+        nickname: '',
+      },
+    ];
+
+    const newConv = new this.conversationModel({
+      type: 'ALONE',
+      nickname: 'Cloud của tôi',
+      participants,
+      creator: new Types.ObjectId(userId),
+      settings: {
+        allowMembersToAdd: false,
+        onlyAdminCanChat: false,
+        requireApproval: false,
+      },
+      unreadCount: {
+        [userId]: 0,
       },
     });
 

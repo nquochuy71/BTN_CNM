@@ -1,21 +1,27 @@
 "use client";
 import React from "react";
-import { Box, Avatar, IconButton, Typography, Badge } from "@mui/material";
-import ChatBubbleOutlineIcon from "@mui/icons-material/ChatBubbleOutline";
-import PeopleOutlineIcon from "@mui/icons-material/PeopleOutline";
-import CloudIcon from "@mui/icons-material/Cloud";
-import FolderIcon from "@mui/icons-material/Folder";
-import BusinessIcon from "@mui/icons-material/Business";
-import SettingsIcon from "@mui/icons-material/Settings";
+import { Box, Avatar, IconButton, Tooltip } from "@mui/material";
 import { useAuthStore } from "@/stores/useAuthStore";
-import { useRouter, usePathname } from "next/navigation";
+import { useRouter } from "next/navigation";
+import { conversationService } from "@/services/conversation.service";
+import { IoChatbubbleEllipsesOutline, IoChatbubbleEllipses } from "react-icons/io5";
+import { RiContactsBook2Line, RiContactsBook2Fill } from "react-icons/ri";
+import { AiOutlineCloud } from "react-icons/ai";
+import { PiFolderSimple } from "react-icons/pi";
+import { BsBriefcase } from "react-icons/bs";
+import { FiSettings } from "react-icons/fi";
 
-export default function LeftNavigationSidebar() {
+export type SidebarMode = "chat" | "contacts";
+
+interface LeftNavigationSidebarProps {
+    mode?: SidebarMode;
+    onModeChange?: (mode: SidebarMode) => void;
+}
+
+export default function LeftNavigationSidebar({ mode = "chat", onModeChange }: LeftNavigationSidebarProps) {
     const { user } = useAuthStore();
     const router = useRouter();
-    const pathname = usePathname();
 
-    // Lấy initials từ tên user
     const getInitials = (name?: string) => {
         if (!name) return "U";
         const parts = name.trim().split(" ");
@@ -27,261 +33,171 @@ export default function LeftNavigationSidebar() {
 
     const initials = getInitials(user?.fullName || user?.username);
 
-    // Kiểm tra route hiện tại để highlight icon
-    // Match cả /chat và /chat/[id] vì cả hai đều bắt đầu bằng "/chat"
-    const isChatActive = pathname?.startsWith("/chat");
-    const isContactActive = pathname?.startsWith("/contact") || pathname?.startsWith("/friends");
+    const isChatActive = mode === "chat";
+    const isContactActive = mode === "contacts";
+
+    const handleCloudClick = async () => {
+        try {
+            let res = await conversationService.getAloneConversation();
+            if (res?._id) {
+                router.push(`/chat/${res._id}`);
+                onModeChange?.("chat");
+                return;
+            }
+            res = await conversationService.createAloneConversation();
+            if (res?._id) {
+                router.push(`/chat/${res._id}`);
+                onModeChange?.("chat");
+            }
+        } catch {
+            // silently ignore
+        }
+    };
+
+    const navIconSx = (isActive: boolean) => ({
+        width: 48,
+        height: 48,
+        borderRadius: "14px",
+        color: "white",
+        fontSize: 0, // reset for react-icons
+        bgcolor: isActive ? "rgba(255,255,255,0.22)" : "transparent",
+        "&:hover": {
+            bgcolor: isActive ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.12)",
+        },
+        transition: "background 0.15s",
+        "& svg": { color: "white", fill: "white" },
+    });
+
+    const bottomIconSx = {
+        width: 44,
+        height: 44,
+        borderRadius: "12px",
+        color: "rgba(255,255,255,0.85)",
+        fontSize: 0,
+        "&:hover": {
+            bgcolor: "rgba(255,255,255,0.12)",
+            color: "white",
+        },
+        transition: "all 0.15s",
+        "& svg": { color: "inherit", fill: "currentColor" },
+    };
 
     return (
         <Box
             sx={{
-                width: 60,
+                width: 64,
                 height: "100vh",
                 position: "fixed",
                 left: 0,
                 top: 0,
-                bgcolor: "#1877f2", // Màu xanh dương Zalo
+                bgcolor: "#0068ff",
                 display: "flex",
                 flexDirection: "column",
                 alignItems: "center",
-                py: 2,
+                pt: 2,
+                pb: 1.5,
                 zIndex: 1000,
             }}
         >
-            {/* Thanh màu xanh nước sát viền trái của sidebar khi icon Chat được chọn */}
-            {isChatActive && (
-                <Box
+            {/* Avatar */}
+            <Tooltip title="Trang cá nhân" placement="right">
+                <Avatar
+                    src={user?.avatar}
                     sx={{
-                        position: "absolute",
-                        left: 0,
-                        top: "calc(16px + 40px + 24px)", // py: 2 (16px) + avatar (40px) + mb: 3 (24px)
-                        width: 4,
-                        height: 48, // Chiều cao của icon
-                        bgcolor: "#00bcd4", // Màu xanh nước rõ ràng
-                        zIndex: 10,
-                    }}
-                />
-            )}
-
-            {/* Thanh màu xanh nước sát viền trái của sidebar khi icon Contact được chọn */}
-            {isContactActive && (
-                <Box
-                    sx={{
-                        position: "absolute",
-                        left: 0,
-                        top: "calc(16px + 40px + 24px + 48px + 16px)", // py: 2 + avatar + mb: 3 + icon Chat + mb: 2
-                        width: 4,
-                        height: 48, // Chiều cao của icon
-                        bgcolor: "#00bcd4", // Màu xanh nước rõ ràng
-                        zIndex: 10,
-                    }}
-                />
-            )}
-
-            {/* Avatar ở trên cùng */}
-            <Avatar
-                src={user?.avatar}
-                sx={{
-                    width: 40,
-                    height: 40,
-                    mb: 3,
-                    bgcolor: user?.avatar ? "transparent" : "#6a9bd8",
-                    color: "white",
-                    fontWeight: 600,
-                    fontSize: 16,
-                    cursor: "pointer",
-                    "&:hover": {
-                        opacity: 0.8,
-                    },
-                }}
-                onClick={() => router.push("/profile")}
-            >
-                {!user?.avatar && initials}
-            </Avatar>
-
-            {/* Icon Chat - Active khi ở trang chat */}
-            <Box
-                sx={{
-                    mb: 2,
-                    position: "relative",
-                }}
-            >
-                <IconButton
-                    onClick={() => router.push("/chat")}
-                    sx={{
-                        width: 48,
-                        height: 48,
-                        bgcolor: isChatActive ? "rgba(255, 255, 255, 0.2)" : "transparent",
-                        borderRadius: 2,
+                        width: 44,
+                        height: 44,
+                        mb: 2.5,
+                        bgcolor: user?.avatar ? "transparent" : "rgba(255,255,255,0.25)",
                         color: "white",
-                        "&:hover": {
-                            bgcolor: "rgba(255, 255, 255, 0.15)",
-                        },
+                        fontWeight: 700,
+                        fontSize: 16,
+                        cursor: "pointer",
+                        border: "2px solid rgba(255,255,255,0.35)",
+                        "&:hover": { borderColor: "rgba(255,255,255,0.6)" },
+                        transition: "border-color 0.15s",
                     }}
+                    onClick={() => router.push("/profile")}
                 >
-                    <ChatBubbleOutlineIcon sx={{ fontSize: 24 }} />
-                </IconButton>
+                    {!user?.avatar && initials}
+                </Avatar>
+            </Tooltip>
+
+            {/* Active indicator + Chat */}
+            <Box sx={{ position: "relative", mb: 1 }}>
+                {isChatActive && (
+                    <Box sx={{
+                        position: "absolute",
+                        left: -10,
+                        top: "50%",
+                        transform: "translateY(-50%)",
+                        width: 3,
+                        height: 28,
+                        bgcolor: "white",
+                        borderRadius: "0 3px 3px 0",
+                    }} />
+                )}
+                <Tooltip title="Tin nhắn" placement="right">
+                    <IconButton onClick={() => onModeChange?.("chat")} sx={navIconSx(isChatActive)}>
+                        {isChatActive
+                            ? <IoChatbubbleEllipses size={26} color="white" />
+                            : <IoChatbubbleEllipsesOutline size={26} color="white" />
+                        }
+                    </IconButton>
+                </Tooltip>
             </Box>
 
-            {/* Icon Contact */}
-            <Box
-                sx={{
-                    mb: 2,
-                }}
-            >
-                <IconButton
-                    onClick={() => router.push("/friends")}
-                    sx={{
-                        width: 48,
-                        height: 48,
-                        bgcolor: isContactActive ? "rgba(255, 255, 255, 0.2)" : "transparent",
-                        borderRadius: 2,
-                        color: "white",
-                        "&:hover": {
-                            bgcolor: "rgba(255, 255, 255, 0.15)",
-                        },
-                    }}
-                >
-                    <PeopleOutlineIcon sx={{ fontSize: 24 }} />
-                </IconButton>
+            {/* Active indicator + Contacts */}
+            <Box sx={{ position: "relative", mb: 1 }}>
+                {isContactActive && (
+                    <Box sx={{
+                        position: "absolute",
+                        left: -10,
+                        top: "50%",
+                        transform: "translateY(-50%)",
+                        width: 3,
+                        height: 28,
+                        bgcolor: "white",
+                        borderRadius: "0 3px 3px 0",
+                    }} />
+                )}
+                <Tooltip title="Danh bạ" placement="right">
+                    <IconButton onClick={() => onModeChange?.("contacts")} sx={navIconSx(isContactActive)}>
+                        {isContactActive
+                            ? <RiContactsBook2Fill size={25} color="white" />
+                            : <RiContactsBook2Line size={25} color="white" />
+                        }
+                    </IconButton>
+                </Tooltip>
             </Box>
 
-            {/* Khoảng trống ở giữa */}
+            {/* Spacer */}
             <Box sx={{ flex: 1 }} />
 
-            {/* 4 icon ở dưới */}
-            <Box
-                sx={{
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 1,
-                    mb: 2,
-                }}
-            >
-                {/* Cloud với Z */}
-                <IconButton
-                    sx={{
-                        width: 48,
-                        height: 48,
-                        borderRadius: 2,
-                        color: "white",
-                        "&:hover": {
-                            bgcolor: "rgba(255, 255, 255, 0.15)",
-                        },
-                    }}
-                >
-                    <Box
-                        sx={{
-                            position: "relative",
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                        }}
-                    >
-                        <CloudIcon sx={{ fontSize: 24 }} />
-                        <Typography
-                            sx={{
-                                position: "absolute",
-                                fontSize: 12,
-                                fontWeight: 700,
-                                color: "white",
-                            }}
-                        >
-                            Z
-                        </Typography>
-                    </Box>
-                </IconButton>
+            {/* Bottom icons */}
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5, alignItems: "center" }}>
+                <Tooltip title="Cloud của tôi" placement="right">
+                    <IconButton onClick={handleCloudClick} sx={bottomIconSx}>
+                        <AiOutlineCloud size={24} />
+                    </IconButton>
+                </Tooltip>
 
-                {/* Folder với cloud icon nhỏ */}
-                <IconButton
-                    sx={{
-                        width: 48,
-                        height: 48,
-                        borderRadius: 2,
-                        color: "white",
-                        "&:hover": {
-                            bgcolor: "rgba(255, 255, 255, 0.15)",
-                        },
-                    }}
-                >
-                    <Box
-                        sx={{
-                            position: "relative",
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                        }}
-                    >
-                        <FolderIcon sx={{ fontSize: 24 }} />
-                        <CloudIcon
-                            sx={{
-                                fontSize: 12,
-                                position: "absolute",
-                                top: 2,
-                                right: 2,
-                            }}
-                        />
-                    </Box>
-                </IconButton>
+                <Tooltip title="Bộ sưu tập" placement="right">
+                    <IconButton sx={bottomIconSx}>
+                        <PiFolderSimple size={23} />
+                    </IconButton>
+                </Tooltip>
 
-                {/* Briefcase */}
-                <IconButton
-                    sx={{
-                        width: 48,
-                        height: 48,
-                        borderRadius: 2,
-                        color: "white",
-                        "&:hover": {
-                            bgcolor: "rgba(255, 255, 255, 0.15)",
-                        },
-                    }}
-                >
-                    <BusinessIcon sx={{ fontSize: 24 }} />
-                </IconButton>
+                <Tooltip title="Công việc" placement="right">
+                    <IconButton sx={bottomIconSx}>
+                        <BsBriefcase size={21} />
+                    </IconButton>
+                </Tooltip>
 
-                {/* Settings */}
-                <IconButton
-                    onClick={() => router.push("/settings")}
-                    sx={{
-                        width: 48,
-                        height: 48,
-                        borderRadius: 2,
-                        color: "white",
-                        "&:hover": {
-                            bgcolor: "rgba(255, 255, 255, 0.15)",
-                        },
-                    }}
-                >
-                    <SettingsIcon sx={{ fontSize: 24 }} />
-                </IconButton>
-            </Box>
-
-            {/* Status bar ở dưới cùng - placeholder cho weather */}
-            <Box
-                sx={{
-                    width: "100%",
-                    display: "flex",
-                    flexDirection: "column",
-                    alignItems: "center",
-                    px: 1,
-                }}
-            >
-                <Box
-                    sx={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 0.5,
-                        mb: 0.5,
-                    }}
-                >
-                    <CloudIcon sx={{ fontSize: 16, color: "rgba(255, 255, 255, 0.7)" }} />
-                    <Typography sx={{ fontSize: 10, color: "rgba(255, 255, 255, 0.7)" }}>
-                        78°F
-                    </Typography>
-                </Box>
-                <Typography sx={{ fontSize: 9, color: "rgba(255, 255, 255, 0.6)", textAlign: "center" }}>
-                    Mostly Cloudy
-                </Typography>
+                <Tooltip title="Cài đặt" placement="right">
+                    <IconButton onClick={() => router.push("/settings")} sx={bottomIconSx}>
+                        <FiSettings size={22} />
+                    </IconButton>
+                </Tooltip>
             </Box>
         </Box>
     );

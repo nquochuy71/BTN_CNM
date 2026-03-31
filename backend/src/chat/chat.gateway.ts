@@ -1116,34 +1116,38 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         data.settings
       );
 
-      const user = await this.accountModel.findById(userId);
-      const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
+      // Chỉ gửi system message cho những settings thực sự thay đổi
+      const changedSettings = (updated as any).changedSettings;
+      if (changedSettings && Object.keys(changedSettings).length > 0) {
+        const user = await this.accountModel.findById(userId);
+        const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
 
-      if (data.settings.allowMembersToAdd !== undefined) {
-        const status = data.settings.allowMembersToAdd ? 'cho phép' : 'không cho phép';
-        const systemMsg = await this.chatService.sendSystemMessage(
-          data.conversationId,
-          `${userName} đã ${status} thành viên thêm người mới`
-        );
-        this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
-      }
+        if (changedSettings.allowMembersToAdd !== undefined) {
+          const status = changedSettings.allowMembersToAdd ? 'cho phép' : 'không cho phép';
+          const systemMsg = await this.chatService.sendSystemMessage(
+            data.conversationId,
+            `${userName} đã ${status} thành viên thêm người mới`
+          );
+          this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+        }
 
-      if (data.settings.onlyAdminCanChat !== undefined) {
-        const status = data.settings.onlyAdminCanChat ? 'bật' : 'tắt';
-        const systemMsg = await this.chatService.sendSystemMessage(
-          data.conversationId,
-          `${userName} đã ${status} chế độ chỉ quản trị viên được nhắn tin`
-        );
-        this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
-      }
+        if (changedSettings.onlyAdminCanChat !== undefined) {
+          const status = changedSettings.onlyAdminCanChat ? 'bật' : 'tắt';
+          const systemMsg = await this.chatService.sendSystemMessage(
+            data.conversationId,
+            `${userName} đã ${status} chế độ chỉ quản trị viên được nhắn tin`
+          );
+          this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+        }
 
-      if (data.settings.requireApproval !== undefined) {
-        const status = data.settings.requireApproval ? 'bật' : 'tắt';
-        const systemMsg = await this.chatService.sendSystemMessage(
-          data.conversationId,
-          `${userName} đã ${status} chế độ duyệt thành viên trước khi tham gia nhóm`
-        );
-        this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+        if (changedSettings.requireApproval !== undefined) {
+          const status = changedSettings.requireApproval ? 'bật' : 'tắt';
+          const systemMsg = await this.chatService.sendSystemMessage(
+            data.conversationId,
+            `${userName} đã ${status} chế độ duyệt thành viên trước khi tham gia nhóm`
+          );
+          this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+        }
       }
 
       this.server.to(`room:${data.conversationId}`).emit('conversation:settings:updated', {

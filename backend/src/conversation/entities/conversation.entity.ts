@@ -7,8 +7,8 @@ export type ConversationDocument = HydratedDocument<Conversation>;
 export class Conversation {
   _id: mongoose.Schema.Types.ObjectId;
 
-  @Prop({ enum: ['GROUP', 'DIRECT', 'CHATBOT'], required: true })
-  type: string; // 'GROUP' | 'DIRECT' | 'CHATBOT'
+  @Prop({ enum: ['GROUP', 'DIRECT', 'CHATBOT', 'ALONE'], required: true })
+  type: string; // 'GROUP' | 'DIRECT' | 'CHATBOT' | 'ALONE'
 
   @Prop({ default: false })
   isBlocked: boolean;
@@ -145,3 +145,10 @@ export class Conversation {
 }
 
 export const ConversationSchema = SchemaFactory.createForClass(Conversation);
+
+// Indexes cho tối ưu truy vấn
+ConversationSchema.index({ 'participants.user': 1 }); // Tìm conversations theo user
+ConversationSchema.index({ type: 1 }); // Lọc theo loại conversation
+ConversationSchema.index({ lastMessageAt: -1 }); // Sắp xếp theo tin nhắn mới nhất
+ConversationSchema.index({ creator: 1, type: 1 }); // Tìm conversations do user tạo theo loại
+ConversationSchema.index({ 'participants.user': 1, type: 1 }); // Tìm conversations theo user + loại (ALONE, CHATBOT)
