@@ -96,16 +96,38 @@ export class Conversation {
     type: {
       allowMembersToAdd: { type: Boolean, default: true }, // Cho phép thành viên thêm người mới
       onlyAdminCanChat: { type: Boolean, default: false }, // Chỉ admin mới được nhắn tin
+      requireApproval: { type: Boolean, default: false }, // Yêu cầu duyệt trước khi tham gia nhóm
     },
     default: {
       allowMembersToAdd: true,
       onlyAdminCanChat: false,
+      requireApproval: false,
     },
   })
   settings: {
     allowMembersToAdd: boolean;
     onlyAdminCanChat: boolean;
+    requireApproval: boolean;
   };
+
+  // Danh sách yêu cầu tham gia nhóm (chờ duyệt)
+  @Prop({
+    type: [
+      {
+        user: { type: mongoose.Schema.Types.ObjectId, ref: Account.name },
+        description: String,
+        requestedAt: { type: Date, default: Date.now },
+      },
+    ],
+    default: [],
+  })
+  joinRequests: [
+    {
+      user: mongoose.Schema.Types.ObjectId;
+      description?: string;
+      requestedAt: Date;
+    },
+  ];
 
   // Danh sách user đã tắt thông báo cho conversation này
   @Prop({ type: [{ type: mongoose.Schema.Types.ObjectId, ref: Account.name }], default: [] })

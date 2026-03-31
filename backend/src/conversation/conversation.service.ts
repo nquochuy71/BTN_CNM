@@ -501,6 +501,109 @@ export class ConversationService {
       .exec();
   }
 
+  // Gửi yêu cầu tham gia nhóm
+  async requestJoinGroup(conversationId: string, userId: string, description?: string) {
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) {
+      throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+    }
+    if (conversation.type !== 'GROUP') {
+      throw new BadRequestException('Chỉ áp dụng cho nhóm chat');
+    }
+
+    // Kiểm tra đã là thành viên chưa
+    const existingMember = conversation.participants.find(
+      (p) => p.user.toString() === userId && !p.kickedAt && !p.leftAt
+    );
+    if (existingMember) {
+      throw new BadRequestException('Bạn đã là thành viên của nhóm');
+    }
+
+    // Kiểm tra đã gửi yêu cầu chưa
+    const existingRequest = conversation.joinRequests?.find((r) => r.user.toString() === userId);
+    if (existingRequest) {
+      throw new BadRequestException('Bạn đã gửi yêu cầu tham gia rồi');
+    }
+
+    return await this.conversationModel
+      .findByIdAndUpdate(
+        conversationId,
+        {
+          $push: {
+            joinRequests: {
+              user: new Types.ObjectId(userId),
+              description: description || '',
+              requestedAt: new Date(),
+            },
+          },
+        },
+        { new: true }
+      )
+      .populate('joinRequests.user', 'firstName lastName username avatar')
+      .exec();
+  }
+
+  // Duyệt yêu cầu tham gia nhóm
+  async approveJoinRequest(conversationId: string, adminId: string, requestUserId: string) {
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) {
+      throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+    }
+
+    const isAdmin = await this.isUserAdmin(conversationId, adminId);
+    const isCreator = await this.isUserCreator(conversationId, adminId);
+    if (!isAdmin && !isCreator) {
+      throw new ForbiddenException('Chỉ quản trị viên mới có thể duyệt yêu cầu');
+    }
+
+    // Xóa khỏi joinRequests
+    await this.conversationModel.findByIdAndUpdate(conversationId, {
+      $pull: { joinRequests: { user: new Types.ObjectId(requestUserId) } },
+    });
+
+    // Thêm thành viên
+    return await this.addMember(conversationId, adminId, requestUserId);
+  }
+
+  // Từ chối yêu cầu tham gia nhóm
+  async rejectJoinRequest(conversationId: string, adminId: string, requestUserId: string) {
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) {
+      throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+    }
+
+    const isAdmin = await this.isUserAdmin(conversationId, adminId);
+    const isCreator = await this.isUserCreator(conversationId, adminId);
+    if (!isAdmin && !isCreator) {
+      throw new ForbiddenException('Chỉ quản trị viên mới có thể từ chối yêu cầu');
+    }
+
+    return await this.conversationModel
+      .findByIdAndUpdate(
+        conversationId,
+        { $pull: { joinRequests: { user: new Types.ObjectId(requestUserId) } } },
+        { new: true }
+      )
+      .populate('joinRequests.user', 'firstName lastName username avatar')
+      .exec();
+  }
+
+  // Lấy danh sách yêu cầu tham gia nhóm
+  async getJoinRequests(conversationId: string, userId: string) {
+    const isAdmin = await this.isUserAdmin(conversationId, userId);
+    const isCreator = await this.isUserCreator(conversationId, userId);
+    if (!isAdmin && !isCreator) {
+      throw new ForbiddenException('Chỉ quản trị viên mới có thể xem yêu cầu');
+    }
+
+    const conversation = await this.conversationModel
+      .findById(conversationId)
+      .populate('joinRequests.user', 'firstName lastName username avatar')
+      .exec();
+
+    return conversation?.joinRequests || [];
+  }
+
   // Toggle mute notification
   async toggleMuteNotification(
     conversationId: string,

@@ -78,7 +78,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     private readonly conversationService: ConversationService,
     private readonly chatService: ChatService,
     @InjectModel(Account.name) private accountModel: Model<AccountDocument>
-  ) { }
+  ) {}
 
   // Helper: Get user profile (name + avatar) for call notifications
   private async getSenderProfile(userId: string): Promise<{ name: string; avatar: string }> {
@@ -595,11 +595,11 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         .select('firstName lastName _id avatar');
       const readByUser = readerUser
         ? {
-          _id: readerUser._id.toString(),
-          firstName: readerUser.firstName,
-          lastName: readerUser.lastName,
-          avatar: readerUser.avatar,
-        }
+            _id: readerUser._id.toString(),
+            firstName: readerUser.firstName,
+            lastName: readerUser.lastName,
+            avatar: readerUser.avatar,
+          }
         : null;
 
       // Emit to OTHER users in the conversation
@@ -841,6 +841,44 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
 
     try {
+      // Kiểm tra requireApproval: nếu bật và người thêm không phải admin thì tạo yêu cầu
+      const conversation = await this.conversationService.findById(data.conversationId);
+      if (conversation?.settings?.requireApproval) {
+        const isCreator = conversation.creator?.toString() === userId;
+        const isAdmin = conversation.participants?.some(
+          (p) => p.user.toString() === userId && p.isAdmin && !p.kickedAt && !p.leftAt
+        );
+        if (!isCreator && !isAdmin) {
+          // Tạo yêu cầu thay vì thêm trực tiếp
+          await this.conversationService.requestJoinGroup(
+            data.conversationId,
+            data.newUserId,
+            `Được ${userId} giới thiệu`
+          );
+          const added = await this.accountModel.findById(data.newUserId);
+          const addedName = added ? `${added.firstName} ${added.lastName}` : 'Ai đó';
+
+          this.server.to(`room:${data.conversationId}`).emit('group:joinRequested', {
+            conversationId: data.conversationId,
+            user: {
+              _id: data.newUserId,
+              firstName: added?.firstName,
+              lastName: added?.lastName,
+              username: added?.username,
+              avatar: added?.avatar,
+            },
+            description: `Được giới thiệu bởi thành viên`,
+            requestedAt: new Date(),
+          });
+
+          return {
+            success: true,
+            requireApproval: true,
+            message: 'Yêu cầu đã được gửi để chờ duyệt',
+          };
+        }
+      }
+
       const updated = await this.conversationService.addMember(
         data.conversationId,
         userId,
@@ -1058,7 +1096,11 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @MessageBody()
     data: {
       conversationId: string;
-      settings: { allowMembersToAdd?: boolean; onlyAdminCanChat?: boolean };
+      settings: {
+        allowMembersToAdd?: boolean;
+        onlyAdminCanChat?: boolean;
+        requireApproval?: boolean;
+      };
     },
     @ConnectedSocket() client: Socket
   ) {
@@ -1095,12 +1137,161 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
       }
 
+      if (data.settings.requireApproval !== undefined) {
+        const status = data.settings.requireApproval ? 'bật' : 'tắt';
+        const systemMsg = await this.chatService.sendSystemMessage(
+          data.conversationId,
+          `${userName} đã ${status} chế độ duyệt thành viên trước khi tham gia nhóm`
+        );
+        this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+      }
+
       this.server.to(`room:${data.conversationId}`).emit('conversation:settings:updated', {
         conversation: updated,
         settings: data.settings,
       });
 
       return { success: true, conversation: updated };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  // Yêu cầu tham gia nhóm
+  @SubscribeMessage('group:requestJoin')
+  async handleRequestJoinGroup(
+    @MessageBody() data: { conversationId: string; description?: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      const updated = await this.conversationService.requestJoinGroup(
+        data.conversationId,
+        userId,
+        data.description
+      );
+
+      const user = await this.accountModel.findById(userId);
+      const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
+
+      // Thông báo cho admin/creator trong phòng
+      this.server.to(`room:${data.conversationId}`).emit('group:joinRequested', {
+        conversationId: data.conversationId,
+        user: {
+          _id: userId,
+          firstName: user?.firstName,
+          lastName: user?.lastName,
+          username: user?.username,
+          avatar: user?.avatar,
+        },
+        description: data.description || '',
+        requestedAt: new Date(),
+      });
+
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  // Duyệt yêu cầu tham gia nhóm
+  @SubscribeMessage('group:approveJoin')
+  async handleApproveJoinGroup(
+    @MessageBody() data: { conversationId: string; requestUserId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      const updated = await this.conversationService.approveJoinRequest(
+        data.conversationId,
+        userId,
+        data.requestUserId
+      );
+
+      const admin = await this.accountModel.findById(userId);
+      const added = await this.accountModel.findById(data.requestUserId);
+      const adminName = admin ? `${admin.firstName} ${admin.lastName}` : 'Ai đó';
+      const addedName = added ? `${added.firstName} ${added.lastName}` : 'Ai đó';
+
+      const systemMsg = await this.chatService.sendSystemMessage(
+        data.conversationId,
+        `${adminName} đã duyệt ${addedName} vào nhóm`
+      );
+      this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+
+      this.server.to(`room:${data.conversationId}`).emit('group:joinApproved', {
+        conversation: updated,
+        requestUserId: data.requestUserId,
+      });
+
+      // Join new member to room
+      const newUserSockets = userSockets.get(data.requestUserId);
+      if (newUserSockets && newUserSockets.size > 0) {
+        newUserSockets.forEach((socketId) => {
+          const socket = this.server.sockets.sockets?.get(socketId);
+          if (socket) {
+            socket.join(`room:${data.conversationId}`);
+          }
+        });
+      }
+
+      return { success: true, conversation: updated };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  // Từ chối yêu cầu tham gia nhóm
+  @SubscribeMessage('group:rejectJoin')
+  async handleRejectJoinGroup(
+    @MessageBody() data: { conversationId: string; requestUserId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      const updated = await this.conversationService.rejectJoinRequest(
+        data.conversationId,
+        userId,
+        data.requestUserId
+      );
+
+      this.server.to(`room:${data.conversationId}`).emit('group:joinRejected', {
+        conversationId: data.conversationId,
+        requestUserId: data.requestUserId,
+      });
+
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  // Lấy danh sách yêu cầu tham gia nhóm
+  @SubscribeMessage('group:getJoinRequests')
+  async handleGetJoinRequests(
+    @MessageBody() data: { conversationId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      const requests = await this.conversationService.getJoinRequests(data.conversationId, userId);
+      return { success: true, joinRequests: requests };
     } catch (err) {
       return { success: false, error: err.message };
     }

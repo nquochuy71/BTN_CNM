@@ -84,6 +84,11 @@ import RecallMessageModal, { RecallType } from "./RecallMessageModal";
 import Image from "next/image";
 import Lightbox from "yet-another-react-lightbox";
 import "yet-another-react-lightbox/styles.css";
+import dynamic from "next/dynamic";
+import "react-quill-new/dist/quill.snow.css";
+import DOMPurify from "dompurify";
+
+const ReactQuill = dynamic(() => import("react-quill-new"), { ssr: false });
 
 
 interface SelectedConversation {
@@ -108,7 +113,19 @@ interface SelectedConversation {
     settings?: {
         allowMembersToAdd?: boolean;
         onlyAdminCanChat?: boolean;
+        requireApproval?: boolean;
     };
+    joinRequests?: Array<{
+        user: {
+            _id: string;
+            firstName?: string;
+            lastName?: string;
+            username?: string;
+            avatar?: string;
+        };
+        description?: string;
+        requestedAt: Date;
+    }>;
     participants?: Array<{
         user: {
             _id: string;
@@ -478,6 +495,8 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
     } = useChatByConversationId(selectedConversation._id);
 
     const [newMessage, setNewMessage] = useState("");
+    const [richTextMode, setRichTextMode] = useState(false);
+    const [richTextContent, setRichTextContent] = useState("");
 
     // Real-time status from store
     const otherUserStatus = useMemo(() => {
@@ -561,14 +580,13 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
 
             // Tự động xác định type dựa trên file đầu tiên
             const firstMediaType = uploadResults.data[0]?.mediaType;
-            const messageType = firstMediaType === "IMAGE" ? "IMAGE" : "FILE";
+            const messageType = firstMediaType === "IMAGE" ? "IMAGE" : firstMediaType === "VIDEO" ? "VIDEO" : "FILE";
 
             const payload: SendMessagePayload = {
                 conversationId: selectedConversation._id,
                 senderId: userId,
                 type: messageType,
-                // Nội dung mặc định giống Zalo: ảnh/file thì không bắt buộc phải gõ text
-                content: newMessage || (messageType === "IMAGE" ? "📷 Hình ảnh" : "📎 File đính kèm"),
+                content: newMessage || (messageType === "IMAGE" ? "📷 Hình ảnh" : messageType === "VIDEO" ? "🎬 Video" : "📎 File đính kèm"),
                 attachments: uploadResults
                     .data
                     .filter((r) => r && r.url) // Lọc các phần tử hợp lệ
@@ -902,6 +920,22 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                 toast.error("Chỉ quản trị viên mới được nhắn tin trong nhóm này");
                 return;
             }
+        }
+
+        // Rich text mode: strip HTML to check if there's real content, send as HTML
+        if (richTextMode) {
+            const stripped = richTextContent.replace(/<[^>]*>/g, '').trim();
+            if (stripped && socketChat) {
+                const payload: SendMessagePayload = {
+                    conversationId: selectedConversation._id,
+                    senderId: userId,
+                    type: 'TEXT',
+                    content: richTextContent,
+                };
+                socketChat.emit("message", payload);
+                setRichTextContent("");
+            }
+            return;
         }
 
         if (newMessage.trim() && socketChat) {
@@ -1287,7 +1321,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                         justifyContent: "space-between",
                         p: 1.5,
                         px: 2,
-                        borderBottom: "1px solid #e4e6eb",
+                        borderBottom: "1px solid #e8ebed",
                         bgcolor: "white",
                     }}
                 >
@@ -1368,8 +1402,9 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                     }
                                 }}
                                 sx={{
-                                    color: "#111827",
-                                    "&:hover": { bgcolor: "#f3f4f6" },
+                                    color: "#5b6b7a",
+                                    "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" },
+                                    borderRadius: 1.5,
                                 }}
                             >
                                 <GroupAddOutlinedIcon fontSize="small" />
@@ -1409,8 +1444,9 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                     }
                                 }}
                                 sx={{
-                                    color: "#111827",
-                                    "&:hover": { bgcolor: "#f3f4f6" },
+                                    color: "#5b6b7a",
+                                    "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" },
+                                    borderRadius: 1.5,
                                 }}
                             >
                                 <PersonAddIcon fontSize="small" />
@@ -1421,8 +1457,9 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                             size="small"
                             onClick={onVideoCall}
                             sx={{
-                                color: "#111827",
-                                "&:hover": { bgcolor: "#f3f4f6" },
+                                color: "#5b6b7a",
+                                "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" },
+                                borderRadius: 1.5,
                             }}
                         >
                             <VideocamIcon fontSize="small" />
@@ -1431,8 +1468,9 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                         <IconButton
                             size="small"
                             sx={{
-                                color: "#111827",
-                                "&:hover": { bgcolor: "#f3f4f6" },
+                                color: "#5b6b7a",
+                                "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" },
+                                borderRadius: 1.5,
                             }}
                         >
                             <SearchIcon fontSize="small" />
@@ -1442,8 +1480,9 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                             size="small"
                             onClick={() => setSidebarOpen(!sidebarOpen)}
                             sx={{
-                                color: "#111827",
-                                "&:hover": { bgcolor: "#f3f4f6" },
+                                color: "#5b6b7a",
+                                "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" },
+                                borderRadius: 1.5,
                             }}
                         >
                             <ViewModuleIcon fontSize="small" />
@@ -2016,6 +2055,33 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                                 );
                                                             })}
                                                         </Box>
+                                                    ) : message.type === 'VIDEO' && message.attachments && message.attachments.length > 0 ? (
+                                                        // Tin nhắn video: hiển thị player
+                                                        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, maxWidth: 360 }}>
+                                                            {message.attachments.map((att, idx) => (
+                                                                <Box
+                                                                    key={idx}
+                                                                    sx={{
+                                                                        borderRadius: 3,
+                                                                        overflow: 'hidden',
+                                                                        border: '1px solid rgba(0,0,0,0.08)',
+                                                                        bgcolor: '#000',
+                                                                    }}
+                                                                >
+                                                                    <video
+                                                                        src={att.url}
+                                                                        controls
+                                                                        preload="metadata"
+                                                                        style={{
+                                                                            width: '100%',
+                                                                            maxHeight: 300,
+                                                                            display: 'block',
+                                                                            borderRadius: 12,
+                                                                        }}
+                                                                    />
+                                                                </Box>
+                                                            ))}
+                                                        </Box>
                                                     ) : message.type === 'FILE' && message.attachments && message.attachments.length > 0 ? (
                                                         // Tin nhắn file: hiển thị dạng thẻ file giống Zalo
                                                         <Box
@@ -2140,20 +2206,56 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                         // Normal message with bubble - màu light blue cho received giống Zalo
                                                         <Paper
                                                             sx={{
-                                                                p: 1.5,
-                                                                bgcolor: isOwn ? chatTheme.messageBgOwn : "#e5f2ff",
-                                                                color: isOwn ? "white" : "#111827",
-                                                                borderRadius: 4,
+                                                                px: 1.75,
+                                                                py: 1,
+                                                                bgcolor: isOwn ? chatTheme.messageBgOwn : "#e5e7eb",
+                                                                color: isOwn ? "white" : "#1a1a1a",
+                                                                borderRadius: isOwn
+                                                                    ? '18px 18px 4px 18px'
+                                                                    : '18px 18px 18px 4px',
                                                                 wordBreak: "break-word",
                                                                 boxShadow: "none",
-                                                                border: editingMessageId === message._id ? '2px solid #1877f2' : 'none',
+                                                                border: editingMessageId === message._id ? '2px solid #0068ff' : 'none',
                                                                 width: 'fit-content',
                                                                 maxWidth: "100%",
                                                             }}
                                                         >
-                                                            <Typography fontSize={15} sx={{ lineHeight: 1.4 }}>
-                                                                {message.content}
-                                                            </Typography>
+                                                            {message.content.includes('<') && message.content.includes('>') ? (
+                                                                <Box
+                                                                    sx={{
+                                                                        fontSize: 15,
+                                                                        lineHeight: 1.45,
+                                                                        '& p': { m: 0 },
+                                                                        '& strong': { fontWeight: 700 },
+                                                                        '& em': { fontStyle: 'italic' },
+                                                                        '& u': { textDecoration: 'underline' },
+                                                                        '& s': { textDecoration: 'line-through' },
+                                                                        '& blockquote': {
+                                                                            borderLeft: isOwn ? '3px solid rgba(255,255,255,0.5)' : '3px solid #0068ff',
+                                                                            pl: 1,
+                                                                            ml: 0,
+                                                                            my: 0.5,
+                                                                            opacity: 0.85,
+                                                                        },
+                                                                        '& pre': {
+                                                                            bgcolor: isOwn ? 'rgba(0,0,0,0.15)' : 'rgba(0,0,0,0.06)',
+                                                                            borderRadius: 1,
+                                                                            p: 1,
+                                                                            my: 0.5,
+                                                                            fontSize: 13,
+                                                                            fontFamily: 'monospace',
+                                                                            overflow: 'auto',
+                                                                        },
+                                                                        '& a': { color: isOwn ? '#b3d4ff' : '#0068ff' },
+                                                                        '& ol, & ul': { pl: 2, my: 0.5 },
+                                                                    }}
+                                                                    dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(message.content) }}
+                                                                />
+                                                            ) : (
+                                                                <Typography fontSize={15} sx={{ lineHeight: 1.45 }}>
+                                                                    {message.content}
+                                                                </Typography>
+                                                            )}
                                                         </Paper>
                                                     )}
                                                     <Typography
@@ -2446,9 +2548,10 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                 {isActiveMember ? (
                     <Box
                         sx={{
-                            p: 2,
-                            bgcolor: "white",
-                            borderTop: "1px solid #e4e6eb",
+                            px: 2,
+                            py: 1.5,
+                            bgcolor: "#ffffff",
+                            borderTop: "1px solid #e8e8e8",
                         }}
                     >
                         {/* Input ẩn cho file và ảnh */}
@@ -2464,7 +2567,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                             ref={imageInputRef}
                             hidden
                             multiple
-                            accept="image/*"
+                            accept="image/*,video/*"
                             onChange={handleFileSelect}
                         />
 
@@ -2474,20 +2577,20 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                 display: 'flex',
                                 alignItems: 'center',
                                 justifyContent: 'space-between',
-                                bgcolor: '#e7f3ff',
+                                bgcolor: '#eaf3ff',
                                 borderRadius: 2,
                                 px: 2,
                                 py: 1,
                                 mb: 1,
                             }}>
                                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                                    <EditIcon sx={{ fontSize: 16, color: '#1877f2' }} />
-                                    <Typography fontSize={13} color="#1877f2" fontWeight={500}>
+                                    <EditIcon sx={{ fontSize: 16, color: '#0068ff' }} />
+                                    <Typography fontSize={13} color="#0068ff" fontWeight={500}>
                                         Chỉnh sửa tin nhắn
                                     </Typography>
                                 </Box>
                                 <IconButton size="small" onClick={handleCancelEdit}>
-                                    <CloseIcon sx={{ fontSize: 16 }} />
+                                    <CloseIcon sx={{ fontSize: 16, color: '#5b6b7a' }} />
                                 </IconButton>
                             </Box>
                         )}
@@ -2498,7 +2601,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                 sx={{
                                     display: "flex",
                                     alignItems: "center",
-                                    gap: 0.5,
+                                    gap: 0.25,
                                     mb: 1,
                                     px: 0.5,
                                 }}
@@ -2509,9 +2612,9 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                         imageInputRef.current?.click();
                                         setTypeMessage(MessageType.IMAGE);
                                     }}
-                                    sx={{ color: "#4b5563", "&:hover": { bgcolor: "rgba(0,0,0,0.05)" } }}
+                                    sx={{ color: "#5b6b7a", "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" }, borderRadius: 1.5, p: 0.75 }}
                                 >
-                                    <InsertPhotoIcon fontSize="small" />
+                                    <InsertPhotoIcon sx={{ fontSize: 20 }} />
                                 </IconButton>
                                 <IconButton
                                     size="small"
@@ -2519,169 +2622,262 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                         fileInputRef.current?.click();
                                         setTypeMessage(MessageType.FILE);
                                     }}
-                                    sx={{ color: "#4b5563", "&:hover": { bgcolor: "rgba(0,0,0,0.05)" } }}
+                                    sx={{ color: "#5b6b7a", "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" }, borderRadius: 1.5, p: 0.75 }}
                                 >
-                                    <AttachFileIcon fontSize="small" />
+                                    <AttachFileIcon sx={{ fontSize: 20 }} />
                                 </IconButton>
                                 {selectedConversation.type === "GROUP" && (
                                     <IconButton
                                         size="small"
-                                        sx={{ color: "#4b5563", "&:hover": { bgcolor: "rgba(0,0,0,0.05)" } }}
+                                        sx={{ color: "#5b6b7a", "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" }, borderRadius: 1.5, p: 0.75 }}
                                     >
-                                        <PersonRemoveIcon fontSize="small" />
+                                        <PersonRemoveIcon sx={{ fontSize: 20 }} />
                                     </IconButton>
                                 )}
                                 {/* Z icon - Icon đặc biệt của Zalo */}
                                 <IconButton
                                     size="small"
                                     sx={{
-                                        color: "#4b5563",
-                                        "&:hover": { bgcolor: "rgba(0,0,0,0.05)" },
-                                        border: "1px dashed #9ca3af",
-                                        borderRadius: 1,
-                                        width: 28,
-                                        height: 28,
+                                        color: "#5b6b7a",
+                                        "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" },
+                                        border: "1.5px solid #c4cdd5",
+                                        borderRadius: 1.5,
+                                        width: 30,
+                                        height: 30,
                                     }}
                                 >
-                                    <Typography sx={{ fontSize: 12, fontWeight: 700 }}>Z</Typography>
+                                    <Typography sx={{ fontSize: 13, fontWeight: 700, letterSpacing: -0.5 }}>Z</Typography>
                                 </IconButton>
                                 <IconButton
                                     size="small"
-                                    sx={{ color: "#4b5563", "&:hover": { bgcolor: "rgba(0,0,0,0.05)" } }}
+                                    onClick={() => {
+                                        setRichTextMode(!richTextMode);
+                                        if (!richTextMode) {
+                                            // Transfer plain text to rich text if switching
+                                            setRichTextContent(newMessage ? `<p>${newMessage}</p>` : "");
+                                        } else {
+                                            // Transfer rich text back to plain text
+                                            const plain = richTextContent.replace(/<[^>]*>/g, '').trim();
+                                            setNewMessage(plain);
+                                        }
+                                    }}
+                                    sx={{
+                                        color: richTextMode ? "#0068ff" : "#5b6b7a",
+                                        bgcolor: richTextMode ? "#eaf3ff" : "transparent",
+                                        "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" },
+                                        borderRadius: 1.5,
+                                        p: 0.75,
+                                    }}
                                 >
-                                    <EditIcon fontSize="small" />
+                                    <EditIcon sx={{ fontSize: 20 }} />
                                 </IconButton>
                                 <IconButton
                                     size="small"
-                                    sx={{ color: "#4b5563", "&:hover": { bgcolor: "rgba(0,0,0,0.05)" } }}
+                                    sx={{ color: "#5b6b7a", "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" }, borderRadius: 1.5, p: 0.75 }}
                                 >
-                                    <BoltIcon fontSize="small" />
+                                    <BoltIcon sx={{ fontSize: 20 }} />
                                 </IconButton>
                                 <IconButton
                                     size="small"
-                                    sx={{ color: "#4b5563", "&:hover": { bgcolor: "rgba(0,0,0,0.05)" } }}
+                                    sx={{ color: "#5b6b7a", "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" }, borderRadius: 1.5, p: 0.75 }}
                                 >
-                                    <MoreVertIcon fontSize="small" />
+                                    <MoreVertIcon sx={{ fontSize: 20 }} />
                                 </IconButton>
                             </Box>
                         )}
 
                         {/* Input Field */}
-                        <Box
-                            sx={{
-                                display: "flex",
-                                alignItems: "center",
-                                gap: 1,
-                                bgcolor: "#f0f2f5",
-                                borderRadius: 5,
-                                px: 2,
-                                py: 1,
-                                border: editingMessageId ? '2px solid #1877f2' : 'none',
-                            }}
-                        >
-                            <TextField
-                                fullWidth
-                                multiline
-                                maxRows={4}
-                                placeholder={editingMessageId ? "Nhập nội dung mới..." : `Nhập @, tin nhắn tới ${selectedConversation.nickname || selectedConversation.fullName}`}
-                                value={editingMessageId ? editContent : newMessage}
-                                onChange={(e) => editingMessageId ? setEditContent(e.target.value) : setNewMessage(e.target.value)}
-                                onKeyDown={(e) => {
-                                    if (e.key === 'Enter' && !e.shiftKey) {
-                                        e.preventDefault();
-                                        if (editingMessageId) {
-                                            handleSaveEdit();
-                                        } else {
-                                            handleSendMessage();
-                                        }
-                                    }
-                                }}
-                                variant="standard"
-                                InputProps={{
-                                    disableUnderline: true,
-                                    sx: {
-                                        color: "#111827",
-                                        fontSize: "15px",
-                                        "& .MuiInputBase-input": {
-                                            py: 0.5,
-                                        },
-                                        "&::placeholder": {
-                                            color: "#9ca3af",
-                                            opacity: 1,
-                                        },
+                        {richTextMode && !editingMessageId ? (
+                            /* Rich Text Editor Mode */
+                            <Box sx={{
+                                border: '1px solid #d1d5db',
+                                borderRadius: 2,
+                                overflow: 'hidden',
+                                '& .ql-toolbar': {
+                                    border: 'none',
+                                    borderBottom: '1px solid #e8ebed',
+                                    bgcolor: '#f8f9fa',
+                                    padding: '4px 8px',
+                                },
+                                '& .ql-container': {
+                                    border: 'none',
+                                    fontSize: 15,
+                                    minHeight: 80,
+                                    maxHeight: 200,
+                                },
+                                '& .ql-editor': {
+                                    minHeight: 80,
+                                    maxHeight: 200,
+                                    overflowY: 'auto',
+                                    padding: '8px 12px',
+                                    '&.ql-blank::before': {
+                                        color: '#9ca3af',
+                                        fontStyle: 'normal',
                                     },
-                                }}
-                            />
-                            {/* Emoji Picker Button - Màu xanh để mở popup */}
-                            {!editingMessageId && (
-                                <IconButton
-                                    onClick={(e) => setEmojiPickerAnchor(e.currentTarget)}
-                                    size="small"
-                                    sx={{
-                                        bgcolor: "#1877f2",
-                                        color: "white",
-                                        width: 36,
-                                        height: 36,
-                                        borderRadius: "50%",
-                                        "&:hover": { bgcolor: "#1565c0" },
+                                },
+                                '& .ql-snow .ql-stroke': { stroke: '#5b6b7a' },
+                                '& .ql-snow .ql-fill': { fill: '#5b6b7a' },
+                                '& .ql-snow .ql-picker': { color: '#5b6b7a' },
+                                '& .ql-snow button:hover .ql-stroke': { stroke: '#0068ff' },
+                                '& .ql-snow button:hover .ql-fill': { fill: '#0068ff' },
+                                '& .ql-snow button.ql-active .ql-stroke': { stroke: '#0068ff' },
+                                '& .ql-snow button.ql-active .ql-fill': { fill: '#0068ff' },
+                            }}>
+                                <ReactQuill
+                                    theme="snow"
+                                    value={richTextContent}
+                                    onChange={setRichTextContent}
+                                    placeholder={`Nhập tin nhắn tới ${selectedConversation.nickname || selectedConversation.fullName}...`}
+                                    modules={{
+                                        toolbar: [
+                                            ['bold', 'italic', 'underline', 'strike'],
+                                            ['blockquote', 'code-block'],
+                                            [{ list: 'ordered' }, { list: 'bullet' }],
+                                            ['link'],
+                                            ['clean'],
+                                        ],
                                     }}
-                                >
-                                    <EmojiEmotionsIcon fontSize="small" />
-                                </IconButton>
-                            )}
-                            {/* Send Button hoặc Quick Reaction */}
-                            {editingMessageId ? (
-                                <IconButton onClick={handleSaveEdit} size="small" sx={{ color: "#1877f2" }}>
-                                    <CheckCircleIcon fontSize="small" />
-                                </IconButton>
-                            ) : newMessage.trim() ? (
-                                <IconButton
-                                    onClick={handleSendMessage}
-                                    size="small"
-                                    sx={{
-                                        color: "#1877f2",
-                                        width: 36,
-                                        height: 36,
-                                        "&:hover": { bgcolor: "rgba(24, 119, 242, 0.1)" },
-                                    }}
-                                >
-                                    <SendIcon fontSize="small" />
-                                </IconButton>
-                            ) : (
-                                // Quick Reaction Button - Hold để phóng to và gửi
-                                <IconButton
-                                    onMouseDown={handleQuickReactionStart}
-                                    onMouseUp={handleQuickReactionEnd}
-                                    onMouseLeave={handleQuickReactionEnd}
-                                    onTouchStart={handleQuickReactionStart}
-                                    onTouchEnd={handleQuickReactionEnd}
-                                    size="small"
-                                    sx={{
-                                        width: 36,
-                                        height: 36,
-                                        p: 0.5,
-                                        transition: isHoldingQuickReaction ? 'none' : 'all 0.2s ease',
-                                        transform: isHoldingQuickReaction ? `scale(${quickReactionSize / MIN_EMOJI_SIZE})` : 'scale(1)',
-                                        "&:hover": {
-                                            bgcolor: "rgba(0,0,0,0.05)",
-                                        },
-                                    }}
-                                >
-                                    <Box
+                                />
+                                <Box sx={{ display: 'flex', justifyContent: 'flex-end', p: 0.75, gap: 0.5 }}>
+                                    <IconButton
+                                        size="small"
+                                        onClick={() => setEmojiPickerAnchor(document.querySelector('.ql-toolbar') as HTMLElement)}
+                                        sx={{ color: '#5b6b7a', '&:hover': { color: '#0068ff' } }}
+                                    >
+                                        <EmojiEmotionsIcon sx={{ fontSize: 20 }} />
+                                    </IconButton>
+                                    <IconButton
+                                        size="small"
+                                        onClick={handleSendMessage}
                                         sx={{
-                                            fontSize: MIN_EMOJI_SIZE,
-                                            lineHeight: 1,
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'center',
-                                            userSelect: 'none',
+                                            color: '#0068ff',
+                                            '&:hover': { bgcolor: 'rgba(0, 104, 255, 0.08)' },
                                         }}
                                     >
-                                        {quickReaction}
-                                    </Box>
-                                </IconButton>
-                            )}
-                        </Box>
+                                        <SendIcon sx={{ fontSize: 20 }} />
+                                    </IconButton>
+                                </Box>
+                            </Box>
+                        ) : (
+                            <Box
+                                sx={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: 1,
+                                    bgcolor: "#f3f5f7",
+                                    borderRadius: 3,
+                                    px: 2,
+                                    py: 0.75,
+                                    border: editingMessageId ? '2px solid #0068ff' : '1px solid transparent',
+                                    transition: 'border-color 0.2s',
+                                    '&:focus-within': {
+                                        border: '1px solid #c4d7f2',
+                                    },
+                                }}
+                            >
+                                <TextField
+                                    fullWidth
+                                    multiline
+                                    maxRows={4}
+                                    placeholder={editingMessageId ? "Nhập nội dung mới..." : `Nhập @, tin nhắn tới ${selectedConversation.nickname || selectedConversation.fullName}`}
+                                    value={editingMessageId ? editContent : newMessage}
+                                    onChange={(e) => editingMessageId ? setEditContent(e.target.value) : setNewMessage(e.target.value)}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Enter' && !e.shiftKey) {
+                                            e.preventDefault();
+                                            if (editingMessageId) {
+                                                handleSaveEdit();
+                                            } else {
+                                                handleSendMessage();
+                                            }
+                                        }
+                                    }}
+                                    variant="standard"
+                                    InputProps={{
+                                        disableUnderline: true,
+                                        sx: {
+                                            color: "#111827",
+                                            fontSize: "15px",
+                                            "& .MuiInputBase-input": {
+                                                py: 0.5,
+                                            },
+                                            "&::placeholder": {
+                                                color: "#9ca3af",
+                                                opacity: 1,
+                                            },
+                                        },
+                                    }}
+                                />
+                                {/* Emoji Picker Button */}
+                                {!editingMessageId && (
+                                    <IconButton
+                                        onClick={(e) => setEmojiPickerAnchor(e.currentTarget)}
+                                        size="small"
+                                        sx={{
+                                            color: "#5b6b7a",
+                                            width: 32,
+                                            height: 32,
+                                            "&:hover": { color: "#0068ff", bgcolor: "transparent" },
+                                            transition: 'color 0.15s',
+                                        }}
+                                    >
+                                        <EmojiEmotionsIcon sx={{ fontSize: 22 }} />
+                                    </IconButton>
+                                )}
+                                {/* Send Button hoặc Quick Reaction */}
+                                {editingMessageId ? (
+                                    <IconButton onClick={handleSaveEdit} size="small" sx={{ color: "#0068ff" }}>
+                                        <CheckCircleIcon fontSize="small" />
+                                    </IconButton>
+                                ) : newMessage.trim() ? (
+                                    <IconButton
+                                        onClick={handleSendMessage}
+                                        size="small"
+                                        sx={{
+                                            color: "#0068ff",
+                                            width: 32,
+                                            height: 32,
+                                            "&:hover": { bgcolor: "rgba(0, 104, 255, 0.08)" },
+                                        }}
+                                    >
+                                        <SendIcon sx={{ fontSize: 20 }} />
+                                    </IconButton>
+                                ) : (
+                                    // Quick Reaction Button - Hold để phóng to và gửi
+                                    <IconButton
+                                        onMouseDown={handleQuickReactionStart}
+                                        onMouseUp={handleQuickReactionEnd}
+                                        onMouseLeave={handleQuickReactionEnd}
+                                        onTouchStart={handleQuickReactionStart}
+                                        onTouchEnd={handleQuickReactionEnd}
+                                        size="small"
+                                        sx={{
+                                            width: 36,
+                                            height: 36,
+                                            p: 0.5,
+                                            transition: isHoldingQuickReaction ? 'none' : 'all 0.2s ease',
+                                            transform: isHoldingQuickReaction ? `scale(${quickReactionSize / MIN_EMOJI_SIZE})` : 'scale(1)',
+                                            "&:hover": {
+                                                bgcolor: "rgba(0,0,0,0.05)",
+                                            },
+                                        }}
+                                    >
+                                        <Box
+                                            sx={{
+                                                fontSize: MIN_EMOJI_SIZE,
+                                                lineHeight: 1,
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'center',
+                                                userSelect: 'none',
+                                            }}
+                                        >
+                                            {quickReaction}
+                                        </Box>
+                                    </IconButton>
+                                )}
+                            </Box>
+                        )}
                     </Box>
                 ) : (
                     <Box
