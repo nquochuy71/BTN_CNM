@@ -51,7 +51,9 @@ export interface ConversationResponseData {
   deletedAt?: Date; // Thời điểm giải tán
   quickReaction: string;
   unreadCount?: number; // Unread count for current user
-  settings?: ConversationSettings; // Group settings    joinRequests?: JoinRequest[]; // Danh sách yêu cầu tham gia nhóm  mutedBy?: string[]; // Array of userIds who muted this conversation
+  settings?: ConversationSettings; // Group settings
+  joinRequests?: JoinRequest[]; // Danh sách yêu cầu tham gia nhóm
+  mutedBy?: string[]; // Array of userIds who muted this conversation
   theme?: string; // Theme color for chat background
   pinnedMessage?: string; // ID of pinned message
   pinnedBy?: string; // ID of user who pinned

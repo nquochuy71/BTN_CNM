@@ -72,7 +72,7 @@ const PostItem = forwardRef<HTMLDivElement, PostItemProps>(function PostItem({
 
     // Initialize store with post data on mount
     useEffect(() => {
-        initPostReaction(post._id, post.totalReacts, undefined, post.topReactions);
+        initPostReaction(post._id, post.totalReacts, undefined, post.topReactions as { type: 'LIKE' | 'LOVE' | 'HAHA' | 'WOW' | 'SAD' | 'ANGRY'; count: number }[] | undefined);
     }, [post._id, post.totalReacts, initPostReaction]);
 
     const handleHashtagClick = (hashtag: string) => {

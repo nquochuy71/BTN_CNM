@@ -56,6 +56,7 @@ import BoltIcon from "@mui/icons-material/Bolt";
 import CloudUploadIcon from "@mui/icons-material/CloudUpload";
 import CloudDownloadIcon from "@mui/icons-material/CloudDownload";
 import VpnKeyIcon from "@mui/icons-material/VpnKey";
+import PeopleIcon from "@mui/icons-material/People";
 import FolderIcon from "@mui/icons-material/Folder";
 import ViewModuleIcon from "@mui/icons-material/ViewModule";
 import PictureAsPdfIcon from "@mui/icons-material/PictureAsPdf";
@@ -1319,10 +1320,11 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "space-between",
-                        p: 1.5,
                         px: 2,
-                        borderBottom: "1px solid #e8ebed",
-                        bgcolor: "white",
+                        py: 1.25,
+                        borderBottom: "1px solid #dce0e3",
+                        bgcolor: "#ffffff",
+                        minHeight: 56,
                     }}
                 >
                     <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
@@ -1347,28 +1349,28 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                 variant="dot"
                                 sx={{
                                     "& .MuiBadge-badge": {
-                                        backgroundColor: otherUserStatus.isOnline ? "#31a24c" : "none",
+                                        backgroundColor: otherUserStatus.isOnline ? "#00a67e" : "none",
                                         border: "2px solid white",
                                         display: otherUserStatus.isOnline ? "block" : "none",
-                                        width: 14,
+                                        width: 12,
                                         borderRadius: '50%',
-                                        height: 14,
+                                        height: 12,
                                     },
                                 }}
                             >
-                                <Avatar src={selectedConversation.avatar} sx={{ width: 40, height: 40 }} />
+                                <Avatar src={selectedConversation.avatar} sx={{ width: 44, height: 44 }} />
                             </Badge>
                         )}
                         <Box>
-                            <Typography fontWeight={600} fontSize={15} color="#111827">
+                            <Typography fontWeight={700} fontSize={16} color="#081c36">
                                 {selectedConversation.type === "GROUP"
                                     ? (selectedConversation.groupName || selectedConversation.nickname || selectedConversation.fullName || 'Nhóm chat')
                                     : (selectedConversation.nickname || selectedConversation.fullName)}
                             </Typography>
                             {selectedConversation.type === "GROUP" && selectedConversation.participants ? (
                                 <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mt: 0.25 }}>
-                                    <FolderIcon sx={{ fontSize: 14, color: "#6b7280" }} />
-                                    <Typography variant="body2" fontSize={12} color="#6b7280">
+                                    <PeopleIcon sx={{ fontSize: 14, color: "#7589a3" }} />
+                                    <Typography variant="body2" fontSize={12} color="#7589a3">
                                         {selectedConversation.participants.filter((p: any) => !p.kickedAt && !p.leftAt).length} thành viên
                                     </Typography>
                                 </Box>
@@ -1376,7 +1378,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                 <Typography
                                     variant="body2"
                                     fontSize={12}
-                                    color={otherUserStatus.isOnline ? "#31a24c" : "#6b7280"}
+                                    color={otherUserStatus.isOnline ? "#00a67e" : "#7589a3"}
                                 >
                                     {statusText}
                                 </Typography>
@@ -1590,7 +1592,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                 )}
 
                 {/* Messages Area with Virtuoso */}
-                <Box sx={{ flex: 1, overflow: "hidden", background: chatTheme.background }}>
+                <Box sx={{ flex: 1, overflow: "hidden", background: chatTheme.background || '#e5e7eb' }}>
                     {isLoading ? (
                         <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
                             <CircularProgress />
@@ -1627,10 +1629,14 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                             }}
                                         >
                                             <Typography
-                                                fontSize={13}
-                                                color="#6b7280"
+                                                fontSize={12}
                                                 sx={{
                                                     textAlign: 'center',
+                                                    color: '#5a6981',
+                                                    bgcolor: 'rgba(255,255,255,0.75)',
+                                                    px: 1.5,
+                                                    py: 0.5,
+                                                    borderRadius: 2,
                                                 }}
                                             >
                                                 {message.content}
@@ -1821,20 +1827,20 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                     >
                                                         <IconButton
                                                             size="small"
-                                                            sx={{ p: 0.5, color: '#65676b' }}
+                                                            sx={{ p: 0.5, color: '#7589a3', '&:hover': { color: '#0068ff' } }}
                                                             onClick={(e) => handleOpenMenu(e, message)}
                                                         >
-                                                            <MoreVertIcon sx={{ fontSize: 18 }} />
+                                                            <MoreVertIcon sx={{ fontSize: 16 }} />
                                                         </IconButton>
-                                                        <IconButton size="small" sx={{ p: 0.5, color: '#65676b' }}>
-                                                            <ReplyIcon sx={{ fontSize: 18 }} />
+                                                        <IconButton size="small" sx={{ p: 0.5, color: '#7589a3', '&:hover': { color: '#0068ff' } }}>
+                                                            <ReplyIcon sx={{ fontSize: 16 }} />
                                                         </IconButton>
                                                         <IconButton
                                                             size="small"
                                                             onClick={(e) => handleOpenReactions(e, message._id)}
-                                                            sx={{ p: 0.5, color: '#65676b' }}
+                                                            sx={{ p: 0.5, color: '#7589a3', '&:hover': { color: '#0068ff' } }}
                                                         >
-                                                            <EmojiEmotionsIcon sx={{ fontSize: 18 }} />
+                                                            <EmojiEmotionsIcon sx={{ fontSize: 16 }} />
                                                         </IconButton>
                                                     </Box>
                                                 )}
@@ -1925,13 +1931,16 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                         // Tin nhắn đã bị thu hồi
                                                         <Paper
                                                             sx={{
-                                                                p: 1.5,
-                                                                bgcolor: isOwn ? 'rgba(0,0,0,0.05)' : '#f0f2f5',
-                                                                color: '#65676b',
-                                                                borderRadius: 4,
+                                                                px: 1.75,
+                                                                py: 1,
+                                                                bgcolor: '#f0f2f5',
+                                                                color: '#7589a3',
+                                                                borderRadius: isOwn
+                                                                    ? '18px 4px 18px 18px'
+                                                                    : '4px 18px 18px 18px',
                                                                 wordBreak: "break-word",
                                                                 boxShadow: "none",
-                                                                border: 'none',
+                                                                border: '1px dashed #d1d5db',
                                                                 width: 'fit-content',
                                                                 maxWidth: "100%",
                                                             }}
@@ -2104,13 +2113,13 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                                             display: 'flex',
                                                                             alignItems: 'center',
                                                                             gap: 1.5,
-                                                                            bgcolor: isOwn ? '#e5f2ff' : '#e5f2ff',
+                                                                            bgcolor: '#ffffff',
                                                                             borderRadius: 3,
-                                                                            boxShadow: 'none',
+                                                                            boxShadow: '0 1px 2px rgba(0,0,0,0.08)',
                                                                             cursor: fileExists ? 'pointer' : 'default',
-                                                                            border: '1px solid #e4e6eb',
+                                                                            border: '1px solid #e8ebed',
                                                                             '&:hover': fileExists ? {
-                                                                                bgcolor: '#d6e7ff',
+                                                                                bgcolor: '#f5f7fa',
                                                                             } : {},
                                                                         }}
                                                                         onClick={() => {
@@ -2203,18 +2212,18 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                             })}
                                                         </Box>
                                                     ) : (
-                                                        // Normal message with bubble - màu light blue cho received giống Zalo
+                                                        // Normal message with bubble - giống Zalo
                                                         <Paper
                                                             sx={{
                                                                 px: 1.75,
                                                                 py: 1,
-                                                                bgcolor: isOwn ? chatTheme.messageBgOwn : "#e5e7eb",
-                                                                color: isOwn ? "white" : "#1a1a1a",
+                                                                bgcolor: isOwn ? chatTheme.messageBgOwn : "#ffffff",
+                                                                color: "#081c36",
                                                                 borderRadius: isOwn
-                                                                    ? '18px 18px 4px 18px'
-                                                                    : '18px 18px 18px 4px',
+                                                                    ? '18px 4px 18px 18px'
+                                                                    : '4px 18px 18px 18px',
                                                                 wordBreak: "break-word",
-                                                                boxShadow: "none",
+                                                                boxShadow: "0 1px 2px rgba(0,0,0,0.08)",
                                                                 border: editingMessageId === message._id ? '2px solid #0068ff' : 'none',
                                                                 width: 'fit-content',
                                                                 maxWidth: "100%",
@@ -2231,14 +2240,14 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                                         '& u': { textDecoration: 'underline' },
                                                                         '& s': { textDecoration: 'line-through' },
                                                                         '& blockquote': {
-                                                                            borderLeft: isOwn ? '3px solid rgba(255,255,255,0.5)' : '3px solid #0068ff',
+                                                                            borderLeft: '3px solid #0068ff',
                                                                             pl: 1,
                                                                             ml: 0,
                                                                             my: 0.5,
                                                                             opacity: 0.85,
                                                                         },
                                                                         '& pre': {
-                                                                            bgcolor: isOwn ? 'rgba(0,0,0,0.15)' : 'rgba(0,0,0,0.06)',
+                                                                            bgcolor: 'rgba(0,0,0,0.06)',
                                                                             borderRadius: 1,
                                                                             p: 1,
                                                                             my: 0.5,
@@ -2246,13 +2255,13 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                                             fontFamily: 'monospace',
                                                                             overflow: 'auto',
                                                                         },
-                                                                        '& a': { color: isOwn ? '#b3d4ff' : '#0068ff' },
+                                                                        '& a': { color: '#0068ff' },
                                                                         '& ol, & ul': { pl: 2, my: 0.5 },
                                                                     }}
                                                                     dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(message.content) }}
                                                                 />
                                                             ) : (
-                                                                <Typography fontSize={15} sx={{ lineHeight: 1.45 }}>
+                                                                <Typography fontSize={15} sx={{ lineHeight: 1.45, color: '#081c36' }}>
                                                                     {message.content}
                                                                 </Typography>
                                                             )}
@@ -2261,12 +2270,13 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                     <Typography
                                                         variant="caption"
                                                         sx={{
-                                                            color: '#65676b',
+                                                            color: '#7589a3',
                                                             fontSize: 11,
                                                             display: 'block',
-                                                            textAlign: isOwn ? 'left' : 'right',
+                                                            textAlign: isOwn ? 'right' : 'left',
                                                             width: "100%",
-                                                            mt: message.type === 'EMOJI' ? 0.5 : 2,
+                                                            mt: 0.5,
+                                                            px: 0.5,
                                                         }}
                                                     >
                                                         {formatTime(message.createdAt)}
@@ -2549,9 +2559,9 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                     <Box
                         sx={{
                             px: 2,
-                            py: 1.5,
+                            py: 1,
                             bgcolor: "#ffffff",
-                            borderTop: "1px solid #e8e8e8",
+                            borderTop: "1px solid #dce0e3",
                         }}
                     >
                         {/* Input ẩn cho file và ảnh */}
@@ -2601,9 +2611,8 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                 sx={{
                                     display: "flex",
                                     alignItems: "center",
-                                    gap: 0.25,
-                                    mb: 1,
-                                    px: 0.5,
+                                    gap: 0.5,
+                                    mb: 0.75,
                                 }}
                             >
                                 <IconButton
@@ -2612,9 +2621,10 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                         imageInputRef.current?.click();
                                         setTypeMessage(MessageType.IMAGE);
                                     }}
-                                    sx={{ color: "#5b6b7a", "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" }, borderRadius: 1.5, p: 0.75 }}
+                                    title="Gửi hình ảnh / video"
+                                    sx={{ color: "#7589a3", "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" }, borderRadius: 1, p: 0.75 }}
                                 >
-                                    <InsertPhotoIcon sx={{ fontSize: 20 }} />
+                                    <InsertPhotoIcon sx={{ fontSize: 22 }} />
                                 </IconButton>
                                 <IconButton
                                     size="small"
@@ -2622,66 +2632,46 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                         fileInputRef.current?.click();
                                         setTypeMessage(MessageType.FILE);
                                     }}
-                                    sx={{ color: "#5b6b7a", "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" }, borderRadius: 1.5, p: 0.75 }}
+                                    title="Đính kèm file"
+                                    sx={{ color: "#7589a3", "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" }, borderRadius: 1, p: 0.75 }}
                                 >
-                                    <AttachFileIcon sx={{ fontSize: 20 }} />
-                                </IconButton>
-                                {selectedConversation.type === "GROUP" && (
-                                    <IconButton
-                                        size="small"
-                                        sx={{ color: "#5b6b7a", "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" }, borderRadius: 1.5, p: 0.75 }}
-                                    >
-                                        <PersonRemoveIcon sx={{ fontSize: 20 }} />
-                                    </IconButton>
-                                )}
-                                {/* Z icon - Icon đặc biệt của Zalo */}
-                                <IconButton
-                                    size="small"
-                                    sx={{
-                                        color: "#5b6b7a",
-                                        "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" },
-                                        border: "1.5px solid #c4cdd5",
-                                        borderRadius: 1.5,
-                                        width: 30,
-                                        height: 30,
-                                    }}
-                                >
-                                    <Typography sx={{ fontSize: 13, fontWeight: 700, letterSpacing: -0.5 }}>Z</Typography>
+                                    <AttachFileIcon sx={{ fontSize: 22 }} />
                                 </IconButton>
                                 <IconButton
                                     size="small"
                                     onClick={() => {
                                         setRichTextMode(!richTextMode);
                                         if (!richTextMode) {
-                                            // Transfer plain text to rich text if switching
                                             setRichTextContent(newMessage ? `<p>${newMessage}</p>` : "");
                                         } else {
-                                            // Transfer rich text back to plain text
                                             const plain = richTextContent.replace(/<[^>]*>/g, '').trim();
                                             setNewMessage(plain);
                                         }
                                     }}
+                                    title="Định dạng văn bản"
                                     sx={{
-                                        color: richTextMode ? "#0068ff" : "#5b6b7a",
+                                        color: richTextMode ? "#0068ff" : "#7589a3",
                                         bgcolor: richTextMode ? "#eaf3ff" : "transparent",
                                         "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" },
-                                        borderRadius: 1.5,
+                                        borderRadius: 1,
                                         p: 0.75,
                                     }}
                                 >
-                                    <EditIcon sx={{ fontSize: 20 }} />
+                                    <EditIcon sx={{ fontSize: 22 }} />
                                 </IconButton>
                                 <IconButton
                                     size="small"
-                                    sx={{ color: "#5b6b7a", "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" }, borderRadius: 1.5, p: 0.75 }}
+                                    title="Thao tác nhanh"
+                                    sx={{ color: "#7589a3", "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" }, borderRadius: 1, p: 0.75 }}
                                 >
-                                    <BoltIcon sx={{ fontSize: 20 }} />
+                                    <BoltIcon sx={{ fontSize: 22 }} />
                                 </IconButton>
                                 <IconButton
                                     size="small"
-                                    sx={{ color: "#5b6b7a", "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" }, borderRadius: 1.5, p: 0.75 }}
+                                    title="Thêm"
+                                    sx={{ color: "#7589a3", "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" }, borderRadius: 1, p: 0.75 }}
                                 >
-                                    <MoreVertIcon sx={{ fontSize: 20 }} />
+                                    <MoreHorizIcon sx={{ fontSize: 22 }} />
                                 </IconButton>
                             </Box>
                         )}
@@ -2764,14 +2754,14 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                     display: "flex",
                                     alignItems: "center",
                                     gap: 1,
-                                    bgcolor: "#f3f5f7",
-                                    borderRadius: 3,
-                                    px: 2,
-                                    py: 0.75,
-                                    border: editingMessageId ? '2px solid #0068ff' : '1px solid transparent',
+                                    bgcolor: "#ffffff",
+                                    borderRadius: 2.5,
+                                    px: 1.5,
+                                    py: 0.5,
+                                    border: editingMessageId ? '2px solid #0068ff' : '1px solid #dce0e3',
                                     transition: 'border-color 0.2s',
                                     '&:focus-within': {
-                                        border: '1px solid #c4d7f2',
+                                        borderColor: '#0068ff',
                                     },
                                 }}
                             >
