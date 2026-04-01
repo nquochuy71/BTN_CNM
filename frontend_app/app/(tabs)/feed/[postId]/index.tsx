@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppState,
+  Alert,
   ActivityIndicator,
   Dimensions,
   FlatList,
@@ -295,6 +296,7 @@ export default function PostDetailScreen() {
   const isDark = colorScheme === 'dark';
   const authUser = useAuthStore((state) => state.user);
   const updateFeedPost = useFeedStore((state) => state.updatePost);
+  const removeFeedPost = useFeedStore((state) => state.removePost);
 
   const [post, setPost] = useState<Post | null>(null);
   const [postLoading, setPostLoading] = useState(true);
@@ -363,6 +365,11 @@ export default function PostDetailScreen() {
       return 'Vừa xong';
     }
   }, [post?.createdAt]);
+
+  const isPostOwner = useMemo(() => {
+    if (!post?.userId?._id || !authUser?._id) return false;
+    return post.userId._id === authUser._id;
+  }, [post?.userId?._id, authUser?._id]);
 
   const parseCommentResponse = (payload: any): CommentListResponse => {
     if (!payload) {
@@ -955,14 +962,58 @@ export default function PostDetailScreen() {
   const navigateToUserProfile = (userId?: string) => {
     if (!userId) return;
     if (authUser?._id && userId === authUser._id) {
-      router.push('/(tabs)/user/me' as any);
+      router.push('/(tabs)/profile' as any);
       return;
     }
 
     router.push({
-      pathname: '/(tabs)/user/[userId]',
+      pathname: '/(tabs)/profile/[userId]',
       params: { userId },
     } as any);
+  };
+
+  const handleEditPost = () => {
+    if (!post?._id) return;
+    router.push(`/(tabs)/post/${post._id}/edit` as any);
+  };
+
+  const handleDeletePost = () => {
+    if (!post?._id) return;
+
+    Alert.alert(
+      'Xoá bài viết',
+      'Bạn có chắc muốn xoá bài viết này? Hành động này không thể được hoàn tác.',
+      [
+        { text: 'Huỷ', style: 'cancel' },
+        {
+          text: 'Xoá',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await postService.delete(post._id);
+              removeFeedPost(post._id);
+              Alert.alert('Thành công', 'Bài viết đã được xoá.', [{ text: 'OK', onPress: () => router.back() }]);
+            } catch (error: any) {
+              const message = error?.response?.data?.message || 'Không thể xoá bài viết lúc này.';
+              Alert.alert('Lỗi', Array.isArray(message) ? message.join(', ') : message);
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const openPostActions = () => {
+    if (!isPostOwner) {
+      Alert.alert('Thông báo', 'Chỉ chủ bài viết mới có thể chỉnh sửa hoặc xoá bài viết này.');
+      return;
+    }
+
+    Alert.alert('Tuỳ chọn bài viết', 'Chọn thao tác bạn muốn thực hiện:', [
+      { text: 'Chỉnh sửa', onPress: handleEditPost },
+      { text: 'Xoá bài viết', style: 'destructive', onPress: handleDeletePost },
+      { text: 'Huỷ', style: 'cancel' },
+    ]);
   };
 
   const formatVideoDuration = (duration?: number) => {
@@ -1636,7 +1687,7 @@ export default function PostDetailScreen() {
             <Ionicons name="chevron-back" size={28} color="#0084ff" />
           </TouchableOpacity>
           <Text style={[styles.headerTitle, { color: isDark ? '#fff' : '#000' }]}>Bài viết</Text>
-          <TouchableOpacity>
+          <TouchableOpacity onPress={openPostActions}>
             <Ionicons name="ellipsis-horizontal" size={22} color={isDark ? '#aaa' : '#666'} />
           </TouchableOpacity>
         </View>
