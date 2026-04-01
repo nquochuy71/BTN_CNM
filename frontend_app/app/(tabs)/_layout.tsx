@@ -1,5 +1,5 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
-import { Tabs } from 'expo-router';
+import { Tabs, usePathname, useRouter } from 'expo-router';
 import React, { useEffect, useRef } from 'react';
 import { Animated, StyleSheet, TouchableOpacity, useColorScheme, View } from 'react-native';
 
@@ -151,15 +151,18 @@ function CustomTabBar({ state, descriptors, navigation, colorScheme }: TabBarPro
 
 import * as SecureStore from 'expo-secure-store';
 import { chatDB } from '../../src/db/database';
-import { chatSocket, reactionSocket, socketCore } from '../../src/socket';
 import { postService } from '../../src/services/postService';
 import { userService } from '../../src/services/userService';
+import { callSocket, chatSocket, reactionSocket, socketCore } from '../../src/socket';
 import { useAuthStore } from '../../src/store/useAuthStore';
 import { useNotificationStore } from '../../src/store/useNotificationStore';
 import { unreadCountCache } from '../../src/utils/unreadCountCache';
 
 export default function TabsLayout() {
   const colorScheme = useColorScheme();
+  const router = useRouter();
+  const pathname = usePathname();
+  const lastIncomingCallKeyRef = useRef<string | null>(null);
   const { user, isAuthenticated } = useAuthStore();
   const addReactionNotification = useNotificationStore((state) => state.addReactionNotification);
   const removeReactionNotification = useNotificationStore((state) => state.removeReactionNotification);
@@ -193,6 +196,7 @@ export default function TabsLayout() {
           chatSocket.connect(user._id, token);
           socketCore.connect(user._id, token); // Kích hoạt friendSocket và các module dùng core
           reactionSocket.connect(user._id, token);
+          callSocket.connect(user._id, token);
         }
       }
     };
@@ -206,6 +210,59 @@ export default function TabsLayout() {
       // reactionSocket.disconnect();
     };
   }, [isAuthenticated, user]);
+
+  useEffect(() => {
+    const handleIncomingCall = (data: {
+      callerId: string;
+      conversationId: string;
+      callType: 'video' | 'audio';
+      isGroupCall?: boolean;
+    }) => {
+      if (!data?.callerId || !data?.conversationId) return;
+      if (data.isGroupCall) return;
+      if (pathname?.includes('/video-call/')) return;
+
+      const callKey = `${data.conversationId}:${data.callerId}`;
+      if (lastIncomingCallKeyRef.current === callKey) {
+        return;
+      }
+
+      lastIncomingCallKeyRef.current = callKey;
+
+      const query =
+        `conversationId=${encodeURIComponent(data.conversationId)}` +
+        `&callerId=${encodeURIComponent(data.callerId)}` +
+        `&callType=${encodeURIComponent(data.callType)}`;
+
+      router.push(`/(tabs)/video-call/incoming?${query}` as any);
+    };
+
+    const clearIncomingMarker = (data: { conversationId?: string }) => {
+      if (!data?.conversationId || !lastIncomingCallKeyRef.current) return;
+
+      if (lastIncomingCallKeyRef.current.startsWith(`${data.conversationId}:`)) {
+        lastIncomingCallKeyRef.current = null;
+      }
+    };
+
+    const clearIncomingOnReject = (data: { conversationId: string }) => {
+      clearIncomingMarker(data);
+    };
+
+    const clearIncomingOnEnd = (data: { conversationId: string }) => {
+      clearIncomingMarker(data);
+    };
+
+    callSocket.onIncomingCall(handleIncomingCall);
+    callSocket.onCallRejected(clearIncomingOnReject);
+    callSocket.onCallEnded(clearIncomingOnEnd);
+
+    return () => {
+      callSocket.offIncomingCall(handleIncomingCall);
+      callSocket.offCallRejected(clearIncomingOnReject);
+      callSocket.offCallEnded(clearIncomingOnEnd);
+    };
+  }, [pathname, router]);
 
   useEffect(() => {
     if (!user?._id) return;

@@ -1,5 +1,6 @@
 import { conversationService } from '@/src/services/conversationService';
 import { messageService } from '@/src/services/messageService';
+import { callSocket } from '@/src/socket/call.socket';
 import { chatSocket } from '@/src/socket/chat.socket';
 import { emitLocalConversationRead, onNewMessage } from '@/src/socket/message-emitter';
 import { useAuthStore } from '@/src/store/useAuthStore';
@@ -8,16 +9,17 @@ import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-    ActivityIndicator,
-    FlatList,
-    KeyboardAvoidingView,
-    Platform,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    useColorScheme,
-    View
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  KeyboardAvoidingView,
+  Platform,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  useColorScheme,
+  View
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -74,6 +76,38 @@ export default function ChatDetailScreen() {
   const displayStatus = conversation ? (otherParticipant?.status === 'ACTIVE' ? 'Đang hoạt động' : 'Ngoại tuyến') : (initialStatus === 'ACTIVE' ? 'Đang hoạt động' : 'Ngoại tuyến');
   const displayAvatar = initialAvatar || (conversation?.isGroup ? conversation.avatar : otherParticipant?.avatar);
   const isOnline = conversation ? otherParticipant?.status === 'ACTIVE' : initialStatus === 'ACTIVE';
+  const targetUserId = otherParticipant?._id;
+
+  const startCall = (callType: 'video' | 'audio') => {
+    if (!conversationId) {
+      Alert.alert('Không thể gọi', 'Thiếu conversationId.');
+      return;
+    }
+
+    if (!callSocket.isConnected()) {
+      Alert.alert('Không thể gọi', 'Kết nối cuộc gọi chưa sẵn sàng, vui lòng thử lại sau vài giây.');
+      return;
+    }
+
+    if (conversation?.isGroup) {
+      Alert.alert('Chưa hỗ trợ', 'Hiện chỉ hỗ trợ cuộc gọi 1:1.');
+      return;
+    }
+
+    if (!targetUserId) {
+      Alert.alert('Không thể gọi', 'Không tìm thấy người nhận cuộc gọi.');
+      return;
+    }
+
+    const query =
+      `conversationId=${encodeURIComponent(String(conversationId))}` +
+      `&peerUserId=${encodeURIComponent(String(targetUserId))}` +
+      `&role=caller` +
+      `&callType=${encodeURIComponent(callType)}` +
+      `&displayName=${encodeURIComponent(displayName || 'Người dùng')}`;
+
+    router.push(`/(tabs)/video-call/${conversationId}?${query}` as any);
+  };
 
   const fetchMessages = useCallback(async () => {
     if (!conversationId) return;
@@ -265,10 +299,10 @@ export default function ChatDetailScreen() {
             {displayStatus}
           </Text>
         </View>
-        <TouchableOpacity style={styles.headerButton}>
+        <TouchableOpacity style={styles.headerButton} onPress={() => startCall('audio')}>
           <Ionicons name="call" size={20} color="#0084ff" />
         </TouchableOpacity>
-        <TouchableOpacity style={styles.headerButton}>
+        <TouchableOpacity style={styles.headerButton} onPress={() => startCall('video')}>
           <Ionicons name="videocam" size={20} color="#0084ff" />
         </TouchableOpacity>
         <TouchableOpacity style={styles.headerButton} onPress={() => router.push(`/(tabs)/messages/${conversationId}/info`)}>

@@ -42,6 +42,58 @@ To learn more about developing your project with Expo, look at the following res
 - [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
 - [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
 
+## 1:1 Call (WebRTC) Setup
+
+This app includes 1:1 audio/video call using Socket.IO signaling and WebRTC media.
+
+Important:
+
+- WebRTC native requires a development build.
+- Expo Go is not enough for `react-native-webrtc`.
+
+### Build and run
+
+1. Install dependencies
+
+   ```bash
+   npm install
+   ```
+
+2. Create development build (example for Android)
+
+   ```bash
+   npx expo run:android
+   ```
+
+3. Start Metro
+
+   ```bash
+   npx expo start --dev-client
+   ```
+
+### TURN/STUN environment variables
+
+You can configure ICE servers by setting Expo public env vars:
+
+- `EXPO_PUBLIC_DEV_SERVER_URL` backend base URL (example `http://10.0.2.2:8080` for Android emulator)
+
+- `EXPO_PUBLIC_STUN_URLS` comma-separated STUN URLs
+- `EXPO_PUBLIC_TURN_URLS` comma-separated TURN URLs
+- `EXPO_PUBLIC_TURN_USERNAME` TURN username
+- `EXPO_PUBLIC_TURN_CREDENTIAL` TURN credential/password
+- `EXPO_PUBLIC_CALL_RING_TIMEOUT_MS` ring timeout in milliseconds (default `30000`)
+
+Example:
+
+```bash
+EXPO_PUBLIC_DEV_SERVER_URL=http://10.0.2.2:8080
+EXPO_PUBLIC_STUN_URLS=stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302
+EXPO_PUBLIC_TURN_URLS=turn:your-turn-host:3478,turns:your-turn-host:5349
+EXPO_PUBLIC_TURN_USERNAME=demo_user
+EXPO_PUBLIC_TURN_CREDENTIAL=demo_password
+EXPO_PUBLIC_CALL_RING_TIMEOUT_MS=30000
+```
+
 ## Join the community
 
 Join our community of developers creating universal apps.
