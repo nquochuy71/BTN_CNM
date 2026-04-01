@@ -7,9 +7,41 @@ import { Platform } from 'react-native';
 
 // ============ CONFIGURATION ============
 // Đổi IP ở đây khi cần (local machine IP khi chạy trên physical device)
-const DEVICE_IP = '192.168.2.12'; // Thay đổi theo IP của máy chủ backend của bạn
+const DEVICE_IP = '192.168.1.179'; // Thay đổi theo IP của máy chủ backend của bạn
 const API_PORT = 8080;
 const DEV_SERVER = `http://${DEVICE_IP}:${API_PORT}`;
+
+const DEFAULT_STUN_SERVERS = ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'];
+
+const parseCsv = (value?: string): string[] => {
+  if (!value) return [];
+  return value
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+};
+
+const getIceServers = () => {
+  const stunFromEnv = parseCsv(process.env.EXPO_PUBLIC_STUN_URLS);
+  const turnFromEnv = parseCsv(process.env.EXPO_PUBLIC_TURN_URLS);
+  const turnUsername = process.env.EXPO_PUBLIC_TURN_USERNAME;
+  const turnCredential = process.env.EXPO_PUBLIC_TURN_CREDENTIAL;
+
+  const stunServers = (stunFromEnv.length > 0 ? stunFromEnv : DEFAULT_STUN_SERVERS).map((url) => ({
+    urls: url,
+  }));
+
+  const turnServers =
+    turnFromEnv.length > 0 && turnUsername && turnCredential
+      ? turnFromEnv.map((url) => ({
+          urls: url,
+          username: turnUsername,
+          credential: turnCredential,
+        }))
+      : [];
+
+  return [...stunServers, ...turnServers];
+};
 
 // ============ ENVIRONMENT DETECTION ============
 
@@ -42,7 +74,9 @@ export const getSocketBaseUrl = (): string => {
 /**
  * Lấy Socket URL cho một namespace cụ thể
  */
-export const getSocketUrl = (namespace: 'chat' | 'reaction' | 'relationship'): string => {
+export const getSocketUrl = (
+  namespace: 'chat' | 'reaction' | 'relationship' | 'call'
+): string => {
   const baseUrl = getSocketBaseUrl();
   return `${baseUrl}/${namespace}`;
 };
@@ -59,7 +93,14 @@ export const API_CONFIG = {
     CHAT: getSocketUrl('chat'),
     REACTION: getSocketUrl('reaction'),
     RELATIONSHIP: getSocketUrl('relationship'),
+    CALL: getSocketUrl('call'),
   },
+
+  // WebRTC
+  WEBRTC_ICE_SERVERS: getIceServers(),
+
+  // Call behavior
+  CALL_RING_TIMEOUT_MS: Number(process.env.EXPO_PUBLIC_CALL_RING_TIMEOUT_MS || 30000),
 
   // Connection settings
   SOCKET_TRANSPORTS: ['websocket'],
@@ -75,4 +116,5 @@ if (__DEV__) {
   console.log('[ApiConfig] Environment:', Platform.OS);
   console.log('[ApiConfig] API URL:', API_CONFIG.API_BASE_URL);
   console.log('[ApiConfig] Socket URLs:', API_CONFIG.SOCKET_URLs);
+  console.log('[ApiConfig] ICE servers:', API_CONFIG.WEBRTC_ICE_SERVERS.length);
 }
