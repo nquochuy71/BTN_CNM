@@ -492,12 +492,30 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
     // Add friend handler
     const handleAddFriend = async () => {
         if (!user?.id || !profile?._id) return;
+        console.log('🟢 [DEBUG] handleAddFriend called');
+        console.log('🟢 [DEBUG] userId:', user.id);
+        console.log('🟢 [DEBUG] friendId (profile._id):', profile._id);
+        console.log('🟢 [DEBUG] socketRelationship:', socketRelationship ? 'CONNECTED' : 'NULL');
+        console.log('🟢 [DEBUG] socketRelationship.connected:', socketRelationship?.connected);
         try {
-            await relationshipService.addFriend(user.id, profile._id);
+            if (socketRelationship && socketRelationship.connected) {
+                const payload = {
+                    userId: user.id,
+                    friendId: profile._id,
+                    status: 'PENDING',
+                };
+                console.log('🟢 [DEBUG] Emitting friend:request via socket:', JSON.stringify(payload));
+                socketRelationship.emit('friend:request', payload, (response: any) => {
+                    console.log('🟢 [DEBUG] Socket callback response:', response);
+                });
+            } else {
+                console.log('🟡 [DEBUG] Socket not available, using HTTP API');
+                await relationshipService.addFriend(user.id, profile._id);
+            }
             setFriendshipStatus('PENDING');
             toast.success('Đã gửi lời mời kết bạn!');
         } catch (error) {
-            console.error('Error adding friend:', error);
+            console.error('🔴 [DEBUG] Error adding friend:', error);
             toast.error('Lỗi khi gửi lời mời kết bạn');
         }
     };
@@ -1969,8 +1987,9 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
                         />
                     </MenuItem>
                     {isOwnProfile && (
-                        <>
+                        [
                             <MenuItem
+                                key="lock-profile"
                                 onClick={handleCloseProfileSettings}
                                 sx={{ py: 1.5, '&:hover': { bgcolor: isDark ? 'rgba(255,255,255,0.05)' : '#f0f2f5' } }}
                             >
@@ -1983,8 +2002,9 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
                                     primaryTypographyProps={{ color: textPrimary, fontWeight: 500 }}
                                     secondaryTypographyProps={{ color: textSecondary, fontSize: 12 }}
                                 />
-                            </MenuItem>
+                            </MenuItem>,
                             <MenuItem
+                                key="settings"
                                 onClick={handleGoToSettings}
                                 sx={{ py: 1.5, '&:hover': { bgcolor: isDark ? 'rgba(255,255,255,0.05)' : '#f0f2f5' } }}
                             >
@@ -1996,7 +2016,7 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
                                     primaryTypographyProps={{ color: textPrimary, fontWeight: 500 }}
                                 />
                             </MenuItem>
-                        </>
+                        ]
                     )}
                     {!isOwnProfile && (
                         <MenuItem

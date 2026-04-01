@@ -4,7 +4,8 @@ import { JwtService } from '@nestjs/jwt';
 import { Response } from 'express';
 import { AccountService } from 'src/account/account.service';
 import { Account } from 'src/account/entities/account.entity';
-// import ms from 'ms';
+import { RedisService } from 'src/redis/redis.service';
+import { v4 as uuidv4 } from 'uuid';
 
 const bcrypt = require('bcrypt');
 const ms = require('ms');
@@ -14,11 +15,19 @@ export class AuthService {
   constructor(
     private accountService: AccountService,
     private jwtService: JwtService,
-    private configService: ConfigService
+    private configService: ConfigService,
+    private redisService: RedisService,
   ) {}
 
-  async verifyAccount(username: string, passPlainText: string): Promise<any | null> {
-    const account = await this.accountService.findByUsername(username);
+  // Verify account bằng phone hoặc username
+  async verifyAccount(phoneOrUsername: string, passPlainText: string): Promise<any | null> {
+    // Thử tìm bằng phone trước, nếu không có thì tìm bằng username
+    let account = await this.accountService.findByPhone(phoneOrUsername);
+    if (!account) {
+      account = await this.accountService.findByUsername(phoneOrUsername);
+    }
+    if (!account) return null;
+
     const isCorrect = bcrypt.compareSync(passPlainText, account?.password || '');
     if (account && isCorrect) {
       return account;
@@ -28,8 +37,10 @@ export class AuthService {
 
   async login(account: Account, response: Response) {
     if (!account) {
-      throw new BadRequestException('Not found bla bla');
+      throw new BadRequestException('Tài khoản không tồn tại');
     }
+
+    const sessionId = account._id.toString();
 
     const payload = {
       fullname: account.firstName + ' ' + account.lastName,
@@ -38,7 +49,8 @@ export class AuthService {
       username: account.username,
       avatar: account.avatar,
       email: account.email,
-      _id: account._id.toString(),
+      phone: account.phone,
+      _id: sessionId,
     };
 
     const access_token = this.createAccessToken(payload);
@@ -48,47 +60,63 @@ export class AuthService {
       expiresIn: ms(this.configService.get<string>('JWT_REFRESH_EXPIRE')),
     });
 
-    account.accessToken = access_token;
-
-    // await this.accountService.update(account._id.toString(), account);
-
-    // Set refresh_token as cookies
-    // HttpOnly only server can use this cookies. Javascript can't use this cookies
-    response.cookie('refresh_token', refresh_token, {
-      httpOnly: true,
-      maxAge: ms(this.configService.get<string>('JWT_REFRESH_EXPIRE') as string),
-    });
-
-    // response.cookie("access_token", access_token,
-    //     {
-    //         httpOnly: true,
-    //         maxAge: ms(this.configService.get<string>('JWT_ACCESS_EXPIRE') as string),
-    //     }
-    // );
+    // Lưu refresh token vào Redis với key = "session:{userId}"
+    const refreshTTL = Math.floor(ms(this.configService.get<string>('JWT_REFRESH_EXPIRE')) / 1000);
+    await this.redisService.setSession(sessionId, refresh_token, refreshTTL);
 
     return {
       access_token,
-      refresh_token,
+      sessionId,
       payload,
     };
   }
 
   async signup(
-    signupData: { username: string; password: string; firstName: string; lastName: string },
-    response: Response
+    signupData: {
+      firstName: string;
+      lastName: string;
+      phone: string;
+      email: string;
+      password: string;
+      confirmPassword: string;
+    },
+    response: Response,
   ) {
-    const newAccount = await this.accountService.create({
-      username: signupData.username,
-      password: signupData.password,
-      firstName: signupData.firstName,
-      lastName: signupData.lastName,
-    });
-    return this.login(newAccount, response);
+    if (signupData.password !== signupData.confirmPassword) {
+      throw new BadRequestException('Mật khẩu nhập lại không khớp');
+    }
+
+    try {
+      const newAccount = await this.accountService.create({
+        firstName: signupData.firstName,
+        lastName: signupData.lastName,
+        phone: signupData.phone,
+        email: signupData.email,
+        username: signupData.phone, // Dùng SĐT làm username
+        password: signupData.password,
+      });
+      return this.login(newAccount, response);
+    } catch (error: any) {
+      // MongoDB duplicate key error
+      if (error?.code === 11000) {
+        const field = Object.keys(error.keyPattern || {})[0];
+        if (field === 'phone') throw new BadRequestException('Số điện thoại này đã được sử dụng');
+        if (field === 'email') throw new BadRequestException('Email này đã được sử dụng');
+        if (field === 'username') throw new BadRequestException('Số điện thoại này đã được sử dụng');
+        throw new BadRequestException('Thông tin đã tồn tại trong hệ thống');
+      }
+      throw error;
+    }
   }
 
-  processNewToken = async (refreshToken: string, response: Response) => {
-    console.log('Refresh token nè kakakak');
+  // Refresh token bằng sessionId (lấy refresh từ Redis)
+  processNewToken = async (sessionId: string, response: Response) => {
     try {
+      const refreshToken = await this.redisService.getSession(sessionId);
+      if (!refreshToken) {
+        throw new BadRequestException('Session không tồn tại hoặc đã hết hạn');
+      }
+
       const detailPayload = this.jwtService.verify(refreshToken, {
         secret: this.configService.get<string>('JWT_REFRESH_TOKEN_SECRET'),
       });
@@ -105,25 +133,14 @@ export class AuthService {
         username: account.username,
         avatar: account.avatar,
         email: account.email,
+        phone: account.phone,
         _id: account._id.toString(),
       };
 
       const access_token = this.createAccessToken(payload);
-
-      // await this.accountService.update(
-      //     access_token,
-      //     ms(this.configService.get<string>('JWT_ACCESS_EXPIRE') as string),
-      //     account._id.toString()
-      // );
-
-      // response.cookie("access_token", access_token, {
-      //     httpOnly: true,
-      //     maxAge: ms(this.configService.get<string>('JWT_ACCESS_EXPIRE') as string),
-      // });
-
       return { access_token, payload: { ...payload } };
     } catch (err) {
-      throw new BadRequestException('Refresh token không hợp lệ hoặc đã hết hạn');
+      throw new BadRequestException('Session không hợp lệ hoặc đã hết hạn');
     }
   };
 
@@ -146,9 +163,59 @@ export class AuthService {
     });
   };
 
-  async logout(response: Response) {
+  async logout(sessionId: string, response: Response) {
+    // Xóa session trong Redis
+    if (sessionId) {
+      await this.redisService.deleteSession(sessionId);
+    }
     response.clearCookie('refresh_token');
-    // response.clearCookie("access_token");
-    return { message: 'Success Logout' };
+    return { message: 'Đăng xuất thành công' };
+  }
+
+  // ==================== QR LOGIN ====================
+
+  async generateQRSession(): Promise<string> {
+    const uuid = uuidv4();
+    await this.redisService.setQRSession(uuid, { status: 'PENDING' }, 120);
+    return uuid;
+  }
+
+  async getQRStatus(uuid: string): Promise<{ status: string; userId?: string } | null> {
+    return this.redisService.getQRSession(uuid);
+  }
+
+  async confirmQRLogin(uuid: string, userId: string, response: Response) {
+    const session = await this.redisService.getQRSession(uuid);
+    if (!session || session.status !== 'PENDING') {
+      throw new BadRequestException('QR đã hết hạn hoặc không hợp lệ');
+    }
+
+    // Lấy thông tin account
+    const account = await this.accountService.findOne(userId);
+    if (!account) {
+      throw new BadRequestException('Tài khoản không tồn tại');
+    }
+
+    // Update QR session status = CONFIRMED + lưu userId
+    await this.redisService.setQRSession(uuid, { status: 'CONFIRMED', userId }, 60);
+
+    return { success: true };
+  }
+
+  async loginByQR(uuid: string, response: Response) {
+    const session = await this.redisService.getQRSession(uuid);
+    if (!session || session.status !== 'CONFIRMED' || !session.userId) {
+      throw new BadRequestException('QR chưa được xác nhận');
+    }
+
+    const account = await this.accountService.findOne(session.userId) as unknown as Account;
+    if (!account) {
+      throw new BadRequestException('Tài khoản không tồn tại');
+    }
+
+    // Xóa QR session
+    await this.redisService.deleteQRSession(uuid);
+
+    return this.login(account, response);
   }
 }

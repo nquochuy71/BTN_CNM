@@ -12,10 +12,10 @@ export class Account {
   @Prop()
   lastName: string;
 
-  @Prop()
+  @Prop({ unique: true, sparse: true })
   email: string;
 
-  @Prop()
+  @Prop({ unique: true, sparse: true })
   phone: string;
 
   // Địa chỉ mặc định

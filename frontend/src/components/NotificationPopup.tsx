@@ -30,8 +30,10 @@ import { toast } from 'sonner';
 import { useRouter } from 'next/navigation';
 import { io, Socket } from 'socket.io-client';
 import { useAuthStore } from '@/stores/useAuthStore';
+import { useSocket } from '@/contexts/SocketContext';
 import { timeAgo } from '@/utils/formatDate';
 import { Notification } from '@/types/notification';
+import { FriendType } from '@/types/account';
 
 interface NotificationPopupProps {
     onUnreadCountChange?: (count: number) => void;
@@ -42,7 +44,9 @@ export default function NotificationPopup({ onUnreadCountChange }: NotificationP
     const theme = useTheme();
     const isDark = theme.palette.mode === 'dark';
     const { user, accessToken } = useAuthStore();
+    const { socketRelationship } = useSocket();
     const [notifications, setNotifications] = useState<Notification[]>([]);
+    const [friendRequests, setFriendRequests] = useState<FriendType[]>([]);
     const [isLoading, setIsLoading] = useState(true);
     const [isLoadingMore, setIsLoadingMore] = useState(false);
     const [unreadCount, setUnreadCount] = useState(0);
@@ -105,6 +109,41 @@ export default function NotificationPopup({ onUnreadCountChange }: NotificationP
             };
         }
     }, [user?.id, accessToken, onUnreadCountChange]);
+
+    // Load existing friend requests from API on mount
+    useEffect(() => {
+        if (!user?.id) return;
+        const loadFriendRequests = async () => {
+            try {
+                const res = await import('@/services/relationship.service');
+                const response = await res.relationshipService.getReceivedFriendRequests();
+                console.log('🔔 [NotificationPopup] Loaded friend requests:', response?.data);
+                if (response?.data) {
+                    setFriendRequests(response.data);
+                }
+            } catch (error) {
+                console.error('Failed to load friend requests:', error);
+            }
+        };
+        loadFriendRequests();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [user?.id]);
+
+    // Listen for realtime friend request updates
+    useEffect(() => {
+        if (!socketRelationship) return;
+
+        const handleFriendReceived = (data: FriendType[]) => {
+            console.log('🔔 [NotificationPopup] friend:received realtime', data);
+            setFriendRequests(data || []);
+        };
+
+        socketRelationship.on('friend:received', handleFriendReceived);
+
+        return () => {
+            socketRelationship.off('friend:received', handleFriendReceived);
+        };
+    }, [socketRelationship]);
 
     // Load notifications - now respects activeTab
     const loadNotifications = useCallback(async (tab: 'all' | 'unread' | 'invitations' = 'all') => {
@@ -595,18 +634,81 @@ export default function NotificationPopup({ onUnreadCountChange }: NotificationP
                             </Box>
                         ))}
                     </Box>
-                ) : notifications.length === 0 ? (
+                ) : (activeTab === 'invitations' && friendRequests.length === 0 && notifications.length === 0) ? (
+                    <Box sx={{ p: 4, textAlign: 'center' }}>
+                        <Typography sx={{ color: 'text.secondary', fontSize: 15 }}>
+                            Không có lời mời nào
+                        </Typography>
+                    </Box>
+                ) : (activeTab !== 'invitations' && notifications.length === 0) ? (
                     <Box sx={{ p: 4, textAlign: 'center' }}>
                         <Typography sx={{ color: 'text.secondary', fontSize: 15 }}>
                             {activeTab === 'unread'
                                 ? 'Không có thông báo chưa đọc'
-                                : activeTab === 'invitations'
-                                    ? 'Không có lời mời nào'
-                                    : 'Chưa có thông báo nào'}
+                                : 'Chưa có thông báo nào'}
                         </Typography>
                     </Box>
                 ) : (
                     <List disablePadding>
+                        {/* Friend Requests - show in 'invitations' or 'all' tab */}
+                        {(activeTab === 'invitations' || activeTab === 'all') && friendRequests.length > 0 && (
+                            <>
+                                <Box sx={{ px: 2, py: 1, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                    <Typography sx={{ fontWeight: 600, fontSize: 17, color: 'text.primary' }}>
+                                        Lời mời kết bạn
+                                    </Typography>
+                                </Box>
+                                {friendRequests.map((friend: FriendType) => (
+                                    <ListItemButton
+                                        key={friend._id}
+                                        onClick={() => router.push(`/friends`)}
+                                        sx={{
+                                            py: 1.5,
+                                            px: 1.5,
+                                            mx: 1,
+                                            gap: 1.5,
+                                            borderRadius: '8px',
+                                            bgcolor: isDark ? alpha(theme.palette.primary.main, 0.15) : alpha(theme.palette.primary.main, 0.08),
+                                            '&:hover': {
+                                                bgcolor: isDark ? alpha(theme.palette.primary.main, 0.2) : alpha(theme.palette.primary.main, 0.12),
+                                            },
+                                        }}
+                                    >
+                                        <ListItemAvatar sx={{ minWidth: 64 }}>
+                                            <Avatar
+                                                src={friend.avatar || ''}
+                                                sx={{ width: 60, height: 60 }}
+                                            >
+                                                {friend.firstName?.charAt(0)}
+                                            </Avatar>
+                                        </ListItemAvatar>
+                                        <ListItemText
+                                            primary={
+                                                <Typography sx={{ fontSize: 15, fontWeight: 600, color: 'text.primary' }}>
+                                                    {friend.firstName} {friend.lastName} đã gửi lời mời kết bạn
+                                                </Typography>
+                                            }
+                                            secondary={
+                                                <Typography sx={{ fontSize: 13, color: 'primary.main', fontWeight: 600 }}>
+                                                    {friend.time ? timeAgo(new Date(friend.time)) : 'Vừa xong'}
+                                                </Typography>
+                                            }
+                                        />
+                                        <Box
+                                            sx={{
+                                                width: 12,
+                                                height: 12,
+                                                borderRadius: '50%',
+                                                bgcolor: 'primary.main',
+                                                ml: 1,
+                                                flexShrink: 0,
+                                            }}
+                                        />
+                                    </ListItemButton>
+                                ))}
+                            </>
+                        )}
+
                         {/* New notifications */}
                         {today.length > 0 && (
                             <>

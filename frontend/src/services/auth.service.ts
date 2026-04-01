@@ -1,30 +1,57 @@
 import axios from "@/config/axios";
-import { LoginRequest, LoginResponseData } from "@/types/auth";
+import { LoginResponseData } from "@/types/auth";
 import { APIResponse } from "@/types/common";
 
 class AuthService {
-    async login(loginData: LoginRequest): Promise<APIResponse<LoginResponseData>> {
+    async login(loginData: { phone: string; password: string }): Promise<APIResponse<LoginResponseData>> {
         const response = await axios.post<APIResponse<LoginResponseData>>("/auth/login", loginData);
         return response.data;
     }
 
-
-    async signup(signupData: { username: string; password: string; firstName: string; lastName: string; }): Promise<APIResponse<LoginResponseData>> {
+    async signup(signupData: {
+        firstName: string;
+        lastName: string;
+        phone: string;
+        email: string;
+        password: string;
+        confirmPassword: string;
+    }): Promise<APIResponse<LoginResponseData>> {
         const response = await axios.post<APIResponse<LoginResponseData>>("/auth/signup", signupData);
         return response.data;
     }
 
-    async logout() {
+    async logout(sessionId?: string) {
         try {
-           const response = await axios.post("/auth/logout", {});
+           const response = await axios.post("/auth/logout", { sessionId });
            return response.data;
         } catch (error) {
             console.error("Logout error:", error);
         }
     }
 
+    async refreshToken(sessionId: string) {
+        const response = await axios.post("/auth/refresh-token", { sessionId });
+        return response.data;
+    }
+
     async getProfile() {
         const response = await axios.get("/auth/profile");
+        return response.data;
+    }
+
+    // QR Login
+    async generateQR(): Promise<{ uuid: string }> {
+        const response = await axios.get("/auth/qr/generate");
+        return response.data;
+    }
+
+    async getQRStatus(uuid: string): Promise<{ status: string; userId?: string }> {
+        const response = await axios.get(`/auth/qr/status/${uuid}`);
+        return response.data;
+    }
+
+    async loginByQR(uuid: string): Promise<APIResponse<LoginResponseData>> {
+        const response = await axios.post<APIResponse<LoginResponseData>>("/auth/qr/login", { uuid });
         return response.data;
     }
 }

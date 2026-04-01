@@ -110,32 +110,34 @@ instance.interceptors.response.use(
         isRefreshing = true;
 
         try {
+          // ✅ Call backend with sessionId for refresh
+          const sessionId = useAuthStore.getState().sessionId;
+          if (!sessionId) {
+            throw new Error('No sessionId');
+          }
 
-          // ✅ Call backend directly for refresh token
-          // Create a new instance to avoid interceptors loop
           const refreshInstance = axios.create({
             baseURL,
             withCredentials: true,
             headers: { "Content-Type": "application/json" }
           });
 
-          const response = await refreshInstance.post("/auth/refresh");
+          const response = await refreshInstance.post("/auth/refresh-token", { sessionId });
           const pathname = window.location.pathname;
 
           if (response.status === 200 || response.status === 201) {
-            // Adapt this based on your actual backend response structure
-            // Assuming backend returns { accessToken: "...", user: ... } or similar
-            const { accessToken, account, user } = response.data.data || response.data;
-            const userData = account || user;
+            const responseData = response.data?.data || response.data;
+            const accessToken = responseData?.access_token;
+            const userData = responseData?.payload;
 
             // Updated access token
             if (accessToken) {
               useAuthStore.setState({
                 accessToken: accessToken,
                 user: userData ? {
-                  id: userData._id || userData.username,
+                  id: userData._id,
                   username: userData.username,
-                  fullName: userData.fullname || `${userData.firstName || ''} ${userData.lastName || ''}`.trim(),
+                  fullName: userData.fullname,
                   email: userData.email,
                   avatar: userData.avatar,
                   role: userData.role,

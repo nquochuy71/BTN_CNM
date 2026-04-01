@@ -84,6 +84,12 @@ export class RelationshipController {
     return this.relationshipService.getFriendsList(userId);
   }
 
+  // Kiểm tra trạng thái kết bạn giữa user hiện tại và target user
+  @Get('/check-friendship/:targetUserId')
+  checkFriendship(@UserInfo() user: any, @Param('targetUserId') targetUserId: string) {
+    return this.relationshipService.checkFriendship(user._id.toString(), targetUserId);
+  }
+
   // ==================== BLOCK USER ENDPOINTS ====================
 
   // Block một user
