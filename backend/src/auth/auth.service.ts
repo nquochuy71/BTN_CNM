@@ -4,7 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import { Response } from 'express';
 import { AccountService } from 'src/account/account.service';
 import { Account } from 'src/account/entities/account.entity';
-import { RedisService } from 'src/redis/redis.service';
+import { RedisService, QRSessionData } from 'src/redis/redis.service';
 import { v4 as uuidv4 } from 'uuid';
 
 const bcrypt = require('bcrypt');
@@ -197,7 +197,7 @@ export class AuthService {
     return uuid;
   }
 
-  async getQRStatus(uuid: string): Promise<{ status: string; userId?: string; secureUuid?: string } | null> {
+  async getQRStatus(uuid: string): Promise<QRSessionData | null> {
     const session = await this.redisService.getQRSession(uuid);
     this.logger.log(`📱 [QR_LOGIN] 2. Web polling status for ${uuid}: ${JSON.stringify(session)}`);
     return session;
