@@ -73,10 +73,10 @@ export default function LoginPage() {
           if (loginRes.data) {
             handleLoginSuccess(loginRes.data);
           }
-        } else if ((res.data as any)?.status === "SCANNED" && (res.data as any)?.secureUuid) {
+        } else if (res.data?.status === "SCANNED" && res.data?.secureUuid) {
           // Mobile đã quét lần 1, chuyển qua mã QR bảo vệ (sống vài giây)
           clearInterval(pollingRef.current!);
-          setQrUuid((res.data as any).secureUuid);
+          setQrUuid(res.data.secureUuid);
           setQrStatus("SCANNED"); // Chuyển sang trạng thái SCANNED
           toast.success("Đã quét thành công, vui lòng giữ nguyên camera");
         } else if (res.data?.status === "EXPIRED" || res.data?.status === undefined) {

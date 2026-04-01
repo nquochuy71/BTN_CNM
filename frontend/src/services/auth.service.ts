@@ -2,6 +2,13 @@ import axios from "@/config/axios";
 import { LoginResponseData } from "@/types/auth";
 import { APIResponse } from "@/types/common";
 
+export interface QRStatusResponse {
+    status: string;
+    userId?: string;
+    secureUuid?: string;
+    originalUuid?: string;
+}
+
 class AuthService {
     async login(loginData: { phone: string; password: string }): Promise<APIResponse<LoginResponseData>> {
         const response = await axios.post<APIResponse<LoginResponseData>>("/auth/login", loginData);
@@ -45,8 +52,8 @@ class AuthService {
         return response.data;
     }
 
-    async getQRStatus(uuid: string): Promise<APIResponse<{ status: string; userId?: string }>> {
-        const response = await axios.get<APIResponse<{ status: string; userId?: string }>>(`/auth/qr/status/${uuid}`);
+    async getQRStatus(uuid: string): Promise<APIResponse<QRStatusResponse>> {
+        const response = await axios.get<APIResponse<QRStatusResponse>>(`/auth/qr/status/${uuid}`);
         return response.data;
     }
 

@@ -50,9 +50,16 @@ export class ConversationService {
       .sort({ lastMessageAt: -1 })
       .exec();
 
+    if (conversations.length === 0) {
+      return [];
+    }
+
     // Batch query: tính unread count cho tất cả conversations trong 1 aggregation (tránh N+1)
     const conversationData = conversations.map((conv) => {
-      const participant = conv.participants.find((p) => (p.user as any)._id.toString() === userId);
+      const participant = conv.participants.find((p) => {
+        const pUserId = p.user && (p.user as any)._id ? (p.user as any)._id.toString() : null;
+        return pUserId === userId;
+      });
       return {
         id: conv._id.toString(),
         lastReadAt: participant?.lastReadAt || new Date(0),

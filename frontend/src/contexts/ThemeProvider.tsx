@@ -213,10 +213,7 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
         });
     }, [actualTheme]);
 
-    // Prevent flash of wrong theme during hydration
-    if (!mounted) {
-        return null;
-    }
+    // Render directly (Next.js suppressHydrationWarning on html/body prevents mismatch warnings)
 
     return (
         <MuiThemeProvider theme={theme}>

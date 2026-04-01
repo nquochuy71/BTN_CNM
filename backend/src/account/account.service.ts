@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, UnauthorizedException, Injectable } from '@nestjs/common';
 import { CreateAccountDto } from './dto/create-account.dto';
 import { UpdateAccountDto } from './dto/update-account.dto';
 import { Account, AccountDocument, AccountSchema } from 'src/account/entities/account.entity';
@@ -186,7 +186,7 @@ export class AccountService {
         'firstName lastName email phone avatar background gender birthday username status lastActive addresses bio createdAt'
       );
     if (!account) {
-      throw new BadRequestException('Không tìm thấy người dùng');
+      throw new UnauthorizedException('Không tìm thấy người dùng hoặc tài khoản đã bị vô hiệu hóa');
     }
     return account;
   }
