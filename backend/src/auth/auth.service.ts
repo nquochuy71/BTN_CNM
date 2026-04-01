@@ -192,44 +192,73 @@ export class AuthService {
 
   async generateQRSession(): Promise<string> {
     const uuid = uuidv4();
+    this.logger.log(`📱 [QR_LOGIN] 1. Web generating new QR session: ${uuid}`);
     await this.redisService.setQRSession(uuid, { status: 'PENDING' }, 120);
     return uuid;
   }
 
-  async getQRStatus(uuid: string): Promise<{ status: string; userId?: string } | null> {
-    return this.redisService.getQRSession(uuid);
+  async getQRStatus(uuid: string): Promise<{ status: string; userId?: string; secureUuid?: string } | null> {
+    const session = await this.redisService.getQRSession(uuid);
+    this.logger.log(`📱 [QR_LOGIN] 2. Web polling status for ${uuid}: ${JSON.stringify(session)}`);
+    return session;
   }
 
-  async confirmQRLogin(uuid: string, userId: string, response: Response) {
+  async scanQRSession(uuid: string, userId: string) {
+    this.logger.log(`📱 [QR_LOGIN] 2.5. Mobile user=${userId} SCANNING QR 1: uuid=${uuid}`);
     const session = await this.redisService.getQRSession(uuid);
     if (!session || session.status !== 'PENDING') {
+      this.logger.error(`📱 [QR_LOGIN] ❌ Scan failed for ${uuid}: session=${JSON.stringify(session)}`);
       throw new BadRequestException('QR đã hết hạn hoặc không hợp lệ');
     }
 
-    // Lấy thông tin account
+    // Sinh ra mã bảo mật cho QR 2
+    const secureUuid = uuidv4();
+    await this.redisService.setQRSession(secureUuid, { status: 'PENDING_SECURE', originalUuid: uuid }, 15);
+    
+    // Cập nhật QR 1 để Web nhận tín hiệu
+    await this.redisService.setQRSession(uuid, { status: 'SCANNED', userId, secureUuid }, 15);
+    this.logger.log(`📱 [QR_LOGIN] ✅ QR 1 ${uuid} scanned! Generated secure QR: ${secureUuid}`);
+
+    return { success: true, secureUuid };
+  }
+
+  async confirmQRLogin(uuid: string, userId: string, response: Response) {
+    this.logger.log(`📱 [QR_LOGIN] 3. Mobile user=${userId} confirming QR uuid=${uuid}`);
+    const session = await this.redisService.getQRSession(uuid);
+    // Hỗ trợ luồng chuẩn: Mã quét là mã PENDING_SECURE (Lần 2)
+    if (!session || (session.status !== 'PENDING_SECURE' && session.status !== 'PENDING')) {
+      this.logger.error(`📱 [QR_LOGIN] ❌ Confirm failed for ${uuid}: session=${JSON.stringify(session)}`);
+      throw new BadRequestException('QR đã hết hạn hoặc không hợp lệ');
+    }
+
     const account = await this.accountService.findOne(userId);
     if (!account) {
+      this.logger.error(`📱 [QR_LOGIN] ❌ Account not found: ${userId}`);
       throw new BadRequestException('Tài khoản không tồn tại');
     }
 
-    // Update QR session status = CONFIRMED + lưu userId
     await this.redisService.setQRSession(uuid, { status: 'CONFIRMED', userId }, 60);
+    this.logger.log(`📱 [QR_LOGIN] ✅ QR ${uuid} confirmed successfully!`);
 
     return { success: true };
   }
 
   async loginByQR(uuid: string, response: Response) {
+    this.logger.log(`📱 [QR_LOGIN] 4. Web attempting to login with QR uuid=${uuid}`);
     const session = await this.redisService.getQRSession(uuid);
     if (!session || session.status !== 'CONFIRMED' || !session.userId) {
+      this.logger.error(`📱 [QR_LOGIN] ❌ Login failed for ${uuid}: status=${JSON.stringify(session)}`);
       throw new BadRequestException('QR chưa được xác nhận');
     }
 
     const account = await this.accountService.findOne(session.userId) as unknown as Account;
     if (!account) {
+      this.logger.error(`📱 [QR_LOGIN] ❌ Account not found for userId=${session.userId}`);
       throw new BadRequestException('Tài khoản không tồn tại');
     }
 
     // Xóa QR session
+    this.logger.log(`📱 [QR_LOGIN] ✅ Web successfully logged in. Deleting QR session ${uuid}.`);
     await this.redisService.deleteQRSession(uuid);
 
     return this.login(account, response);

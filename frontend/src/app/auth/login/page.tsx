@@ -41,26 +41,31 @@ export default function LoginPage() {
   const { setUser, setAccessToken, setSessionId } = useAuthStore();
   const router = useRouter();
 
-  // Sinh mã QR
   const generateQR = useCallback(async () => {
     try {
       setQrStatus("LOADING");
       const res = await authService.generateQR();
-      setQrUuid(res.uuid);
-      setQrStatus("PENDING");
-    } catch {
+      if (res.data?.uuid) {
+        setQrUuid(res.data.uuid);
+        setQrStatus("PENDING");
+      } else {
+        console.error("No UUID in response", res);
+        setQrStatus("ERROR");
+      }
+    } catch (err) {
+      console.error("Failed to generate QR", err);
       setQrStatus("ERROR");
     }
   }, []);
 
   // Polling QR status
   useEffect(() => {
-    if (activeTab !== 0 || !qrUuid || qrStatus !== "PENDING") return;
+    if (activeTab !== 0 || !qrUuid || (qrStatus !== "PENDING" && qrStatus !== "SCANNED")) return;
 
     pollingRef.current = setInterval(async () => {
       try {
         const res = await authService.getQRStatus(qrUuid);
-        if (res.status === "CONFIRMED") {
+        if (res.data?.status === "CONFIRMED") {
           // QR đã được xác nhận từ mobile → login
           clearInterval(pollingRef.current!);
           setQrStatus("CONFIRMED");
@@ -68,7 +73,13 @@ export default function LoginPage() {
           if (loginRes.data) {
             handleLoginSuccess(loginRes.data);
           }
-        } else if (res.status === "EXPIRED") {
+        } else if ((res.data as any)?.status === "SCANNED" && (res.data as any)?.secureUuid) {
+          // Mobile đã quét lần 1, chuyển qua mã QR bảo vệ (sống vài giây)
+          clearInterval(pollingRef.current!);
+          setQrUuid((res.data as any).secureUuid);
+          setQrStatus("SCANNED"); // Chuyển sang trạng thái SCANNED
+          toast.success("Đã quét thành công, vui lòng giữ nguyên camera");
+        } else if (res.data?.status === "EXPIRED" || res.data?.status === undefined) {
           clearInterval(pollingRef.current!);
           setQrStatus("EXPIRED");
         }
@@ -228,6 +239,14 @@ export default function LoginPage() {
                 {qrStatus === "PENDING" && qrUuid && (
                   <QRCodeSVG
                     value={`zalo-qr-login:${qrUuid}`}
+                    size={180}
+                    level="M"
+                    includeMargin={false}
+                  />
+                )}
+                {qrStatus === "SCANNED" && qrUuid && (
+                  <QRCodeSVG
+                    value={`zalo-qr-secure:${qrUuid}`}
                     size={180}
                     level="M"
                     includeMargin={false}

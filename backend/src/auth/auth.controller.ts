@@ -82,7 +82,16 @@ export class AuthController {
         return status;
     }
 
-    // Mobile app gọi API này sau khi quét QR
+    // Mobile app gọi API này khi quét QR lần 1
+    @Post('/qr/scan')
+    async scanQR(
+        @Body() body: { uuid: string },
+        @UserInfo() user: any,
+    ) {
+        return this.authService.scanQRSession(body.uuid, user._id.toString());
+    }
+
+    // Mobile app gọi API này sau khi quét QR lần 2 (secure QR)
     @Post('/qr/confirm')
     async confirmQR(
         @Body() body: { uuid: string },

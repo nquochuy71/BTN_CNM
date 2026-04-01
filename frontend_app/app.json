@@ -39,6 +39,7 @@
         }
       ],
       "expo-video",
+      "expo-camera",
       "@react-native-community/datetimepicker"
     ],
     "experiments": {

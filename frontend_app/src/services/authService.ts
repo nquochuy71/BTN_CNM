@@ -110,6 +110,17 @@ class AuthService extends BaseService<any> {
         return response?.data || response;
     }
 
+    // QR Login - Mobile quét lần 1 báo Server
+    async scanQRLogin(uuid: string): Promise<{ success: boolean; secureUuid?: string }> {
+        try {
+            const response = await axiosClient.post(`${this.endpoint}/qr/scan`, { uuid });
+            return response?.data || response;
+        } catch (error) {
+            console.log('QR scan error:', error);
+            throw error;
+        }
+    }
+
     // QR Login - Mobile xác nhận QR cho Web
     async confirmQRLogin(uuid: string): Promise<{ success: boolean }> {
         try {
