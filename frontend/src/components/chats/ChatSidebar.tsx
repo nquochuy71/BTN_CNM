@@ -32,6 +32,7 @@ import {
     MoreHoriz as MoreHorizIcon,
     PushPin as PushPinIcon,
     Delete as DeleteIcon,
+    CloudOutlined as CloudOutlinedIcon,
 } from '@mui/icons-material';
 import PhotoCameraIcon from '@mui/icons-material/PhotoCamera';
 import { useAuthStore } from '@/stores/useAuthStore';
@@ -40,6 +41,7 @@ import { ConversationResponseData } from '@/types/conversation';
 import { useOnlineStatusStore } from '@/stores/useOnlineStatusStore';
 import { relationshipService } from '@/services/relationship.service';
 import { uploadService } from '@/services/upload.service';
+import { conversationService } from '@/services/conversation.service';
 import { useRouter } from 'next/navigation';
 import CloseIcon from '@mui/icons-material/Close';
 import { useSocket } from '@/contexts/SocketContext';
@@ -138,8 +140,8 @@ export default function ChatSidebar({
                     if (!existing) {
                         if (p.user.status === 'ACTIVE') {
                             setUserOnline(p.user._id);
-                        } else if (p.user.lastActive) {
-                            setUserOffline(p.user._id, p.user.lastActive);
+                        } else {
+                            setUserOffline(p.user._id, p.user.lastActive || undefined);
                         }
                     }
                 }
@@ -186,6 +188,15 @@ export default function ChatSidebar({
             if (conversation.type === 'GROUP') {
                 const groupName = conversation.nickname?.toLowerCase() || 'nhóm chat';
                 return groupName.includes(lowerSearch);
+            }
+
+            // CHATBOT, ALONE - show always (filter by nickname)
+            if (conversation.type === 'CHATBOT' || conversation.type === 'ALONE') {
+                if (conversation.type === 'ALONE') {
+                    return 'my document'.includes(lowerSearch);
+                }
+                const convName = conversation.nickname?.toLowerCase() || '';
+                return convName.includes(lowerSearch);
             }
 
             return false;
@@ -495,6 +506,28 @@ export default function ChatSidebar({
                     >
                         <GroupAddOutlinedIcon fontSize="small" />
                     </IconButton>
+
+                    <IconButton
+                        size="small"
+                        title="Cloud của tôi"
+                        onClick={async () => {
+                            try {
+                                const aloneConv = await conversationService.getAloneConversation();
+                                if (aloneConv?._id) {
+                                    router.push(`/chat/${aloneConv._id}`);
+                                }
+                            } catch {
+                                toast.error('Không thể mở Cloud của tôi');
+                            }
+                        }}
+                        sx={{
+                            bgcolor: '#e5efff',
+                            color: '#1d4ed8',
+                            '&:hover': { bgcolor: '#d6e4ff' },
+                        }}
+                    >
+                        <CloudOutlinedIcon fontSize="small" />
+                    </IconButton>
                 </Box>
             </Box>
 
@@ -567,11 +600,14 @@ export default function ChatSidebar({
                             const otherNickname = otherParticipant?.nickname;
                             const myNickname = myParticipant?.nickname;
 
-                            // fullName cho GROUP là tên nhóm, cho DIRECT là tên người kia
-                            const fullName = isGroup
-                                ? (conversation.nickname || 'Nhóm chat')
-                                : `${chatUser?.firstName || ''} ${chatUser?.lastName || ''}`;
-                            const displayName = isGroup ? fullName : (otherNickname || fullName);
+                            // fullName cho GROUP là tên nhóm, cho DIRECT là tên người kia, ALONE là My Document
+                            const isAlone = conversation.type === 'ALONE';
+                            const fullName = isAlone
+                                ? 'My Document'
+                                : isGroup
+                                    ? (conversation.nickname || 'Nhóm chat')
+                                    : `${chatUser?.firstName || ''} ${chatUser?.lastName || ''}`;
+                            const displayName = isAlone ? fullName : isGroup ? fullName : (otherNickname || fullName);
                             const isSelected = conversation._id === selectedConversationId;
                             const status = !isGroup && chatUser
                                 ? getUserStatus(chatUser._id, chatUser.status, chatUser.lastActive)
@@ -591,7 +627,7 @@ export default function ChatSidebar({
                                     selected={isSelected}
                                     onContextMenu={(e) => handleContextMenu(e, conversation)}
                                     onClick={() => {
-                                        if (!chatUser && !isGroup) return;
+                                        if (!chatUser && !isGroup && !isAlone) return;
                                         // Cho GROUP: otherId có thể là empty string (không cần thiết)
                                         // Cho DIRECT: otherId là ID của người kia
                                         const otherId = chatUser?._id || '';
@@ -599,12 +635,14 @@ export default function ChatSidebar({
                                         onSelectConversation({
                                             _id: conversation._id,
                                             fullName, // Đã đúng: GROUP = tên nhóm, DIRECT = tên người
-                                            avatar: isGroup
-                                                ? (conversation.avatar || '')
-                                                : (
-                                                    chatUser?.avatar ||
-                                                    `https://ui-avatars.com/api/?name=${chatUser?.username?.[0] || 'U'}&background=1877f2&color=fff`
-                                                ),
+                                            avatar: isAlone
+                                                ? ''
+                                                : isGroup
+                                                    ? (conversation.avatar || '')
+                                                    : (
+                                                        chatUser?.avatar ||
+                                                        `https://ui-avatars.com/api/?name=${chatUser?.username?.[0] || 'U'}&background=1877f2&color=fff`
+                                                    ),
                                             status: status.isOnline ? 'online' : 'offline',
                                             otherId,
                                             lastActive: status.lastActive as string | undefined,
@@ -669,7 +707,18 @@ export default function ChatSidebar({
                                 >
                                     <ListItemAvatar>
                                         <Box sx={{ position: 'relative' }}>
-                                            {isGroup ? (
+                                            {isAlone ? (
+                                                <Avatar
+                                                    sx={{
+                                                        width: 48,
+                                                        height: 48,
+                                                        bgcolor: '#e5efff',
+                                                        color: '#1d4ed8',
+                                                    }}
+                                                >
+                                                    <CloudOutlinedIcon sx={{ fontSize: 24 }} />
+                                                </Avatar>
+                                            ) : isGroup ? (
                                                 renderGroupAvatar(conversation)
                                             ) : (
                                                 <Badge

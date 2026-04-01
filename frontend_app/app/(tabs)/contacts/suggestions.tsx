@@ -37,7 +37,7 @@ export default function SuggestionsScreen() {
         { backgroundColor: isDark ? '#1a1a1a' : '#fff' },
       ]}
       onPress={() => router.push({
-        pathname: `/(tabs)/user/${item.id}`,
+        pathname: `/(tabs)/profile/${item.id}`,
         params: { 
           initialStatus: 'NONE',
           initialName: item.name,

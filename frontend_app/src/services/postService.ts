@@ -41,11 +41,16 @@ class PostService extends BaseService<Post> {
     async getByUserId(
         userId: string,
         page: number = 1,
-        limit: number = 10
+        limit: number = 10,
+        friendIds: string[] = []
     ): Promise<GetNewsFeedResponse> {
         const axiosClient = require('../api/axiosClient').default;
         const response = await axiosClient.get(`${this.endpoint}/user/${userId}`, {
-            params: { page, limit },
+            params: {
+                page,
+                limit,
+                friendIds: friendIds.length > 0 ? friendIds.join(',') : undefined,
+            },
         });
 
         const responseData = response?.data || response;

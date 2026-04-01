@@ -29,12 +29,26 @@ export class ConversationController {
     return this.conversationService.findOrCreateChatbotConversation(user._id.toString());
   }
 
+  @Get('alone')
+  findOrCreateAlone(@UserInfo() user: Account) {
+    return this.conversationService.findOrCreateAloneConversation(user._id.toString());
+  }
+
+  @Post('alone')
+  createAloneConversation(@UserInfo() user: Account) {
+    return this.conversationService.findOrCreateAloneConversation(user._id.toString());
+  }
+
   @Post('group')
   createGroup(
     @Body() body: { memberIds: string[]; groupName?: string },
-    @UserInfo() user: Account,
+    @UserInfo() user: Account
   ) {
-    return this.conversationService.createGroup(user._id.toString(), body.memberIds, body.groupName);
+    return this.conversationService.createGroup(
+      user._id.toString(),
+      body.memberIds,
+      body.groupName
+    );
   }
 
   @Get(':id')
@@ -56,7 +70,7 @@ export class ConversationController {
   addMember(
     @Param('id') conversationId: string,
     @Body() body: { userId: string },
-    @UserInfo() user: Account,
+    @UserInfo() user: Account
   ) {
     return this.conversationService.addMember(conversationId, user._id.toString(), body.userId);
   }
@@ -65,7 +79,7 @@ export class ConversationController {
   updateGroupName(
     @Param('id') conversationId: string,
     @Body() body: { name: string },
-    @UserInfo() user: Account,
+    @UserInfo() user: Account
   ) {
     return this.conversationService.updateGroupName(conversationId, user._id.toString(), body.name);
   }
@@ -74,8 +88,12 @@ export class ConversationController {
   updateGroupAvatar(
     @Param('id') conversationId: string,
     @Body() body: { avatarUrl: string },
-    @UserInfo() user: Account,
+    @UserInfo() user: Account
   ) {
-    return this.conversationService.updateGroupAvatar(conversationId, user._id.toString(), body.avatarUrl);
+    return this.conversationService.updateGroupAvatar(
+      conversationId,
+      user._id.toString(),
+      body.avatarUrl
+    );
   }
 }

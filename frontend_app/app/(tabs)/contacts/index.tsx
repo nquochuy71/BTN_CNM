@@ -71,7 +71,7 @@ export default function ContactsScreen() {
     <ContactItem
       item={item}
       isDark={isDark}
-      onPress={() => router.push(`/(tabs)/user/${item.id}`)}
+      onPress={() => router.push(`/(tabs)/profile/${item.id}`)}
     />
   ), [isDark]);
 

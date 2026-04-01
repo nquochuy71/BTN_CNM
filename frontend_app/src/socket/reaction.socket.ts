@@ -19,6 +19,7 @@ class ReactionSocket {
   private socket: Socket | null = null;
   private currentUserId: string | null = null;
   private subscribedFactors: Map<string, Set<string>> = new Map(); // key: factorId -> Set<typeFactor>
+  private reactionListeners: Set<(data: ReactionUpdatePayload) => void> = new Set();
 
   connect(userId: string, token: string) {
     if (this.socket && this.socket.connected && this.currentUserId === userId) {
@@ -50,6 +51,11 @@ class ReactionSocket {
     this.socket.on('connect', () => {
       console.log('[ReactionSocket] ✅ Connected with socket ID:', this.socket?.id);
       console.log('[ReactionSocket] Subscribed to:', Array.from(this.subscribedFactors.keys()));
+
+      // Attach queued reaction listeners once socket is connected.
+      this.reactionListeners.forEach((listener) => {
+        this.socket?.on('reaction:updated', listener);
+      });
     });
 
     this.socket.on('disconnect', (reason) => {
@@ -72,6 +78,9 @@ class ReactionSocket {
 
   disconnect() {
     if (this.socket) {
+      this.reactionListeners.forEach((listener) => {
+        this.socket?.off('reaction:updated', listener);
+      });
       this.socket.disconnect();
       this.socket = null;
       this.currentUserId = null;
@@ -142,10 +151,13 @@ class ReactionSocket {
    * Listen to reaction updates (like, love, etc)
    */
   onReactionUpdated(callback: (data: ReactionUpdatePayload) => void) {
+    this.reactionListeners.add(callback);
+
     if (!this.socket) {
-      console.error('[ReactionSocket] ❌ Cannot attach listener, socket not connected');
+      console.log('[ReactionSocket] ⏳ Listener queued until socket is connected');
       return;
     }
+
     console.log('[ReactionSocket] 👂 Attaching reaction:updated listener on socket', this.socket.id);
     this.socket.on('reaction:updated', callback);
   }
@@ -154,8 +166,14 @@ class ReactionSocket {
    * Stop listening to reaction updates
    */
   offReactionUpdated(callback?: (data: ReactionUpdatePayload) => void) {
+    if (callback) {
+      this.reactionListeners.delete(callback);
+    } else {
+      this.reactionListeners.clear();
+    }
+
     if (!this.socket) {
-      console.warn('[ReactionSocket] Socket not connected, cannot remove listener');
+      console.log('[ReactionSocket] Socket not connected, listener removed from queue');
       return;
     }
     if (callback) {

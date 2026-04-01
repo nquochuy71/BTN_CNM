@@ -18,6 +18,30 @@ class RelationshipService extends BaseService<any> {
         return response.data?.data || response.data;
     }
 
+    // Chấp nhận lời mời kết bạn
+    async acceptFriend(userId: string, friendId: string) {
+        const response = await axiosClient.patch(`${this.endpoint}/accept-friend`, { userId, friendId });
+        return response.data?.data || response.data;
+    }
+
+    // Bỏ chặn người dùng
+    async unblockUser(userId: string, unblockedUserId: string) {
+        const response = await axiosClient.patch(`${this.endpoint}/unblock`, { userId, unblockedUserId });
+        return response.data?.data || response.data;
+    }
+
+    // Kiểm tra trạng thái block giữa current user và target user
+    async checkBlocked(targetUserId: string) {
+        const response = await axiosClient.get(`${this.endpoint}/check-blocked/${targetUserId}`);
+        return response.data?.data || response.data;
+    }
+
+    // Lấy danh sách user mà current user đã block
+    async getBlockedUsers() {
+        const response = await axiosClient.get(`${this.endpoint}/blocked-users`);
+        return response.data?.data || response.data || response;
+    }
+
     // Lấy danh sách lời mời đã nhận
     async getReceivedRequests() {
         const response = await axiosClient.get(`${this.endpoint}/received-requests`);

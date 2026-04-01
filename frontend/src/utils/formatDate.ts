@@ -22,9 +22,28 @@ export const formatDateTime = (isoString: Date | string) => {
 
 export const formatTime = (isoString: Date | string) => {
   const date = new Date(isoString);
-  return date.toLocaleString("vi-VN", {
-    hour: "2-digit",
-    minute: "2-digit",
+  const now = new Date();
+  const diffMs = now.getTime() - date.getTime();
+  const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+
+  if (diffDays === 0) {
+    // Today: show time only
+    return date.toLocaleString("vi-VN", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+  if (diffDays === 1) {
+    return "Hôm qua";
+  }
+  if (diffDays < 7) {
+    // This week: show day name
+    return date.toLocaleDateString("vi-VN", { weekday: "short" });
+  }
+  // Older: show date
+  return date.toLocaleDateString("vi-VN", {
+    day: "2-digit",
+    month: "2-digit",
   });
 };
 

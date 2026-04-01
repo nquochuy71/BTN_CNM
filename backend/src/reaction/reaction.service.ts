@@ -389,6 +389,28 @@ export class ReactionService implements OnModuleInit {
   }
 
   /**
+   * Get top 3 reactions for a single factor (used by socket events)
+   */
+  async getTopReactionsForFactor(
+    factorId: string,
+    typeFactor: TypeFactor,
+  ): Promise<{ type: ReactionType; count: number }[]> {
+    const factorObjId = new Types.ObjectId(factorId);
+
+    const reactionSummaries = await this.reactionModel.aggregate([
+      { $match: { factorId: factorObjId, typeFactor } },
+      { $group: { _id: '$type', count: { $sum: 1 } } },
+      { $sort: { count: -1 } },
+      { $limit: 3 },
+    ]);
+
+    return reactionSummaries.map((item) => ({
+      type: item._id as ReactionType,
+      count: item.count,
+    }));
+  }
+
+  /**
    * Migrate old reactions (postId-based) to new schema (factorId-based)
    */
   async migrateOldReactions() {

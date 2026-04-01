@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Box, Typography, Avatar, Badge, useTheme } from '@mui/material';
 import { MoreHoriz as MoreIcon, VideoCall as VideoIcon, Search as SearchIcon } from '@mui/icons-material';
 import { useDisplayListFriends } from '@/queries/useRelationshipQueries';
@@ -20,6 +20,13 @@ export default function RightSidebar() {
     const setUserOnline = useOnlineStatusStore(state => state.setUserOnline);
     const setUserOffline = useOnlineStatusStore(state => state.setUserOffline);
 
+    // Periodic tick to refresh relative times (every 60 seconds)
+    const [, setTick] = useState(0);
+    useEffect(() => {
+        const interval = setInterval(() => setTick(t => t + 1), 60000);
+        return () => clearInterval(interval);
+    }, []);
+
     const hoverBg = isDark ? 'rgba(255,255,255,0.1)' : '#e4e6eb';
 
     // Initialize status from friend data (only when friends load)
@@ -34,8 +41,9 @@ export default function RightSidebar() {
                     } else if (friend.status === 'HIDDEN') {
                         // User has hidden activity status - show as offline without lastActive
                         setUserOffline(friend._id, undefined);
-                    } else if (friend.lastActive) {
-                        setUserOffline(friend._id, friend.lastActive);
+                    } else {
+                        // Offline user - set lastActive from API data
+                        setUserOffline(friend._id, friend.lastActive || undefined);
                     }
                 }
             });
@@ -168,8 +176,12 @@ export default function RightSidebar() {
                                     variant="dot"
                                     sx={{
                                         '& .MuiBadge-badge': {
-                                            backgroundColor: status.isOnline ? theme.palette.success.main : 'transparent',
-                                            border: status.isOnline ? `2px solid ${theme.palette.background.paper}` : 'none',
+                                            backgroundColor: status.isOnline ? '#31a24c' : (lastActiveLabel ? '#bdbdbd' : 'transparent'),
+                                            border: status.isOnline
+                                                ? `2px solid ${theme.palette.background.paper}`
+                                                : lastActiveLabel
+                                                    ? `2px solid ${theme.palette.background.paper}`
+                                                    : 'none',
                                             width: 12,
                                             height: 12,
                                             borderRadius: '50%',
@@ -196,7 +208,7 @@ export default function RightSidebar() {
                                     >
                                         {friend.firstName + " " + friend.lastName}
                                     </Typography>
-                                    {/* Show "X phút" or "X giờ" if offline */}
+                                    {/* Show offline time label */}
                                     {lastActiveLabel && (
                                         <Typography
                                             sx={{
