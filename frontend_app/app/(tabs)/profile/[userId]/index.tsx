@@ -1,27 +1,746 @@
-import React from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  FlatList,
+  Image,
+  RefreshControl,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+  ViewToken,
+  useColorScheme,
+} from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useIsFocused } from '@react-navigation/native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { accountService } from '@/src/services/accountService';
+import { postService } from '@/src/services/postService';
+import { relationshipService } from '@/src/services/relationshipService';
+import { PostItem } from '@/src/components/feed/PostItem';
+import { useAuthStore } from '@/src/store/useAuthStore';
+import { Post } from '@/src/types/post';
 
-export default function UserProfilePlaceholderScreen() {
+const ITEMS_PER_PAGE = 10;
+
+type ProfileTab = 'posts' | 'saved' | 'interactions';
+
+type RelationshipUiStatus =
+  | 'LOADING'
+  | 'NONE'
+  | 'PENDING_SENT'
+  | 'PENDING_RECEIVED'
+  | 'ACCEPTED'
+  | 'BLOCKED_BY_ME'
+  | 'BLOCKED_BY_OTHER';
+
+const DEFAULT_AVATAR =
+  'https://images.unsplash.com/photo-1527980965255-d3b416303d12?w=400&h=400&fit=crop';
+
+const normalizeId = (value: unknown) => String(value || '').trim();
+
+const includesTarget = (items: any[], targetUserId: string) => {
+  const target = normalizeId(targetUserId);
+  return Array.isArray(items)
+    ? items.some((item) => normalizeId(item?._id || item?.id || item) === target)
+    : false;
+};
+
+const getStatNumber = (...values: unknown[]) => {
+  for (const value of values) {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return value;
+    }
+  }
+
+  return 0;
+};
+
+export default function OtherProfileScreen() {
   const router = useRouter();
-  const { userId } = useLocalSearchParams<{ userId: string }>();
+  const { userId } = useLocalSearchParams<{ userId: string | string[] }>();
+  const isProfileFocused = useIsFocused();
+  const colorScheme = useColorScheme();
+  const isDark = colorScheme === 'dark';
+  const { user: currentUser } = useAuthStore();
+
+  const [activeTab, setActiveTab] = useState<ProfileTab>('posts');
+  const [profileUser, setProfileUser] = useState<any | null>(null);
+  const [loadingProfile, setLoadingProfile] = useState(false);
+  const [relationStatus, setRelationStatus] = useState<RelationshipUiStatus>('LOADING');
+  const [relationLoading, setRelationLoading] = useState(false);
+  const [relationError, setRelationError] = useState<string | null>(null);
+
+  const [posts, setPosts] = useState<Post[]>([]);
+  const [page, setPage] = useState(1);
+  const [totalPosts, setTotalPosts] = useState(0);
+  const [hasMore, setHasMore] = useState(true);
+  const [loadingInitial, setLoadingInitial] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [postsError, setPostsError] = useState<string | null>(null);
+  const [activePostId, setActivePostId] = useState<string | null>(null);
+  const [isAvatarLoadFailed, setIsAvatarLoadFailed] = useState(false);
+
+  const isFetchingPostsRef = useRef(false);
+  const viewabilityConfigRef = useRef({ itemVisiblePercentThreshold: 70 });
+  const onViewableItemsChangedRef = useRef(
+    ({ viewableItems }: { viewableItems: ViewToken[] }) => {
+      const firstVisible = viewableItems.find(
+        (entry) => entry.isViewable && entry.item && (entry.item as Post)._id
+      );
+      const nextActiveId = (firstVisible?.item as Post | undefined)?._id ?? null;
+      setActivePostId(nextActiveId);
+    }
+  );
+
+  const targetUserId = useMemo(() => {
+    if (Array.isArray(userId)) {
+      return userId[0] || '';
+    }
+    return userId || '';
+  }, [userId]);
+
+  const currentUserId = currentUser?._id || '';
+  const isSelfProfile = !!targetUserId && (targetUserId === 'me' || targetUserId === currentUserId);
+
+  const displayName = useMemo(() => {
+    const firstLast = [profileUser?.firstName, profileUser?.lastName].filter(Boolean).join(' ').trim();
+    return firstLast || profileUser?.fullname || profileUser?.username || 'Người dùng';
+  }, [profileUser?.firstName, profileUser?.fullname, profileUser?.lastName, profileUser?.username]);
+
+  const username = profileUser?.username ? `@${profileUser.username}` : '@unknown';
+  const bio = profileUser?.bio;
+  const avatar = profileUser?.avatar || DEFAULT_AVATAR;
+
+  const profileInitials = useMemo(() => {
+    const first = profileUser?.firstName?.trim() || '';
+    const last = profileUser?.lastName?.trim() || '';
+    const initials = `${first.charAt(0)}${last.charAt(0)}`.toUpperCase();
+    if (initials.trim()) {
+      return initials;
+    }
+
+    const fallback = profileUser?.username?.trim() || profileUser?.fullname?.trim() || 'U';
+    return fallback.slice(0, 2).toUpperCase();
+  }, [profileUser?.firstName, profileUser?.fullname, profileUser?.lastName, profileUser?.username]);
+
+  const followersCount = getStatNumber(
+    profileUser?.followersCount,
+    profileUser?.totalFollowers,
+    profileUser?.followers?.length
+  );
+
+  const followingCount = getStatNumber(
+    profileUser?.followingCount,
+    profileUser?.totalFollowing,
+    profileUser?.followings?.length
+  );
+
+  const refreshRelationStatus = useCallback(async () => {
+    if (!currentUserId || !targetUserId || isSelfProfile) {
+      setRelationStatus('NONE');
+      return;
+    }
+
+    try {
+      setRelationError(null);
+
+      const blockedResult = await relationshipService
+        .checkBlocked(targetUserId)
+        .catch(() => ({ isBlocked: false, blockedBy: null }));
+
+      if (blockedResult?.isBlocked) {
+        const blockedBy = normalizeId(blockedResult?.blockedBy);
+        if (blockedBy && blockedBy === normalizeId(currentUserId)) {
+          setRelationStatus('BLOCKED_BY_ME');
+        } else {
+          setRelationStatus('BLOCKED_BY_OTHER');
+        }
+        return;
+      }
+
+      const [friends, sent, received] = await Promise.all([
+        relationshipService.getFriends(),
+        relationshipService.getSentRequests(),
+        relationshipService.getReceivedRequests(),
+      ]);
+
+      if (includesTarget(friends, targetUserId)) {
+        setRelationStatus('ACCEPTED');
+        return;
+      }
+
+      if (includesTarget(sent, targetUserId)) {
+        setRelationStatus('PENDING_SENT');
+        return;
+      }
+
+      if (includesTarget(received, targetUserId)) {
+        setRelationStatus('PENDING_RECEIVED');
+        return;
+      }
+
+      setRelationStatus('NONE');
+    } catch (error: any) {
+      setRelationStatus('NONE');
+      setRelationError(error?.response?.data?.message || error?.message || 'Không thể tải quan hệ bạn bè.');
+    }
+  }, [currentUserId, isSelfProfile, targetUserId]);
+
+  const loadProfile = useCallback(async () => {
+    if (!targetUserId) {
+      return;
+    }
+
+    try {
+      setLoadingProfile(true);
+      setRelationError(null);
+      let profile: any = null;
+
+      try {
+        profile = await accountService.getOne(targetUserId);
+      } catch {
+        profile = await accountService.getProfileByUsername(targetUserId);
+      }
+
+      setProfileUser(profile);
+    } catch (error: any) {
+      setRelationError(error?.response?.data?.message || error?.message || 'Không thể tải hồ sơ người dùng.');
+      setProfileUser(null);
+    } finally {
+      setLoadingProfile(false);
+    }
+  }, [targetUserId]);
+
+  const loadPosts = useCallback(
+    async (nextPage: number, mode: 'initial' | 'refresh' | 'more' = 'initial') => {
+      if (!targetUserId || isFetchingPostsRef.current || activeTab !== 'posts') {
+        return;
+      }
+
+      isFetchingPostsRef.current = true;
+
+      if (mode === 'initial') {
+        setLoadingInitial(true);
+      } else if (mode === 'refresh') {
+        setRefreshing(true);
+      } else {
+        setLoadingMore(true);
+      }
+
+      try {
+        setPostsError(null);
+
+        let friendIds: string[] = [];
+        if (currentUserId) {
+          try {
+            const friends = await relationshipService.getFriends();
+            friendIds = Array.isArray(friends)
+              ? friends.map((item: any) => normalizeId(item?._id || item?.id || item)).filter(Boolean)
+              : [];
+          } catch {
+            friendIds = [];
+          }
+        }
+
+        const response = await postService.getByUserId(targetUserId, nextPage, ITEMS_PER_PAGE, friendIds);
+        const incomingPosts = response.data || [];
+
+        if (mode === 'more') {
+          setPosts((prevPosts) => {
+            const existingIds = new Set(prevPosts.map((post) => post._id));
+            const uniqueNewPosts = incomingPosts.filter((post) => !existingIds.has(post._id));
+            const mergedPosts = [...prevPosts, ...uniqueNewPosts];
+
+            if (!response.total) {
+              setTotalPosts(mergedPosts.length);
+            }
+
+            return mergedPosts;
+          });
+        } else {
+          setPosts(incomingPosts);
+          if (!response.total) {
+            setTotalPosts(incomingPosts.length);
+          }
+        }
+
+        if (response.total) {
+          setTotalPosts(response.total);
+        }
+
+        const totalPages =
+          response.totalPages > 0
+            ? response.totalPages
+            : Math.ceil((response.total || incomingPosts.length) / ITEMS_PER_PAGE);
+
+        setPage(response.page || nextPage);
+        setHasMore(nextPage < totalPages);
+      } catch (error: any) {
+        const errorMessage =
+          error?.response?.data?.message || error?.message || 'Không thể tải bài viết của người dùng này.';
+        setPostsError(errorMessage);
+      } finally {
+        if (mode === 'initial') {
+          setLoadingInitial(false);
+        } else if (mode === 'refresh') {
+          setRefreshing(false);
+        } else {
+          setLoadingMore(false);
+        }
+
+        isFetchingPostsRef.current = false;
+      }
+    },
+    [activeTab, currentUserId, targetUserId]
+  );
+
+  const executeRelationshipAction = useCallback(
+    async (action: () => Promise<any>, optimisticStatus?: RelationshipUiStatus) => {
+      if (!currentUserId || !targetUserId || relationLoading) {
+        return;
+      }
+
+      try {
+        setRelationLoading(true);
+        setRelationError(null);
+
+        if (optimisticStatus) {
+          setRelationStatus(optimisticStatus);
+        }
+
+        await action();
+        await refreshRelationStatus();
+        if (activeTab === 'posts') {
+          await loadPosts(1, 'initial');
+        }
+      } catch (error: any) {
+        setRelationError(
+          error?.response?.data?.message || error?.message || 'Không thể thực hiện thao tác quan hệ lúc này.'
+        );
+        await refreshRelationStatus();
+      } finally {
+        setRelationLoading(false);
+      }
+    },
+    [activeTab, currentUserId, loadPosts, refreshRelationStatus, relationLoading, targetUserId]
+  );
+
+  const handleSendFriendRequest = useCallback(() => {
+    void executeRelationshipAction(
+      () => relationshipService.addFriend(currentUserId, targetUserId),
+      'PENDING_SENT'
+    );
+  }, [currentUserId, executeRelationshipAction, targetUserId]);
+
+  const handleCancelRequest = useCallback(() => {
+    void executeRelationshipAction(
+      () => relationshipService.updateStatus(currentUserId, targetUserId, 'CANCELED'),
+      'NONE'
+    );
+  }, [currentUserId, executeRelationshipAction, targetUserId]);
+
+  const handleAcceptRequest = useCallback(() => {
+    void executeRelationshipAction(
+      () => relationshipService.acceptFriend(currentUserId, targetUserId),
+      'ACCEPTED'
+    );
+  }, [currentUserId, executeRelationshipAction, targetUserId]);
+
+  const handleDeclineRequest = useCallback(() => {
+    void executeRelationshipAction(
+      () => relationshipService.updateStatus(currentUserId, targetUserId, 'REJECTED'),
+      'NONE'
+    );
+  }, [currentUserId, executeRelationshipAction, targetUserId]);
+
+  const handleUnfriend = useCallback(() => {
+    void executeRelationshipAction(
+      () => relationshipService.updateStatus(currentUserId, targetUserId, 'REJECTED'),
+      'NONE'
+    );
+  }, [currentUserId, executeRelationshipAction, targetUserId]);
+
+  const handleUnblock = useCallback(() => {
+    void executeRelationshipAction(
+      () => relationshipService.unblockUser(currentUserId, targetUserId),
+      'NONE'
+    );
+  }, [currentUserId, executeRelationshipAction, targetUserId]);
+
+  const handleRefresh = useCallback(() => {
+    void Promise.all([loadProfile(), refreshRelationStatus(), loadPosts(1, 'refresh')]);
+  }, [loadPosts, loadProfile, refreshRelationStatus]);
+
+  const handleLoadMore = useCallback(() => {
+    if (!hasMore || loadingMore || loadingInitial || activeTab !== 'posts') {
+      return;
+    }
+
+    void loadPosts(page + 1, 'more');
+  }, [activeTab, hasMore, loadPosts, loadingInitial, loadingMore, page]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!targetUserId) {
+        return;
+      }
+
+      if (isSelfProfile) {
+        router.replace('/(tabs)/profile' as any);
+        return;
+      }
+
+      void Promise.all([loadProfile(), refreshRelationStatus()]);
+    }, [isSelfProfile, loadProfile, refreshRelationStatus, router, targetUserId])
+  );
+
+  React.useEffect(() => {
+    if (!targetUserId || !currentUserId || isSelfProfile || activeTab !== 'posts') {
+      return;
+    }
+
+    void loadPosts(1, 'initial');
+  }, [activeTab, currentUserId, isSelfProfile, loadPosts, targetUserId]);
+
+  React.useEffect(() => {
+    setIsAvatarLoadFailed(false);
+  }, [avatar]);
+
+  const canViewFriendPosts = relationStatus === 'ACCEPTED';
+
+  const visiblePosts = useMemo(() => {
+    return posts.filter((post) => {
+      if (post.privacy === 'PUBLIC') {
+        return true;
+      }
+
+      if (post.privacy === 'FRIEND') {
+        return canViewFriendPosts;
+      }
+
+      return false;
+    });
+  }, [canViewFriendPosts, posts]);
+
+  const postCount = getStatNumber(
+    profileUser?.postsCount,
+    profileUser?.totalPosts,
+    totalPosts,
+    visiblePosts.length
+  );
+
+  const renderTabs = () => {
+    const tabs: Array<{ key: ProfileTab; label: string; disabled?: boolean }> = [
+      { key: 'posts', label: 'Bài viết' },
+      { key: 'saved', label: 'Lưu', disabled: true },
+      { key: 'interactions', label: 'Tương tác', disabled: true },
+    ];
+
+    return (
+      <View style={styles.tabsContainer}>
+        {tabs.map((tab) => {
+          const isActive = tab.key === activeTab;
+
+          return (
+            <TouchableOpacity
+              key={tab.key}
+              activeOpacity={0.8}
+              disabled={tab.disabled}
+              onPress={() => setActiveTab(tab.key)}
+              style={[
+                styles.tabButton,
+                isActive && styles.tabButtonActive,
+                tab.disabled && styles.tabButtonDisabled,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.tabLabel,
+                  { color: isDark ? '#b8c2cc' : '#5a6673' },
+                  isActive && styles.tabLabelActive,
+                  tab.disabled && styles.tabLabelDisabled,
+                ]}
+              >
+                {tab.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    );
+  };
+
+  const renderRelationshipActions = () => {
+    const disabled = relationLoading;
+
+    if (relationStatus === 'LOADING') {
+      return (
+        <View style={styles.relationLoadingWrap}>
+          <ActivityIndicator size="small" color="#1e7bfd" />
+        </View>
+      );
+    }
+
+    if (relationStatus === 'PENDING_RECEIVED') {
+      return (
+        <View style={styles.dualActionRow}>
+          <TouchableOpacity
+            style={[styles.primaryAction, disabled && styles.actionDisabled]}
+            onPress={handleAcceptRequest}
+            disabled={disabled}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.primaryActionText}>Chấp nhận</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[
+              styles.secondaryAction,
+              { borderColor: isDark ? '#334155' : '#cbd5e1' },
+              disabled && styles.actionDisabled,
+            ]}
+            onPress={handleDeclineRequest}
+            disabled={disabled}
+            activeOpacity={0.85}
+          >
+            <Text style={[styles.secondaryActionText, { color: isDark ? '#d7e0ea' : '#334155' }]}>Từ chối</Text>
+          </TouchableOpacity>
+        </View>
+      );
+    }
+
+    if (relationStatus === 'NONE') {
+      return (
+        <TouchableOpacity
+          style={[styles.primaryAction, disabled && styles.actionDisabled]}
+          onPress={handleSendFriendRequest}
+          disabled={disabled}
+          activeOpacity={0.85}
+        >
+          <Text style={styles.primaryActionText}>Kết bạn</Text>
+        </TouchableOpacity>
+      );
+    }
+
+    if (relationStatus === 'PENDING_SENT') {
+      return (
+        <TouchableOpacity
+          style={[
+            styles.secondaryAction,
+            { borderColor: isDark ? '#334155' : '#cbd5e1' },
+            disabled && styles.actionDisabled,
+          ]}
+          onPress={handleCancelRequest}
+          disabled={disabled}
+          activeOpacity={0.85}
+        >
+          <Text style={[styles.secondaryActionText, { color: isDark ? '#d7e0ea' : '#334155' }]}>Huỷ lời mời</Text>
+        </TouchableOpacity>
+      );
+    }
+
+    if (relationStatus === 'ACCEPTED') {
+      return (
+        <TouchableOpacity
+          style={[
+            styles.secondaryAction,
+            { borderColor: isDark ? '#334155' : '#cbd5e1' },
+            disabled && styles.actionDisabled,
+          ]}
+          onPress={handleUnfriend}
+          disabled={disabled}
+          activeOpacity={0.85}
+        >
+          <Text style={[styles.secondaryActionText, { color: isDark ? '#d7e0ea' : '#334155' }]}>Huỷ kết bạn</Text>
+        </TouchableOpacity>
+      );
+    }
+
+    if (relationStatus === 'BLOCKED_BY_ME') {
+      return (
+        <TouchableOpacity
+          style={[styles.warningAction, disabled && styles.actionDisabled]}
+          onPress={handleUnblock}
+          disabled={disabled}
+          activeOpacity={0.85}
+        >
+          <Text style={styles.warningActionText}>Bỏ chặn</Text>
+        </TouchableOpacity>
+      );
+    }
+
+    return (
+      <TouchableOpacity style={[styles.disabledAction]} disabled activeOpacity={1}>
+        <Text style={styles.disabledActionText}>Bạn đã bị người này chặn</Text>
+      </TouchableOpacity>
+    );
+  };
+
+  const renderHeader = () => {
+    return (
+      <View style={styles.profileHeaderWrap}>
+        <View style={styles.topBar}>
+          <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+            <Ionicons name="chevron-back" size={26} color={isDark ? '#e2e8f0' : '#0f1720'} />
+          </TouchableOpacity>
+          <Text style={[styles.topBarTitle, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>Trang cá nhân</Text>
+          <View style={styles.backButton} />
+        </View>
+
+        {!isAvatarLoadFailed ? (
+          <Image
+            source={{ uri: avatar }}
+            style={styles.avatar}
+            onError={() => setIsAvatarLoadFailed(true)}
+          />
+        ) : (
+          <View style={[styles.avatar, styles.avatarFallback]}>
+            <Text style={styles.avatarFallbackText}>{profileInitials}</Text>
+          </View>
+        )}
+
+        <Text style={[styles.nameText, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{displayName}</Text>
+        <Text style={[styles.usernameText, { color: isDark ? '#8fa3b8' : '#64748b' }]}>{username}</Text>
+
+        {bio ? <Text style={[styles.bioText, { color: isDark ? '#d7e0ea' : '#334155' }]}>{bio}</Text> : null}
+
+        <View style={styles.statsRow}>
+          <View style={styles.statItem}>
+            <Text style={[styles.statValue, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{followersCount}</Text>
+            <Text style={[styles.statLabel, { color: isDark ? '#8fa3b8' : '#64748b' }]}>Followers</Text>
+          </View>
+          <View style={[styles.statDivider, { backgroundColor: isDark ? '#27313d' : '#e2e8f0' }]} />
+          <View style={styles.statItem}>
+            <Text style={[styles.statValue, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{followingCount}</Text>
+            <Text style={[styles.statLabel, { color: isDark ? '#8fa3b8' : '#64748b' }]}>Following</Text>
+          </View>
+          <View style={[styles.statDivider, { backgroundColor: isDark ? '#27313d' : '#e2e8f0' }]} />
+          <View style={styles.statItem}>
+            <Text style={[styles.statValue, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{postCount}</Text>
+            <Text style={[styles.statLabel, { color: isDark ? '#8fa3b8' : '#64748b' }]}>Bài viết</Text>
+          </View>
+        </View>
+
+        <View style={styles.actionsWrap}>{renderRelationshipActions()}</View>
+
+        {relationError ? (
+          <Text style={[styles.relationErrorText, { color: isDark ? '#fda4af' : '#e11d48' }]}>{relationError}</Text>
+        ) : null}
+
+        {renderTabs()}
+      </View>
+    );
+  };
+
+  const renderFooter = () => {
+    if (activeTab !== 'posts') {
+      return null;
+    }
+
+    if (!loadingMore) {
+      return <View style={styles.footerSpacing} />;
+    }
+
+    return (
+      <View style={styles.loadMoreWrap}>
+        <ActivityIndicator size="small" color="#1e7bfd" />
+      </View>
+    );
+  };
+
+  if (!targetUserId) {
+    return (
+      <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#0a0f16' : '#f4f7fb' }]}>
+        <View style={styles.centerMessageWrap}>
+          <Text style={[styles.centerMessageText, { color: isDark ? '#d7e0ea' : '#334155' }]}>Không tìm thấy người dùng.</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (isSelfProfile) {
+    return (
+      <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#0a0f16' : '#f4f7fb' }]}>
+        <View style={styles.centerMessageWrap}>
+          <ActivityIndicator size="small" color="#1e7bfd" />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (activeTab !== 'posts') {
+    return (
+      <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#0a0f16' : '#f4f7fb' }]}>
+        <FlatList
+          data={[]}
+          keyExtractor={(_, index) => `placeholder-${index}`}
+          renderItem={() => null}
+          ListHeaderComponent={renderHeader}
+          ListEmptyComponent={
+            <View style={styles.centerMessageWrap}>
+              <Text style={[styles.centerMessageText, { color: isDark ? '#d7e0ea' : '#334155' }]}>
+                Tính năng này sẽ được triển khai ở phase sau.
+              </Text>
+            </View>
+          }
+          contentContainerStyle={styles.listContentContainer}
+        />
+      </SafeAreaView>
+    );
+  }
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()}>
-          <Ionicons name="chevron-back" size={28} color="#0084ff" />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>Trang cá nhân</Text>
-        <View style={{ width: 28 }} />
-      </View>
-
-      <View style={styles.content}>
-        <Text style={styles.title}>Màn hình profile user</Text>
-        <Text style={styles.subtitle}>userId: {userId}</Text>
-      </View>
+    <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#0a0f16' : '#f4f7fb' }]}>
+      <FlatList
+        data={visiblePosts}
+        keyExtractor={(item, index) => `${item._id}-${index}`}
+        renderItem={({ item }) => (
+          <PostItem post={item} shouldAutoPlay={isProfileFocused && activePostId === item._id} />
+        )}
+        onViewableItemsChanged={onViewableItemsChangedRef.current}
+        viewabilityConfig={viewabilityConfigRef.current}
+        ListHeaderComponent={renderHeader}
+        ListEmptyComponent={
+          loadingProfile || loadingInitial ? (
+            <View style={styles.centerMessageWrap}>
+              <ActivityIndicator size="small" color="#1e7bfd" />
+            </View>
+          ) : postsError ? (
+            <View style={styles.centerMessageWrap}>
+              <Text style={[styles.errorText, { color: isDark ? '#fda4af' : '#e11d48' }]}>{postsError}</Text>
+              <TouchableOpacity style={styles.retryButton} onPress={() => void loadPosts(1, 'initial')}>
+                <Text style={styles.retryButtonText}>Thử lại</Text>
+              </TouchableOpacity>
+            </View>
+          ) : relationStatus === 'BLOCKED_BY_OTHER' ? (
+            <View style={styles.centerMessageWrap}>
+              <Text style={[styles.centerMessageText, { color: isDark ? '#d7e0ea' : '#334155' }]}>
+                Bạn không thể xem bài viết từ người dùng này.
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.centerMessageWrap}>
+              <Text style={[styles.centerMessageText, { color: isDark ? '#d7e0ea' : '#334155' }]}>
+                Người dùng này chưa có bài viết công khai.
+              </Text>
+            </View>
+          )
+        }
+        ListFooterComponent={renderFooter}
+        contentContainerStyle={styles.listContentContainer}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={handleRefresh}
+            tintColor={isDark ? '#d7e0ea' : '#334155'}
+          />
+        }
+        onEndReachedThreshold={0.25}
+        onEndReached={handleLoadMore}
+      />
     </SafeAreaView>
   );
 }
@@ -29,34 +748,223 @@ export default function UserProfilePlaceholderScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
   },
-  header: {
+  listContentContainer: {
+    paddingBottom: 24,
+  },
+  profileHeaderWrap: {
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    paddingBottom: 8,
+  },
+  topBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: '#e7e7e7',
+    marginBottom: 10,
   },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-  },
-  content: {
-    flex: 1,
+  backButton: {
+    width: 36,
+    height: 36,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 16,
   },
-  title: {
-    fontSize: 18,
+  topBarTitle: {
+    fontSize: 16,
     fontWeight: '700',
-    marginBottom: 6,
   },
-  subtitle: {
+  avatar: {
+    width: 106,
+    height: 106,
+    borderRadius: 53,
+    alignSelf: 'center',
+    marginBottom: 12,
+  },
+  avatarFallback: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#1e7bfd',
+  },
+  avatarFallbackText: {
+    color: '#ffffff',
+    fontSize: 32,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  nameText: {
+    textAlign: 'center',
+    fontSize: 22,
+    fontWeight: '800',
+  },
+  usernameText: {
+    textAlign: 'center',
+    marginTop: 4,
     fontSize: 14,
-    color: '#666',
+    fontWeight: '600',
+  },
+  bioText: {
+    textAlign: 'center',
+    marginTop: 10,
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  statsRow: {
+    marginTop: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  statItem: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  statValue: {
+    fontSize: 20,
+    fontWeight: '800',
+  },
+  statLabel: {
+    marginTop: 2,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  statDivider: {
+    width: 1,
+    height: 32,
+    marginHorizontal: 2,
+  },
+  actionsWrap: {
+    marginTop: 18,
+  },
+  relationLoadingWrap: {
+    height: 42,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dualActionRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  actionDisabled: {
+    opacity: 0.55,
+  },
+  primaryAction: {
+    flex: 1,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: '#1e7bfd',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  primaryActionText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  secondaryAction: {
+    flex: 1,
+    height: 42,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'transparent',
+  },
+  secondaryActionText: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  warningAction: {
+    height: 42,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#e11d48',
+  },
+  warningActionText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  disabledAction: {
+    height: 42,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#94a3b8',
+    backgroundColor: '#f1f5f9',
+  },
+  disabledActionText: {
+    color: '#64748b',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  relationErrorText: {
+    marginTop: 10,
+    fontSize: 13,
+    textAlign: 'center',
+  },
+  tabsContainer: {
+    marginTop: 12,
+    flexDirection: 'row',
+    gap: 8,
+  },
+  tabButton: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 10,
+    alignItems: 'center',
+    backgroundColor: '#dbe7f5',
+  },
+  tabButtonActive: {
+    backgroundColor: '#1e7bfd',
+  },
+  tabButtonDisabled: {
+    opacity: 0.5,
+  },
+  tabLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  tabLabelActive: {
+    color: '#ffffff',
+  },
+  tabLabelDisabled: {
+    color: '#90a4b8',
+  },
+  centerMessageWrap: {
+    paddingHorizontal: 24,
+    paddingVertical: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  centerMessageText: {
+    textAlign: 'center',
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  errorText: {
+    textAlign: 'center',
+    fontSize: 14,
+    marginBottom: 12,
+  },
+  retryButton: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: '#1e7bfd',
+  },
+  retryButtonText: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  loadMoreWrap: {
+    paddingVertical: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  footerSpacing: {
+    height: 20,
   },
 });
