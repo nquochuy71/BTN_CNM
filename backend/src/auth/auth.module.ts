@@ -5,10 +5,11 @@ import { PassportModule } from '@nestjs/passport';
 import { AccountModule } from 'src/account/account.module';
 import { JwtModule, JwtService } from '@nestjs/jwt';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import { RedisModule } from 'src/redis/redis.module';
 const ms = require("ms")
 
 @Module({
-    imports: [AccountModule, PassportModule,
+    imports: [AccountModule, PassportModule, RedisModule,
         JwtModule.registerAsync({
             imports: [ConfigModule],
             inject: [ConfigService],

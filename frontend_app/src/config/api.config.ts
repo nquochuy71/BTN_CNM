@@ -6,10 +6,10 @@ import { Platform } from 'react-native';
  */
 
 // ============ CONFIGURATION ============
-// Đổi IP ở đây khi cần (local machine IP khi chạy trên physical device)
-const DEVICE_IP = '192.168.2.12'; // Thay đổi theo IP của máy chủ backend của bạn
-const API_PORT = 8080;
-const DEV_SERVER = `http://${DEVICE_IP}:${API_PORT}`;
+// Đọc IP và Port từ biến môi trường (.env), mặc định fallback
+const DEVICE_IP = process.env.EXPO_PUBLIC_DEVICE_IP || '192.168.2.12';
+const API_PORT = process.env.EXPO_PUBLIC_API_PORT || 8080;
+const DEV_SERVER = process.env.EXPO_PUBLIC_API_URL || `http://${DEVICE_IP}:${API_PORT}`;
 
 // ============ ENVIRONMENT DETECTION ============
 

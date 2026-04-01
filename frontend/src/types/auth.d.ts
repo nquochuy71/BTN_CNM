@@ -1,11 +1,11 @@
 export interface LoginRequest {
-  username: string;
+  phone: string;
   password: string;
 }
 
 export interface LoginResponseData {
   access_token: string;
-  refresh_token?: string;
+  sessionId: string;
   payload: {
     fullname: string;
     gender?: string;
@@ -14,5 +14,6 @@ export interface LoginResponseData {
     _id: string;
     avatar?: string;
     email?: string;
+    phone?: string;
   };
 }

@@ -4,7 +4,7 @@ const isProd = process.env.NODE_ENV === 'production';
 const nextConfig: NextConfig = {
     /* config options here */
     basePath: process.env.NEXT_PUBLIC_BASE_PATH || (isProd ? "/Project-Cong-Nghe-Moi-Zalo" : ""),
-    output: "export",
+    ...(isProd ? { output: "export" } : {}),
     images: {
         unoptimized: true,
         remotePatterns: [

@@ -51,7 +51,11 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
         userSockets.set(userId, new Set());
       }
       userSockets.get(userId)!.add(client.id);
-    } catch {}
+
+      this.logger.log(`👥 Client ${client.id} connected as user ${userId}`);
+    } catch (error) {
+      this.logger.error(`Connection error for ${client.id}:`, error);
+    }
   }
 
   async handleDisconnect(client: Socket) {
@@ -87,12 +91,19 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
   ) {
     const userId = client.data.userId;
 
+    this.logger.log(`🟢 [DEBUG] friend:request received from socket ${client.id}`);
+    this.logger.log(`🟢 [DEBUG] client.data.userId: ${userId}`);
+    this.logger.log(`🟢 [DEBUG] data: ${JSON.stringify(data)}`);
+
     if (!userId) {
+      this.logger.warn('🔴 [DEBUG] User not authenticated - no userId');
       return { success: false, error: 'User not authenticated' };
     }
 
     try {
+      this.logger.log(`🟢 [DEBUG] Calling addFriend(${data.userId}, ${data.friendId})`);
       await this.relationshipService.addFriend(data);
+      this.logger.log('🟢 [DEBUG] addFriend success, fetching lists...');
 
       // Lấy data song song cho cả 2 người (tối ưu performance)
       const [sentForUserId, receivedForUserId, sentForFriendId, receivedForFriendId] =
@@ -103,6 +114,9 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
           this.relationshipService.getReceivedFriendRequests(data.friendId.toString()),
         ]);
 
+      this.logger.log(`🟢 [DEBUG] sentForUserId: ${sentForUserId?.length || 0} items`);
+      this.logger.log(`🟢 [DEBUG] receivedForFriendId: ${receivedForFriendId?.length || 0} items`);
+
       // Gửi cho người A (userId)
       this.server.to(data.userId.toString()).emit('friend:sent', sentForUserId);
       this.server.to(data.userId.toString()).emit('friend:received', receivedForUserId);
@@ -111,9 +125,11 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
       this.server.to(data.friendId.toString()).emit('friend:sent', sentForFriendId);
       this.server.to(data.friendId.toString()).emit('friend:received', receivedForFriendId);
 
+      this.logger.log(`🟢 [DEBUG] Events emitted to rooms: ${data.userId} and ${data.friendId}`);
+
       return { success: true };
     } catch (err) {
-      this.logger.error('Failed to send friend request', err);
+      this.logger.error(`🔴 [DEBUG] Failed to send friend request: ${err.message}`, err.stack);
       return { success: false, error: err.message || 'Failed to send friend request' };
     }
   }

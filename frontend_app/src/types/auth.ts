@@ -9,6 +9,7 @@ export interface User {
     lastName?: string;
     avatar?: string;
     email?: string;
+    phone?: string;
     role: 'USER' | 'ADMIN';
     gender?: 'MALE' | 'FEMALE' | 'OTHER';
 }
@@ -17,7 +18,7 @@ export interface User {
  * Request body gửi lên khi login
  */
 export interface LoginRequest {
-    username: string;
+    phone: string;
     password: string;
 }
 
@@ -25,10 +26,12 @@ export interface LoginRequest {
  * Request body gửi lên khi signup
  */
 export interface SignUpRequest {
-    username: string;
-    password: string;
     firstName: string;
     lastName: string;
+    phone: string;
+    email: string;
+    password: string;
+    confirmPassword: string;
 }
 
 /**
@@ -36,8 +39,9 @@ export interface SignUpRequest {
  */
 export interface LoginResponse {
     access_token: string;
-    refresh_token: string;
-    user: User;
+    sessionId: string;
+    payload: User;
+    user: User; // backward compat
 }
 
 /**
@@ -45,7 +49,8 @@ export interface LoginResponse {
  */
 export interface SignupResponse {
     access_token: string;
-    refresh_token: string;
+    sessionId: string;
+    payload: User;
     user: User;
 }
 
@@ -54,4 +59,5 @@ export interface SignupResponse {
  */
 export interface RefreshResponse {
     access_token: string;
+    payload: User;
 }

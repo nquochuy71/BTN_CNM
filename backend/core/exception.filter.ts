@@ -17,10 +17,12 @@ export class AllExceptionsFilter implements ExceptionFilter {
             if (typeof res === 'string') {
                 message = res;
             } else if (typeof res === 'object' && res !== null) {
-                // NestJS thường trả về object { message, error, statusCode }
                 message = (res as any).message || message;
                 error = (res as any).error || null;
             }
+        } else {
+            // Log lỗi không phải HttpException (VD: MongoDB errors)
+            console.error('[ExceptionFilter] Unhandled error:', exception);
         }
 
         response.status(status).json({

@@ -23,6 +23,7 @@ import { ReactionModule } from './reaction/reaction.module';
 import { HashtagModule } from './hashtag/hashtag.module';
 import { CallModule } from './call/call.module';
 import { StoryModule } from 'src/story/story.module';
+import { RedisModule } from './redis/redis.module';
 const mongooseAutoPopulate = require('mongoose-autopopulate');
 @Module({
   imports: [
@@ -50,6 +51,7 @@ const mongooseAutoPopulate = require('mongoose-autopopulate');
     HashtagModule,
     CallModule,
     StoryModule,
+    RedisModule,
   ],
   controllers: [AppController],
   providers: [

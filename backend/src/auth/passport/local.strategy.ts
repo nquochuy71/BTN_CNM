@@ -11,15 +11,15 @@ export class LocalStrategy extends PassportStrategy(Strategy) {
         private authService: AuthService
     ) {
         super({
-            usernameField: 'username',
+            usernameField: 'phone', // Đổi sang dùng SĐT đăng nhập
             passwordField: 'password'
         });
     }
 
-    async validate(username: string, password: string): Promise<Account> {
-        const account = await this.authService.verifyAccount(username, password);
+    async validate(phone: string, password: string): Promise<Account> {
+        const account = await this.authService.verifyAccount(phone, password);
         if (!account) {
-            throw new UnauthorizedException("Tài khoản hoặc mật khẩu không chính xác");
+            throw new UnauthorizedException("Số điện thoại hoặc mật khẩu không chính xác");
         }
         return account;
     }
