@@ -79,7 +79,7 @@ export const SearchHeader: React.FC<SearchHeaderProps> = ({
     const initialAvatar = user.avatar || `https://ui-avatars.com/api/?name=${user.username}&background=random`;
     
     router.push({
-      pathname: `/(tabs)/user/${user._id}`,
+      pathname: `/(tabs)/profile/${user._id}`,
       params: { 
         initialStatus,
         initialName,

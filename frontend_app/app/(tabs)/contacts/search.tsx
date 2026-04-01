@@ -52,7 +52,7 @@ export default function ContactSearchScreen() {
         { backgroundColor: isDark ? '#1a1a1a' : '#fff' },
       ]}
       onPress={() => router.push({
-        pathname: `/(tabs)/user/${item.id}`,
+        pathname: `/(tabs)/profile/${item.id}`,
         params: { 
           initialStatus: item.isFriend ? 'FRIEND' : 'NONE',
           initialName: item.name,
