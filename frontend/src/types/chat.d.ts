@@ -1,115 +1,132 @@
 export type EmotionType = "LIKE" | "LOVE" | "FUNNY" | "SAD" | "ANGRY" | "WOW";
 
 export type MessageType =
-    | "TEXT"
-    | "IMAGE"
-    | "VIDEO"
-    | "FILE"
-    | "POST"
-    | "SYSTEM"
-    | "EMOJI"
-    | "STORY_REPLY"
-    | "CHATBOT"
-    | "CALL";
+  | "TEXT"
+  | "IMAGE"
+  | "VIDEO"
+  | "FILE"
+  | "POST"
+  | "SYSTEM"
+  | "EMOJI"
+  | "STORY_REPLY"
+  | "CHATBOT"
+  | "CALL"
+  | "POLL";
 
 export type CallStatus = "MISSED" | "CANCELLED" | "REJECTED" | "ENDED";
 
 export interface CallData {
-    callType: "video" | "audio";
-    callStatus: CallStatus;
-    callDuration?: number;
+  callType: "video" | "audio";
+  callStatus: CallStatus;
+  callDuration?: number;
+}
+
+export interface PollOption {
+  id: string;
+  text: string;
+  voters: string[];
+}
+
+export interface PollData {
+  question: string;
+  options: PollOption[];
+  allowMultiple?: boolean;
+  isAnonymous?: boolean;
+  closedAt?: string;
 }
 
 export type MessageStatus = "SENT" | "DELIVERED" | "READ";
 
 export interface AttachmentData {
-    url: string;
-    fileName: string;
-    fileSize: number;
-    mediaType: "IMAGE" | "VIDEO" | "RAW";
+  url: string;
+  fileName: string;
+  fileSize: number;
+  mediaType: "IMAGE" | "VIDEO" | "RAW";
 }
 
 export interface MessageResponse {
-    _id: string;
+  _id: string;
 
-    isMuted?: boolean;
+  isMuted?: boolean;
 
-    isRestricted?: boolean;
+  isRestricted?: boolean;
 
-    conversationId: Types.ObjectId;
+  conversationId: Types.ObjectId;
 
-    senderId: Types.ObjectId;
+  senderId: Types.ObjectId;
 
-    type: MessageType;
+  type: MessageType;
 
-    content: string;
+  content: string;
 
-    emotions?: {
-        userId: string;
-        emotionType: EmotionType;
-    }[];
+  emotions?: {
+    userId: string;
+    emotionType: EmotionType;
+  }[];
 
-    attachments?: AttachmentData[]; // Danh sách file đính kèm
+  attachments?: AttachmentData[]; // Danh sách file đính kèm
 
-    replyTo?: Types.ObjectId; // Tin nhắn được reply
+  replyTo?: Types.ObjectId; // Tin nhắn được reply
 
-    postId?: Types.ObjectId;
+  postId?: Types.ObjectId;
 
-    // postData?: any;
+  // postData?: any;
 
-    status?: MessageStatus;
+  status?: MessageStatus;
 
-    readBy?: Types.ObjectId[];
+  readBy?: Types.ObjectId[];
 
-    isEdited?: boolean;
+  isEdited?: boolean;
 
-    isRecalled?: boolean; // Tin nhắn đã bị thu hồi
+  isRecalled?: boolean; // Tin nhắn đã bị thu hồi
 
-    recallType?: "SELF" | "EVERYONE"; // Loại thu hồi
+  recallType?: "SELF" | "EVERYONE"; // Loại thu hồi
 
-    callData?: CallData; // Dữ liệu cuộc gọi khi type = CALL
+  callData?: CallData; // Dữ liệu cuộc gọi khi type = CALL
 
-    emojiSize?: number; // Size của emoji (24-64px) tính từ thời gian hold
+  pollData?: PollData; // Dữ liệu bình chọn khi type = POLL
 
-    createdAt: Date;
+  emojiSize?: number; // Size của emoji (24-64px) tính từ thời gian hold
+
+  createdAt: Date;
 }
 
 export interface SendMessagePayload {
-    conversationId: string;
-    senderId: string;
-    type: MessageType;
-    content: string;
-    attachments?: AttachmentData[];
-    replyTo?: string;
-    postId?: string;
-    emojiSize?: number; // Size của emoji khi type = EMOJI
+  conversationId: string;
+  senderId: string;
+  type: MessageType;
+  content: string;
+  attachments?: AttachmentData[];
+  replyTo?: string;
+  postId?: string;
+  emojiSize?: number; // Size của emoji khi type = EMOJI
 }
 
 export interface PaginatedMessagesResponse {
-    messages: MessageResponse[];
-    hasMore: boolean;
-    nextCursor: string | null;
+  messages: MessageResponse[];
+  hasMore: boolean;
+  nextCursor: string | null;
 }
 export interface ReactMessagePayload {
-    messageId: string;
-    conversationId: string;
-    emotionType: EmotionType | string;
+  messageId: string;
+  conversationId: string;
+  emotionType: EmotionType | string;
 }
 export interface MessageReactedEvent {
-    messageId: string;
-    emotions: {
-        userId: string;
-        emotionType: EmotionType;
-    }[];
+  messageId: string;
+  emotions: {
+    userId: string;
+    emotionType: EmotionType;
+  }[];
 }
 
 export interface EditMessagePayload {
-    messageId: string;
-    conversationId: string;
-    content: string;
+  messageId: string;
+  conversationId: string;
+  content: string;
 }
 export interface MessageEditedEvent {
-    messageId: string;
-    content: string;
-    isEdited: boolean;
+  messageId: string;
+  content: string;
+  isEdited: boolean;
 }

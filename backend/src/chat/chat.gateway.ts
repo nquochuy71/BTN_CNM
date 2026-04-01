@@ -14,7 +14,7 @@ import { CreateMessageDto } from 'src/chat/dto/create-message.dto';
 import { ConversationService } from 'src/conversation/conversation.service';
 import { InjectModel } from '@nestjs/mongoose';
 import { Account, AccountDocument } from 'src/account/entities/account.entity';
-import { Model } from 'mongoose';
+import { Model, Types } from 'mongoose';
 import { ReactMessageDto } from './dto/react-message.dto';
 import { EditMessageDto } from './dto/edit-message.dto';
 import { ChangeQuickReactionDto } from './dto/change-quick-reaction';
@@ -25,6 +25,7 @@ import {
   MuteConversationDto,
 } from 'src/conversation/dto/update-conversation.dto';
 import { MarkReadDto } from './dto/mark-read.dto';
+import { Message, MessageDocument, MessageType } from './entities/message.entity';
 
 // Map để lưu userId -> Set<socketId> (support multiple connections per user)
 const userSockets = new Map<string, Set<string>>();
@@ -77,8 +78,9 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   constructor(
     private readonly conversationService: ConversationService,
     private readonly chatService: ChatService,
-    @InjectModel(Account.name) private accountModel: Model<AccountDocument>
-  ) { }
+    @InjectModel(Account.name) private accountModel: Model<AccountDocument>,
+    @InjectModel(Message.name) private messageModel: Model<MessageDocument>
+  ) {}
 
   // Helper: Get user profile (name + avatar) for call notifications
   private async getSenderProfile(userId: string): Promise<{ name: string; avatar: string }> {
@@ -595,11 +597,11 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         .select('firstName lastName _id avatar');
       const readByUser = readerUser
         ? {
-          _id: readerUser._id.toString(),
-          firstName: readerUser.firstName,
-          lastName: readerUser.lastName,
-          avatar: readerUser.avatar,
-        }
+            _id: readerUser._id.toString(),
+            firstName: readerUser.firstName,
+            lastName: readerUser.lastName,
+            avatar: readerUser.avatar,
+          }
         : null;
 
       // Emit to OTHER users in the conversation
@@ -841,6 +843,44 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
 
     try {
+      // Kiểm tra requireApproval: nếu bật và người thêm không phải admin thì tạo yêu cầu
+      const conversation = await this.conversationService.findById(data.conversationId);
+      if (conversation?.settings?.requireApproval) {
+        const isCreator = conversation.creator?.toString() === userId;
+        const isAdmin = conversation.participants?.some(
+          (p) => p.user.toString() === userId && p.isAdmin && !p.kickedAt && !p.leftAt
+        );
+        if (!isCreator && !isAdmin) {
+          // Tạo yêu cầu thay vì thêm trực tiếp
+          await this.conversationService.requestJoinGroup(
+            data.conversationId,
+            data.newUserId,
+            `Được ${userId} giới thiệu`
+          );
+          const added = await this.accountModel.findById(data.newUserId);
+          const addedName = added ? `${added.firstName} ${added.lastName}` : 'Ai đó';
+
+          this.server.to(`room:${data.conversationId}`).emit('group:joinRequested', {
+            conversationId: data.conversationId,
+            user: {
+              _id: data.newUserId,
+              firstName: added?.firstName,
+              lastName: added?.lastName,
+              username: added?.username,
+              avatar: added?.avatar,
+            },
+            description: `Được giới thiệu bởi thành viên`,
+            requestedAt: new Date(),
+          });
+
+          return {
+            success: true,
+            requireApproval: true,
+            message: 'Yêu cầu đã được gửi để chờ duyệt',
+          };
+        }
+      }
+
       const updated = await this.conversationService.addMember(
         data.conversationId,
         userId,
@@ -1058,7 +1098,11 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @MessageBody()
     data: {
       conversationId: string;
-      settings: { allowMembersToAdd?: boolean; onlyAdminCanChat?: boolean };
+      settings: {
+        allowMembersToAdd?: boolean;
+        onlyAdminCanChat?: boolean;
+        requireApproval?: boolean;
+      };
     },
     @ConnectedSocket() client: Socket
   ) {
@@ -1074,25 +1118,38 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         data.settings
       );
 
-      const user = await this.accountModel.findById(userId);
-      const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
+      // Chỉ gửi system message cho những settings thực sự thay đổi
+      const changedSettings = (updated as any).changedSettings;
+      if (changedSettings && Object.keys(changedSettings).length > 0) {
+        const user = await this.accountModel.findById(userId);
+        const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
 
-      if (data.settings.allowMembersToAdd !== undefined) {
-        const status = data.settings.allowMembersToAdd ? 'cho phép' : 'không cho phép';
-        const systemMsg = await this.chatService.sendSystemMessage(
-          data.conversationId,
-          `${userName} đã ${status} thành viên thêm người mới`
-        );
-        this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
-      }
+        if (changedSettings.allowMembersToAdd !== undefined) {
+          const status = changedSettings.allowMembersToAdd ? 'cho phép' : 'không cho phép';
+          const systemMsg = await this.chatService.sendSystemMessage(
+            data.conversationId,
+            `${userName} đã ${status} thành viên thêm người mới`
+          );
+          this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+        }
 
-      if (data.settings.onlyAdminCanChat !== undefined) {
-        const status = data.settings.onlyAdminCanChat ? 'bật' : 'tắt';
-        const systemMsg = await this.chatService.sendSystemMessage(
-          data.conversationId,
-          `${userName} đã ${status} chế độ chỉ quản trị viên được nhắn tin`
-        );
-        this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+        if (changedSettings.onlyAdminCanChat !== undefined) {
+          const status = changedSettings.onlyAdminCanChat ? 'bật' : 'tắt';
+          const systemMsg = await this.chatService.sendSystemMessage(
+            data.conversationId,
+            `${userName} đã ${status} chế độ chỉ quản trị viên được nhắn tin`
+          );
+          this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+        }
+
+        if (changedSettings.requireApproval !== undefined) {
+          const status = changedSettings.requireApproval ? 'bật' : 'tắt';
+          const systemMsg = await this.chatService.sendSystemMessage(
+            data.conversationId,
+            `${userName} đã ${status} chế độ duyệt thành viên trước khi tham gia nhóm`
+          );
+          this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+        }
       }
 
       this.server.to(`room:${data.conversationId}`).emit('conversation:settings:updated', {
@@ -1101,6 +1158,146 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       });
 
       return { success: true, conversation: updated };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  // Yêu cầu tham gia nhóm
+  @SubscribeMessage('group:requestJoin')
+  async handleRequestJoinGroup(
+    @MessageBody() data: { conversationId: string; description?: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      const updated = await this.conversationService.requestJoinGroup(
+        data.conversationId,
+        userId,
+        data.description
+      );
+
+      const user = await this.accountModel.findById(userId);
+      const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
+
+      // Thông báo cho admin/creator trong phòng
+      this.server.to(`room:${data.conversationId}`).emit('group:joinRequested', {
+        conversationId: data.conversationId,
+        user: {
+          _id: userId,
+          firstName: user?.firstName,
+          lastName: user?.lastName,
+          username: user?.username,
+          avatar: user?.avatar,
+        },
+        description: data.description || '',
+        requestedAt: new Date(),
+      });
+
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  // Duyệt yêu cầu tham gia nhóm
+  @SubscribeMessage('group:approveJoin')
+  async handleApproveJoinGroup(
+    @MessageBody() data: { conversationId: string; requestUserId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      const updated = await this.conversationService.approveJoinRequest(
+        data.conversationId,
+        userId,
+        data.requestUserId
+      );
+
+      const admin = await this.accountModel.findById(userId);
+      const added = await this.accountModel.findById(data.requestUserId);
+      const adminName = admin ? `${admin.firstName} ${admin.lastName}` : 'Ai đó';
+      const addedName = added ? `${added.firstName} ${added.lastName}` : 'Ai đó';
+
+      const systemMsg = await this.chatService.sendSystemMessage(
+        data.conversationId,
+        `${adminName} đã duyệt ${addedName} vào nhóm`
+      );
+      this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+
+      this.server.to(`room:${data.conversationId}`).emit('group:joinApproved', {
+        conversation: updated,
+        requestUserId: data.requestUserId,
+      });
+
+      // Join new member to room
+      const newUserSockets = userSockets.get(data.requestUserId);
+      if (newUserSockets && newUserSockets.size > 0) {
+        newUserSockets.forEach((socketId) => {
+          const socket = this.server.sockets.sockets?.get(socketId);
+          if (socket) {
+            socket.join(`room:${data.conversationId}`);
+          }
+        });
+      }
+
+      return { success: true, conversation: updated };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  // Từ chối yêu cầu tham gia nhóm
+  @SubscribeMessage('group:rejectJoin')
+  async handleRejectJoinGroup(
+    @MessageBody() data: { conversationId: string; requestUserId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      const updated = await this.conversationService.rejectJoinRequest(
+        data.conversationId,
+        userId,
+        data.requestUserId
+      );
+
+      this.server.to(`room:${data.conversationId}`).emit('group:joinRejected', {
+        conversationId: data.conversationId,
+        requestUserId: data.requestUserId,
+      });
+
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  // Lấy danh sách yêu cầu tham gia nhóm
+  @SubscribeMessage('group:getJoinRequests')
+  async handleGetJoinRequests(
+    @MessageBody() data: { conversationId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      const requests = await this.conversationService.getJoinRequests(data.conversationId, userId);
+      return { success: true, joinRequests: requests };
     } catch (err) {
       return { success: false, error: err.message };
     }
@@ -1625,6 +1822,116 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
           conversationId: data.conversationId,
         });
       });
+    }
+  }
+
+  // ==================== POLL / BÌNH CHỌN ====================
+
+  @SubscribeMessage('poll:create')
+  async handleCreatePoll(
+    @MessageBody()
+    data: {
+      conversationId: string;
+      question: string;
+      options: string[];
+      allowMultiple?: boolean;
+      isAnonymous?: boolean;
+    },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) return { success: false, error: 'User not authenticated' };
+    if (!data.question?.trim() || !data.options || data.options.length < 2) {
+      return { success: false, error: 'Cần ít nhất 2 lựa chọn' };
+    }
+
+    try {
+      const pollOptions = data.options.map((text, i) => ({
+        id: new Types.ObjectId().toString(),
+        text: text.trim(),
+        voters: [],
+      }));
+
+      const pollMessage = new this.messageModel({
+        conversationId: new Types.ObjectId(data.conversationId),
+        senderId: new Types.ObjectId(userId),
+        type: MessageType.POLL,
+        content: data.question.trim(),
+        pollData: {
+          question: data.question.trim(),
+          options: pollOptions,
+          allowMultiple: data.allowMultiple || false,
+          isAnonymous: data.isAnonymous || false,
+        },
+      });
+
+      const saved = await pollMessage.save();
+      const populated = await this.messageModel.findById(saved._id).lean().exec();
+
+      // Broadcast to conversation room
+      this.server.to(data.conversationId).emit('message:new', populated);
+
+      // Update conversation lastMessage
+      await this.conversationService.updateLastMessage(data.conversationId, saved._id.toString());
+
+      return { success: true, message: populated };
+    } catch (error) {
+      this.logger.error('Poll create error:', error);
+      return { success: false, error: 'Không thể tạo bình chọn' };
+    }
+  }
+
+  @SubscribeMessage('poll:vote')
+  async handlePollVote(
+    @MessageBody()
+    data: {
+      messageId: string;
+      optionId: string;
+      conversationId: string;
+    },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) return { success: false, error: 'User not authenticated' };
+
+    try {
+      const message = await this.messageModel.findById(data.messageId);
+      if (!message || message.type !== MessageType.POLL || !message.pollData) {
+        return { success: false, error: 'Bình chọn không tồn tại' };
+      }
+
+      const option = message.pollData.options.find((o) => o.id === data.optionId);
+      if (!option) return { success: false, error: 'Lựa chọn không hợp lệ' };
+
+      const userObjId = new Types.ObjectId(userId);
+
+      if (!message.pollData.allowMultiple) {
+        // Single vote: remove from all other options first
+        message.pollData.options.forEach((opt) => {
+          opt.voters = opt.voters.filter((v) => v.toString() !== userId);
+        });
+      }
+
+      // Toggle vote on selected option
+      const voterIdx = option.voters.findIndex((v) => v.toString() === userId);
+      if (voterIdx >= 0) {
+        option.voters.splice(voterIdx, 1);
+      } else {
+        option.voters.push(userObjId);
+      }
+
+      message.markModified('pollData');
+      await message.save();
+
+      const updated = await this.messageModel.findById(data.messageId).lean().exec();
+
+      // Broadcast updated poll to room
+      this.server.to(data.conversationId).emit('poll:updated', updated);
+
+      return { success: true, message: updated };
+    } catch (error) {
+      this.logger.error('Poll vote error:', error);
+      return { success: false, error: 'Không thể bình chọn' };
     }
   }
 

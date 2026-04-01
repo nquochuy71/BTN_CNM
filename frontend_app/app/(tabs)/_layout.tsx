@@ -152,12 +152,17 @@ function CustomTabBar({ state, descriptors, navigation, colorScheme }: TabBarPro
 import * as SecureStore from 'expo-secure-store';
 import { chatDB } from '../../src/db/database';
 import { chatSocket, reactionSocket, socketCore } from '../../src/socket';
+import { postService } from '../../src/services/postService';
+import { userService } from '../../src/services/userService';
 import { useAuthStore } from '../../src/store/useAuthStore';
+import { useNotificationStore } from '../../src/store/useNotificationStore';
 import { unreadCountCache } from '../../src/utils/unreadCountCache';
 
 export default function TabsLayout() {
   const colorScheme = useColorScheme();
   const { user, isAuthenticated } = useAuthStore();
+  const addReactionNotification = useNotificationStore((state) => state.addReactionNotification);
+  const removeReactionNotification = useNotificationStore((state) => state.removeReactionNotification);
 
   useEffect(() => {
     const initializeApp = async () => {
@@ -201,6 +206,62 @@ export default function TabsLayout() {
       // reactionSocket.disconnect();
     };
   }, [isAuthenticated, user]);
+
+  useEffect(() => {
+    if (!user?._id) return;
+
+    const handleReactionUpdated = async (data: any) => {
+      if (data?.typeFactor !== 'POST') return;
+      if (data?.userId === user._id) return;
+
+      const postId = data?.factorId || data?.postId;
+      if (!postId) return;
+
+      if (data?.action === 'removed') {
+        removeReactionNotification({ postId, actorId: data.userId });
+        return;
+      }
+
+      if (data?.action !== 'added' && data?.action !== 'updated') return;
+
+      try {
+        const post = await postService.getOne(postId);
+        if (!post?.userId?._id || post.userId._id !== user._id) return;
+
+        if (data?.action === 'updated') {
+          removeReactionNotification({ postId, actorId: data.userId });
+        }
+
+        let actorName = 'Một người dùng';
+        let actorAvatar: string | undefined;
+
+        try {
+          const actor = await userService.getById(data.userId);
+          const fullName = `${actor?.firstName || ''} ${actor?.lastName || ''}`.trim();
+          actorName = fullName || actor?.fullname || actor?.username || actorName;
+          actorAvatar = actor?.avatar;
+        } catch {
+          // Keep fallback name/avatar when profile lookup fails.
+        }
+
+        addReactionNotification({
+          postId,
+          actorId: data.userId,
+          actorName,
+          actorAvatar,
+          reactionType: data.type || 'LIKE',
+          createdAt: new Date().toISOString(),
+        });
+      } catch {
+        // Ignore failures; notifications are best-effort realtime UI.
+      }
+    };
+
+    reactionSocket.onReactionUpdated(handleReactionUpdated);
+    return () => {
+      reactionSocket.offReactionUpdated(handleReactionUpdated);
+    };
+  }, [user?._id, addReactionNotification, removeReactionNotification]);
 
   return (
     <Tabs

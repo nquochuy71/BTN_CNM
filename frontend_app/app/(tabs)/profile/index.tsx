@@ -1,118 +1,419 @@
-import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Image, ScrollView, Platform, useColorScheme } from 'react-native';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  FlatList,
+  Image,
+  RefreshControl,
+  Share,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  ViewToken,
+  useColorScheme,
+  View,
+} from 'react-native';
 import { useRouter } from 'expo-router';
+import { useIsFocused } from '@react-navigation/native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useAuthStore } from '../../../src/store/useAuthStore';
-import { SearchHeader } from '@/src/components/common/SearchHeader';
+import { useAuthStore } from '@/src/store/useAuthStore';
+import { postService } from '@/src/services/postService';
+import { Post } from '@/src/types/post';
+import { PostItem } from '@/src/components/feed/PostItem';
 
-// Settings Menu Items
-const MENUS = [
-  {
-    group: 1,
-    items: [
-      { id: 'zCloud', icon: 'cloud-outline', iconColor: '#0084ff', title: 'zCloud', subtitle: 'Không gian lưu trữ dữ liệu trên đám mây', hasChevron: true },
-      { id: 'zStyle', icon: 'color-wand-outline', iconColor: '#0084ff', title: 'zStyle – Nổi bật trên Zalo', subtitle: 'Hình nền và nhạc cho cuộc gọi Zalo', hasChevron: true },
-    ]
-  },
-  {
-    group: 2,
-    items: [
-      { id: 'myDocs', icon: 'folder-outline', iconColor: '#0084ff', title: 'My Documents', subtitle: 'Lưu trữ các tin nhắn quan trọng', hasChevron: true },
-      { id: 'data', icon: 'pie-chart-outline', iconColor: '#0084ff', title: 'Dữ liệu trên máy', subtitle: 'Quản lý dữ liệu Zalo của bạn', hasChevron: true },
-      { id: 'qr', icon: 'qr-code-outline', iconColor: '#0084ff', title: 'Ví QR', subtitle: 'Lưu trữ và xuất trình các mã QR quan trọng', hasChevron: true },
-    ]
-  },
-  {
-    group: 3,
-    items: [
-      { id: 'security', icon: 'shield-checkmark-outline', iconColor: '#0084ff', title: 'Tài khoản và bảo mật', subtitle: undefined, hasChevron: true },
-      { id: 'privacy', icon: 'lock-closed-outline', iconColor: '#0084ff', title: 'Quyền riêng tư', subtitle: undefined, hasChevron: true },
-    ]
+const ITEMS_PER_PAGE = 10;
+
+type ProfileTab = 'posts' | 'saved' | 'interactions';
+
+const DEFAULT_AVATAR =
+  'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=400&h=400&fit=crop';
+
+const getStatNumber = (...values: unknown[]) => {
+  for (const value of values) {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return value;
+    }
   }
-];
+
+  return 0;
+};
 
 export default function ProfileScreen() {
   const router = useRouter();
+  const isProfileFocused = useIsFocused();
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
-  const insets = useSafeAreaInsets();
-  const { logout, user } = useAuthStore();
+  const { user } = useAuthStore();
 
-  const handleLogout = () => {
-    logout();
-    router.replace('/(auth)/login');
+  const [activeTab, setActiveTab] = useState<ProfileTab>('posts');
+  const [posts, setPosts] = useState<Post[]>([]);
+  const [page, setPage] = useState(1);
+  const [totalPosts, setTotalPosts] = useState(0);
+  const [hasMore, setHasMore] = useState(true);
+  const [loadingInitial, setLoadingInitial] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [activePostId, setActivePostId] = useState<string | null>(null);
+  const [isAvatarLoadFailed, setIsAvatarLoadFailed] = useState(false);
+
+  const isFetchingRef = useRef(false);
+  const viewabilityConfigRef = useRef({ itemVisiblePercentThreshold: 70 });
+  const onViewableItemsChangedRef = useRef(
+    ({ viewableItems }: { viewableItems: ViewToken[] }) => {
+      const firstVisible = viewableItems.find(
+        (entry) => entry.isViewable && entry.item && (entry.item as Post)._id
+      );
+      const nextActiveId = (firstVisible?.item as Post | undefined)?._id ?? null;
+      setActivePostId(nextActiveId);
+    }
+  );
+  const userId = user?._id;
+
+  const displayName = useMemo(() => {
+    const fromFirstLast = [user?.firstName, user?.lastName].filter(Boolean).join(' ').trim();
+    return fromFirstLast || user?.fullname || 'Người dùng';
+  }, [user?.firstName, user?.fullname, user?.lastName]);
+
+  const username = user?.username ? `@${user.username}` : '@unknown';
+  const bio = (user as any)?.bio;
+  const avatar = user?.avatar || DEFAULT_AVATAR;
+  const profileInitials = useMemo(() => {
+    const first = user?.firstName?.trim() || '';
+    const last = user?.lastName?.trim() || '';
+    const initials = `${first.charAt(0)}${last.charAt(0)}`.toUpperCase();
+    if (initials.trim()) {
+      return initials;
+    }
+
+    const fallback = user?.username?.trim() || user?.fullname?.trim() || 'U';
+    return fallback.slice(0, 2).toUpperCase();
+  }, [user?.firstName, user?.fullname, user?.lastName, user?.username]);
+
+  const followersCount = getStatNumber(
+    (user as any)?.followersCount,
+    (user as any)?.totalFollowers,
+    (user as any)?.followers?.length
+  );
+
+  const followingCount = getStatNumber(
+    (user as any)?.followingCount,
+    (user as any)?.totalFollowing,
+    (user as any)?.followings?.length
+  );
+
+  const loadPosts = useCallback(
+    async (nextPage: number, mode: 'initial' | 'refresh' | 'more' = 'initial') => {
+      if (!userId || isFetchingRef.current || activeTab !== 'posts') {
+        return;
+      }
+
+      isFetchingRef.current = true;
+
+      if (mode === 'initial') {
+        setLoadingInitial(true);
+      } else if (mode === 'refresh') {
+        setRefreshing(true);
+      } else {
+        setLoadingMore(true);
+      }
+
+      try {
+        setError(null);
+        const response = await postService.getByUserId(userId, nextPage, ITEMS_PER_PAGE);
+        const incomingPosts = response.data || [];
+
+        if (mode === 'more') {
+          setPosts((prevPosts) => {
+            const existingIds = new Set(prevPosts.map((post) => post._id));
+            const uniqueNewPosts = incomingPosts.filter((post) => !existingIds.has(post._id));
+            const mergedPosts = [...prevPosts, ...uniqueNewPosts];
+
+            if (!response.total) {
+              setTotalPosts(mergedPosts.length);
+            }
+
+            return mergedPosts;
+          });
+        } else {
+          setPosts(incomingPosts);
+          if (!response.total) {
+            setTotalPosts(incomingPosts.length);
+          }
+        }
+
+        if (response.total) {
+          setTotalPosts(response.total);
+        }
+
+        const totalPages =
+          response.totalPages > 0
+            ? response.totalPages
+            : Math.ceil((response.total || incomingPosts.length) / ITEMS_PER_PAGE);
+
+        setPage(response.page || nextPage);
+        setHasMore(nextPage < totalPages);
+      } catch (err: any) {
+        const errorMessage = err?.response?.data?.message || err?.message || 'Không thể tải bài viết.';
+        setError(errorMessage);
+      } finally {
+        if (mode === 'initial') {
+          setLoadingInitial(false);
+        } else if (mode === 'refresh') {
+          setRefreshing(false);
+        } else {
+          setLoadingMore(false);
+        }
+
+        isFetchingRef.current = false;
+      }
+    },
+    [activeTab, userId]
+  );
+
+  React.useEffect(() => {
+    if (!userId || activeTab !== 'posts') {
+      return;
+    }
+
+    void loadPosts(1, 'initial');
+  }, [activeTab, loadPosts, userId]);
+
+  React.useEffect(() => {
+    setIsAvatarLoadFailed(false);
+  }, [avatar]);
+
+  const handleRefresh = useCallback(() => {
+    void loadPosts(1, 'refresh');
+  }, [loadPosts]);
+
+  const handleLoadMore = useCallback(() => {
+    if (!hasMore || loadingMore || loadingInitial || activeTab !== 'posts') {
+      return;
+    }
+
+    void loadPosts(page + 1, 'more');
+  }, [activeTab, hasMore, loadPosts, loadingInitial, loadingMore, page]);
+
+  const handleShareProfile = useCallback(async () => {
+    try {
+      await Share.share({
+        message: `Xem trang cá nhân của ${displayName} (${username}) trên ứng dụng Zalo clone!`,
+      });
+    } catch {
+      // Ignore share cancellation and transient platform errors.
+    }
+  }, [displayName, username]);
+
+  const postCount = totalPosts || posts.length;
+
+  const renderTabs = () => {
+    const tabs: Array<{ key: ProfileTab; label: string; disabled?: boolean }> = [
+      { key: 'posts', label: 'Bài viết' },
+      { key: 'saved', label: 'Lưu', disabled: true },
+      { key: 'interactions', label: 'Tương tác', disabled: true },
+    ];
+
+    return (
+      <View style={styles.tabsContainer}>
+        {tabs.map((tab) => {
+          const isActive = tab.key === activeTab;
+
+          return (
+            <TouchableOpacity
+              key={tab.key}
+              activeOpacity={0.8}
+              disabled={tab.disabled}
+              onPress={() => setActiveTab(tab.key)}
+              style={[
+                styles.tabButton,
+                isActive && styles.tabButtonActive,
+                tab.disabled && styles.tabButtonDisabled,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.tabLabel,
+                  { color: isDark ? '#b8c2cc' : '#5a6673' },
+                  isActive && styles.tabLabelActive,
+                  tab.disabled && styles.tabLabelDisabled,
+                ]}
+              >
+                {tab.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    );
   };
 
-  const handleViewProfile = () => {
-    // Navigate to current user's profile timeline
-    router.push(`/(tabs)/user/${user?._id || 'me'}`);
+  const renderHeader = () => {
+    return (
+      <View style={styles.profileHeaderWrap}>
+        {!isAvatarLoadFailed ? (
+          <Image
+            source={{ uri: avatar }}
+            style={styles.avatar}
+            onError={() => setIsAvatarLoadFailed(true)}
+          />
+        ) : (
+          <View style={[styles.avatar, styles.avatarFallback]}>
+            <Text style={styles.avatarFallbackText}>{profileInitials}</Text>
+          </View>
+        )}
+
+        <Text style={[styles.nameText, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{displayName}</Text>
+        <Text style={[styles.usernameText, { color: isDark ? '#8fa3b8' : '#64748b' }]}>{username}</Text>
+
+        {bio ? <Text style={[styles.bioText, { color: isDark ? '#d7e0ea' : '#334155' }]}>{bio}</Text> : null}
+
+        <View style={styles.statsRow}>
+          <View style={styles.statItem}>
+            <Text style={[styles.statValue, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{followersCount}</Text>
+            <Text style={[styles.statLabel, { color: isDark ? '#8fa3b8' : '#64748b' }]}>Followers</Text>
+          </View>
+          <View style={[styles.statDivider, { backgroundColor: isDark ? '#27313d' : '#e2e8f0' }]} />
+          <View style={styles.statItem}>
+            <Text style={[styles.statValue, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{followingCount}</Text>
+            <Text style={[styles.statLabel, { color: isDark ? '#8fa3b8' : '#64748b' }]}>Following</Text>
+          </View>
+          <View style={[styles.statDivider, { backgroundColor: isDark ? '#27313d' : '#e2e8f0' }]} />
+          <View style={styles.statItem}>
+            <Text style={[styles.statValue, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{postCount}</Text>
+            <Text style={[styles.statLabel, { color: isDark ? '#8fa3b8' : '#64748b' }]}>Bài viết</Text>
+          </View>
+        </View>
+
+        <View style={styles.actionsRow}>
+          <TouchableOpacity
+            style={styles.primaryAction}
+            onPress={() => router.push('/(tabs)/profile/edit')}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="create-outline" size={18} color="#ffffff" />
+            <Text style={styles.primaryActionText}>Chỉnh sửa hồ sơ</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.iconAction, { borderColor: isDark ? '#334155' : '#cbd5e1' }]}
+            onPress={() => router.push('/(tabs)/profile/settings')}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="settings-outline" size={20} color={isDark ? '#e2e8f0' : '#1e293b'} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.iconAction, { borderColor: isDark ? '#334155' : '#cbd5e1' }]}
+            onPress={handleShareProfile}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="share-social-outline" size={20} color={isDark ? '#e2e8f0' : '#1e293b'} />
+          </TouchableOpacity>
+        </View>
+
+        {renderTabs()}
+      </View>
+    );
   };
 
-  const [searchText, setSearchText] = React.useState('');
+  const renderFooter = () => {
+    if (activeTab !== 'posts') {
+      return null;
+    }
+
+    if (!loadingMore) {
+      return <View style={styles.footerSpacing} />;
+    }
+
+    return (
+      <View style={styles.loadMoreWrap}>
+        <ActivityIndicator size="small" color="#1e7bfd" />
+      </View>
+    );
+  };
+
+  if (!userId) {
+    return (
+      <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#0a0f16' : '#f4f7fb' }]}>
+        <View style={styles.centerMessageWrap}>
+          <Text style={[styles.centerMessageText, { color: isDark ? '#d7e0ea' : '#334155' }]}>
+            Không tìm thấy thông tin người dùng. Vui lòng đăng nhập lại.
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (activeTab !== 'posts') {
+    return (
+      <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#0a0f16' : '#f4f7fb' }]}>
+        <FlatList
+          data={[]}
+          keyExtractor={(_, index) => `placeholder-${index}`}
+          renderItem={() => null}
+          ListHeaderComponent={renderHeader}
+          ListEmptyComponent={
+            <View style={styles.centerMessageWrap}>
+              <Text style={[styles.centerMessageText, { color: isDark ? '#d7e0ea' : '#334155' }]}>
+                Tính năng này sẽ được triển khai ở phase sau.
+              </Text>
+            </View>
+          }
+          contentContainerStyle={styles.listContentContainer}
+        />
+      </SafeAreaView>
+    );
+  }
 
   return (
-    <View style={[styles.container, { backgroundColor: isDark ? '#000' : '#f4f5f7' }]}>
-      {/* Header */}
-      <SearchHeader
-        searchText={searchText}
-        setSearchText={setSearchText}
-        rightAction={
-          <TouchableOpacity style={styles.settingsIcon} onPress={() => router.push('/(tabs)/profile/settings')}>
-            <Ionicons name="settings-outline" size={24} color="#fff" />
-          </TouchableOpacity>
-        }
-      />
-
-      <ScrollView contentContainerStyle={styles.contentContainer} showsVerticalScrollIndicator={false}>
-        {/* User Info Section */}
-        <TouchableOpacity 
-          style={[styles.userInfoCard, { backgroundColor: isDark ? '#1a1a1a' : '#fff' }]} 
-          activeOpacity={0.7}
-          onPress={handleViewProfile}
-        >
-          <View style={styles.avatarContainer}>
-            <Image 
-              source={{ uri: (user as any)?.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&h=200&fit=crop' }} 
-              style={styles.avatar} 
-            />
-          </View>
-          <View style={styles.userInfoText}>
-            <Text style={[styles.userName, { color: isDark ? '#fff' : '#000' }]}>{user?.fullname || 'Đăng Khoa'}</Text>
-            <Text style={[styles.userSub, { color: isDark ? '#aaa' : '#666' }]}>Xem trang cá nhân</Text>
-          </View>
-        </TouchableOpacity>
-
-        {/* Settings Lists */}
-        {MENUS.map((group, groupIdx) => (
-          <View key={group.group} style={styles.groupContainer}>
-            <View style={[styles.menuBlock, { backgroundColor: isDark ? '#1a1a1a' : '#fff' }]}>
-              {group.items.map((item, index) => (
-                <TouchableOpacity key={item.id} style={styles.menuItem}>
-                  <View style={styles.menuIconContainer}>
-                    <Ionicons name={item.icon as any} size={24} color={item.iconColor} />
-                  </View>
-                  <View style={[styles.menuTextContainer, index < group.items.length - 1 && { borderBottomColor: isDark ? '#333' : '#f0f0f0', borderBottomWidth: 1 }]}>
-                    <View style={styles.menuTitleBox}>
-                      <Text style={[styles.menuTitle, { color: isDark ? '#fff' : '#000' }]}>{item.title}</Text>
-                      {item.subtitle && <Text style={[styles.menuSubtitle, { color: isDark ? '#aaa' : '#777' }]}>{item.subtitle}</Text>}
-                    </View>
-                    {item.hasChevron && <Ionicons name="chevron-forward" size={20} color={isDark ? '#666' : '#ccc'} />}
-                  </View>
-                </TouchableOpacity>
-              ))}
+    <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#0a0f16' : '#f4f7fb' }]}>
+      <FlatList
+        data={posts}
+        keyExtractor={(item, index) => `${item._id}-${index}`}
+        renderItem={({ item }) => (
+          <PostItem
+            post={item}
+            shouldAutoPlay={isProfileFocused && activePostId === item._id}
+          />
+        )}
+        onViewableItemsChanged={onViewableItemsChangedRef.current}
+        viewabilityConfig={viewabilityConfigRef.current}
+        ListHeaderComponent={renderHeader}
+        ListEmptyComponent={
+          loadingInitial ? (
+            <View style={styles.centerMessageWrap}>
+              <ActivityIndicator size="small" color="#1e7bfd" />
             </View>
-          </View>
-        ))}
-
-        {/* Logout Button */}
-        <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
-          <Text style={styles.logoutText}>Đăng xuất</Text>
-        </TouchableOpacity>
-
-        <View style={{ height: 40 }} />
-      </ScrollView>
-    </View>
+          ) : error ? (
+            <View style={styles.centerMessageWrap}>
+              <Text style={[styles.errorText, { color: isDark ? '#fda4af' : '#e11d48' }]}>{error}</Text>
+              <TouchableOpacity style={styles.retryButton} onPress={() => void loadPosts(1, 'initial')}>
+                <Text style={styles.retryButtonText}>Thử lại</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <View style={styles.centerMessageWrap}>
+              <Text style={[styles.centerMessageText, { color: isDark ? '#d7e0ea' : '#334155' }]}>
+                Bạn chưa có bài viết nào.
+              </Text>
+            </View>
+          )
+        }
+        ListFooterComponent={renderFooter}
+        contentContainerStyle={styles.listContentContainer}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={handleRefresh}
+            tintColor={isDark ? '#d7e0ea' : '#334155'}
+          />
+        }
+        onEndReachedThreshold={0.25}
+        onEndReached={handleLoadMore}
+      />
+    </SafeAreaView>
   );
 }
 
@@ -120,107 +421,163 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  listContentContainer: {
+    paddingBottom: 24,
+  },
+  profileHeaderWrap: {
     paddingHorizontal: 16,
-    paddingBottom: 12,
-  },
-  searchBar: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    marginRight: 16,
-  },
-  searchText: {
-    color: '#fff',
-    fontSize: 15,
-    marginLeft: 8,
-  },
-  settingsIcon: {
-    padding: 4,
-  },
-  contentContainer: {
-    flexGrow: 1,
-  },
-  userInfoCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 16,
-    marginBottom: 8,
-  },
-  avatarContainer: {
-    position: 'relative',
-    marginRight: 12,
+    paddingTop: 8,
+    paddingBottom: 8,
   },
   avatar: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
+    width: 106,
+    height: 106,
+    borderRadius: 53,
+    alignSelf: 'center',
+    marginBottom: 12,
   },
-  userInfoText: {
-    flex: 1,
+  avatarFallback: {
+    alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: '#1e7bfd',
   },
-  userName: {
-    fontSize: 18,
-    fontWeight: '500',
-    marginBottom: 4,
+  avatarFallbackText: {
+    color: '#ffffff',
+    fontSize: 32,
+    fontWeight: '800',
+    letterSpacing: 0.5,
   },
-  userSub: {
+  nameText: {
+    textAlign: 'center',
+    fontSize: 22,
+    fontWeight: '800',
+  },
+  usernameText: {
+    textAlign: 'center',
+    marginTop: 4,
     fontSize: 14,
+    fontWeight: '600',
   },
-  groupContainer: {
-    marginBottom: 8,
+  bioText: {
+    textAlign: 'center',
+    marginTop: 10,
+    fontSize: 14,
+    lineHeight: 20,
   },
-  menuBlock: {
-    paddingLeft: 16,
-  },
-  menuItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  menuIconContainer: {
-    marginRight: 16,
-    width: 24,
-    alignItems: 'center',
-  },
-  menuTextContainer: {
-    flex: 1,
+  statsRow: {
+    marginTop: 16,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 14,
-    paddingRight: 16,
   },
-  menuTitleBox: {
+  statItem: {
     flex: 1,
+    alignItems: 'center',
+  },
+  statValue: {
+    fontSize: 20,
+    fontWeight: '800',
+  },
+  statLabel: {
+    marginTop: 2,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  statDivider: {
+    width: 1,
+    height: 32,
+    marginHorizontal: 2,
+  },
+  actionsRow: {
+    marginTop: 18,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  primaryAction: {
+    flex: 1,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: '#1e7bfd',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 8,
+  },
+  primaryActionText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  iconAction: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
     justifyContent: 'center',
   },
-  menuTitle: {
-    fontSize: 16,
+  tabsContainer: {
+    marginTop: 12,
+    flexDirection: 'row',
+    gap: 8,
   },
-  menuSubtitle: {
-    fontSize: 13,
-    marginTop: 4,
-  },
-  logoutButton: {
-    marginHorizontal: 16,
-    marginTop: 20,
-    paddingVertical: 14,
-    backgroundColor: '#fff',
-    borderRadius: 8,
+  tabButton: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 10,
     alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#ffd6d6',
+    backgroundColor: '#dbe7f5',
   },
-  logoutText: {
-    color: '#ff4d4f',
-    fontSize: 16,
-    fontWeight: '500',
+  tabButtonActive: {
+    backgroundColor: '#1e7bfd',
+  },
+  tabButtonDisabled: {
+    opacity: 0.5,
+  },
+  tabLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  tabLabelActive: {
+    color: '#ffffff',
+  },
+  tabLabelDisabled: {
+    color: '#90a4b8',
+  },
+  centerMessageWrap: {
+    paddingHorizontal: 24,
+    paddingVertical: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  centerMessageText: {
+    textAlign: 'center',
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  errorText: {
+    textAlign: 'center',
+    fontSize: 14,
+    marginBottom: 12,
+  },
+  retryButton: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: '#1e7bfd',
+  },
+  retryButtonText: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  loadMoreWrap: {
+    paddingVertical: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  footerSpacing: {
+    height: 20,
   },
 });

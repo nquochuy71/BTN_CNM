@@ -78,10 +78,13 @@ export const SocketProvider = ({ children }: { children: ReactNode }) => {
       console.log("💬 Chat socket connected:", socketIo.id);
       setIsConnected(true);
 
-      // Setup online status listener ONCE when connected
+      // Setup online status listeners ONCE, but always refresh online users list
       if (!onlineListenerSetup.current) {
         onlineListenerSetup.current = true;
         setupOnlineStatusListeners(socketIo);
+      } else {
+        // On reconnect, refresh online users list
+        refreshOnlineUsers(socketIo);
       }
     });
 
@@ -136,18 +139,23 @@ function setupOnlineStatusListeners(socket: Socket) {
 
   // Listen for user online
   socket.on('user:online', (data: { userId: string; status: string }) => {
-    store.updateFromSocket({ userId: data.userId, status: data.status });
+    useOnlineStatusStore.getState().updateFromSocket({ userId: data.userId, status: data.status });
   });
 
   // Listen for user offline
   socket.on('user:offline', (data: { userId: string; status: string; lastActive?: Date }) => {
-    store.updateFromSocket({ userId: data.userId, status: data.status, lastActive: data.lastActive });
+    useOnlineStatusStore.getState().updateFromSocket({ userId: data.userId, status: data.status, lastActive: data.lastActive });
   });
 
   // Request current online users list
+  refreshOnlineUsers(socket);
+}
+
+// Refresh online users list (called on connect/reconnect)
+function refreshOnlineUsers(socket: Socket) {
   socket.emit('users:online', {}, (response: { onlineUsers: string[] }) => {
     if (response?.onlineUsers) {
-      store.setOnlineUsers(response.onlineUsers);
+      useOnlineStatusStore.getState().setOnlineUsers(response.onlineUsers);
     }
   });
 }

@@ -14,6 +14,7 @@ export enum MessageType {
   STORY_REPLY = 'STORY_REPLY', // Trả lời story
   CHATBOT = 'CHATBOT', // Tin nhắn từ AI chatbot
   CALL = 'CALL', // Cuộc gọi (voice/video call log)
+  POLL = 'POLL', // Bình chọn (poll/vote)
 }
 
 export enum CallStatus {
@@ -122,6 +123,34 @@ export class Message {
     callType: 'video' | 'audio';
     callStatus: 'MISSED' | 'CANCELLED' | 'REJECTED' | 'ENDED';
     callDuration?: number;
+  };
+
+  // Poll data (cho type=POLL)
+  @Prop({
+    type: {
+      question: String,
+      options: [
+        {
+          id: String,
+          text: String,
+          voters: [{ type: Types.ObjectId, ref: 'Account' }],
+        },
+      ],
+      allowMultiple: { type: Boolean, default: false },
+      isAnonymous: { type: Boolean, default: false },
+      closedAt: Date,
+    },
+  })
+  pollData?: {
+    question: string;
+    options: {
+      id: string;
+      text: string;
+      voters: Types.ObjectId[];
+    }[];
+    allowMultiple?: boolean;
+    isAnonymous?: boolean;
+    closedAt?: Date;
   };
 
   @Prop({ type: String, enum: MessageStatus, default: MessageStatus.SENT })

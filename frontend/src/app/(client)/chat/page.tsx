@@ -17,7 +17,8 @@ import IncomingCallModal from "@/components/call/IncomingCallModal";
 import VideoCallDialog from "@/components/call/VideoCallDialog";
 import GroupCallDialog from "@/components/call/GroupCallDialog";
 import { useRouter } from "next/navigation";
-import LeftNavigationSidebar from "@/components/chats/LeftNavigationSidebar";
+import LeftNavigationSidebar, { SidebarMode } from "@/components/chats/LeftNavigationSidebar";
+import ContactsSidebar from "@/components/chats/ContactsSidebar";
 
 interface SelectedConversation {
     _id: string;
@@ -61,6 +62,7 @@ export default function ChatPage() {
     const user = useAuthStore((state) => state.user);
     const router = useRouter();
     const [selectedConversation, setSelectConversation] = useState<SelectedConversation | null>(null);
+    const [sidebarMode, setSidebarMode] = useState<SidebarMode>("chat");
     const { socketChat, socketCall } = useSocket();
     const queryClient = useQueryClient();
     const [callDialogOpen, setCallDialogOpen] = useState(false);
@@ -739,7 +741,7 @@ export default function ChatPage() {
     return (
         <>
             {/* Left Navigation Sidebar */}
-            <LeftNavigationSidebar />
+            <LeftNavigationSidebar mode={sidebarMode} onModeChange={setSidebarMode} />
 
             <Box
                 suppressHydrationWarning
@@ -750,22 +752,29 @@ export default function ChatPage() {
                     bgcolor: "#f0f2f5",
                     overflow: "hidden",
                     position: "relative",
-                    pl: "60px", // Padding left để tránh bị che bởi fixed sidebar
+                    pl: "64px", // Padding left để tránh bị che bởi fixed sidebar
                 }}
             >
-                {/* Sidebar */}
-                <ChatSidebar
-                    conversations={listConversation?.data || []}
-                    isLoading={isLoadingConversations}
-                    selectedConversationId={selectedConversation?._id}
-                    onSelectConversation={(conv) => {
-                        setSelectConversation(conv);
-                        router.push(`/chat/${conv._id}`);
-                    }}
-                />
+                {/* Sidebar - switch between Chat and Contacts */}
+                {sidebarMode === "chat" ? (
+                    <ChatSidebar
+                        conversations={listConversation?.data || []}
+                        isLoading={isLoadingConversations}
+                        selectedConversationId={selectedConversation?._id}
+                        onSelectConversation={(conv) => {
+                            setSelectConversation(conv);
+                            router.push(`/chat/${conv._id}`);
+                        }}
+                    />
+                ) : (
+                    <ContactsSidebar
+                        conversations={listConversation?.data || []}
+                        isLoadingConversations={isLoadingConversations}
+                    />
+                )}
 
-                {/* Main Chat Area */}
-                {selectedConversation ? (
+                {/* Main Chat Area - only show in chat mode */}
+                {sidebarMode === "chat" && (selectedConversation ? (
                     <AreaChatMessages
                         selectedConversation={selectedConversation}
                         userId={user?.id || ""}
@@ -812,7 +821,7 @@ export default function ChatPage() {
                         </Box>
                     </Box>
 
-                )}
+                ))}
                 <VideoCallDialog
                     open={callDialogOpen}
                     onClose={() => setCallDialogOpen(false)}
