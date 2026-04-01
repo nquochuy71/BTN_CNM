@@ -1,4 +1,5 @@
 *.yml
+!docker-compose.yml
 
 #redis_data
 

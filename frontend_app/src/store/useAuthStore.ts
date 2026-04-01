@@ -110,14 +110,23 @@ export const useAuthStore = create<AuthState>((set) => ({
             chatSocket.disconnect();
 
             // ✅ Wait cho database queue xong trước khi logout
-            // Đảm bảo tất cả pending writes hoàn thành
-            const queueEmpty = await chatDB.waitQueueUntilEmpty(5000); // 5s timeout
+            const queueEmpty = await chatDB.waitQueueUntilEmpty(5000);
             if (!queueEmpty) {
                 console.warn('[AuthStore] Database queue did not empty within 5s, but continuing logout');
             }
 
             // Clear queue để release resources
             chatDB.clearQueue();
+
+            // ✅ Gọi backend xóa Redis session
+            const sessionId = await SecureStore.getItemAsync('session_id');
+            if (sessionId) {
+                try {
+                    await authService.logout(sessionId);
+                } catch (e) {
+                    console.warn('[AuthStore] Backend logout failed:', e);
+                }
+            }
 
             // Xóa tokens
             await SecureStore.deleteItemAsync('access_token');

@@ -12,6 +12,7 @@ const ms = require('ms');
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new (require('@nestjs/common').Logger)('AuthService');
   constructor(
     private accountService: AccountService,
     private jwtService: JwtService,
@@ -53,16 +54,22 @@ export class AuthService {
       _id: sessionId,
     };
 
+    const accessExpire = this.configService.get<string>('JWT_ACCESS_EXPIRE');
+    const refreshExpire = this.configService.get<string>('JWT_REFRESH_EXPIRE');
+
     const access_token = this.createAccessToken(payload);
 
     const refresh_token = this.jwtService.sign(payload, {
       secret: this.configService.get<string>('JWT_REFRESH_TOKEN_SECRET'),
-      expiresIn: ms(this.configService.get<string>('JWT_REFRESH_EXPIRE')),
+      expiresIn: Math.floor(ms(refreshExpire) / 1000),  // ms → seconds
     });
 
     // Lưu refresh token vào Redis với key = "session:{userId}"
-    const refreshTTL = Math.floor(ms(this.configService.get<string>('JWT_REFRESH_EXPIRE')) / 1000);
+    const refreshTTL = Math.floor(ms(refreshExpire) / 1000);
     await this.redisService.setSession(sessionId, refresh_token, refreshTTL);
+
+    this.logger.log(`🔑 [LOGIN] user=${payload.username} sessionId=${sessionId}`);
+    this.logger.log(`🔑 [LOGIN] access_token TTL=${accessExpire}, refresh TTL=${refreshExpire} (${refreshTTL}s)`);
 
     return {
       access_token,
@@ -111,11 +118,14 @@ export class AuthService {
 
   // Refresh token bằng sessionId (lấy refresh từ Redis)
   processNewToken = async (sessionId: string, response: Response) => {
+    this.logger.log(`🔄 [REFRESH] Received refresh request for sessionId=${sessionId}`);
     try {
       const refreshToken = await this.redisService.getSession(sessionId);
       if (!refreshToken) {
+        this.logger.warn(`🔄 [REFRESH] ❌ Session not found in Redis: ${sessionId}`);
         throw new BadRequestException('Session không tồn tại hoặc đã hết hạn');
       }
+      this.logger.log(`🔄 [REFRESH] ✅ Found session in Redis for ${sessionId}`);
 
       const detailPayload = this.jwtService.verify(refreshToken, {
         secret: this.configService.get<string>('JWT_REFRESH_TOKEN_SECRET'),
@@ -123,6 +133,7 @@ export class AuthService {
 
       const account = (await this.accountService.findByUsername(detailPayload.username)) as Account;
       if (!account) {
+        this.logger.warn(`🔄 [REFRESH] ❌ Account not found: ${detailPayload.username}`);
         throw new BadRequestException('Tài khoản không tồn tại');
       }
 
@@ -138,16 +149,19 @@ export class AuthService {
       };
 
       const access_token = this.createAccessToken(payload);
+      this.logger.log(`🔄 [REFRESH] ✅ New access_token issued for user=${payload.username}`);
       return { access_token, payload: { ...payload } };
     } catch (err) {
+      this.logger.error(`🔄 [REFRESH] ❌ Failed for sessionId=${sessionId}: ${err?.message || err}`);
       throw new BadRequestException('Session không hợp lệ hoặc đã hết hạn');
     }
   };
 
   createAccessToken = (payload: any) => {
+    const expiresIn = this.configService.get<string>('JWT_ACCESS_EXPIRE');
     const access_token = this.jwtService.sign(payload, {
       secret: this.configService.get<string>('JWT_ACCESS_TOKEN_SECRET'),
-      expiresIn: ms(this.configService.get<string>('JWT_ACCESS_EXPIRE')),
+      expiresIn: Math.floor(ms(expiresIn) / 1000),  // ms → seconds: "30s" → 30
     });
     return access_token;
   };
@@ -164,9 +178,11 @@ export class AuthService {
   };
 
   async logout(sessionId: string, response: Response) {
+    this.logger.log(`🚪 [LOGOUT] sessionId=${sessionId}`);
     // Xóa session trong Redis
     if (sessionId) {
       await this.redisService.deleteSession(sessionId);
+      this.logger.log(`🚪 [LOGOUT] ✅ Redis session deleted: ${sessionId}`);
     }
     response.clearCookie('refresh_token');
     return { message: 'Đăng xuất thành công' };
@@ -176,44 +192,73 @@ export class AuthService {
 
   async generateQRSession(): Promise<string> {
     const uuid = uuidv4();
+    this.logger.log(`📱 [QR_LOGIN] 1. Web generating new QR session: ${uuid}`);
     await this.redisService.setQRSession(uuid, { status: 'PENDING' }, 120);
     return uuid;
   }
 
-  async getQRStatus(uuid: string): Promise<{ status: string; userId?: string } | null> {
-    return this.redisService.getQRSession(uuid);
+  async getQRStatus(uuid: string): Promise<{ status: string; userId?: string; secureUuid?: string } | null> {
+    const session = await this.redisService.getQRSession(uuid);
+    this.logger.log(`📱 [QR_LOGIN] 2. Web polling status for ${uuid}: ${JSON.stringify(session)}`);
+    return session;
   }
 
-  async confirmQRLogin(uuid: string, userId: string, response: Response) {
+  async scanQRSession(uuid: string, userId: string) {
+    this.logger.log(`📱 [QR_LOGIN] 2.5. Mobile user=${userId} SCANNING QR 1: uuid=${uuid}`);
     const session = await this.redisService.getQRSession(uuid);
     if (!session || session.status !== 'PENDING') {
+      this.logger.error(`📱 [QR_LOGIN] ❌ Scan failed for ${uuid}: session=${JSON.stringify(session)}`);
       throw new BadRequestException('QR đã hết hạn hoặc không hợp lệ');
     }
 
-    // Lấy thông tin account
+    // Sinh ra mã bảo mật cho QR 2
+    const secureUuid = uuidv4();
+    await this.redisService.setQRSession(secureUuid, { status: 'PENDING_SECURE', originalUuid: uuid }, 15);
+    
+    // Cập nhật QR 1 để Web nhận tín hiệu
+    await this.redisService.setQRSession(uuid, { status: 'SCANNED', userId, secureUuid }, 15);
+    this.logger.log(`📱 [QR_LOGIN] ✅ QR 1 ${uuid} scanned! Generated secure QR: ${secureUuid}`);
+
+    return { success: true, secureUuid };
+  }
+
+  async confirmQRLogin(uuid: string, userId: string, response: Response) {
+    this.logger.log(`📱 [QR_LOGIN] 3. Mobile user=${userId} confirming QR uuid=${uuid}`);
+    const session = await this.redisService.getQRSession(uuid);
+    // Hỗ trợ luồng chuẩn: Mã quét là mã PENDING_SECURE (Lần 2)
+    if (!session || (session.status !== 'PENDING_SECURE' && session.status !== 'PENDING')) {
+      this.logger.error(`📱 [QR_LOGIN] ❌ Confirm failed for ${uuid}: session=${JSON.stringify(session)}`);
+      throw new BadRequestException('QR đã hết hạn hoặc không hợp lệ');
+    }
+
     const account = await this.accountService.findOne(userId);
     if (!account) {
+      this.logger.error(`📱 [QR_LOGIN] ❌ Account not found: ${userId}`);
       throw new BadRequestException('Tài khoản không tồn tại');
     }
 
-    // Update QR session status = CONFIRMED + lưu userId
     await this.redisService.setQRSession(uuid, { status: 'CONFIRMED', userId }, 60);
+    this.logger.log(`📱 [QR_LOGIN] ✅ QR ${uuid} confirmed successfully!`);
 
     return { success: true };
   }
 
   async loginByQR(uuid: string, response: Response) {
+    this.logger.log(`📱 [QR_LOGIN] 4. Web attempting to login with QR uuid=${uuid}`);
     const session = await this.redisService.getQRSession(uuid);
     if (!session || session.status !== 'CONFIRMED' || !session.userId) {
+      this.logger.error(`📱 [QR_LOGIN] ❌ Login failed for ${uuid}: status=${JSON.stringify(session)}`);
       throw new BadRequestException('QR chưa được xác nhận');
     }
 
     const account = await this.accountService.findOne(session.userId) as unknown as Account;
     if (!account) {
+      this.logger.error(`📱 [QR_LOGIN] ❌ Account not found for userId=${session.userId}`);
       throw new BadRequestException('Tài khoản không tồn tại');
     }
 
     // Xóa QR session
+    this.logger.log(`📱 [QR_LOGIN] ✅ Web successfully logged in. Deleting QR session ${uuid}.`);
     await this.redisService.deleteQRSession(uuid);
 
     return this.login(account, response);

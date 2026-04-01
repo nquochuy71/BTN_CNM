@@ -40,13 +40,13 @@ class AuthService {
     }
 
     // QR Login
-    async generateQR(): Promise<{ uuid: string }> {
-        const response = await axios.get("/auth/qr/generate");
+    async generateQR(): Promise<APIResponse<{ uuid: string }>> {
+        const response = await axios.get<APIResponse<{ uuid: string }>>("/auth/qr/generate");
         return response.data;
     }
 
-    async getQRStatus(uuid: string): Promise<{ status: string; userId?: string }> {
-        const response = await axios.get(`/auth/qr/status/${uuid}`);
+    async getQRStatus(uuid: string): Promise<APIResponse<{ status: string; userId?: string }>> {
+        const response = await axios.get<APIResponse<{ status: string; userId?: string }>>(`/auth/qr/status/${uuid}`);
         return response.data;
     }
 

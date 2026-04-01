@@ -46,14 +46,14 @@ axiosClient.interceptors.response.use(
       originalRequest._retry = true;
 
       try {
-        const refreshToken = await SecureStore.getItemAsync("refresh_token");
-        if (!refreshToken) {
-          throw new Error("No refresh token");
+        const sessionId = await SecureStore.getItemAsync("session_id");
+        if (!sessionId) {
+          throw new Error("No session_id");
         }
 
-        // Call backend to refresh
+        // Call backend to refresh with sessionId
         const res = await axios.post(`${BASE_URL}/auth/refresh-token`, {
-          refreshToken,
+          sessionId,
         }, {
           timeout: 10000,
         });
@@ -69,7 +69,7 @@ axiosClient.interceptors.response.use(
       } catch (refreshError) {
         // If refresh fails, user must login again
         await SecureStore.deleteItemAsync("access_token");
-        await SecureStore.deleteItemAsync("refresh_token");
+        await SecureStore.deleteItemAsync("session_id");
 
         // Call logout in Zustand auth store
         try {

@@ -72,6 +72,15 @@ export default function RootLayout() {
           }}
         />
 
+        {/* QR Scan Modal Screen */}
+        <Stack.Screen 
+          name="qr-scan" 
+          options={{ 
+            headerShown: false,
+            presentation: 'fullScreenModal' 
+          }} 
+        />
+
         {/* 404 Not Found */}
         <Stack.Screen name="+not-found" />
       </Stack>
