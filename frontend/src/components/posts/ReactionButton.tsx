@@ -31,8 +31,6 @@ export default function ReactionButton({ post, initialTotalReacts = 0, variant =
     const isDark = theme.palette.mode === 'dark';
     const hoverBg = isDark ? 'rgba(255,255,255,0.1)' : '#f0f2f5';
 
-    console.log('Rendering ReactionButton for post:', post);
-
     // Use selectors to get specific post reaction state - ensures re-render on change
     const userReaction = useReactionStore(state => state.postReactions[post._id]?.userReaction);
     const totalReacts = useReactionStore(state => state.postReactions[post._id]?.totalReacts);
@@ -67,10 +65,11 @@ export default function ReactionButton({ post, initialTotalReacts = 0, variant =
             action: string;
             type: ReactionType;
             totalReacts: number;
+            topReactions?: { type: StoreReactionType; count: number }[];
         }) => {
             if (data.postId === post._id) {
-                // Server is authoritative for totalReacts
-                setFromServer(post._id, data.totalReacts);
+                // Server is authoritative for totalReacts and topReactions
+                setFromServer(post._id, data.totalReacts, data.topReactions);
             }
         };
 
@@ -80,10 +79,11 @@ export default function ReactionButton({ post, initialTotalReacts = 0, variant =
             postId: string;
             action: string;
             totalReacts: number;
+            topReactions?: { type: StoreReactionType; count: number }[];
         }) => {
             if (data.postId === post._id && data.success) {
-                // Server confirmed - use authoritative count
-                setFromServer(post._id, data.totalReacts);
+                // Server confirmed - use authoritative count and topReactions
+                setFromServer(post._id, data.totalReacts, data.topReactions);
             }
         };
 
@@ -132,6 +132,7 @@ export default function ReactionButton({ post, initialTotalReacts = 0, variant =
         const currentState = useReactionStore.getState().postReactions[post._id];
         const currentReaction = currentState?.userReaction;
         const currentTotal = currentState?.totalReacts ?? initialTotalReacts;
+        const currentTopReactions = currentState?.topReactions ?? post.topReactions ?? [];
 
         // Calculate new state
         let newReaction: StoreReactionType | null;
@@ -151,10 +152,36 @@ export default function ReactionButton({ post, initialTotalReacts = 0, variant =
             newTotal = currentTotal;
         }
 
+        // Optimistically calculate new topReactions
+        const topMap = new Map<string, number>();
+        currentTopReactions.forEach((r: { type: string; count: number }) => topMap.set(r.type, r.count));
+
+        // Decrement old reaction if changing or removing
+        if (currentReaction) {
+            const oldCount = topMap.get(currentReaction) ?? 1;
+            if (oldCount <= 1) {
+                topMap.delete(currentReaction);
+            } else {
+                topMap.set(currentReaction, oldCount - 1);
+            }
+        }
+
+        // Increment new reaction if adding or changing
+        if (newReaction) {
+            topMap.set(newReaction, (topMap.get(newReaction) ?? 0) + 1);
+        }
+
+        // Sort by count descending and take top 3
+        const newTopReactions = Array.from(topMap.entries())
+            .map(([t, count]) => ({ type: t as StoreReactionType, count }))
+            .sort((a, b) => b.count - a.count)
+            .slice(0, 3);
+
         // Update global store immediately (optimistic) - marks hasLocalUpdate = true
         setPostReaction(post._id, {
             userReaction: newReaction,
-            totalReacts: newTotal
+            totalReacts: newTotal,
+            topReactions: newTopReactions
         });
 
         // Cancel previous debounce
@@ -168,7 +195,7 @@ export default function ReactionButton({ post, initialTotalReacts = 0, variant =
                 socketReaction.emit('reaction:toggle', { postId: post._id, type });
             }
         }, 400);
-    }, [post._id, socketReaction, setPostReaction, initialTotalReacts]);
+    }, [post._id, post.topReactions, socketReaction, setPostReaction, initialTotalReacts]);
 
     const handleClick = () => {
         handleReactionSelect("LIKE");

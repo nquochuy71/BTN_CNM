@@ -16,7 +16,8 @@ import IncomingCallModal from "@/components/call/IncomingCallModal";
 import VideoCallDialog from "@/components/call/VideoCallDialog";
 import GroupCallDialog from "@/components/call/GroupCallDialog";
 import { useParams, useRouter } from "next/navigation";
-import LeftNavigationSidebar from "@/components/chats/LeftNavigationSidebar";
+import LeftNavigationSidebar, { SidebarMode } from "@/components/chats/LeftNavigationSidebar";
+import ContactsSidebar from "@/components/chats/ContactsSidebar";
 import { toast } from "sonner";
 
 interface SelectedConversation {
@@ -64,6 +65,7 @@ export default function ChatWithIdPage() {
   const conversationId = params.conversationId as string;
 
   const [selectedConversation, setSelectConversation] = useState<SelectedConversation | null>(null);
+  const [sidebarMode, setSidebarMode] = useState<SidebarMode>("chat");
   const { socketChat, socketCall } = useSocket();
   const queryClient = useQueryClient();
   const [callDialogOpen, setCallDialogOpen] = useState(false);
@@ -129,6 +131,35 @@ export default function ChatWithIdPage() {
           creator: conversation.creator,
           groupName: conversation.nickname || 'Nhóm chat',
           settings: conversation.settings,
+          participants: conversation.participants.map(p => ({
+            user: {
+              _id: p.user._id,
+              avatar: p.user.avatar,
+              firstName: p.user.firstName,
+              lastName: p.user.lastName,
+              username: p.user.username || '',
+            },
+            isAdmin: p.isAdmin,
+            isPinned: p.isPinned,
+            isMuted: p.isMuted,
+            nickname: p.nickname,
+            joinedAt: p.joinedAt,
+            leftAt: p.leftAt,
+            kickedAt: p.kickedAt,
+          })),
+        });
+      } else if (conversation.type === 'ALONE') {
+        // ALONE conversation (My Document)
+        setSelectConversation({
+          _id: conversation._id,
+          fullName: 'My Document',
+          avatar: '',
+          status: 'offline',
+          otherId: '',
+          quickReaction: conversation.quickReaction,
+          isMuted: myParticipant?.isMuted,
+          theme: conversation.theme,
+          type: 'DIRECT',
           participants: conversation.participants.map(p => ({
             user: {
               _id: p.user._id,
@@ -774,7 +805,7 @@ export default function ChatWithIdPage() {
   return (
     <>
       {/* Left Navigation Sidebar */}
-      <LeftNavigationSidebar />
+      <LeftNavigationSidebar mode={sidebarMode} onModeChange={setSidebarMode} />
 
       <Box
         suppressHydrationWarning
@@ -785,19 +816,26 @@ export default function ChatWithIdPage() {
           bgcolor: "#f0f2f5",
           overflow: "hidden",
           position: "relative",
-          pl: "60px", // Padding left để tránh bị che bởi fixed sidebar
+          pl: "64px", // Padding left để tránh bị che bởi fixed sidebar
         }}
       >
-        {/* Sidebar */}
-        <ChatSidebar
-          conversations={listConversation?.data || []}
-          isLoading={isLoadingConversations}
-          selectedConversationId={selectedConversation?._id}
-          onSelectConversation={handleSelectConversation}
-        />
+        {/* Sidebar - switch between Chat and Contacts */}
+        {sidebarMode === "chat" ? (
+          <ChatSidebar
+            conversations={listConversation?.data || []}
+            isLoading={isLoadingConversations}
+            selectedConversationId={selectedConversation?._id}
+            onSelectConversation={handleSelectConversation}
+          />
+        ) : (
+          <ContactsSidebar
+            conversations={listConversation?.data || []}
+            isLoadingConversations={isLoadingConversations}
+          />
+        )}
 
-        {/* Main Chat Area */}
-        {selectedConversation ? (
+        {/* Main Chat Area - only show in chat mode */}
+        {sidebarMode === "chat" && (selectedConversation ? (
           <AreaChatMessages
             selectedConversation={selectedConversation}
             userId={user?.id || ""}
@@ -843,7 +881,7 @@ export default function ChatWithIdPage() {
               </p>
             </Box>
           </Box>
-        )}
+        ))}
 
         <VideoCallDialog
           open={callDialogOpen}
