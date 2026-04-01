@@ -9,6 +9,7 @@ export default function PostLayout() {
       }}
     >
       <Stack.Screen name="create" />
+      <Stack.Screen name="[postId]/edit" />
     </Stack>
   );
 }

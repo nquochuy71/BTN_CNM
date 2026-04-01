@@ -25,9 +25,28 @@ export class AccountService {
   }
 
   async create(createAccountDto: CreateAccountDto) {
-    const usernameExist = await this.accountModel.findOne({ username: createAccountDto.username });
-    if (usernameExist) {
-      throw new BadRequestException('User name này đã tồn tại trong hệ thống');
+    // Check unique phone
+    if (createAccountDto.phone) {
+      const phoneExist = await this.accountModel.findOne({ phone: createAccountDto.phone });
+      if (phoneExist) {
+        throw new BadRequestException('Số điện thoại này đã được sử dụng');
+      }
+    }
+
+    // Check unique email
+    if (createAccountDto.email) {
+      const emailExist = await this.accountModel.findOne({ email: createAccountDto.email });
+      if (emailExist) {
+        throw new BadRequestException('Email này đã được sử dụng');
+      }
+    }
+
+    // Check unique username (nếu có)
+    if (createAccountDto.username) {
+      const usernameExist = await this.accountModel.findOne({ username: createAccountDto.username });
+      if (usernameExist) {
+        throw new BadRequestException('Username này đã tồn tại trong hệ thống');
+      }
     }
 
     let hashedPassword: string = '';
@@ -150,6 +169,12 @@ export class AccountService {
   async findByUsername(username: string) {
     return await this.accountModel
       .findOne({ username: username })
+      .select('-accessToken -resetPasswordToken -resetPasswordExpires');
+  }
+
+  async findByPhone(phone: string) {
+    return await this.accountModel
+      .findOne({ phone: phone })
       .select('-accessToken -resetPasswordToken -resetPasswordExpires');
   }
 

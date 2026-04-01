@@ -62,16 +62,17 @@ const PostItem = forwardRef<HTMLDivElement, PostItemProps>(function PostItem({
 
     // Use selector to get specific post reaction state - ensures re-render on change
     const totalReacts = useReactionStore(state => state.postReactions[post._id]?.totalReacts);
+    const storeTopReactions = useReactionStore(state => state.postReactions[post._id]?.topReactions);
     const initPostReaction = useReactionStore(state => state.initPostReaction);
 
     // Get totalReacts from global store, fallback to post data
     const displayTotalReacts = totalReacts ?? post.totalReacts;
-
-    console.log('Rendering PostItem for post:', post);
+    // Get topReactions from store, fallback to post data
+    const displayTopReactions = storeTopReactions ?? post.topReactions;
 
     // Initialize store with post data on mount
     useEffect(() => {
-        initPostReaction(post._id, post.totalReacts);
+        initPostReaction(post._id, post.totalReacts, undefined, post.topReactions as { type: 'LIKE' | 'LOVE' | 'HAHA' | 'WOW' | 'SAD' | 'ANGRY'; count: number }[] | undefined);
     }, [post._id, post.totalReacts, initPostReaction]);
 
     const handleHashtagClick = (hashtag: string) => {
@@ -282,9 +283,9 @@ const PostItem = forwardRef<HTMLDivElement, PostItemProps>(function PostItem({
                         onClick={() => displayTotalReacts > 0 && setReactionListOpen(true)}
                     >
                         {/* Show top 3 reaction types */}
-                        {post.topReactions && post.topReactions.length > 0 ? (
+                        {displayTopReactions && displayTopReactions.length > 0 ? (
                             <Box sx={{ display: 'flex', ml: -0.5 }}>
-                                {post.topReactions.slice(0, 3).map((reaction, index) => {
+                                {displayTopReactions.slice(0, 3).map((reaction, index) => {
                                     const reactionEmoji: Record<string, { emoji: string; bg: string }> = {
                                         LIKE: { emoji: '👍', bg: '#1877f2' },
                                         LOVE: { emoji: '❤️', bg: '#f33e58' },
@@ -417,6 +418,8 @@ export default memo(PostItem, (prevProps, nextProps) => {
         prevProps.post.totalShares === nextProps.post.totalShares &&
         prevProps.post.reactInfo?.isReact === nextProps.post.reactInfo?.isReact &&
         prevProps.post.reactInfo?.type === nextProps.post.reactInfo?.type &&
+        prevProps.post.topReactions?.length === nextProps.post.topReactions?.length &&
+        prevProps.post.topReactions?.map(r => r.type).join(',') === nextProps.post.topReactions?.map(r => r.type).join(',') &&
         prevProps.isHighlighted === nextProps.isHighlighted &&
         prevProps.userId === nextProps.userId
     );

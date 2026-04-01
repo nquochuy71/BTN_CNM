@@ -1,46 +1,65 @@
 import { UserLoginType } from "@/types/account";
 import { create } from "zustand";
+import { persist } from "zustand/middleware";
 
 interface AuthState {
   user: UserLoginType | null;
   isAuthenticated: boolean;
   accessToken?: string | null;
+  sessionId?: string | null;
   isLoading: boolean;
   setUser: (user: UserLoginType | null) => void;
   updateUser: (data: Partial<UserLoginType>) => void;
   setAccessToken: (token: string | null) => void;
+  setSessionId: (sessionId: string | null) => void;
   setLoading: (loading: boolean) => void;
   logout: () => void;
 }
 
-export const useAuthStore = create<AuthState>((set) => ({
-  user: null,
-  isAuthenticated: false,
-  isLoading: true,
-  accessToken: null,
-
-  setAccessToken: (token) => set({ accessToken: token }),
-
-  setUser: (user) =>
-    set({
-      user,
-      isAuthenticated: !!user,
-      isLoading: false,
-    }),
-
-  updateUser: (data) =>
-    set((state) => ({
-      user: state.user ? { ...state.user, ...data } : null,
-    })),
-
-  setLoading: (loading) => set({ isLoading: loading }),
-
-  logout: () => {
-    set({
+export const useAuthStore = create<AuthState>()(
+  persist(
+    (set) => ({
       user: null,
       isAuthenticated: false,
-      isLoading: false,
+      isLoading: true,
       accessToken: null,
-    });
-  },
-}));
+      sessionId: null,
+
+      setAccessToken: (token) => set({ accessToken: token }),
+      setSessionId: (sessionId) => set({ sessionId }),
+
+      setUser: (user) =>
+        set({
+          user,
+          isAuthenticated: !!user,
+          isLoading: false,
+        }),
+
+      updateUser: (data) =>
+        set((state) => ({
+          user: state.user ? { ...state.user, ...data } : null,
+        })),
+
+      setLoading: (loading) => set({ isLoading: loading }),
+
+      logout: () => {
+        set({
+          user: null,
+          isAuthenticated: false,
+          isLoading: false,
+          accessToken: null,
+          sessionId: null,
+        });
+      },
+    }),
+    {
+      name: "auth-storage",
+      partialize: (state) => ({
+        user: state.user,
+        accessToken: state.accessToken,
+        sessionId: state.sessionId,
+        isAuthenticated: state.isAuthenticated,
+      }),
+    }
+  )
+);

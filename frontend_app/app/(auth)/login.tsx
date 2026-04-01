@@ -17,7 +17,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../src/store/useAuthStore';
 
 export default function LoginScreen() {
-    const [username, setUsername] = useState('');
+    const [phone, setPhone] = useState('');
     const [password, setPassword] = useState('');
     const [showPassword, setShowPassword] = useState(false);
     const passwordInputRef = useRef<TextInput>(null);
@@ -26,19 +26,18 @@ export default function LoginScreen() {
     const router = useRouter();
 
     const handleLogin = async () => {
-        if (!username.trim() || !password.trim()) return;
+        if (!phone.trim() || !password.trim()) return;
 
         try {
-            await login(username.trim(), password.trim());
-            router.replace('/(tabs)/messages'); // Navigate after successful login
+            await login(phone.trim(), password.trim());
+            router.replace('/(tabs)/messages');
         } catch (e: any) {
-            // Error is already set in store and displayed below
             console.log('Login error:', e);
         }
     };
 
-    const handleUsernameChange = (text: string) => {
-        setUsername(text);
+    const handlePhoneChange = (text: string) => {
+        setPhone(text);
         if (error) clearError();
     };
 
@@ -51,7 +50,7 @@ export default function LoginScreen() {
         passwordInputRef.current?.focus();
     };
 
-    const isButtonDisabled = !username.trim() || !password.trim() || isLoading;
+    const isButtonDisabled = !phone.trim() || !password.trim() || isLoading;
 
     return (
         <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
@@ -74,15 +73,16 @@ export default function LoginScreen() {
                         <Text style={styles.subtitle}>Vui lòng nhập thông tin tài khoản của bạn</Text>
                     </View>
 
-                    {/* Username Input */}
+                    {/* Phone Input */}
                     <View style={styles.inputContainer}>
-                        <Ionicons name="person-outline" size={20} color="#666" style={styles.inputIcon} />
+                        <Ionicons name="call-outline" size={20} color="#666" style={styles.inputIcon} />
                         <TextInput
                             style={styles.input}
-                            placeholder="Tên đăng nhập"
+                            placeholder="Số điện thoại"
                             placeholderTextColor="#999"
-                            value={username}
-                            onChangeText={handleUsernameChange}
+                            value={phone}
+                            onChangeText={handlePhoneChange}
+                            keyboardType="phone-pad"
                             autoCapitalize="none"
                             autoCorrect={false}
                             returnKeyType="next"

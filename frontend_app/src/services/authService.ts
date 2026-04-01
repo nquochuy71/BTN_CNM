@@ -7,21 +7,18 @@ class AuthService extends BaseService<any> {
         super('/auth');
     }
 
-    async login(usernameOrPayload: string | { username: string; password: string }, passwordArg?: string): Promise<LoginResponse> {
+    async login(phoneOrPayload: string | { phone: string; password: string }, passwordArg?: string): Promise<LoginResponse> {
         try {
-            const username = typeof usernameOrPayload === 'string' ? usernameOrPayload : usernameOrPayload.username;
-            const password = typeof usernameOrPayload === 'string' ? (passwordArg || '') : usernameOrPayload.password;
+            const phone = typeof phoneOrPayload === 'string' ? phoneOrPayload : phoneOrPayload.phone;
+            const password = typeof phoneOrPayload === 'string' ? (passwordArg || '') : phoneOrPayload.password;
 
             const response = await axiosClient.post(`${this.endpoint}/login`, {
-                username,
+                phone,
                 password,
             });
-            // Response structure: axiosClient already unwraps to response.data
-            // Backend returns: { access_token, refresh_token, user }
             const data = response?.data || response;
             
-            // Validate that we have the required tokens
-            if (!data.access_token || !data.refresh_token) {
+            if (!data.access_token || !data.sessionId) {
                 console.log('Invalid login response:', data);
                 throw new Error('Missing tokens in login response');
             }
@@ -36,12 +33,9 @@ class AuthService extends BaseService<any> {
     async signup(data: SignUpRequest): Promise<LoginResponse> {
         try {
             const response = await axiosClient.post(`${this.endpoint}/signup`, data);
-            // Response structure: axiosClient already unwraps to response.data
-            // Backend returns: { access_token, refresh_token, user }
             const responseData = response?.data || response;
             
-            // Validate that we have the required tokens
-            if (!responseData.access_token || !responseData.refresh_token) {
+            if (!responseData.access_token || !responseData.sessionId) {
                 console.log('Invalid signup response:', responseData);
                 throw new Error('Missing tokens in signup response');
             }
@@ -53,21 +47,19 @@ class AuthService extends BaseService<any> {
         }
     }
 
-    async logout(): Promise<void> {
+    async logout(sessionId?: string): Promise<void> {
         try {
-            await axiosClient.post(`${this.endpoint}/logout`);
+            await axiosClient.post(`${this.endpoint}/logout`, { sessionId });
         } catch (error) {
             console.log('Logout service error:', error);
-            // Don't throw - logout should always succeed even if API fails
         }
     }
 
-    async refreshToken(refreshToken: string): Promise<{ access_token: string }> {
+    async refreshToken(sessionId: string): Promise<{ access_token: string }> {
         try {
             const response = await axiosClient.post(`${this.endpoint}/refresh-token`, {
-                refreshToken,
+                sessionId,
             });
-            // Response already unwrapped by axiosClient interceptor
             const data = response?.data || response;
             
             if (!data.access_token) {
@@ -84,6 +76,17 @@ class AuthService extends BaseService<any> {
     async getProfile(): Promise<any> {
         const response = await axiosClient.get(`${this.endpoint}/profile`);
         return response?.data || response;
+    }
+
+    // QR Login - Mobile xác nhận QR cho Web
+    async confirmQRLogin(uuid: string): Promise<{ success: boolean }> {
+        try {
+            const response = await axiosClient.post(`${this.endpoint}/qr/confirm`, { uuid });
+            return response?.data || response;
+        } catch (error) {
+            console.log('QR confirm error:', error);
+            throw error;
+        }
     }
 }
 

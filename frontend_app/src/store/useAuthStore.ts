@@ -28,15 +28,15 @@ export const useAuthStore = create<AuthState>((set) => ({
     isLoading: true,
     error: null,
 
-    login: async (username: string, password: string) => {
+    login: async (phone: string, password: string) => {
         set({ error: null, isLoading: true });
         try {
-            const response = await authService.login(username, password);
+            const response = await authService.login(phone, password);
             await set({ user: response.user, isAuthenticated: true });
 
-            // Save tokens
+            // Save access_token + sessionId
             await SecureStore.setItemAsync('access_token', response.access_token);
-            await SecureStore.setItemAsync('refresh_token', response.refresh_token);
+            await SecureStore.setItemAsync('session_id', response.sessionId);
         } catch (error: any) {
             const errorMsg = error.response?.data?.message || error.message || 'Đăng nhập thất bại';
             set({ error: errorMsg, isAuthenticated: false });
@@ -51,9 +51,9 @@ export const useAuthStore = create<AuthState>((set) => ({
         try {
             const response = await authService.signup(data);
 
-            // Save tokens
+            // Save access_token + sessionId
             await SecureStore.setItemAsync('access_token', response.access_token);
-            await SecureStore.setItemAsync('refresh_token', response.refresh_token);
+            await SecureStore.setItemAsync('session_id', response.sessionId);
 
             set({
                 isAuthenticated: true,
@@ -62,7 +62,6 @@ export const useAuthStore = create<AuthState>((set) => ({
             });
         } catch (error: any) {
             const message = error?.response?.data?.message || error?.message || 'Đăng ký thất bại';
-            // Handle validation errors from class-validator (could be array)
             const errorMsg = typeof message === 'string' ? message : Array.isArray(message) ? message[0] : 'Đăng ký thất bại';
             set({ error: errorMsg, isAuthenticated: false });
             throw error;
@@ -73,16 +72,14 @@ export const useAuthStore = create<AuthState>((set) => ({
 
     setAuth: async (data: LoginResponse) => {
         try {
-            if (!data.access_token || !data.refresh_token) {
-                throw new Error('Missing access_token or refresh_token in login response');
+            if (!data.access_token || !data.sessionId) {
+                throw new Error('Missing access_token or sessionId in login response');
             }
             await SecureStore.setItemAsync('access_token', data.access_token);
-            await SecureStore.setItemAsync('refresh_token', data.refresh_token);
+            await SecureStore.setItemAsync('session_id', data.sessionId);
             set({ user: data.user, isAuthenticated: true });
 
-            // Init socket
             const userId = data.user?._id;
-
             if (userId) {
                 chatSocket.connect(userId, data.access_token);
             }
@@ -92,13 +89,13 @@ export const useAuthStore = create<AuthState>((set) => ({
         }
     },
 
-    setTokens: async (access_token: string, refresh_token: string) => {
+    setTokens: async (access_token: string, sessionId: string) => {
         try {
-            if (!access_token || !refresh_token) {
-                throw new Error('Missing access_token or refresh_token');
+            if (!access_token || !sessionId) {
+                throw new Error('Missing access_token or sessionId');
             }
             await SecureStore.setItemAsync('access_token', access_token);
-            await SecureStore.setItemAsync('refresh_token', refresh_token);
+            await SecureStore.setItemAsync('session_id', sessionId);
         } catch (error) {
             console.error('Error setting tokens:', error);
             throw error;
@@ -124,7 +121,7 @@ export const useAuthStore = create<AuthState>((set) => ({
 
             // Xóa tokens
             await SecureStore.deleteItemAsync('access_token');
-            await SecureStore.deleteItemAsync('refresh_token');
+            await SecureStore.deleteItemAsync('session_id');
 
             set({ user: null, isAuthenticated: false });
             console.log('[AuthStore] Logout completed');

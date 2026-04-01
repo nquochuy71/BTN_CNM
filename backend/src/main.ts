@@ -1,3 +1,7 @@
+import * as dns from 'dns';
+// Bắt buộc Node.js dùng DNS của Google để phân giải SRV records (Sửa triệt để lỗi ECONNREFUSED mạng)
+dns.setServers(['8.8.8.8', '8.8.4.4']);
+
 import { NestFactory, Reflector } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { ValidationPipe, VersioningType } from '@nestjs/common';
