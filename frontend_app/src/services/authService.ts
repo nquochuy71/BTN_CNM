@@ -22,6 +22,22 @@ class AuthService extends BaseService<any> {
                 console.log('Invalid login response:', data);
                 throw new Error('Missing tokens in login response');
             }
+
+            // Map payload thành user nếu chưa có
+            if (data.payload && !data.user) {
+                data.user = {
+                    _id: data.payload._id || data.sessionId,
+                    username: data.payload.username,
+                    fullname: data.payload.fullname,
+                    firstName: data.payload.firstName,
+                    lastName: data.payload.lastName,
+                    avatar: data.payload.avatar,
+                    email: data.payload.email,
+                    phone: data.payload.phone,
+                    role: data.payload.role,
+                    gender: data.payload.gender,
+                };
+            }
             
             return data;
         } catch (error) {
@@ -38,6 +54,22 @@ class AuthService extends BaseService<any> {
             if (!responseData.access_token || !responseData.sessionId) {
                 console.log('Invalid signup response:', responseData);
                 throw new Error('Missing tokens in signup response');
+            }
+
+            // Map payload thành user nếu chưa có
+            if (responseData.payload && !responseData.user) {
+                responseData.user = {
+                    _id: responseData.payload._id || responseData.sessionId,
+                    username: responseData.payload.username,
+                    fullname: responseData.payload.fullname,
+                    firstName: responseData.payload.firstName,
+                    lastName: responseData.payload.lastName,
+                    avatar: responseData.payload.avatar,
+                    email: responseData.payload.email,
+                    phone: responseData.payload.phone,
+                    role: responseData.payload.role,
+                    gender: responseData.payload.gender,
+                };
             }
             
             return responseData;

@@ -68,11 +68,8 @@ instance.interceptors.response.use(
     };
 
     // // 👉 Ẩn lỗi 401 trong lúc đang refresh token
-    if (error.response?.status === 401 && originalRequest.isSecure) {
+    if (error.response?.status === 401 && !originalRequest._retry) {
       console.debug("Token expired, refreshing...");
-      // Không console.error nữa
-    } else if (error.response?.status === 500 && originalRequest.isSecure) {
-      console.debug("Temporary 500 while refreshing, ignore.");
     } else {
       // Chỉ log các lỗi thực sự quan trọng
       console.error("Request error:", error);
@@ -86,11 +83,16 @@ instance.interceptors.response.use(
         data?: unknown;
       };
 
-      // 🔄 Nếu accessToken hết hạn → refresh (only for secure endpoints)
+      // 🔄 Nếu accessToken hết hạn → refresh
+      const isAuthEndpoint =
+        originalRequest.url?.includes('/auth/login') ||
+        originalRequest.url?.includes('/auth/signup') ||
+        originalRequest.url?.includes('/auth/refresh-token');
+
       if (
         status === 401 &&
         !originalRequest._retry &&
-        originalRequest.isSecure
+        !isAuthEndpoint
       ) {
         originalRequest._retry = true;
 
