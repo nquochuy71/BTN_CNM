@@ -12,6 +12,7 @@ const ms = require('ms');
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new (require('@nestjs/common').Logger)('AuthService');
   constructor(
     private accountService: AccountService,
     private jwtService: JwtService,
@@ -53,16 +54,22 @@ export class AuthService {
       _id: sessionId,
     };
 
+    const accessExpire = this.configService.get<string>('JWT_ACCESS_EXPIRE');
+    const refreshExpire = this.configService.get<string>('JWT_REFRESH_EXPIRE');
+
     const access_token = this.createAccessToken(payload);
 
     const refresh_token = this.jwtService.sign(payload, {
       secret: this.configService.get<string>('JWT_REFRESH_TOKEN_SECRET'),
-      expiresIn: ms(this.configService.get<string>('JWT_REFRESH_EXPIRE')),
+      expiresIn: Math.floor(ms(refreshExpire) / 1000),  // ms → seconds
     });
 
     // Lưu refresh token vào Redis với key = "session:{userId}"
-    const refreshTTL = Math.floor(ms(this.configService.get<string>('JWT_REFRESH_EXPIRE')) / 1000);
+    const refreshTTL = Math.floor(ms(refreshExpire) / 1000);
     await this.redisService.setSession(sessionId, refresh_token, refreshTTL);
+
+    this.logger.log(`🔑 [LOGIN] user=${payload.username} sessionId=${sessionId}`);
+    this.logger.log(`🔑 [LOGIN] access_token TTL=${accessExpire}, refresh TTL=${refreshExpire} (${refreshTTL}s)`);
 
     return {
       access_token,
@@ -111,11 +118,14 @@ export class AuthService {
 
   // Refresh token bằng sessionId (lấy refresh từ Redis)
   processNewToken = async (sessionId: string, response: Response) => {
+    this.logger.log(`🔄 [REFRESH] Received refresh request for sessionId=${sessionId}`);
     try {
       const refreshToken = await this.redisService.getSession(sessionId);
       if (!refreshToken) {
+        this.logger.warn(`🔄 [REFRESH] ❌ Session not found in Redis: ${sessionId}`);
         throw new BadRequestException('Session không tồn tại hoặc đã hết hạn');
       }
+      this.logger.log(`🔄 [REFRESH] ✅ Found session in Redis for ${sessionId}`);
 
       const detailPayload = this.jwtService.verify(refreshToken, {
         secret: this.configService.get<string>('JWT_REFRESH_TOKEN_SECRET'),
@@ -123,6 +133,7 @@ export class AuthService {
 
       const account = (await this.accountService.findByUsername(detailPayload.username)) as Account;
       if (!account) {
+        this.logger.warn(`🔄 [REFRESH] ❌ Account not found: ${detailPayload.username}`);
         throw new BadRequestException('Tài khoản không tồn tại');
       }
 
@@ -138,16 +149,19 @@ export class AuthService {
       };
 
       const access_token = this.createAccessToken(payload);
+      this.logger.log(`🔄 [REFRESH] ✅ New access_token issued for user=${payload.username}`);
       return { access_token, payload: { ...payload } };
     } catch (err) {
+      this.logger.error(`🔄 [REFRESH] ❌ Failed for sessionId=${sessionId}: ${err?.message || err}`);
       throw new BadRequestException('Session không hợp lệ hoặc đã hết hạn');
     }
   };
 
   createAccessToken = (payload: any) => {
+    const expiresIn = this.configService.get<string>('JWT_ACCESS_EXPIRE');
     const access_token = this.jwtService.sign(payload, {
       secret: this.configService.get<string>('JWT_ACCESS_TOKEN_SECRET'),
-      expiresIn: ms(this.configService.get<string>('JWT_ACCESS_EXPIRE')),
+      expiresIn: Math.floor(ms(expiresIn) / 1000),  // ms → seconds: "30s" → 30
     });
     return access_token;
   };
@@ -164,9 +178,11 @@ export class AuthService {
   };
 
   async logout(sessionId: string, response: Response) {
+    this.logger.log(`🚪 [LOGOUT] sessionId=${sessionId}`);
     // Xóa session trong Redis
     if (sessionId) {
       await this.redisService.deleteSession(sessionId);
+      this.logger.log(`🚪 [LOGOUT] ✅ Redis session deleted: ${sessionId}`);
     }
     response.clearCookie('refresh_token');
     return { message: 'Đăng xuất thành công' };

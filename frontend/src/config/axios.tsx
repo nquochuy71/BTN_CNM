@@ -59,21 +59,12 @@ const processQueue = (error: unknown, token: string | null = null) => {
 
 instance.interceptors.response.use(
   (response: AxiosResponse) => {
-    // Return the full response (data will be extracted in service layer)
     return response;
   },
   async (error: AxiosError) => {
     const originalRequest = error.config as InternalAxiosRequestConfig & {
       _retry?: boolean;
     };
-
-    // // 👉 Ẩn lỗi 401 trong lúc đang refresh token
-    if (error.response?.status === 401 && !originalRequest._retry) {
-      console.debug("Token expired, refreshing...");
-    } else {
-      // Chỉ log các lỗi thực sự quan trọng
-      console.error("Request error:", error);
-    }
 
     if (error.response) {
       const status = error.response.status;
@@ -94,9 +85,11 @@ instance.interceptors.response.use(
         !originalRequest._retry &&
         !isAuthEndpoint
       ) {
+        console.log(`🔄 [AXIOS] 401 detected on ${originalRequest.url} → starting refresh...`);
         originalRequest._retry = true;
 
         if (isRefreshing) {
+          console.log(`🔄 [AXIOS] Already refreshing, queuing request: ${originalRequest.url}`);
           return new Promise((resolve, reject) => {
             failedQueue.push({ resolve, reject });
           })
@@ -112,11 +105,13 @@ instance.interceptors.response.use(
         isRefreshing = true;
 
         try {
-          // ✅ Call backend with sessionId for refresh
           const sessionId = useAuthStore.getState().sessionId;
           if (!sessionId) {
+            console.error('🔄 [AXIOS] ❌ No sessionId in store!');
             throw new Error('No sessionId');
           }
+
+          console.log(`🔄 [AXIOS] Calling /auth/refresh-token with sessionId=${sessionId}`);
 
           const refreshInstance = axios.create({
             baseURL,
@@ -132,8 +127,9 @@ instance.interceptors.response.use(
             const accessToken = responseData?.access_token;
             const userData = responseData?.payload;
 
-            // Updated access token
             if (accessToken) {
+              console.log(`🔄 [AXIOS] ✅ Refresh success! New token received for user=${userData?.username}`);
+
               useAuthStore.setState({
                 accessToken: accessToken,
                 user: userData ? {
@@ -147,20 +143,21 @@ instance.interceptors.response.use(
                 } : useAuthStore.getState().user
               });
 
-              // Redirect logic
               if (pathname === CLIENT_PATH.LOGIN) {
                 window.location.href = CLIENT_PATH.HOME;
               }
-              // Retry failed requests
+
               processQueue(null, accessToken);
               if (originalRequest.headers) {
                 originalRequest.headers["Authorization"] = `Bearer ${accessToken}`;
               }
 
+              console.log(`🔄 [AXIOS] ✅ Retrying original request: ${originalRequest.url}`);
               return instance(originalRequest);
             }
           }
         } catch (err) {
+          console.error(`🔄 [AXIOS] ❌ Refresh FAILED:`, err);
           processQueue(err, null);
           useAuthStore.setState({ accessToken: null, user: null });
           toast.error("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
