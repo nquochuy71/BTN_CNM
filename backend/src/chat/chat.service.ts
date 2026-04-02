@@ -343,12 +343,16 @@ export class ChatService {
     const convId = new Types.ObjectId(conversationId);
 
     const query: Record<string, unknown> = {
-      conversationId: convId,
-      isDeleted: { $ne: true },
-      $or: [
-        { type: 'IMAGE' },
-        { type: 'VIDEO' },
-        { 'attachments.mediaType': { $in: ['IMAGE', 'VIDEO'] } },
+      $and: [
+        { $or: [{ conversationId: convId }, { conversationId }] },
+        { isDeleted: { $ne: true } },
+        {
+          $or: [
+            { type: 'IMAGE' },
+            { type: 'VIDEO' },
+            { 'attachments.mediaType': { $in: ['IMAGE', 'VIDEO'] } },
+          ],
+        },
       ],
     };
 
@@ -390,9 +394,11 @@ export class ChatService {
     const convId = new Types.ObjectId(conversationId);
 
     const query: Record<string, unknown> = {
-      conversationId: convId,
-      isDeleted: { $ne: true },
-      $or: [{ type: 'FILE' }, { 'attachments.mediaType': 'RAW' }],
+      $and: [
+        { $or: [{ conversationId: convId }, { conversationId }] },
+        { isDeleted: { $ne: true } },
+        { $or: [{ type: 'FILE' }, { 'attachments.mediaType': 'RAW' }] },
+      ],
     };
 
     if (filters.senderId && Types.ObjectId.isValid(filters.senderId)) {
@@ -436,7 +442,7 @@ export class ChatService {
     const convId = new Types.ObjectId(conversationId);
 
     const query: Record<string, unknown> = {
-      conversationId: convId,
+      $or: [{ conversationId: convId }, { conversationId }],
       isDeleted: { $ne: true },
       isRecalled: { $ne: true },
       content: { $regex: 'https?://', $options: 'i' },
@@ -490,8 +496,8 @@ export class ChatService {
 
     const convId = new Types.ObjectId(conversationId);
 
-    const query: any = {
-      conversationId: convId,
+    const query: Record<string, unknown> = {
+      $or: [{ conversationId: convId }, { conversationId }],
       isDeleted: { $ne: true },
       isRecalled: { $ne: true },
     };
@@ -508,13 +514,14 @@ export class ChatService {
 
     // Filter by date range
     if (filters.startDate || filters.endDate) {
-      query.createdAt = {};
+      const dateFilter: Record<string, Date> = {};
       if (filters.startDate) {
-        query.createdAt.$gte = filters.startDate;
+        dateFilter.$gte = filters.startDate;
       }
       if (filters.endDate) {
-        query.createdAt.$lte = filters.endDate;
+        dateFilter.$lte = filters.endDate;
       }
+      query.createdAt = dateFilter;
     }
 
     const [messages, total] = await Promise.all([

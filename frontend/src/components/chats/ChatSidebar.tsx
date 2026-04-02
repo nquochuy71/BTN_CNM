@@ -15,18 +15,11 @@ import {
     Badge,
     Tabs,
     Tab,
-    Dialog,
-    DialogTitle,
-    DialogContent,
-    Button,
-    Checkbox,
-    ListItem,
     Menu,
     MenuItem,
 } from '@mui/material';
 import {
     Search as SearchIcon,
-    PersonAddOutlined as PersonAddOutlinedIcon,
     GroupAddOutlined as GroupAddOutlinedIcon,
     VpnKey as VpnKeyIcon,
     MoreHoriz as MoreHorizIcon,
@@ -34,70 +27,24 @@ import {
     Delete as DeleteIcon,
     CloudOutlined as CloudOutlinedIcon,
 } from '@mui/icons-material';
-import PhotoCameraIcon from '@mui/icons-material/PhotoCamera';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { formatTime } from '@/utils/formatDate';
 import { ConversationResponseData } from '@/types/conversation';
 import { useOnlineStatusStore } from '@/stores/useOnlineStatusStore';
-import { relationshipService } from '@/services/relationship.service';
-import { uploadService } from '@/services/upload.service';
 import { conversationService } from '@/services/conversation.service';
 import { useRouter } from 'next/navigation';
-import CloseIcon from '@mui/icons-material/Close';
 import { useSocket } from '@/contexts/SocketContext';
 import { useQueryClient } from '@tanstack/react-query';
 import { QUERY_KEYS } from '@/constants/query-keys';
 import { toast } from 'sonner';
 import CreateGroupDialog from "@/components/shared/CreateGroupDialog";
 
-interface Friend {
-    _id: string;
-    firstName?: string;
-    lastName?: string;
-    username: string;
-    avatar?: string;
-}
 
 interface ChatSidebarProps {
     conversations: ConversationResponseData[];
     isLoading: boolean;
     selectedConversationId?: string;
-    onSelectConversation: (conversation: {
-        _id: string;
-        fullName: string;
-        avatar: string;
-        status: 'online' | 'offline';
-        otherId: string;
-        lastActive?: string;
-        quickReaction?: string;
-        nickname?: string;
-        myNickname?: string;
-        isMuted?: boolean;
-        theme?: string;
-        type?: "DIRECT" | "GROUP";
-        participantsCount?: number;
-        creator?: string;
-        settings?: {
-            allowMembersToAdd?: boolean;
-            onlyAdminCanChat?: boolean;
-        };
-        participants?: Array<{
-            user: {
-                _id: string;
-                avatar?: string;
-                firstName?: string;
-                lastName?: string;
-                username: string;
-            };
-            isAdmin?: boolean;
-            isPinned?: boolean;
-            isMuted?: boolean;
-            nickname?: string;
-            joinedAt?: Date;
-            leftAt?: Date;
-            kickedAt?: Date;
-        }>;
-    }) => void;
+    onSelectConversation: (conversation: ConversationResponseData) => void;
 }
 
 export default function ChatSidebar({
@@ -111,12 +58,6 @@ export default function ChatSidebar({
     const { socketChat } = useSocket();
     const queryClient = useQueryClient();
     const [createGroupDialogOpen, setCreateGroupDialogOpen] = useState(false);
-    const [friendsList, setFriendsList] = useState<Friend[]>([]);
-    const [selectedFriends, setSelectedFriends] = useState<string[]>([]);
-    const [groupName, setGroupName] = useState('');
-    const [groupAvatar, setGroupAvatar] = useState<string | null>(null);
-    const [isCreatingGroup, setIsCreatingGroup] = useState(false);
-    const [searchFriendQuery, setSearchFriendQuery] = useState('');
     const [searchQuery, setSearchQuery] = useState('');
     const [tabValue, setTabValue] = useState(0); // 0: Tất cả, 1: Chưa đọc, 2: Đã đọc
 
@@ -588,7 +529,6 @@ export default function ChatSidebar({
                             const otherParticipant = conversation.participants.find((p) => p.user._id !== user?.id);
                             const chatUser = otherParticipant?.user;
                             const otherNickname = otherParticipant?.nickname;
-                            const myNickname = myParticipant?.nickname;
 
                             // fullName cho GROUP là tên nhóm, cho DIRECT là tên người kia, ALONE là My Document
                             const isAlone = conversation.type === 'ALONE';
@@ -618,65 +558,7 @@ export default function ChatSidebar({
                                     onContextMenu={(e) => handleContextMenu(e, conversation)}
                                     onClick={() => {
                                         if (!chatUser && !isGroup && !isAlone) return;
-                                        // Cho GROUP: otherId có thể là empty string (không cần thiết)
-                                        // Cho DIRECT: otherId là ID của người kia
-                                        const otherId = chatUser?._id || '';
-
-                                        onSelectConversation({
-                                            _id: conversation._id,
-                                            fullName, // Đã đúng: GROUP = tên nhóm, DIRECT = tên người
-                                            avatar: isAlone
-                                                ? ''
-                                                : isGroup
-                                                    ? (conversation.avatar || '')
-                                                    : (
-                                                        chatUser?.avatar ||
-                                                        `https://ui-avatars.com/api/?name=${chatUser?.username?.[0] || 'U'}&background=1877f2&color=fff`
-                                                    ),
-                                            status: status.isOnline ? 'online' : 'offline',
-                                            otherId,
-                                            lastActive: status.lastActive as string | undefined,
-                                            quickReaction: conversation.quickReaction,
-                                            nickname: otherNickname,
-                                            myNickname: myNickname,
-                                            isMuted: myParticipant?.isMuted,
-                                            theme: conversation.theme,
-                                            type: conversation.type as "DIRECT" | "GROUP" | undefined,
-                                            participantsCount: isGroup ? conversation.participants.length : undefined,
-                                            creator: conversation.creator,
-                                            settings: conversation.settings,
-                                            participants: isGroup ? conversation.participants.map(p => ({
-                                                user: {
-                                                    _id: p.user._id,
-                                                    avatar: p.user.avatar,
-                                                    firstName: p.user.firstName,
-                                                    lastName: p.user.lastName,
-                                                    username: p.user.username || '',
-                                                },
-                                                isAdmin: p.isAdmin,
-                                                isPinned: p.isPinned,
-                                                isMuted: p.isMuted,
-                                                nickname: p.nickname,
-                                                joinedAt: p.joinedAt,
-                                                leftAt: p.leftAt,
-                                                kickedAt: p.kickedAt,
-                                            })) : conversation.participants.map(p => ({
-                                                user: {
-                                                    _id: p.user._id,
-                                                    avatar: p.user.avatar,
-                                                    firstName: p.user.firstName,
-                                                    lastName: p.user.lastName,
-                                                    username: p.user.username || '',
-                                                },
-                                                isAdmin: p.isAdmin,
-                                                isPinned: p.isPinned,
-                                                isMuted: p.isMuted,
-                                                nickname: p.nickname,
-                                                joinedAt: p.joinedAt,
-                                                leftAt: p.leftAt,
-                                                kickedAt: p.kickedAt,
-                                            })),
-                                        });
+                                        onSelectConversation(conversation);
                                     }}
                                     sx={{
                                         py: 1.25,

@@ -1,5 +1,5 @@
 "use client";
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import { toast } from "sonner";
 import {
   Box,
@@ -14,6 +14,7 @@ import {
   CircularProgress,
   Menu,
   MenuItem,
+  Checkbox,
 } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
@@ -33,6 +34,8 @@ import ReportIcon from "@mui/icons-material/Report";
 import DeleteIcon from "@mui/icons-material/Delete";
 import ExitToAppIcon from "@mui/icons-material/ExitToApp";
 import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
+import LockIcon from "@mui/icons-material/Lock";
+import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import HelpOutlineIcon from "@mui/icons-material/HelpOutline";
 import PhotoCameraIcon from "@mui/icons-material/PhotoCamera";
 import PersonRemoveIcon from "@mui/icons-material/PersonRemove";
@@ -46,57 +49,12 @@ import { chatService } from "@/services/chat.service";
 import { uploadService } from "@/services/upload.service";
 import { MessageResponse } from "@/types/chat";
 import MediaStorageView from "./MediaStorageView";
-
-interface ConversationParticipant {
-  user: {
-    _id: string;
-    avatar?: string;
-    firstName?: string;
-    lastName?: string;
-    username?: string;
-  };
-  isAdmin?: boolean;
-  joinedAt?: Date;
-  nickname?: string;
-  kickedAt?: Date;
-  leftAt?: Date;
-  isPinned?: boolean;
-}
-
-interface SelectedConversation {
-  _id: string;
-  fullName: string;
-  avatar: string;
-  status?: "online" | "offline";
-  otherId?: string;
-  lastActive?: string;
-  nickname?: string;
-  type?: "DIRECT" | "GROUP";
-  participantsCount?: number;
-  creator?: string;
-  participants?: ConversationParticipant[];
-  settings?: {
-    allowMembersToAdd?: boolean;
-    onlyAdminCanChat?: boolean;
-    requireApproval?: boolean;
-  };
-  joinRequests?: Array<{
-    user: {
-      _id: string;
-      firstName?: string;
-      lastName?: string;
-      username?: string;
-      avatar?: string;
-    };
-    description?: string;
-    requestedAt: Date;
-  }>;
-}
+import { ConversationParticipant, ConversationResponseData } from "@/types/conversation";
 
 interface NewChatInfoSidebarProps {
   isOpen: boolean;
   onClose: () => void;
-  conversation: SelectedConversation;
+  conversation: ConversationResponseData;
   userId: string;
   isMuted?: boolean;
   isPinned?: boolean;
@@ -263,6 +221,15 @@ export default function NewChatInfoSidebar({
 }: NewChatInfoSidebarProps) {
   const { socketChat } = useSocket();
 
+  // Compute display name from ConversationResponseData
+  const displayName = useMemo(() => {
+    if (conversation.type === 'GROUP') return conversation.nickname || 'Nhóm chat';
+    if (conversation.type === 'ALONE') return 'My Document';
+    const other = conversation.participants?.find(p => p.user._id !== userId);
+    const u = other?.user;
+    return `${u?.firstName || ''} ${u?.lastName || ''}`.trim() || u?.username || '';
+  }, [conversation.type, conversation.nickname, conversation.participants, userId]);
+
   // Use local state for pin — sync from server data
   const [localIsPinned, setLocalIsPinned] = useState(() => {
     const participantPinned = conversation.participants?.find(p => p.user._id === userId)?.isPinned;
@@ -334,10 +301,11 @@ export default function NewChatInfoSidebar({
   const [hideChat, setHideChat] = useState(false);
   const [settingsLoading, setSettingsLoading] = useState(false);
   const [storageView, setStorageView] = useState<{ open: boolean; tab: number }>({ open: false, tab: 0 });
+  const [manageGroupView, setManageGroupView] = useState(false);
 
   // Edit group name
   const [editingName, setEditingName] = useState(false);
-  const [editedName, setEditedName] = useState(conversation.fullName);
+  const [editedName, setEditedName] = useState(displayName);
   const [isSavingName, setIsSavingName] = useState(false);
 
   // Edit group avatar
@@ -376,7 +344,7 @@ export default function NewChatInfoSidebar({
   const [selectedMember, setSelectedMember] = useState<ConversationParticipant | null>(null);
 
   const isGroup = conversation.type === "GROUP";
-  const isAlone = conversation.fullName === "My Document";
+  const isAlone = conversation.type === 'ALONE';
   const isCreator = conversation.creator === userId;
   // Check if current user is admin (deputy)
   const myParticipant = (conversation.participants || []).find(
@@ -389,8 +357,8 @@ export default function NewChatInfoSidebar({
   );
 
   useEffect(() => {
-    setEditedName(conversation.nickname || conversation.fullName);
-  }, [conversation._id, conversation.nickname, conversation.fullName]);
+    setEditedName(conversation.nickname || displayName);
+  }, [conversation._id, conversation.nickname, displayName]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -446,7 +414,7 @@ export default function NewChatInfoSidebar({
   };
 
   const handleSaveGroupName = () => {
-    if (!socketChat || !editedName.trim() || editedName === conversation.fullName) {
+    if (!socketChat || !editedName.trim() || editedName === displayName) {
       setEditingName(false);
       return;
     }
@@ -461,7 +429,7 @@ export default function NewChatInfoSidebar({
           toast.success("Đã đổi tên nhóm");
         } else {
           toast.error(response?.error || "Không thể đổi tên nhóm");
-          setEditedName(conversation.fullName);
+          setEditedName(displayName);
         }
       }
     );
@@ -582,6 +550,169 @@ export default function NewChatInfoSidebar({
           participants={activeParticipants}
           onBack={() => setStorageView({ open: false, tab: 0 })}
         />
+      </Box>
+    );
+  }
+
+  // Show manage group sub-page (Zalo style — full panel with back button)
+  if (manageGroupView) {
+    return (
+      <Box
+        sx={{
+          width: 320,
+          height: "100vh",
+          bgcolor: "white",
+          borderLeft: "1px solid #e4e6eb",
+          display: "flex",
+          flexDirection: "column",
+          overflow: "auto",
+        }}
+      >
+        {/* Header with back button */}
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            p: 2,
+            borderBottom: "1px solid #e4e6eb",
+            gap: 1,
+          }}
+        >
+          <IconButton onClick={() => setManageGroupView(false)} sx={{ p: 0.5 }}>
+            <ArrowBackIcon sx={{ fontSize: 20 }} />
+          </IconButton>
+          <Typography fontWeight={600} fontSize={16} color="#050505" sx={{ flex: 1, textAlign: "center", mr: 3.5 }}>
+            Quản lý nhóm
+          </Typography>
+        </Box>
+
+        {/* Member permissions section */}
+        <Box sx={{ px: 2, pt: 2, pb: 1 }}>
+          <Typography fontSize={13} fontWeight={600} color="#7589a3" sx={{ mb: 1.5 }}>
+            Cho phép các thành viên trong nhóm:
+          </Typography>
+
+          {isAdmin ? (
+            <>
+              {/* Admin view — Checkboxes (like Zalo image 3) */}
+              {[
+                { label: "Thay đổi tên & ảnh đại diện của nhóm", key: "allowMembersToChangeName" as const, checked: conversation.settings?.allowMembersToChangeName ?? true },
+                { label: "Ghim tin nhắn, ghi chú, bình chọn lên đầu hội thoại", key: "allowMembersToPin" as const, checked: conversation.settings?.allowMembersToPin ?? true },
+                { label: "Tạo mới ghi chú, nhắc hẹn", key: "allowMembersToCreateNote" as const, checked: conversation.settings?.allowMembersToCreateNote ?? true },
+                { label: "Tạo mới bình chọn", key: "allowMembersToCreatePoll" as const, checked: conversation.settings?.allowMembersToCreatePoll ?? true },
+                { label: "Gửi tin nhắn", key: "onlyAdminCanChat" as const, checked: !(conversation.settings?.onlyAdminCanChat ?? false) },
+              ].map((item) => (
+                <Box key={item.label} sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", py: 0.75 }}>
+                  <Typography fontSize={13} color="#050505" sx={{ pr: 1, flex: 1 }}>{item.label}</Typography>
+                  <Checkbox size="small" disabled={settingsLoading}
+                    checked={item.checked}
+                    onChange={(e) => {
+                      if (!socketChat || settingsLoading) return;
+                      setSettingsLoading(true);
+                      const settings = item.key === "onlyAdminCanChat"
+                        ? { onlyAdminCanChat: !e.target.checked }
+                        : { [item.key]: e.target.checked };
+                      socketChat.emit("conversation:settings", { conversationId: conversation._id, settings },
+                        (r: { success: boolean; error?: string }) => { setSettingsLoading(false); r?.success ? toast.success("Đã cập nhật") : toast.error(r?.error || "Thất bại"); });
+                    }}
+                    sx={{ p: 0.5, color: "#1a73e8", '&.Mui-checked': { color: "#1a73e8" } }}
+                  />
+                </Box>
+              ))}
+            </>
+          ) : (
+            <>
+              {/* Non-admin view — read-only checkboxes */}
+              {[
+                { label: "Thay đổi tên & ảnh đại diện của nhóm", checked: conversation.settings?.allowMembersToChangeName ?? true },
+                { label: "Ghim tin nhắn, ghi chú, bình chọn lên đầu hội thoại", checked: conversation.settings?.allowMembersToPin ?? true },
+                { label: "Tạo mới ghi chú, nhắc hẹn", checked: conversation.settings?.allowMembersToCreateNote ?? true },
+                { label: "Tạo mới bình chọn", checked: conversation.settings?.allowMembersToCreatePoll ?? true },
+                { label: "Gửi tin nhắn", checked: !(conversation.settings?.onlyAdminCanChat ?? false) },
+              ].map((item) => (
+                <Box key={item.label} sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", py: 0.75 }}>
+                  <Typography fontSize={13} color="#050505" sx={{ pr: 1, flex: 1 }}>{item.label}</Typography>
+                  <Checkbox size="small" checked={item.checked} disabled
+                    sx={{ p: 0.5, '&.Mui-disabled': { color: item.checked ? '#1a73e8' : undefined } }}
+                  />
+                </Box>
+              ))}
+            </>
+          )}
+        </Box>
+
+        <Divider />
+
+        {/* Lower settings with Switches */}
+        <Box sx={{ px: 2, py: 1 }}>
+          {isAdmin ? (
+            <>
+              <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", py: 0.75 }}>
+                <Typography fontSize={13} color="#050505">Chế độ phê duyệt thành viên mới</Typography>
+                <Switch size="small" disabled={settingsLoading}
+                  checked={conversation.settings?.requireApproval ?? false}
+                  onChange={(e) => {
+                    if (!socketChat || settingsLoading) return;
+                    setSettingsLoading(true);
+                    socketChat.emit("conversation:settings", { conversationId: conversation._id, settings: { requireApproval: e.target.checked } },
+                      (r: { success: boolean; error?: string }) => { setSettingsLoading(false); r?.success ? toast.success(e.target.checked ? "Đã bật chế độ duyệt thành viên" : "Đã tắt chế độ duyệt thành viên") : toast.error(r?.error || "Thất bại"); });
+                  }}
+                />
+              </Box>
+              <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", py: 0.75 }}>
+                <Typography fontSize={13} color="#050505">Đánh dấu tin nhắn từ trưởng/phó nhóm</Typography>
+                <Switch size="small" disabled={settingsLoading}
+                  checked={conversation.settings?.markAdminMessages ?? false}
+                  onChange={(e) => {
+                    if (!socketChat || settingsLoading) return;
+                    setSettingsLoading(true);
+                    socketChat.emit("conversation:settings", { conversationId: conversation._id, settings: { markAdminMessages: e.target.checked } },
+                      (r: { success: boolean; error?: string }) => { setSettingsLoading(false); r?.success ? toast.success("Đã cập nhật") : toast.error(r?.error || "Thất bại"); });
+                  }}
+                />
+              </Box>
+              <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", py: 0.75 }}>
+                <Typography fontSize={13} color="#050505">Cho phép thành viên mới đọc tin nhắn gần nhất</Typography>
+                <Switch size="small" disabled={settingsLoading}
+                  checked={conversation.settings?.allowNewMembersToReadHistory ?? true}
+                  onChange={(e) => {
+                    if (!socketChat || settingsLoading) return;
+                    setSettingsLoading(true);
+                    socketChat.emit("conversation:settings", { conversationId: conversation._id, settings: { allowNewMembersToReadHistory: e.target.checked } },
+                      (r: { success: boolean; error?: string }) => { setSettingsLoading(false); r?.success ? toast.success("Đã cập nhật") : toast.error(r?.error || "Thất bại"); });
+                  }}
+                />
+              </Box>
+              <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", py: 0.75 }}>
+                <Typography fontSize={13} color="#050505">Cho phép thành viên thêm người mới</Typography>
+                <Switch size="small" disabled={settingsLoading}
+                  checked={conversation.settings?.allowMembersToAdd ?? true}
+                  onChange={(e) => {
+                    if (!socketChat || settingsLoading) return;
+                    setSettingsLoading(true);
+                    socketChat.emit("conversation:settings", { conversationId: conversation._id, settings: { allowMembersToAdd: e.target.checked } },
+                      (r: { success: boolean; error?: string }) => { setSettingsLoading(false); r?.success ? toast.success(e.target.checked ? "Đã cho phép thành viên thêm người mới" : "Đã tắt quyền thêm người của thành viên") : toast.error(r?.error || "Thất bại"); });
+                  }}
+                />
+              </Box>
+            </>
+          ) : (
+            <>
+              <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", py: 0.75 }}>
+                <Typography fontSize={13} color="#050505">Chế độ phê duyệt thành viên mới</Typography>
+                <Switch size="small" disabled checked={conversation.settings?.requireApproval ?? false} />
+              </Box>
+              <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", py: 0.75 }}>
+                <Typography fontSize={13} color="#050505">Đánh dấu tin nhắn từ trưởng/phó nhóm</Typography>
+                <Switch size="small" disabled checked={conversation.settings?.markAdminMessages ?? false} />
+              </Box>
+              <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", py: 0.75 }}>
+                <Typography fontSize={13} color="#050505">Cho phép thành viên mới đọc tin nhắn gần nhất</Typography>
+                <Switch size="small" disabled checked={conversation.settings?.allowNewMembersToReadHistory ?? true} />
+              </Box>
+            </>
+          )}
+        </Box>
       </Box>
     );
   }
@@ -715,7 +846,7 @@ export default function NewChatInfoSidebar({
                     if (e.key === "Enter") handleSaveGroupName();
                     if (e.key === "Escape") {
                       setEditingName(false);
-                      setEditedName(conversation.fullName);
+                      setEditedName(displayName);
                     }
                   }}
                   autoFocus
@@ -740,7 +871,7 @@ export default function NewChatInfoSidebar({
                   size="small"
                   onClick={() => {
                     setEditingName(false);
-                    setEditedName(conversation.fullName);
+                    setEditedName(displayName);
                   }}
                 >
                   <CloseIcon sx={{ fontSize: 18 }} />
@@ -762,7 +893,7 @@ export default function NewChatInfoSidebar({
                   color="#050505"
                   textAlign="center"
                 >
-                  {conversation.nickname || conversation.fullName}
+                  {conversation.nickname || displayName}
                 </Typography>
                 {isGroup && (
                   <IconButton
@@ -863,7 +994,7 @@ export default function NewChatInfoSidebar({
                   }}
                 >
                   <IconButton
-                    onClick={onManageGroup}
+                    onClick={() => setManageGroupView(true)}
                     sx={{ width: 36, height: 36, color: "#65676b" }}
                   >
                     <SettingsIcon sx={{ fontSize: 20 }} />
@@ -994,7 +1125,7 @@ export default function NewChatInfoSidebar({
               onClick={() => setMembersExpanded(!membersExpanded)}
             >
               <Typography fontSize={14} fontWeight={600} color="#050505">
-                Thành viên nhóm ({activeParticipants.length || conversation.participantsCount || 0})
+                Thành viên nhóm ({activeParticipants.length || conversation.participants?.length || 0})
               </Typography>
               {membersExpanded ? (
                 <ExpandLessIcon sx={{ fontSize: 20, color: "#65676b" }} />
@@ -1092,7 +1223,7 @@ export default function NewChatInfoSidebar({
                 ) : (
                   <Box sx={{ px: 1, py: 1 }}>
                     <Typography fontSize={13} color="#65676b">
-                      {conversation.participantsCount || 0} thành viên
+                      {conversation.participants?.length || 0} thành viên
                     </Typography>
                   </Box>
                 )}
@@ -1502,168 +1633,6 @@ export default function NewChatInfoSidebar({
 
         <Divider sx={{ my: 1 }} />
 
-        {/* ========== Group Settings (Quản lý nhóm - Zalo style) ========== */}
-        {isGroup && isAdmin && (
-          <>
-            <Box>
-              <Box sx={{ px: 2, py: 1.5 }}>
-                <Typography fontSize={14} fontWeight={600} color="#050505">
-                  Quản lý nhóm
-                </Typography>
-                <Typography fontSize={11} color="#7589a3" sx={{ mt: 0.5, display: "flex", alignItems: "center", gap: 0.5 }}>
-                  🔒 Tính năng chỉ dành cho quản trị viên
-                </Typography>
-              </Box>
-
-              {/* Member permissions section */}
-              <Box sx={{ px: 2, pb: 1 }}>
-                <Typography fontSize={12} fontWeight={600} color="#7589a3" sx={{ mb: 1 }}>
-                  Cho phép các thành viên trong nhóm:
-                </Typography>
-
-                {/* allowMembersToChangeName */}
-                <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", py: 0.75 }}>
-                  <Typography fontSize={13} color="#050505">Thay đổi tên & ảnh đại diện của nhóm</Typography>
-                  <Switch size="small" disabled={settingsLoading}
-                    checked={conversation.settings?.allowMembersToChangeName ?? true}
-                    onChange={(e) => {
-                      if (!socketChat || settingsLoading) return;
-                      setSettingsLoading(true);
-                      socketChat.emit("conversation:settings", { conversationId: conversation._id, settings: { allowMembersToChangeName: e.target.checked } },
-                        (r: { success: boolean; error?: string }) => { setSettingsLoading(false); r?.success ? toast.success("Đã cập nhật") : toast.error(r?.error || "Thất bại"); });
-                    }}
-                  />
-                </Box>
-
-                {/* allowMembersToPin */}
-                <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", py: 0.75 }}>
-                  <Typography fontSize={13} color="#050505">Ghim tin nhắn, ghi chú, bình chọn lên đầu hội thoại</Typography>
-                  <Switch size="small" disabled={settingsLoading}
-                    checked={conversation.settings?.allowMembersToPin ?? true}
-                    onChange={(e) => {
-                      if (!socketChat || settingsLoading) return;
-                      setSettingsLoading(true);
-                      socketChat.emit("conversation:settings", { conversationId: conversation._id, settings: { allowMembersToPin: e.target.checked } },
-                        (r: { success: boolean; error?: string }) => { setSettingsLoading(false); r?.success ? toast.success("Đã cập nhật") : toast.error(r?.error || "Thất bại"); });
-                    }}
-                  />
-                </Box>
-
-                {/* allowMembersToCreateNote */}
-                <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", py: 0.75 }}>
-                  <Typography fontSize={13} color="#050505">Tạo mới ghi chú, nhắc hẹn</Typography>
-                  <Switch size="small" disabled={settingsLoading}
-                    checked={conversation.settings?.allowMembersToCreateNote ?? true}
-                    onChange={(e) => {
-                      if (!socketChat || settingsLoading) return;
-                      setSettingsLoading(true);
-                      socketChat.emit("conversation:settings", { conversationId: conversation._id, settings: { allowMembersToCreateNote: e.target.checked } },
-                        (r: { success: boolean; error?: string }) => { setSettingsLoading(false); r?.success ? toast.success("Đã cập nhật") : toast.error(r?.error || "Thất bại"); });
-                    }}
-                  />
-                </Box>
-
-                {/* allowMembersToCreatePoll */}
-                <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", py: 0.75 }}>
-                  <Typography fontSize={13} color="#050505">Tạo mới bình chọn</Typography>
-                  <Switch size="small" disabled={settingsLoading}
-                    checked={conversation.settings?.allowMembersToCreatePoll ?? true}
-                    onChange={(e) => {
-                      if (!socketChat || settingsLoading) return;
-                      setSettingsLoading(true);
-                      socketChat.emit("conversation:settings", { conversationId: conversation._id, settings: { allowMembersToCreatePoll: e.target.checked } },
-                        (r: { success: boolean; error?: string }) => { setSettingsLoading(false); r?.success ? toast.success("Đã cập nhật") : toast.error(r?.error || "Thất bại"); });
-                    }}
-                  />
-                </Box>
-
-                {/* onlyAdminCanChat (Gửi tin nhắn) */}
-                <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", py: 0.75 }}>
-                  <Typography fontSize={13} color="#050505">Gửi tin nhắn</Typography>
-                  <Switch size="small" disabled={settingsLoading}
-                    checked={!(conversation.settings?.onlyAdminCanChat ?? false)}
-                    onChange={(e) => {
-                      if (!socketChat || settingsLoading) return;
-                      setSettingsLoading(true);
-                      socketChat.emit("conversation:settings", { conversationId: conversation._id, settings: { onlyAdminCanChat: !e.target.checked } },
-                        (r: { success: boolean; error?: string }) => {
-                          setSettingsLoading(false);
-                          r?.success ? toast.success(!e.target.checked ? "Đã bật chế độ chỉ quản trị viên được nhắn tin" : "Đã tắt chế độ chỉ quản trị viên được nhắn tin") : toast.error(r?.error || "Thất bại");
-                        });
-                    }}
-                  />
-                </Box>
-              </Box>
-
-              {/* Approval, Admin marking, History settings */}
-              <Divider sx={{ mx: 2 }} />
-              <Box sx={{ px: 2, py: 1 }}>
-                {/* requireApproval */}
-                <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", py: 0.75 }}>
-                  <Typography fontSize={13} color="#050505">Chế độ phê duyệt thành viên mới</Typography>
-                  <Switch size="small" disabled={settingsLoading}
-                    checked={conversation.settings?.requireApproval ?? false}
-                    onChange={(e) => {
-                      if (!socketChat || settingsLoading) return;
-                      setSettingsLoading(true);
-                      socketChat.emit("conversation:settings", { conversationId: conversation._id, settings: { requireApproval: e.target.checked } },
-                        (r: { success: boolean; error?: string }) => {
-                          setSettingsLoading(false);
-                          r?.success ? toast.success(e.target.checked ? "Đã bật chế độ duyệt thành viên" : "Đã tắt chế độ duyệt thành viên") : toast.error(r?.error || "Thất bại");
-                        });
-                    }}
-                  />
-                </Box>
-
-                {/* markAdminMessages */}
-                <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", py: 0.75 }}>
-                  <Typography fontSize={13} color="#050505">Đánh dấu tin nhắn từ trưởng/phó nhóm</Typography>
-                  <Switch size="small" disabled={settingsLoading}
-                    checked={conversation.settings?.markAdminMessages ?? false}
-                    onChange={(e) => {
-                      if (!socketChat || settingsLoading) return;
-                      setSettingsLoading(true);
-                      socketChat.emit("conversation:settings", { conversationId: conversation._id, settings: { markAdminMessages: e.target.checked } },
-                        (r: { success: boolean; error?: string }) => { setSettingsLoading(false); r?.success ? toast.success("Đã cập nhật") : toast.error(r?.error || "Thất bại"); });
-                    }}
-                  />
-                </Box>
-
-                {/* allowNewMembersToReadHistory */}
-                <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", py: 0.75 }}>
-                  <Typography fontSize={13} color="#050505">Cho phép thành viên mới đọc tin nhắn gần nhất</Typography>
-                  <Switch size="small" disabled={settingsLoading}
-                    checked={conversation.settings?.allowNewMembersToReadHistory ?? true}
-                    onChange={(e) => {
-                      if (!socketChat || settingsLoading) return;
-                      setSettingsLoading(true);
-                      socketChat.emit("conversation:settings", { conversationId: conversation._id, settings: { allowNewMembersToReadHistory: e.target.checked } },
-                        (r: { success: boolean; error?: string }) => { setSettingsLoading(false); r?.success ? toast.success("Đã cập nhật") : toast.error(r?.error || "Thất bại"); });
-                    }}
-                  />
-                </Box>
-
-                {/* allowMembersToAdd */}
-                <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", py: 0.75 }}>
-                  <Typography fontSize={13} color="#050505">Cho phép thành viên thêm người mới</Typography>
-                  <Switch size="small" disabled={settingsLoading}
-                    checked={conversation.settings?.allowMembersToAdd ?? true}
-                    onChange={(e) => {
-                      if (!socketChat || settingsLoading) return;
-                      setSettingsLoading(true);
-                      socketChat.emit("conversation:settings", { conversationId: conversation._id, settings: { allowMembersToAdd: e.target.checked } },
-                        (r: { success: boolean; error?: string }) => {
-                          setSettingsLoading(false);
-                          r?.success ? toast.success(e.target.checked ? "Đã cho phép thành viên thêm người mới" : "Đã tắt quyền thêm người của thành viên") : toast.error(r?.error || "Thất bại");
-                        });
-                    }}
-                  />
-                </Box>
-              </Box>
-            </Box>
-            <Divider sx={{ my: 1 }} />
-          </>
-        )}
 
         {/* ========== Join Requests (Yêu cầu tham gia nhóm) ========== */}
         {isGroup && isAdmin && conversation.settings?.requireApproval && (

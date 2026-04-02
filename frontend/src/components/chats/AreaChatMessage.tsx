@@ -1,5 +1,5 @@
 "use client";
-import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef, startTransition } from "react";
 import { toast } from "sonner";
 import {
     Box,
@@ -91,59 +91,6 @@ import AddMemberDialog from "@/components/shared/AddMemberDialog";
 const ReactQuill = dynamic(() => import("react-quill-new"), { ssr: false });
 
 
-interface SelectedConversation {
-    _id: string;
-    fullName: string;
-    avatar: string;
-    status: "online" | "offline";
-    otherId: string;
-    lastActive?: string;
-    quickReaction?: string;
-    nickname?: string;
-    myNickname?: string;
-    isMuted?: boolean;
-    theme?: string;
-    type?: "DIRECT" | "GROUP";
-    participantsCount?: number;
-    creator?: string;
-    groupName?: string; // Tên nhóm
-    pinnedMessage?: string; // ID of pinned message
-    pinnedBy?: string; // ID of user who pinned
-    pinnedAt?: Date; // When message was pinned
-    settings?: {
-        allowMembersToAdd?: boolean;
-        onlyAdminCanChat?: boolean;
-        requireApproval?: boolean;
-    };
-    joinRequests?: Array<{
-        user: {
-            _id: string;
-            firstName?: string;
-            lastName?: string;
-            username?: string;
-            avatar?: string;
-        };
-        description?: string;
-        requestedAt: Date;
-    }>;
-    participants?: Array<{
-        user: {
-            _id: string;
-            avatar?: string;
-            firstName?: string;
-            lastName?: string;
-            username: string;
-        };
-        isAdmin?: boolean;
-        leftAt?: Date;
-        kickedAt?: Date;
-        isPinned?: boolean;
-        isMuted?: boolean;
-        nickname?: string;
-        joinedAt?: Date;
-    }>; // Danh sách thành viên nhóm
-}
-
 const EMOJI_MAP: Record<EmotionType, string> = {
     LIKE: '👍',
     LOVE: '❤️',
@@ -232,7 +179,7 @@ const GroupAvatarComposite = ({ participants, size = 40 }: {
             avatar?: string;
             firstName?: string;
             lastName?: string;
-            username: string;
+            username?: string;
         };
     }>;
     size?: number;
@@ -393,11 +340,31 @@ export enum CallStatus {
 }
 
 export default function AreaChatMessages({ selectedConversation, userId, onVideoCall }: {
-    selectedConversation: SelectedConversation,
+    selectedConversation: ConversationResponseData,
     userId: string,
     onVideoCall: () => void;
 }) {
     const { socketChat } = useSocket();
+
+    // Computed helpers from ConversationResponseData
+    const otherParticipant = useMemo(() =>
+        selectedConversation.participants.find(p => p.user._id !== userId),
+        [selectedConversation.participants, userId]
+    );
+    const displayName = useMemo(() => {
+        if (selectedConversation.type === 'GROUP') return selectedConversation.nickname || 'Nhóm chat';
+        if (selectedConversation.type === 'ALONE') return 'My Document';
+        const u = otherParticipant?.user;
+        return `${u?.firstName || ''} ${u?.lastName || ''}`.trim() || u?.username || '';
+    }, [selectedConversation.type, selectedConversation.nickname, otherParticipant]);
+    const otherId = otherParticipant?.user._id || '';
+    const displayAvatar = useMemo(() => {
+        if (selectedConversation.type === 'ALONE') return '';
+        if (selectedConversation.type === 'GROUP') return selectedConversation.avatar || '';
+        const u = otherParticipant?.user;
+        return u?.avatar || `https://ui-avatars.com/api/?name=${u?.username?.[0] || 'U'}&background=1877f2&color=fff`;
+    }, [selectedConversation.type, selectedConversation.avatar, otherParticipant]);
+
     const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
     const [editContent, setEditContent] = useState<string>('');
     const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -496,18 +463,19 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
 
     // Real-time status from store
     const otherUserStatus = useMemo(() => {
-        const storeStatus = onlineUsers[selectedConversation.otherId];
+        const storeStatus = onlineUsers[otherId];
         if (storeStatus) {
             return {
                 isOnline: storeStatus.isOnline,
                 lastActive: storeStatus.lastActive
             };
         }
+        const otherUser = otherParticipant?.user;
         return {
-            isOnline: selectedConversation.status === 'online',
-            lastActive: selectedConversation.lastActive
+            isOnline: otherUser?.status === 'ACTIVE',
+            lastActive: otherUser?.lastActive
         };
-    }, [onlineUsers, selectedConversation.otherId, selectedConversation.status, selectedConversation.lastActive]);
+    }, [onlineUsers, otherId, otherParticipant]);
 
     // Status display text
     const statusText = useMemo(() => {
@@ -580,19 +548,98 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
 
         if (!socketChat || !files || files.length === 0) return;
 
+        // Reset input so same file can be selected again
+        e.target.value = '';
+
         try {
             const fileArray = Array.from(files);
 
-            // Upload nhiều file lên Cloudinary
-            const uploadResults = await uploadService.uploadMultiple(fileArray);
-            console.log("upload Results: ", uploadResults);
+            // Determine message type from first file
+            const firstFile = fileArray[0];
+            const isImage = firstFile.type.startsWith('image/');
+            const isVideo = firstFile.type.startsWith('video/');
+            const placeholderType = isImage ? 'IMAGE' : isVideo ? 'VIDEO' : 'FILE';
 
-            if (!uploadResults || uploadResults.data.length === 0) {
+            // Create optimistic placeholder message with local file previews
+            const tempId = `temp_upload_${Date.now()}`;
+            const placeholderAttachments = fileArray.map((f) => ({
+                url: f.type.startsWith('image/') ? URL.createObjectURL(f) : '',
+                fileName: f.name,
+                fileSize: f.size,
+                mediaType: (f.type.startsWith('image/') ? 'IMAGE' : f.type.startsWith('video/') ? 'VIDEO' : 'RAW') as 'IMAGE' | 'VIDEO' | 'RAW',
+            }));
+
+            const placeholderMsg: MessageResponse = {
+                _id: tempId,
+                conversationId: selectedConversation._id,
+                senderId: userId,
+                type: placeholderType,
+                content: placeholderType === 'IMAGE' ? '📷 Đang tải ảnh...' : placeholderType === 'VIDEO' ? '🎬 Đang tải video...' : '📎 Đang tải file...',
+                attachments: placeholderAttachments,
+                status: 'SENT',
+                createdAt: new Date(),
+                _isUploading: true,
+            } as MessageResponse & { _isUploading?: boolean };
+
+            // Inject placeholder into chat cache
+            queryClient.setQueryData<InfiniteData<MessagesResponse>>(
+                [QUERY_KEYS.CHATS, selectedConversation._id],
+                (oldData) => {
+                    if (!oldData) return oldData;
+                    const newPages = [...oldData.pages];
+                    const lastIndex = newPages.length - 1;
+                    newPages[lastIndex] = {
+                        ...newPages[lastIndex],
+                        data: [...newPages[lastIndex].data, placeholderMsg],
+                    };
+                    return { ...oldData, pages: newPages };
+                }
+            );
+
+            // Scroll to bottom to show placeholder
+            setTimeout(() => {
+                virtuosoRef.current?.scrollToIndex({ index: 'LAST', behavior: 'smooth' });
+            }, 50);
+
+            // Upload files to Cloudinary
+            const uploadResults = await uploadService.uploadMultiple(fileArray);
+
+            if (!uploadResults || uploadResults.length === 0) {
+                // Remove placeholder on failure
+                queryClient.setQueryData<InfiniteData<MessagesResponse>>(
+                    [QUERY_KEYS.CHATS, selectedConversation._id],
+                    (oldData) => {
+                        if (!oldData) return oldData;
+                        return {
+                            ...oldData,
+                            pages: oldData.pages.map(page => ({
+                                ...page,
+                                data: page.data.filter(m => m._id !== tempId),
+                            })),
+                        };
+                    }
+                );
+                toast.error('Upload thất bại');
                 return;
             }
 
-            // Tự động xác định type dựa trên file đầu tiên
-            const firstMediaType = uploadResults.data[0]?.mediaType;
+            // Remove placeholder from cache (server message will arrive via socket)
+            queryClient.setQueryData<InfiniteData<MessagesResponse>>(
+                [QUERY_KEYS.CHATS, selectedConversation._id],
+                (oldData) => {
+                    if (!oldData) return oldData;
+                    return {
+                        ...oldData,
+                        pages: oldData.pages.map(page => ({
+                            ...page,
+                            data: page.data.filter(m => m._id !== tempId),
+                        })),
+                    };
+                }
+            );
+
+            // Determine type from upload results
+            const firstMediaType = uploadResults[0]?.mediaType;
             const messageType = firstMediaType === "IMAGE" ? "IMAGE" : firstMediaType === "VIDEO" ? "VIDEO" : "FILE";
 
             const payload: SendMessagePayload = {
@@ -601,8 +648,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                 type: messageType,
                 content: newMessage || (messageType === "IMAGE" ? "📷 Hình ảnh" : messageType === "VIDEO" ? "🎬 Video" : "📎 File đính kèm"),
                 attachments: uploadResults
-                    .data
-                    .filter((r) => r && r.url) // Lọc các phần tử hợp lệ
+                    .filter((r) => r && r.url)
                     .map((r) => ({
                         url: r.url,
                         fileName: r.fileName,
@@ -613,8 +659,14 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
 
             socketChat.emit("message", payload);
             setNewMessage("");
+
+            // Revoke object URLs to free memory
+            placeholderAttachments.forEach(a => {
+                if (a.url.startsWith('blob:')) URL.revokeObjectURL(a.url);
+            });
         } catch (error) {
             console.error("Upload failed:", error);
+            toast.error('Upload thất bại, vui lòng thử lại');
         }
     };
 
@@ -910,24 +962,27 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         socketChat.on("message:pinned", handleMessagePinned);
         socketChat.on("message:unpinned", handleMessageUnpinned);
 
-        // Poll update handler
+        // Poll update handler — surgical: only clone the page containing the target message
         const handlePollUpdated = (updatedMessage: MessageResponse) => {
             if (updatedMessage.conversationId?.toString() !== selectedConversation._id) return;
-            queryClient.setQueryData<InfiniteData<MessagesResponse>>(
-                [QUERY_KEYS.CHATS, selectedConversation._id],
-                (old) => {
-                    if (!old) return old;
-                    return {
-                        ...old,
-                        pages: old.pages.map((page) => ({
-                            ...page,
-                            data: page.data.map((msg) =>
+            startTransition(() => {
+                queryClient.setQueryData<InfiniteData<MessagesResponse>>(
+                    [QUERY_KEYS.CHATS, selectedConversation._id],
+                    (old) => {
+                        if (!old) return old;
+                        const pageIdx = old.pages.findIndex(p => p.data.some(m => m._id === updatedMessage._id));
+                        if (pageIdx === -1) return old;
+                        const newPages = [...old.pages];
+                        newPages[pageIdx] = {
+                            ...newPages[pageIdx],
+                            data: newPages[pageIdx].data.map(msg =>
                                 msg._id === updatedMessage._id ? updatedMessage : msg
                             ),
-                        })),
-                    };
-                }
-            );
+                        };
+                        return { ...old, pages: newPages };
+                    }
+                );
+            });
         };
         socketChat.on("poll:updated", handlePollUpdated);
 
@@ -1396,7 +1451,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                 >
                     <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
                         {/* Avatar nhóm hoặc avatar cá nhân */}
-                        {selectedConversation.fullName === 'My Document' ? (
+                        {selectedConversation.type === 'ALONE' ? (
                             <Avatar sx={{ width: 44, height: 44, bgcolor: '#e5efff', color: '#1d4ed8' }}>
                                 <CloudQueueIcon />
                             </Avatar>
@@ -1429,16 +1484,12 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                     },
                                 }}
                             >
-                                <Avatar src={selectedConversation.avatar} sx={{ width: 44, height: 44 }} />
+                                <Avatar src={displayAvatar} sx={{ width: 44, height: 44 }} />
                             </Badge>
                         )}
                         <Box>
                             <Typography fontWeight={700} fontSize={16} color="#081c36">
-                                {selectedConversation.type === "GROUP"
-                                    ? (selectedConversation.groupName || selectedConversation.nickname || selectedConversation.fullName || 'Nhóm chat')
-                                    : selectedConversation.fullName === 'My Document'
-                                        ? 'My Document'
-                                        : (selectedConversation.nickname || selectedConversation.fullName)}
+                                {displayName}
                             </Typography>
                             {selectedConversation.type === "GROUP" && selectedConversation.participants ? (
                                 <Box
@@ -1450,7 +1501,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                         {selectedConversation.participants.filter((p: { kickedAt?: Date; leftAt?: Date }) => !p.kickedAt && !p.leftAt).length} thành viên
                                     </Typography>
                                 </Box>
-                            ) : selectedConversation.fullName === 'My Document' ? (
+                            ) : selectedConversation.type === 'ALONE' ? (
                                 <Typography variant="body2" fontSize={12} color="#7589a3">
                                     Lưu trữ cá nhân
                                 </Typography>
@@ -1467,7 +1518,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                     </Box>
                     <Box sx={{ display: "flex", gap: 0.5, alignItems: "center" }}>
                         {/* Icon Tạo nhóm - Chỉ hiển thị khi là DIRECT chat (không hiện cho ALONE/My Document) */}
-                        {selectedConversation.type !== "GROUP" && selectedConversation.fullName !== 'My Document' && (
+                        {selectedConversation.type !== "GROUP" && selectedConversation.type !== 'ALONE' && (
                             <IconButton
                                 size="small"
                                 onClick={() => setCreateGroupDialogOpen(true)}
@@ -1523,7 +1574,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                             </IconButton>
                         )}
                         {/* Icon Video Call - Không hiện cho ALONE/My Document */}
-                        {selectedConversation.fullName !== 'My Document' && (
+                        {selectedConversation.type !== 'ALONE' && (
                             <IconButton
                                 size="small"
                                 onClick={onVideoCall}
@@ -1602,7 +1653,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                 ? `${sender.user.firstName} ${sender.user.lastName}`
                                                 : sender.user.username || "Ai đó";
                                         }
-                                        return selectedConversation.fullName || "Ai đó";
+                                        return displayName || "Ai đó";
                                     })()}
                                 </Typography>
                                 <Typography
@@ -1684,7 +1735,8 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                             initialTopMostItemIndex={allMessages.length - 1}
                             followOutput="smooth"
                             alignToBottom
-                            overscan={200}
+                            overscan={100}
+                            increaseViewportBy={{ top: 200, bottom: 200 }}
                             startReached={handleStartReached}
                             components={{
                                 Header,
@@ -1916,36 +1968,37 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                     }
                                                                     if (!socketChat) return;
 
-                                                                    // Optimistic update: toggle vote instantly in cache
+                                                                    // Optimistic update: surgical — only clone the page containing this message
                                                                     queryClient.setQueryData<InfiniteData<MessagesResponse>>(
                                                                         [QUERY_KEYS.CHATS, selectedConversation._id],
                                                                         (oldData) => {
                                                                             if (!oldData) return oldData;
-                                                                            return {
-                                                                                ...oldData,
-                                                                                pages: oldData.pages.map(page => ({
-                                                                                    ...page,
-                                                                                    data: page.data.map(m => {
-                                                                                        if (m._id !== message._id || !m.pollData) return m;
-                                                                                        return {
-                                                                                            ...m,
-                                                                                            pollData: {
-                                                                                                ...m.pollData,
-                                                                                                options: m.pollData.options.map(o => {
-                                                                                                    if (o.id !== option.id) return o;
-                                                                                                    const alreadyVoted = o.voters?.some((v: string) => v === userId || v?.toString() === userId);
-                                                                                                    return {
-                                                                                                        ...o,
-                                                                                                        voters: alreadyVoted
-                                                                                                            ? (o.voters || []).filter((v: string) => v !== userId && v?.toString() !== userId)
-                                                                                                            : [...(o.voters || []), userId],
-                                                                                                    };
-                                                                                                }),
-                                                                                            },
-                                                                                        };
-                                                                                    }),
-                                                                                })),
+                                                                            const pageIdx = oldData.pages.findIndex(p => p.data.some(m => m._id === message._id));
+                                                                            if (pageIdx === -1) return oldData;
+                                                                            const newPages = [...oldData.pages];
+                                                                            newPages[pageIdx] = {
+                                                                                ...newPages[pageIdx],
+                                                                                data: newPages[pageIdx].data.map(m => {
+                                                                                    if (m._id !== message._id || !m.pollData) return m;
+                                                                                    return {
+                                                                                        ...m,
+                                                                                        pollData: {
+                                                                                            ...m.pollData,
+                                                                                            options: m.pollData.options.map(o => {
+                                                                                                if (o.id !== option.id) return o;
+                                                                                                const alreadyVoted = o.voters?.some((v: string) => v === userId || v?.toString() === userId);
+                                                                                                return {
+                                                                                                    ...o,
+                                                                                                    voters: alreadyVoted
+                                                                                                        ? (o.voters || []).filter((v: string) => v !== userId && v?.toString() !== userId)
+                                                                                                        : [...(o.voters || []), userId],
+                                                                                                };
+                                                                                            }),
+                                                                                        },
+                                                                                    };
+                                                                                }),
                                                                             };
+                                                                            return { ...oldData, pages: newPages };
                                                                         }
                                                                     );
 
@@ -2301,8 +2354,29 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                 gridTemplateColumns: 'repeat(2, 1fr)',
                                                                 gap: 0.5,
                                                                 maxWidth: 360,
+                                                                position: 'relative',
                                                             }}
                                                         >
+                                                            {/* Upload loading overlay */}
+                                                            {message._id.startsWith('temp_upload_') && (
+                                                                <Box sx={{
+                                                                    position: 'absolute',
+                                                                    top: 0, left: 0, right: 0, bottom: 0,
+                                                                    bgcolor: 'rgba(255,255,255,0.6)',
+                                                                    display: 'flex',
+                                                                    alignItems: 'center',
+                                                                    justifyContent: 'center',
+                                                                    zIndex: 2,
+                                                                    borderRadius: 2,
+                                                                }}>
+                                                                    <Box sx={{ textAlign: 'center' }}>
+                                                                        <CircularProgress size={36} sx={{ color: '#0068ff' }} />
+                                                                        <Typography fontSize={12} color="#0068ff" fontWeight={600} sx={{ mt: 0.5 }}>
+                                                                            Đang tải lên...
+                                                                        </Typography>
+                                                                    </Box>
+                                                                </Box>
+                                                            )}
                                                             {message.attachments.slice(0, 4).map((att, idx) => {
                                                                 const isLastImage = idx === 3;
                                                                 const remainingCount = message.attachments!.length - 4;
@@ -2406,7 +2480,26 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                         </Box>
                                                     ) : message.type === 'VIDEO' && message.attachments && message.attachments.length > 0 ? (
                                                         // Tin nhắn video: hiển thị player
-                                                        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, maxWidth: 360 }}>
+                                                        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, maxWidth: 360, position: 'relative' }}>
+                                                            {message._id.startsWith('temp_upload_') && (
+                                                                <Box sx={{
+                                                                    position: 'absolute',
+                                                                    top: 0, left: 0, right: 0, bottom: 0,
+                                                                    bgcolor: 'rgba(0,0,0,0.5)',
+                                                                    display: 'flex',
+                                                                    alignItems: 'center',
+                                                                    justifyContent: 'center',
+                                                                    zIndex: 2,
+                                                                    borderRadius: 3,
+                                                                }}>
+                                                                    <Box sx={{ textAlign: 'center' }}>
+                                                                        <CircularProgress size={36} sx={{ color: 'white' }} />
+                                                                        <Typography fontSize={12} color="white" fontWeight={600} sx={{ mt: 0.5 }}>
+                                                                            Đang tải lên...
+                                                                        </Typography>
+                                                                    </Box>
+                                                                </Box>
+                                                            )}
                                                             {message.attachments.map((att, idx) => (
                                                                 <Box
                                                                     key={idx}
@@ -2439,8 +2532,28 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                 flexDirection: 'column',
                                                                 gap: 0.5,
                                                                 width: 280,
+                                                                position: 'relative',
                                                             }}
                                                         >
+                                                            {message._id.startsWith('temp_upload_') && (
+                                                                <Box sx={{
+                                                                    position: 'absolute',
+                                                                    top: 0, left: 0, right: 0, bottom: 0,
+                                                                    bgcolor: 'rgba(255,255,255,0.7)',
+                                                                    display: 'flex',
+                                                                    alignItems: 'center',
+                                                                    justifyContent: 'center',
+                                                                    zIndex: 2,
+                                                                    borderRadius: 3,
+                                                                }}>
+                                                                    <Box sx={{ textAlign: 'center' }}>
+                                                                        <CircularProgress size={28} sx={{ color: '#0068ff' }} />
+                                                                        <Typography fontSize={11} color="#0068ff" fontWeight={600} sx={{ mt: 0.5 }}>
+                                                                            Đang tải lên...
+                                                                        </Typography>
+                                                                    </Box>
+                                                                </Box>
+                                                            )}
                                                             {message.attachments.map((att, idx) => {
                                                                 const fileExists = att.url && att.url.trim() !== '';
                                                                 return (
@@ -2888,7 +3001,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                         <Typography fontSize={14} fontWeight={500} color="#424242ff">
                                                             {emotion.userId === userId
                                                                 ? 'Bạn'
-                                                                : selectedConversation.fullName}
+                                                                : displayName}
                                                         </Typography>
                                                     }
                                                     secondary={
@@ -3069,7 +3182,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                     theme="snow"
                                     value={richTextContent}
                                     onChange={setRichTextContent}
-                                    placeholder={`Nhập tin nhắn tới ${selectedConversation.nickname || selectedConversation.fullName}...`}
+                                    placeholder={`Nhập tin nhắn tới ${selectedConversation.nickname || displayName}...`}
                                     modules={{
                                         toolbar: [
                                             ['bold', 'italic', 'underline', 'strike'],
@@ -3121,7 +3234,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                     fullWidth
                                     multiline
                                     maxRows={4}
-                                    placeholder={editingMessageId ? "Nhập nội dung mới..." : `Nhập @, tin nhắn tới ${selectedConversation.nickname || selectedConversation.fullName}`}
+                                    placeholder={editingMessageId ? "Nhập nội dung mới..." : `Nhập @, tin nhắn tới ${selectedConversation.nickname || displayName}`}
                                     value={editingMessageId ? editContent : newMessage}
                                     onChange={(e) => editingMessageId ? setEditContent(e.target.value) : setNewMessage(e.target.value)}
                                     onKeyDown={(e) => {
@@ -3400,22 +3513,9 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
             <NewChatInfoSidebar
                 isOpen={sidebarOpen}
                 onClose={() => setSidebarOpen(false)}
-                conversation={{
-                    _id: selectedConversation._id,
-                    fullName: selectedConversation.fullName,
-                    avatar: selectedConversation.avatar,
-                    status: selectedConversation.status,
-                    otherId: selectedConversation.otherId,
-                    lastActive: selectedConversation.lastActive,
-                    nickname: selectedConversation.nickname,
-                    type: selectedConversation.type,
-                    participantsCount: selectedConversation.participantsCount,
-                    creator: selectedConversation.creator,
-                    participants: selectedConversation.participants,
-                    settings: selectedConversation.settings,
-                }}
+                conversation={selectedConversation}
                 userId={userId}
-                isMuted={selectedConversation.isMuted}
+                isMuted={selectedConversation.participants?.find(p => p.user._id === userId)?.isMuted}
                 isPinned={selectedConversation.participants?.find(p => p.user._id === userId)?.isPinned ?? false}
                 onMuteToggle={handleMuteToggle}
                 onPinToggle={handlePinToggle}
@@ -3453,7 +3553,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                 </DialogTitle>
                 <DialogContent>
                     <Typography variant="body2" color="text.secondary">
-                        Bạn có chắc chắn muốn rời khỏi nhóm &quot;{selectedConversation.groupName || selectedConversation.fullName}&quot;? Bạn sẽ không thể xem tin nhắn trong nhóm nữa.
+                        Bạn có chắc chắn muốn rời khỏi nhóm &quot;{selectedConversation.nickname || displayName}&quot;? Bạn sẽ không thể xem tin nhắn trong nhóm nữa.
                     </Typography>
                     <Box sx={{ display: 'flex', gap: 1.5, justifyContent: 'flex-end', mt: 3 }}>
                         <Button
