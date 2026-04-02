@@ -73,7 +73,6 @@ import NewChatInfoSidebar from "./NewChatInfoSidebar";
 import { getThemeById } from "@/constants/chatThemes";
 import { uploadService } from "@/services/upload.service";
 import { relationshipService } from "@/services/relationship.service";
-import { conversationService } from "@/services/conversation.service";
 import { ConversationResponseData } from "@/types/conversation";
 import { useRouter } from "next/navigation";
 import RecallMessageModal, { RecallType } from "./RecallMessageModal";
@@ -85,9 +84,9 @@ import "react-quill-new/dist/quill.snow.css";
 import DOMPurify from "dompurify";
 import CreatePollDialog from "@/components/shared/CreatePollDialog";
 import CreateGroupDialog from "@/components/shared/CreateGroupDialog";
-import AddMemberDialog from "@/components/shared/AddMemberDialog";
 import PollIcon from "@mui/icons-material/Poll";
 import SearchMessages from "./SearchMessages";
+import AddMemberDialog from "@/components/shared/AddMemberDialog";
 
 const ReactQuill = dynamic(() => import("react-quill-new"), { ssr: false });
 
@@ -393,14 +392,10 @@ export enum CallStatus {
     ENDED = 'ENDED',
 }
 
-export default function AreaChatMessages({ selectedConversation, userId, userFullName, userAvatar, onVideoCall, onVoiceCall, onConversationUpdate }: {
+export default function AreaChatMessages({ selectedConversation, userId, onVideoCall }: {
     selectedConversation: SelectedConversation,
     userId: string,
-    userFullName: string,
-    userAvatar: string,
     onVideoCall: () => void;
-    onVoiceCall?: () => void;
-    onConversationUpdate?: (conversation: ConversationResponseData) => void;
 }) {
     const { socketChat } = useSocket();
     const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
@@ -422,7 +417,6 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         emotions: { userId: string; emotionType: EmotionType }[];
     } | null>(null);
     const [activeTab, setActiveTab] = useState<'ALL' | EmotionType>('ALL');
-    const [isUploading, setIsUploading] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const imageInputRef = useRef<HTMLInputElement>(null);
     // State cho emoji picker
@@ -434,16 +428,8 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
     // State cho dialog thêm bạn vào nhóm
     const [addMemberDialogOpen, setAddMemberDialogOpen] = useState(false);
     const [friendsList, setFriendsList] = useState<{ _id: string; avatar?: string; firstName?: string; lastName?: string; username: string }[]>([]);
-    const [selectedFriends, setSelectedFriends] = useState<string[]>([]);
-    const [isAddingMembers, setIsAddingMembers] = useState(false);
     // State cho dialog tạo nhóm
     const [createGroupDialogOpen, setCreateGroupDialogOpen] = useState(false);
-    const [groupName, setGroupName] = useState('');
-    const [groupAvatar, setGroupAvatar] = useState<string | null>(null);
-    const [isCreatingGroup, setIsCreatingGroup] = useState(false);
-    const [filterTab, setFilterTab] = useState('Tất cả');
-    const [searchFriendQuery, setSearchFriendQuery] = useState('');
-    const [typeMessage, setTypeMessage] = useState<MessageType>(MessageType.TEXT);
     const router = useRouter();
     // State cho menu 3 chấm
     const [menuAnchor, setMenuAnchor] = useState<{
@@ -594,7 +580,6 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
 
         if (!socketChat || !files || files.length === 0) return;
 
-        setIsUploading(true);
         try {
             const fileArray = Array.from(files);
 
@@ -603,7 +588,6 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
             console.log("upload Results: ", uploadResults);
 
             if (!uploadResults || uploadResults.data.length === 0) {
-                setIsUploading(false);
                 return;
             }
 
@@ -631,8 +615,6 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
             setNewMessage("");
         } catch (error) {
             console.error("Upload failed:", error);
-        } finally {
-            setIsUploading(false);
         }
     };
 
@@ -652,8 +634,10 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
 
     // Sync state when switching conversations
     useEffect(() => {
-        setChatThemeId(selectedConversation.theme || 'default');
-        setQuickReaction(selectedConversation.quickReaction || '👍');
+        const setUpSettings = () => {
+            setQuickReaction(selectedConversation.quickReaction || '👍');
+        };
+        setUpSettings();
     }, [selectedConversation._id, selectedConversation.theme, selectedConversation.quickReaction]);
 
     // Fetch pinned message when conversation changes
@@ -1239,7 +1223,6 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                 friend => !existingMemberIds.includes(friend._id)
             );
             setFriendsList(availableFriends);
-            setSelectedFriends([]);
             setAddMemberDialogOpen(true);
         } catch (error) {
             console.error("Failed to load friends:", error);
@@ -1254,7 +1237,6 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                 friend => !currentMembers.includes(friend._id)
             );
             setFriendsList(availableFriends);
-            setSelectedFriends([]);
             setAddMemberDialogOpen(true);
         } catch (error) {
             console.error("Failed to load friends:", error);
@@ -2990,7 +2972,6 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                     size="small"
                                     onClick={() => {
                                         imageInputRef.current?.click();
-                                        setTypeMessage(MessageType.IMAGE);
                                     }}
                                     title="Gửi hình ảnh / video"
                                     sx={{ color: "#7589a3", "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" }, borderRadius: 1, p: 0.75 }}
@@ -3001,7 +2982,6 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                     size="small"
                                     onClick={() => {
                                         fileInputRef.current?.click();
-                                        setTypeMessage(MessageType.FILE);
                                     }}
                                     title="Đính kèm file"
                                     sx={{ color: "#7589a3", "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" }, borderRadius: 1, p: 0.75 }}
@@ -3392,7 +3372,6 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                 open={addMemberDialogOpen}
                 onClose={() => {
                     setAddMemberDialogOpen(false);
-                    setSelectedFriends([]);
                 }}
                 conversationId={selectedConversation._id}
                 friends={friendsList}

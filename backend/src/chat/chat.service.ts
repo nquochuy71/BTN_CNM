@@ -340,8 +340,10 @@ export class ChatService {
   ) {
     const skip = (page - 1) * limit;
 
+    const convId = new Types.ObjectId(conversationId);
+
     const query: Record<string, unknown> = {
-      conversationId,
+      conversationId: convId,
       isDeleted: { $ne: true },
       $or: [
         { type: 'IMAGE' },
@@ -385,8 +387,10 @@ export class ChatService {
   ) {
     const skip = (page - 1) * limit;
 
+    const convId = new Types.ObjectId(conversationId);
+
     const query: Record<string, unknown> = {
-      conversationId,
+      conversationId: convId,
       isDeleted: { $ne: true },
       $or: [{ type: 'FILE' }, { 'attachments.mediaType': 'RAW' }],
     };
@@ -429,8 +433,10 @@ export class ChatService {
   ) {
     const skip = (page - 1) * limit;
 
+    const convId = new Types.ObjectId(conversationId);
+
     const query: Record<string, unknown> = {
-      conversationId,
+      conversationId: convId,
       isDeleted: { $ne: true },
       isRecalled: { $ne: true },
       content: { $regex: 'https?://', $options: 'i' },
@@ -482,8 +488,10 @@ export class ChatService {
   ) {
     const skip = (page - 1) * limit;
 
+    const convId = new Types.ObjectId(conversationId);
+
     const query: any = {
-      conversationId,
+      conversationId: convId,
       isDeleted: { $ne: true },
       isRecalled: { $ne: true },
     };

@@ -769,10 +769,7 @@ export default function ChatPage() {
                     <AreaChatMessages
                         selectedConversation={selectedConversation}
                         userId={user?.id || ""}
-                        userFullName={user?.fullName || ""}
-                        userAvatar={user?.avatar || ""}
                         onVideoCall={() => initiateCall(selectedConversation.otherId || '', 'video')}
-                        onConversationUpdate={setSelectConversation}
                     />
                 ) : (
                     <Box
