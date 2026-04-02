@@ -383,6 +383,70 @@ export class ChatService {
     };
   }
 
+  // Search messages in a conversation with filters (backend-side filtering)
+  async searchMessages(
+    conversationId: string,
+    searchQuery: string,
+    filters: {
+      senderId?: string;
+      startDate?: Date;
+      endDate?: Date;
+    } = {},
+    page: number = 1,
+    limit: number = 20
+  ) {
+    const skip = (page - 1) * limit;
+
+    const query: any = {
+      conversationId,
+      isDeleted: { $ne: true },
+      isRecalled: { $ne: true },
+    };
+
+    // Text search using regex (case-insensitive)
+    if (searchQuery && searchQuery.trim()) {
+      query.content = { $regex: searchQuery.trim(), $options: 'i' };
+    }
+
+    // Filter by sender
+    if (filters.senderId && Types.ObjectId.isValid(filters.senderId)) {
+      query.senderId = new Types.ObjectId(filters.senderId);
+    }
+
+    // Filter by date range
+    if (filters.startDate || filters.endDate) {
+      query.createdAt = {};
+      if (filters.startDate) {
+        query.createdAt.$gte = filters.startDate;
+      }
+      if (filters.endDate) {
+        query.createdAt.$lte = filters.endDate;
+      }
+    }
+
+    const [messages, total] = await Promise.all([
+      this.messageModel
+        .find(query)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .populate('senderId', 'firstName lastName _id avatar username')
+        .lean(),
+      this.messageModel.countDocuments(query),
+    ]);
+
+    return {
+      data: messages,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+        hasMore: page * limit < total,
+      },
+    };
+  }
+
   // Get recent messages for AI chat context
   async getRecentMessagesForContext(conversationId: string, limit: number = 15) {
     return await this.messageModel

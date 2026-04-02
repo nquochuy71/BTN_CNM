@@ -418,7 +418,7 @@ export default function MessagesScreen() {
         setSearchText={setSearchText}
         rightAction={
           <>
-            <TouchableOpacity onPress={() => {}}>
+            <TouchableOpacity onPress={() => router.push('/qr-scan' as any)}>
               <Ionicons name="qr-code-outline" size={22} color="#fff" />
             </TouchableOpacity>
             <TouchableOpacity onPress={() => router.push('/(tabs)/messages/create-group' as any)}>

@@ -2,6 +2,13 @@ import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/commo
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
 
+export interface QRSessionData {
+  status: string;
+  userId?: string;
+  secureUuid?: string;
+  originalUuid?: string;
+}
+
 @Injectable()
 export class RedisService implements OnModuleInit, OnModuleDestroy {
   private client: Redis;
@@ -43,12 +50,12 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   // ==================== QR LOGIN ====================
 
   /** Tạo QR session: key = "qr:{uuid}" → value = JSON { status, userId? } */
-  async setQRSession(uuid: string, data: { status: string; userId?: string }, ttlSeconds: number = 120): Promise<void> {
+  async setQRSession(uuid: string, data: QRSessionData, ttlSeconds: number = 120): Promise<void> {
     await this.client.set(`qr:${uuid}`, JSON.stringify(data), 'EX', ttlSeconds);
   }
 
   /** Lấy QR session */
-  async getQRSession(uuid: string): Promise<{ status: string; userId?: string } | null> {
+  async getQRSession(uuid: string): Promise<QRSessionData | null> {
     const raw = await this.client.get(`qr:${uuid}`);
     return raw ? JSON.parse(raw) : null;
   }

@@ -44,6 +44,7 @@ type MenuPanel = 'main' | 'display';
 export default function AvatarMenu({ onClose }: AvatarMenuProps) {
     const user = useAuthStore((state) => state.user);
     const logout = useAuthStore((state) => state.logout);
+    const sessionId = useAuthStore((state) => state.sessionId);
     const router = useRouter();
     const muiTheme = useTheme();
     const isDark = muiTheme.palette.mode === 'dark';
@@ -55,14 +56,14 @@ export default function AvatarMenu({ onClose }: AvatarMenuProps) {
 
     const handleLogout = async () => {
         onClose();
-        const response = await authService.logout();
-        if (response.statusCode === 201) {
-            logout();
-            toast.success('Đã đăng xuất thành công!');
-            router.push(CLIENT_PATH.LOGIN);
-        } else {
-            toast.error('Đăng xuất thất bại. Vui lòng thử lại.');
+        try {
+            await authService.logout(sessionId || undefined);
+        } catch (e) {
+            console.warn('Backend logout failed:', e);
         }
+        logout();
+        toast.success('Đã đăng xuất thành công!');
+        router.push(CLIENT_PATH.LOGIN);
     };
 
     const handleViewProfile = () => {

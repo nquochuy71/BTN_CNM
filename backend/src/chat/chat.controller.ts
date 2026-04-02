@@ -103,6 +103,29 @@ export class ChatController {
     );
   }
 
+  @Get('/messages/:id/search')
+  searchMessages(
+    @Param('id') conversationId: string,
+    @Query('q') query: string,
+    @Query('senderId') senderId?: string,
+    @Query('startDate') startDate?: string,
+    @Query('endDate') endDate?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string
+  ) {
+    return this.chatService.searchMessages(
+      conversationId,
+      query,
+      {
+        senderId,
+        startDate: startDate ? new Date(startDate) : undefined,
+        endDate: endDate ? new Date(endDate) : undefined,
+      },
+      page ? parseInt(page) : 1,
+      limit ? parseInt(limit) : 20
+    );
+  }
+
   @Get('/:id')
   findOne(@Param('id') id: string) {
     return this.chatService.findOne(id);
