@@ -21,9 +21,7 @@ import {
     ListItemText,
     Menu,
     MenuItem,
-    InputAdornment,
     Button,
-    Checkbox,
 } from "@mui/material";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import AccessTimeIcon from "@mui/icons-material/AccessTime";
@@ -45,8 +43,7 @@ import MoreVertIcon from "@mui/icons-material/MoreVert";
 import ReplyIcon from "@mui/icons-material/Reply";
 import PersonAddIcon from "@mui/icons-material/PersonAdd";
 import GroupAddOutlinedIcon from "@mui/icons-material/GroupAddOutlined";
-import PhotoCameraIcon from "@mui/icons-material/PhotoCamera";
-import Chip from "@mui/material/Chip";
+import LockIcon from "@mui/icons-material/Lock";
 import SearchIcon from "@mui/icons-material/Search";
 import AttachFileIcon from "@mui/icons-material/AttachFile";
 import BoltIcon from "@mui/icons-material/Bolt";
@@ -76,7 +73,6 @@ import NewChatInfoSidebar from "./NewChatInfoSidebar";
 import { getThemeById } from "@/constants/chatThemes";
 import { uploadService } from "@/services/upload.service";
 import { relationshipService } from "@/services/relationship.service";
-import { conversationService } from "@/services/conversation.service";
 import { ConversationResponseData } from "@/types/conversation";
 import { useRouter } from "next/navigation";
 import RecallMessageModal, { RecallType } from "./RecallMessageModal";
@@ -87,64 +83,13 @@ import dynamic from "next/dynamic";
 import "react-quill-new/dist/quill.snow.css";
 import DOMPurify from "dompurify";
 import CreatePollDialog from "@/components/shared/CreatePollDialog";
+import CreateGroupDialog from "@/components/shared/CreateGroupDialog";
 import PollIcon from "@mui/icons-material/Poll";
 import SearchMessages from "./SearchMessages";
+import AddMemberDialog from "@/components/shared/AddMemberDialog";
 
 const ReactQuill = dynamic(() => import("react-quill-new"), { ssr: false });
 
-
-interface SelectedConversation {
-    _id: string;
-    fullName: string;
-    avatar: string;
-    status: "online" | "offline";
-    otherId: string;
-    lastActive?: string;
-    quickReaction?: string;
-    nickname?: string;
-    myNickname?: string;
-    isMuted?: boolean;
-    theme?: string;
-    type?: "DIRECT" | "GROUP";
-    participantsCount?: number;
-    creator?: string;
-    groupName?: string; // Tên nhóm
-    pinnedMessage?: string; // ID of pinned message
-    pinnedBy?: string; // ID of user who pinned
-    pinnedAt?: Date; // When message was pinned
-    settings?: {
-        allowMembersToAdd?: boolean;
-        onlyAdminCanChat?: boolean;
-        requireApproval?: boolean;
-    };
-    joinRequests?: Array<{
-        user: {
-            _id: string;
-            firstName?: string;
-            lastName?: string;
-            username?: string;
-            avatar?: string;
-        };
-        description?: string;
-        requestedAt: Date;
-    }>;
-    participants?: Array<{
-        user: {
-            _id: string;
-            avatar?: string;
-            firstName?: string;
-            lastName?: string;
-            username: string;
-        };
-        isAdmin?: boolean;
-        leftAt?: Date;
-        kickedAt?: Date;
-        isPinned?: boolean;
-        isMuted?: boolean;
-        nickname?: string;
-        joinedAt?: Date;
-    }>; // Danh sách thành viên nhóm
-}
 
 const EMOJI_MAP: Record<EmotionType, string> = {
     LIKE: '👍',
@@ -234,7 +179,7 @@ const GroupAvatarComposite = ({ participants, size = 40 }: {
             avatar?: string;
             firstName?: string;
             lastName?: string;
-            username: string;
+            username?: string;
         };
     }>;
     size?: number;
@@ -378,11 +323,13 @@ export enum MessageType {
     IMAGE = 'IMAGE',
     VIDEO = 'VIDEO',
     FILE = 'FILE',
-    SYSTEM = 'SYSTEM', // Thông báo hệ thống (vd: X đã tham gia nhóm)
-    POST = 'POST', // Bài viết được chia sẻ
-    STORY_REPLY = 'STORY_REPLY', // Trả lời story
-    CHATBOT = 'CHATBOT', // Tin nhắn từ AI chatbot
-    CALL = 'CALL', // Cuộc gọi video/audio
+    SYSTEM = 'SYSTEM',
+    POST = 'POST',
+    STORY_REPLY = 'STORY_REPLY',
+    CHATBOT = 'CHATBOT',
+    CALL = 'CALL',
+    POLL = 'POLL',
+    EMOJI = 'EMOJI',
 }
 
 export enum CallStatus {
@@ -392,16 +339,32 @@ export enum CallStatus {
     ENDED = 'ENDED',
 }
 
-export default function AreaChatMessages({ selectedConversation, userId, userFullName, userAvatar, onVideoCall, onVoiceCall, onConversationUpdate }: {
-    selectedConversation: SelectedConversation,
+export default function AreaChatMessages({ selectedConversation, userId, onVideoCall }: {
+    selectedConversation: ConversationResponseData,
     userId: string,
-    userFullName: string,
-    userAvatar: string,
     onVideoCall: () => void;
-    onVoiceCall?: () => void;
-    onConversationUpdate?: (conversation: any) => void;
 }) {
     const { socketChat } = useSocket();
+
+    // Computed helpers from ConversationResponseData
+    const otherParticipant = useMemo(() =>
+        selectedConversation.participants.find(p => p.user._id !== userId),
+        [selectedConversation.participants, userId]
+    );
+    const displayName = useMemo(() => {
+        if (selectedConversation.type === 'GROUP') return selectedConversation.nickname || 'Nhóm chat';
+        if (selectedConversation.type === 'ALONE') return 'My Document';
+        const u = otherParticipant?.user;
+        return `${u?.firstName || ''} ${u?.lastName || ''}`.trim() || u?.username || '';
+    }, [selectedConversation.type, selectedConversation.nickname, otherParticipant]);
+    const otherId = otherParticipant?.user._id || '';
+    const displayAvatar = useMemo(() => {
+        if (selectedConversation.type === 'ALONE') return '';
+        if (selectedConversation.type === 'GROUP') return selectedConversation.avatar || '';
+        const u = otherParticipant?.user;
+        return u?.avatar || `https://ui-avatars.com/api/?name=${u?.username?.[0] || 'U'}&background=1877f2&color=fff`;
+    }, [selectedConversation.type, selectedConversation.avatar, otherParticipant]);
+
     const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
     const [editContent, setEditContent] = useState<string>('');
     const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -421,7 +384,6 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         emotions: { userId: string; emotionType: EmotionType }[];
     } | null>(null);
     const [activeTab, setActiveTab] = useState<'ALL' | EmotionType>('ALL');
-    const [isUploading, setIsUploading] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const imageInputRef = useRef<HTMLInputElement>(null);
     // State cho emoji picker
@@ -433,16 +395,8 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
     // State cho dialog thêm bạn vào nhóm
     const [addMemberDialogOpen, setAddMemberDialogOpen] = useState(false);
     const [friendsList, setFriendsList] = useState<{ _id: string; avatar?: string; firstName?: string; lastName?: string; username: string }[]>([]);
-    const [selectedFriends, setSelectedFriends] = useState<string[]>([]);
-    const [isAddingMembers, setIsAddingMembers] = useState(false);
     // State cho dialog tạo nhóm
     const [createGroupDialogOpen, setCreateGroupDialogOpen] = useState(false);
-    const [groupName, setGroupName] = useState('');
-    const [groupAvatar, setGroupAvatar] = useState<string | null>(null);
-    const [isCreatingGroup, setIsCreatingGroup] = useState(false);
-    const [filterTab, setFilterTab] = useState('Tất cả');
-    const [searchFriendQuery, setSearchFriendQuery] = useState('');
-    const [typeMessage, setTypeMessage] = useState<MessageType>(MessageType.TEXT);
     const router = useRouter();
     // State cho menu 3 chấm
     const [menuAnchor, setMenuAnchor] = useState<{
@@ -506,21 +460,23 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
     const [newMessage, setNewMessage] = useState("");
     const [richTextMode, setRichTextMode] = useState(false);
     const [richTextContent, setRichTextContent] = useState("");
+    const [replyMsg, setReplyMsg] = useState<MessageResponse | null>(null);
 
     // Real-time status from store
     const otherUserStatus = useMemo(() => {
-        const storeStatus = onlineUsers[selectedConversation.otherId];
+        const storeStatus = onlineUsers[otherId];
         if (storeStatus) {
             return {
                 isOnline: storeStatus.isOnline,
                 lastActive: storeStatus.lastActive
             };
         }
+        const otherUser = otherParticipant?.user;
         return {
-            isOnline: selectedConversation.status === 'online',
-            lastActive: selectedConversation.lastActive
+            isOnline: otherUser?.status === 'ACTIVE',
+            lastActive: otherUser?.lastActive
         };
-    }, [onlineUsers, selectedConversation.otherId, selectedConversation.status, selectedConversation.lastActive]);
+    }, [onlineUsers, otherId, otherParticipant]);
 
     // Status display text
     const statusText = useMemo(() => {
@@ -565,6 +521,25 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         return 10000 - totalOlderMessages;
     }, [pages]);
 
+    // Scroll to bottom after initial data loads (ensures poll and latest messages are visible)
+    const hasScrolledRef = useRef(false);
+    useEffect(() => {
+        if (!isLoading && allMessages.length > 0 && !hasScrolledRef.current) {
+            hasScrolledRef.current = true;
+            // Use requestAnimationFrame to ensure Virtuoso has rendered items
+            requestAnimationFrame(() => {
+                setTimeout(() => {
+                    virtuosoRef.current?.scrollToIndex({ index: 'LAST', behavior: 'auto' });
+                }, 100);
+            });
+        }
+    }, [isLoading, allMessages.length]);
+
+    // Reset scroll flag when conversation changes
+    useEffect(() => {
+        hasScrolledRef.current = false;
+    }, [selectedConversation._id]);
+
     /**
      * Handle chọn file / hình ảnh từ input.
      * Yêu cầu: chọn xong là gửi luôn, không cần bấm nút gửi nữa.
@@ -574,21 +549,98 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
 
         if (!socketChat || !files || files.length === 0) return;
 
-        setIsUploading(true);
         try {
             const fileArray = Array.from(files);
 
-            // Upload nhiều file lên Cloudinary
-            const uploadResults = await uploadService.uploadMultiple(fileArray);
-            console.log("upload Results: ", uploadResults);
+            // Reset input so same file can be selected again (AFTER copying FileList)
+            e.target.value = '';
 
-            if (!uploadResults || uploadResults.data.length === 0) {
-                setIsUploading(false);
+            // Determine message type from first file
+            const firstFile = fileArray[0];
+            const isImage = firstFile.type.startsWith('image/');
+            const isVideo = firstFile.type.startsWith('video/');
+            const placeholderType = isImage ? 'IMAGE' : isVideo ? 'VIDEO' : 'FILE';
+
+            // Create optimistic placeholder message with local file previews
+            const tempId = `temp_upload_${Date.now()}`;
+            const placeholderAttachments = fileArray.map((f) => ({
+                url: f.type.startsWith('image/') ? URL.createObjectURL(f) : '',
+                fileName: f.name,
+                fileSize: f.size,
+                mediaType: (f.type.startsWith('image/') ? 'IMAGE' : f.type.startsWith('video/') ? 'VIDEO' : 'RAW') as 'IMAGE' | 'VIDEO' | 'RAW',
+            }));
+
+            const placeholderMsg: MessageResponse = {
+                _id: tempId,
+                conversationId: selectedConversation._id,
+                senderId: userId,
+                type: placeholderType,
+                content: placeholderType === 'IMAGE' ? '📷 Đang tải ảnh...' : placeholderType === 'VIDEO' ? '🎬 Đang tải video...' : '📎 Đang tải file...',
+                attachments: placeholderAttachments,
+                status: 'SENT',
+                createdAt: new Date(),
+                _isUploading: true,
+            } as MessageResponse & { _isUploading?: boolean };
+
+            // Inject placeholder into chat cache
+            queryClient.setQueryData<InfiniteData<MessagesResponse>>(
+                [QUERY_KEYS.CHATS, selectedConversation._id],
+                (oldData) => {
+                    if (!oldData) return oldData;
+                    const newPages = [...oldData.pages];
+                    const lastIndex = newPages.length - 1;
+                    newPages[lastIndex] = {
+                        ...newPages[lastIndex],
+                        data: [...newPages[lastIndex].data, placeholderMsg],
+                    };
+                    return { ...oldData, pages: newPages };
+                }
+            );
+
+            // Scroll to bottom to show placeholder
+            setTimeout(() => {
+                virtuosoRef.current?.scrollToIndex({ index: 'LAST', behavior: 'smooth' });
+            }, 50);
+
+            // Upload files to Cloudinary
+            const uploadResults = await uploadService.uploadMultiple(fileArray);
+
+            if (!uploadResults || uploadResults.length === 0) {
+                // Remove placeholder on failure
+                queryClient.setQueryData<InfiniteData<MessagesResponse>>(
+                    [QUERY_KEYS.CHATS, selectedConversation._id],
+                    (oldData) => {
+                        if (!oldData) return oldData;
+                        return {
+                            ...oldData,
+                            pages: oldData.pages.map(page => ({
+                                ...page,
+                                data: page.data.filter(m => m._id !== tempId),
+                            })),
+                        };
+                    }
+                );
+                toast.error('Upload thất bại');
                 return;
             }
 
-            // Tự động xác định type dựa trên file đầu tiên
-            const firstMediaType = uploadResults.data[0]?.mediaType;
+            // Remove placeholder from cache (server message will arrive via socket)
+            queryClient.setQueryData<InfiniteData<MessagesResponse>>(
+                [QUERY_KEYS.CHATS, selectedConversation._id],
+                (oldData) => {
+                    if (!oldData) return oldData;
+                    return {
+                        ...oldData,
+                        pages: oldData.pages.map(page => ({
+                            ...page,
+                            data: page.data.filter(m => m._id !== tempId),
+                        })),
+                    };
+                }
+            );
+
+            // Determine type from upload results
+            const firstMediaType = uploadResults[0]?.mediaType;
             const messageType = firstMediaType === "IMAGE" ? "IMAGE" : firstMediaType === "VIDEO" ? "VIDEO" : "FILE";
 
             const payload: SendMessagePayload = {
@@ -597,8 +649,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                 type: messageType,
                 content: newMessage || (messageType === "IMAGE" ? "📷 Hình ảnh" : messageType === "VIDEO" ? "🎬 Video" : "📎 File đính kèm"),
                 attachments: uploadResults
-                    .data
-                    .filter((r) => r && r.url) // Lọc các phần tử hợp lệ
+                    .filter((r) => r && r.url)
                     .map((r) => ({
                         url: r.url,
                         fileName: r.fileName,
@@ -609,10 +660,14 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
 
             socketChat.emit("message", payload);
             setNewMessage("");
+
+            // Revoke object URLs to free memory
+            placeholderAttachments.forEach(a => {
+                if (a.url.startsWith('blob:')) URL.revokeObjectURL(a.url);
+            });
         } catch (error) {
             console.error("Upload failed:", error);
-        } finally {
-            setIsUploading(false);
+            toast.error('Upload thất bại, vui lòng thử lại');
         }
     };
 
@@ -632,8 +687,10 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
 
     // Sync state when switching conversations
     useEffect(() => {
-        setChatThemeId(selectedConversation.theme || 'default');
-        setQuickReaction(selectedConversation.quickReaction || '👍');
+        const setUpSettings = () => {
+            setQuickReaction(selectedConversation.quickReaction || '👍');
+        };
+        setUpSettings();
     }, [selectedConversation._id, selectedConversation.theme, selectedConversation.quickReaction]);
 
     // Fetch pinned message when conversation changes
@@ -749,7 +806,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
 
         const handleNewMessage = (msg: MessageResponse) => {
             // Only add if message belongs to this conversation
-            if (msg.conversationId !== selectedConversation._id) return;
+            if (msg.conversationId?.toString() !== selectedConversation._id) return;
 
             // Mark conversation as read immediately when receiving new message in active conversation
             socketChat.emit("conversation:markRead", { conversationId: selectedConversation._id });
@@ -770,26 +827,34 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                     );
                     if (messageExists) return oldData;
 
-                    // Add to the LAST page (most recent messages)
-                    const newPages = [...oldData.pages];
+                    // If this is our own message, remove matching optimistic (temp_*) message
+                    const isSelf = msg.senderId?.toString() === userId;
+                    let pages = oldData.pages;
+                    if (isSelf) {
+                        let removed = false;
+                        pages = pages.map(page => ({
+                            ...page,
+                            data: page.data.filter(m => {
+                                if (!removed && typeof m._id === 'string' && m._id.startsWith('temp_') && m.content === msg.content) {
+                                    removed = true;
+                                    return false;
+                                }
+                                return true;
+                            }),
+                        }));
+                    }
+
+                    // Add real message to the LAST page
+                    const newPages = [...pages];
                     const lastIndex = newPages.length - 1;
                     newPages[lastIndex] = {
                         ...newPages[lastIndex],
                         data: [...newPages[lastIndex].data, msg],
                     };
-                    return {
-                        ...oldData,
-                        pages: newPages,
-                    };
+                    return { ...oldData, pages: newPages };
                 }
             );
-            // Scroll to bottom when new message
-            setTimeout(() => {
-                virtuosoRef.current?.scrollToIndex({
-                    index: 'LAST',
-                    behavior: 'smooth',
-                });
-            }, 100);
+            // followOutput handles auto-scroll when user is at bottom
         };
 
         // Listen for quick reaction updates
@@ -898,22 +963,25 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         socketChat.on("message:pinned", handleMessagePinned);
         socketChat.on("message:unpinned", handleMessageUnpinned);
 
-        // Poll update handler
+        // Poll update handler — update poll data in-place (position already handled by optimistic update)
         const handlePollUpdated = (updatedMessage: MessageResponse) => {
             if (updatedMessage.conversationId?.toString() !== selectedConversation._id) return;
             queryClient.setQueryData<InfiniteData<MessagesResponse>>(
-                [QUERY_KEYS.MESSAGES, selectedConversation._id],
+                [QUERY_KEYS.CHATS, selectedConversation._id],
                 (old) => {
                     if (!old) return old;
-                    return {
-                        ...old,
-                        pages: old.pages.map((page) => ({
-                            ...page,
-                            messages: page.data.map((msg) =>
-                                msg._id === updatedMessage._id ? updatedMessage : msg
-                            ),
-                        })),
+                    const pageIdx = old.pages.findIndex(p => p.data.some(m => m._id === updatedMessage._id));
+                    if (pageIdx === -1) return old;
+                    const newPages = [...old.pages];
+                    newPages[pageIdx] = {
+                        ...newPages[pageIdx],
+                        data: newPages[pageIdx].data.map(msg =>
+                            msg._id === updatedMessage._id
+                                ? { ...updatedMessage, createdAt: msg.createdAt }
+                                : msg
+                        ),
                     };
+                    return { ...old, pages: newPages };
                 }
             );
         };
@@ -953,31 +1021,71 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
             }
         }
 
+        const addOptimisticMessage = (content: string) => {
+            const tempMsg: MessageResponse = {
+                _id: `temp_${Date.now()}`,
+                conversationId: selectedConversation._id,
+                senderId: userId,
+                type: 'TEXT',
+                content,
+                createdAt: new Date(),
+            };
+            queryClient.setQueryData<InfiniteData<MessagesResponse>>(
+                [QUERY_KEYS.CHATS, selectedConversation._id],
+                (oldData) => {
+                    if (!oldData) {
+                        return {
+                            pages: [{ data: [tempMsg], pagination: { page: 1, limit: 15, total: 1, hasMore: false } }],
+                            pageParams: [undefined],
+                        };
+                    }
+                    const newPages = [...oldData.pages];
+                    const lastIndex = newPages.length - 1;
+                    newPages[lastIndex] = {
+                        ...newPages[lastIndex],
+                        data: [...newPages[lastIndex].data, tempMsg],
+                    };
+                    return { ...oldData, pages: newPages };
+                }
+            );
+            setTimeout(() => {
+                virtuosoRef.current?.scrollToIndex({ index: 'LAST', behavior: 'smooth' });
+            }, 50);
+        };
+
         // Rich text mode: strip HTML to check if there's real content, send as HTML
         if (richTextMode) {
             const stripped = richTextContent.replace(/<[^>]*>/g, '').trim();
             if (stripped && socketChat) {
+                const currentReplyMsg = replyMsg;
                 const payload: SendMessagePayload = {
                     conversationId: selectedConversation._id,
                     senderId: userId,
                     type: 'TEXT',
                     content: richTextContent,
+                    replyTo: currentReplyMsg?._id,
                 };
+                addOptimisticMessage(richTextContent);
                 socketChat.emit("message", payload);
                 setRichTextContent("");
+                setReplyMsg(null);
             }
             return;
         }
 
         if (newMessage.trim() && socketChat) {
+            const currentReplyMsg = replyMsg;
             const payload: SendMessagePayload = {
                 conversationId: selectedConversation._id,
                 senderId: userId,
                 type: 'TEXT',
                 content: newMessage,
+                replyTo: currentReplyMsg?._id,
             };
+            addOptimisticMessage(newMessage);
             socketChat.emit("message", payload);
             setNewMessage("");
+            setReplyMsg(null);
         }
     };
 
@@ -992,6 +1100,14 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         setMenuAnchor({ element: null, message: null });
         setMenuOpenTime(0);
     };
+
+    const handleReply = useCallback((message: MessageResponse) => {
+        setReplyMsg(message);
+    }, []);
+
+    const handleCancelReply = useCallback(() => {
+        setReplyMsg(null);
+    }, []);
 
     const handleOpenRecallModal = () => {
         if (menuAnchor.message) {
@@ -1075,27 +1191,6 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         socketChat.emit("message:edit", payload);
         handleCancelEdit()
     }
-
-    // Handler for quick reaction change
-    const handleQuickReactionChange = (emoji: string) => {
-        if (!socketChat) return;
-        socketChat.emit('conversation:changeQuickReaction', {
-            conversationId: selectedConversation._id,
-            quickReactionEmoji: emoji,
-        });
-        setQuickReaction(emoji);
-    };
-
-    // Handler for theme change
-    const handleThemeChange = (themeId: string) => {
-        if (!socketChat) return;
-        socketChat.emit('conversation:changeTheme', {
-            conversationId: selectedConversation._id,
-            themeId: themeId,
-        });
-        setChatThemeId(themeId);
-    };
-
     // Handler for mute toggle
     const handleMuteToggle = (muted: boolean) => {
         if (!socketChat) return;
@@ -1120,7 +1215,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         const event = isPinned ? 'conversation:unpin' : 'conversation:pin';
         const successMessage = isPinned ? 'Đã bỏ ghim hội thoại' : 'Đã ghim hội thoại';
 
-        socketChat.emit(event, { conversationId: selectedConversation._id }, (response: { success: boolean; error?: string; conversation?: any }) => {
+        socketChat.emit(event, { conversationId: selectedConversation._id }, (response: { success: boolean; error?: string; conversation?: ConversationResponseData }) => {
             if (response.success) {
                 toast.success(successMessage);
             } else {
@@ -1128,14 +1223,6 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
             }
         });
     };
-
-    // Handler for manage group
-    const handleManageGroupClick = () => {
-        // Open group settings or management panel
-        setSidebarOpen(true);
-        toast.info("Mở cài đặt nhóm trong sidebar");
-    };
-
     // Handler for leave group - open dialog instead of confirm
     const handleLeaveGroup = () => {
         // Creator cannot leave the group
@@ -1201,52 +1288,39 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
     const handleAddMember = async () => {
         try {
             const friendsResponse = await relationshipService.getFriends();
-            // Filter out friends who are already in the conversation
             const existingMemberIds = selectedConversation.participants?.map(p => p.user._id) || [];
             const availableFriends = (friendsResponse.data || []).filter(
                 friend => !existingMemberIds.includes(friend._id)
             );
             setFriendsList(availableFriends);
-            setSelectedFriends([]);
             setAddMemberDialogOpen(true);
         } catch (error) {
             console.error("Failed to load friends:", error);
         }
     };
     const handleOpenDialogAddmember = async () => {
-        const friendsResponse = await relationshipService.getFriends();
-        const resdata = friendsResponse.data || [];
-        const currentActiveConversation = selectedConversation;
-        if (currentActiveConversation.type !== "GROUP") {
-            // Không cho thêm thành viên vào cuộc trò chuyện trực tiếp
-            return;
+        if (selectedConversation.type !== "GROUP") return;
+        try {
+            const friendsResponse = await relationshipService.getFriends();
+            const currentMembers = selectedConversation.participants?.map(p => p.user._id) || [];
+            const availableFriends = (friendsResponse.data || []).filter(
+                friend => !currentMembers.includes(friend._id)
+            );
+            setFriendsList(availableFriends);
+            setAddMemberDialogOpen(true);
+        } catch (error) {
+            console.error("Failed to load friends:", error);
         }
-        const currentMembers = currentActiveConversation.participants?.map(p => p.user._id) || [];
-        const availableFriends = resdata.filter(
-            friend => !currentMembers.includes(friend._id)
-        );
-        setFriendsList(availableFriends);
-        setAddMemberDialogOpen(true);
     }
 
     // Handler for manage group
     const handleManageGroup = () => {
-        // Open sidebar to manage group settings
         setSidebarOpen(true);
     };
 
     // Handler for create group from direct chat
-    const handleCreateGroup = async () => {
-        try {
-            const friendsResponse = await relationshipService.getFriends();
-            setFriendsList(friendsResponse.data || []);
-            setSelectedFriends([]);
-            setGroupName('');
-            setGroupAvatar(null);
-            setCreateGroupDialogOpen(true);
-        } catch (error) {
-            console.error("Failed to load friends:", error);
-        }
+    const handleCreateGroup = () => {
+        setCreateGroupDialogOpen(true);
     };
 
     // Press-hold handlers for quick reaction button
@@ -1293,6 +1367,39 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                 content: quickReaction,
                 emojiSize: finalSize,
             };
+
+            // Optimistic update: show emoji immediately
+            const tempMsg: MessageResponse = {
+                _id: `temp_${Date.now()}`,
+                conversationId: selectedConversation._id,
+                senderId: userId,
+                type: 'EMOJI',
+                content: quickReaction,
+                emojiSize: finalSize,
+                createdAt: new Date(),
+            };
+            queryClient.setQueryData<InfiniteData<MessagesResponse>>(
+                [QUERY_KEYS.CHATS, selectedConversation._id],
+                (oldData) => {
+                    if (!oldData) {
+                        return {
+                            pages: [{ data: [tempMsg], pagination: { page: 1, limit: 15, total: 1, hasMore: false } }],
+                            pageParams: [undefined],
+                        };
+                    }
+                    const newPages = [...oldData.pages];
+                    const lastIndex = newPages.length - 1;
+                    newPages[lastIndex] = {
+                        ...newPages[lastIndex],
+                        data: [...newPages[lastIndex].data, tempMsg],
+                    };
+                    return { ...oldData, pages: newPages };
+                }
+            );
+            setTimeout(() => {
+                virtuosoRef.current?.scrollToIndex({ index: 'LAST', behavior: 'smooth' });
+            }, 50);
+
             socketChat.emit("message", payload);
         }
 
@@ -1359,7 +1466,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                 >
                     <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
                         {/* Avatar nhóm hoặc avatar cá nhân */}
-                        {selectedConversation.fullName === 'My Document' ? (
+                        {selectedConversation.type === 'ALONE' ? (
                             <Avatar sx={{ width: 44, height: 44, bgcolor: '#e5efff', color: '#1d4ed8' }}>
                                 <CloudQueueIcon />
                             </Avatar>
@@ -1392,16 +1499,12 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                     },
                                 }}
                             >
-                                <Avatar src={selectedConversation.avatar} sx={{ width: 44, height: 44 }} />
+                                <Avatar src={displayAvatar} sx={{ width: 44, height: 44 }} />
                             </Badge>
                         )}
                         <Box>
                             <Typography fontWeight={700} fontSize={16} color="#081c36">
-                                {selectedConversation.type === "GROUP"
-                                    ? (selectedConversation.groupName || selectedConversation.nickname || selectedConversation.fullName || 'Nhóm chat')
-                                    : selectedConversation.fullName === 'My Document'
-                                        ? 'My Document'
-                                        : (selectedConversation.nickname || selectedConversation.fullName)}
+                                {displayName}
                             </Typography>
                             {selectedConversation.type === "GROUP" && selectedConversation.participants ? (
                                 <Box
@@ -1410,10 +1513,10 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                 >
                                     <PeopleIcon sx={{ fontSize: 14, color: "#7589a3" }} />
                                     <Typography variant="body2" fontSize={12} color="#7589a3">
-                                        {selectedConversation.participants.filter((p: any) => !p.kickedAt && !p.leftAt).length} thành viên
+                                        {selectedConversation.participants.filter((p: { kickedAt?: Date; leftAt?: Date }) => !p.kickedAt && !p.leftAt).length} thành viên
                                     </Typography>
                                 </Box>
-                            ) : selectedConversation.fullName === 'My Document' ? (
+                            ) : selectedConversation.type === 'ALONE' ? (
                                 <Typography variant="body2" fontSize={12} color="#7589a3">
                                     Lưu trữ cá nhân
                                 </Typography>
@@ -1429,23 +1532,11 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                         </Box>
                     </Box>
                     <Box sx={{ display: "flex", gap: 0.5, alignItems: "center" }}>
-                        {/* Icon Tạo nhóm - Chỉ hiển thị khi là DIRECT chat */}
-                        {selectedConversation.type !== "GROUP" && (
+                        {/* Icon Tạo nhóm - Chỉ hiển thị khi là DIRECT chat (không hiện cho ALONE/My Document) */}
+                        {selectedConversation.type !== "GROUP" && selectedConversation.type !== 'ALONE' && (
                             <IconButton
                                 size="small"
-                                onClick={async () => {
-                                    try {
-                                        const friendsResponse = await relationshipService.getFriends();
-                                        setFriendsList(friendsResponse.data || []);
-                                        setSelectedFriends([]);
-                                        setGroupName('');
-                                        setGroupAvatar(null);
-                                        setFilterTab('Tất cả');
-                                        setCreateGroupDialogOpen(true);
-                                    } catch (error) {
-                                        console.error("Failed to load friends:", error);
-                                    }
-                                }}
+                                onClick={() => setCreateGroupDialogOpen(true)}
                                 sx={{
                                     color: "#5b6b7a",
                                     "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" },
@@ -1497,18 +1588,20 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                 <PersonAddIcon fontSize="small" />
                             </IconButton>
                         )}
-                        {/* Icon Video Call */}
-                        <IconButton
-                            size="small"
-                            onClick={onVideoCall}
-                            sx={{
-                                color: "#5b6b7a",
-                                "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" },
-                                borderRadius: 1.5,
-                            }}
-                        >
-                            <VideocamIcon fontSize="small" />
-                        </IconButton>
+                        {/* Icon Video Call - Không hiện cho ALONE/My Document */}
+                        {selectedConversation.type !== 'ALONE' && (
+                            <IconButton
+                                size="small"
+                                onClick={onVideoCall}
+                                sx={{
+                                    color: "#5b6b7a",
+                                    "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" },
+                                    borderRadius: 1.5,
+                                }}
+                            >
+                                <VideocamIcon fontSize="small" />
+                            </IconButton>
+                        )}
                         {/* Icon Search */}
                         <IconButton
                             size="small"
@@ -1575,7 +1668,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                 ? `${sender.user.firstName} ${sender.user.lastName}`
                                                 : sender.user.username || "Ai đó";
                                         }
-                                        return selectedConversation.fullName || "Ai đó";
+                                        return displayName || "Ai đó";
                                     })()}
                                 </Typography>
                                 <Typography
@@ -1656,14 +1749,17 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                             firstItemIndex={firstItemIndex}
                             initialTopMostItemIndex={allMessages.length - 1}
                             followOutput="smooth"
+                            alignToBottom
+                            overscan={100}
+                            increaseViewportBy={{ top: 200, bottom: 200 }}
                             startReached={handleStartReached}
                             components={{
                                 Header,
                             }}
                             itemContent={(index, message) => {
                                 const actualIndex = index - firstItemIndex;
-                                const isOwn = message.senderId === userId;
-                                const showAvatar = actualIndex === 0 || (allMessages[actualIndex - 1]?.senderId !== message.senderId);
+                                const isOwn = message.senderId?.toString() === userId;
+                                const showAvatar = actualIndex === 0 || (allMessages[actualIndex - 1]?.senderId?.toString() !== message.senderId?.toString());
 
                                 // SYSTEM message - centered giống Zalo
                                 if (message.type === 'SYSTEM') {
@@ -1780,7 +1876,18 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                 }
 
                                 // POLL message - bình chọn
-                                if (message.type === 'POLL' && message.pollData) {
+                                if (message.type === 'POLL') {
+                                    if (!message.pollData) {
+                                        // Poll data not loaded — show placeholder
+                                        return (
+                                            <Box key={message._id} sx={{ display: "flex", justifyContent: isOwn ? "flex-end" : "flex-start", px: 2, py: 0.5 }}>
+                                                <Box sx={{ bgcolor: "white", borderRadius: 3, p: 2, maxWidth: 320, boxShadow: "0 1px 2px rgba(0,0,0,0.08)" }}>
+                                                    <Typography fontSize={12} color="#0068ff" fontWeight={700}>📊 BÌNH CHỌN</Typography>
+                                                    <Typography fontSize={13} color="#65676b" sx={{ mt: 0.5 }}>Đang tải bình chọn...</Typography>
+                                                </Box>
+                                            </Box>
+                                        );
+                                    }
                                     const poll = message.pollData;
                                     const totalVotes = poll.options.reduce((sum, opt) => sum + (opt.voters?.length || 0), 0);
                                     const isClosed = poll.closedAt ? new Date(poll.closedAt) < new Date() : false;
@@ -1875,6 +1982,50 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                                         return;
                                                                     }
                                                                     if (!socketChat) return;
+
+                                                                    // Optimistic update: move poll to latest position
+                                                                    queryClient.setQueryData<InfiniteData<MessagesResponse>>(
+                                                                        [QUERY_KEYS.CHATS, selectedConversation._id],
+                                                                        (oldData) => {
+                                                                            if (!oldData) return oldData;
+                                                                            const pageIdx = oldData.pages.findIndex(p => p.data.some(m => m._id === message._id));
+                                                                            if (pageIdx === -1) return oldData;
+                                                                            const newPages = [...oldData.pages];
+                                                                            // Build updated message with toggled vote
+                                                                            const originalMsg = newPages[pageIdx].data.find(m => m._id === message._id);
+                                                                            if (!originalMsg || !originalMsg.pollData) return oldData;
+                                                                            const updatedMsg = {
+                                                                                ...originalMsg,
+                                                                                createdAt: new Date(),
+                                                                                pollData: {
+                                                                                    ...originalMsg.pollData,
+                                                                                    options: originalMsg.pollData.options.map(o => {
+                                                                                        if (o.id !== option.id) return o;
+                                                                                        const alreadyVoted = o.voters?.some((v: string) => v === userId || v?.toString() === userId);
+                                                                                        return {
+                                                                                            ...o,
+                                                                                            voters: alreadyVoted
+                                                                                                ? (o.voters || []).filter((v: string) => v !== userId && v?.toString() !== userId)
+                                                                                                : [...(o.voters || []), userId],
+                                                                                        };
+                                                                                    }),
+                                                                                },
+                                                                            };
+                                                                            // Remove from original page
+                                                                            newPages[pageIdx] = {
+                                                                                ...newPages[pageIdx],
+                                                                                data: newPages[pageIdx].data.filter(m => m._id !== message._id),
+                                                                            };
+                                                                            // Add to last page (latest)
+                                                                            const lastIdx = newPages.length - 1;
+                                                                            newPages[lastIdx] = {
+                                                                                ...newPages[lastIdx],
+                                                                                data: [...newPages[lastIdx].data, updatedMsg],
+                                                                            };
+                                                                            return { ...oldData, pages: newPages };
+                                                                        }
+                                                                    );
+
                                                                     socketChat.emit("poll:vote", {
                                                                         messageId: message._id,
                                                                         optionId: option.id,
@@ -2098,7 +2249,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                         >
                                                             <MoreVertIcon sx={{ fontSize: 16 }} />
                                                         </IconButton>
-                                                        <IconButton size="small" sx={{ p: 0.5, color: '#7589a3', '&:hover': { color: '#0068ff' } }}>
+                                                        <IconButton size="small" onClick={() => handleReply(message)} sx={{ p: 0.5, color: '#7589a3', '&:hover': { color: '#0068ff' } }}>
                                                             <ReplyIcon sx={{ fontSize: 16 }} />
                                                         </IconButton>
                                                         <IconButton
@@ -2182,6 +2333,41 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                             </Typography>
                                                         );
                                                     })()}
+                                                    {/* Reply-to preview */}
+                                                    {message.replyTo && typeof message.replyTo === 'object' && message.replyTo.content !== undefined && (
+                                                        <Box
+                                                            sx={{
+                                                                bgcolor: isOwn ? '#d0e4ff' : '#f0f2f5',
+                                                                borderRadius: '12px 12px 4px 4px',
+                                                                px: 1.5,
+                                                                py: 0.75,
+                                                                mb: -0.5,
+                                                                borderLeft: '3px solid #0068ff',
+                                                                maxWidth: 300,
+                                                                cursor: 'pointer',
+                                                            }}
+                                                        >
+                                                            <Typography fontSize={11} color="#0068ff" fontWeight={600} noWrap>
+                                                                {(() => {
+                                                                    const reply = message.replyTo;
+                                                                    const replySenderId = typeof reply.senderId === 'object' ? reply.senderId?._id : reply.senderId;
+                                                                    if (replySenderId?.toString() === userId) return 'Chính mình';
+                                                                    const sender = selectedConversation.participants?.find(p => p.user._id === replySenderId?.toString());
+                                                                    return sender ? `${sender.user.firstName || ''} ${sender.user.lastName || ''}`.trim() || sender.user.username : 'Ai đó';
+                                                                })()}
+                                                            </Typography>
+                                                            <Typography fontSize={11} color="#65676b" noWrap>
+                                                                {(() => {
+                                                                    const reply = message.replyTo;
+                                                                    if (reply.type === 'IMAGE') return '📷 Hình ảnh';
+                                                                    if (reply.type === 'VIDEO') return '🎬 Video';
+                                                                    if (reply.type === 'FILE') return '📎 File';
+                                                                    if (reply.type === 'POLL') return '📊 Bình chọn';
+                                                                    return (reply.content || '').replace(/<[^>]*>/g, '').slice(0, 60);
+                                                                })()}
+                                                            </Typography>
+                                                        </Box>
+                                                    )}
                                                     {message.type === 'EMOJI' ? (
                                                         // EMOJI type - display emoji only, no bubble
                                                         <Box
@@ -2224,11 +2410,35 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                         <Box
                                                             sx={{
                                                                 display: 'grid',
-                                                                gridTemplateColumns: 'repeat(2, 1fr)',
+                                                                gridTemplateColumns: message.attachments.length === 1 ? '1fr' : 'repeat(2, 1fr)',
                                                                 gap: 0.5,
-                                                                maxWidth: 360,
+                                                                maxWidth: message.attachments.length === 1 ? 280 : 360,
+                                                                width: '100%',
+                                                                position: 'relative',
+                                                                overflow: 'hidden',
+                                                                borderRadius: 2,
                                                             }}
                                                         >
+                                                            {/* Upload loading overlay */}
+                                                            {message._id.startsWith('temp_upload_') && (
+                                                                <Box sx={{
+                                                                    position: 'absolute',
+                                                                    top: 0, left: 0, right: 0, bottom: 0,
+                                                                    bgcolor: 'rgba(255,255,255,0.6)',
+                                                                    display: 'flex',
+                                                                    alignItems: 'center',
+                                                                    justifyContent: 'center',
+                                                                    zIndex: 2,
+                                                                    borderRadius: 2,
+                                                                }}>
+                                                                    <Box sx={{ textAlign: 'center' }}>
+                                                                        <CircularProgress size={36} sx={{ color: '#0068ff' }} />
+                                                                        <Typography fontSize={12} color="#0068ff" fontWeight={600} sx={{ mt: 0.5 }}>
+                                                                            Đang tải lên...
+                                                                        </Typography>
+                                                                    </Box>
+                                                                </Box>
+                                                            )}
                                                             {message.attachments.slice(0, 4).map((att, idx) => {
                                                                 const isLastImage = idx === 3;
                                                                 const remainingCount = message.attachments!.length - 4;
@@ -2244,7 +2454,6 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                                         }}
                                                                         sx={{
                                                                             position: 'relative',
-                                                                            maxWidth: 180,
                                                                             borderRadius: 2,
                                                                             overflow: 'hidden',
                                                                             border: '1px solid rgba(0,0,0,0.08)',
@@ -2257,7 +2466,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                                         <Image
                                                                             src={att.url}
                                                                             alt={att.fileName}
-                                                                            style={{ width: '100%', aspectRatio: '1 / 1', objectFit: 'cover' }}
+                                                                            style={{ width: '100%', height: '100%', aspectRatio: '1 / 1', objectFit: 'cover', display: 'block' }}
                                                                             width={200}
                                                                             height={200}
                                                                         />
@@ -2332,7 +2541,26 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                         </Box>
                                                     ) : message.type === 'VIDEO' && message.attachments && message.attachments.length > 0 ? (
                                                         // Tin nhắn video: hiển thị player
-                                                        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, maxWidth: 360 }}>
+                                                        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, maxWidth: 360, position: 'relative' }}>
+                                                            {message._id.startsWith('temp_upload_') && (
+                                                                <Box sx={{
+                                                                    position: 'absolute',
+                                                                    top: 0, left: 0, right: 0, bottom: 0,
+                                                                    bgcolor: 'rgba(0,0,0,0.5)',
+                                                                    display: 'flex',
+                                                                    alignItems: 'center',
+                                                                    justifyContent: 'center',
+                                                                    zIndex: 2,
+                                                                    borderRadius: 3,
+                                                                }}>
+                                                                    <Box sx={{ textAlign: 'center' }}>
+                                                                        <CircularProgress size={36} sx={{ color: 'white' }} />
+                                                                        <Typography fontSize={12} color="white" fontWeight={600} sx={{ mt: 0.5 }}>
+                                                                            Đang tải lên...
+                                                                        </Typography>
+                                                                    </Box>
+                                                                </Box>
+                                                            )}
                                                             {message.attachments.map((att, idx) => (
                                                                 <Box
                                                                     key={idx}
@@ -2365,12 +2593,30 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                                 flexDirection: 'column',
                                                                 gap: 0.5,
                                                                 width: 280,
+                                                                position: 'relative',
                                                             }}
                                                         >
+                                                            {message._id.startsWith('temp_upload_') && (
+                                                                <Box sx={{
+                                                                    position: 'absolute',
+                                                                    top: 0, left: 0, right: 0, bottom: 0,
+                                                                    bgcolor: 'rgba(255,255,255,0.7)',
+                                                                    display: 'flex',
+                                                                    alignItems: 'center',
+                                                                    justifyContent: 'center',
+                                                                    zIndex: 2,
+                                                                    borderRadius: 3,
+                                                                }}>
+                                                                    <Box sx={{ textAlign: 'center' }}>
+                                                                        <CircularProgress size={28} sx={{ color: '#0068ff' }} />
+                                                                        <Typography fontSize={11} color="#0068ff" fontWeight={600} sx={{ mt: 0.5 }}>
+                                                                            Đang tải lên...
+                                                                        </Typography>
+                                                                    </Box>
+                                                                </Box>
+                                                            )}
                                                             {message.attachments.map((att, idx) => {
                                                                 const fileExists = att.url && att.url.trim() !== '';
-                                                                const fileExtension = att.fileName?.split('.').pop()?.toUpperCase() || '';
-
                                                                 return (
                                                                     <Paper
                                                                         key={idx}
@@ -2816,7 +3062,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                         <Typography fontSize={14} fontWeight={500} color="#424242ff">
                                                             {emotion.userId === userId
                                                                 ? 'Bạn'
-                                                                : selectedConversation.fullName}
+                                                                : displayName}
                                                         </Typography>
                                                     }
                                                     secondary={
@@ -2886,6 +3132,38 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                             </Box>
                         )}
 
+                        {/* Reply preview bar */}
+                        {replyMsg && !editingMessageId && (
+                            <Box sx={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                bgcolor: '#f0f2f5',
+                                borderRadius: 2,
+                                px: 2,
+                                py: 1,
+                                mb: 1,
+                                borderLeft: '3px solid #0068ff',
+                            }}>
+                                <Box sx={{ flex: 1, minWidth: 0 }}>
+                                    <Typography fontSize={12} color="#0068ff" fontWeight={600}>
+                                        Trả lời {(() => {
+                                            const senderId = typeof replyMsg.senderId === 'object' ? replyMsg.senderId._id : replyMsg.senderId;
+                                            if (senderId === userId) return 'chính mình';
+                                            const sender = selectedConversation.participants?.find(p => p.user._id === senderId?.toString());
+                                            return sender ? `${sender.user.firstName || ''} ${sender.user.lastName || ''}`.trim() || sender.user.username : '';
+                                        })()}
+                                    </Typography>
+                                    <Typography fontSize={12} color="#65676b" noWrap>
+                                        {replyMsg.type === 'IMAGE' ? '📷 Hình ảnh' : replyMsg.type === 'VIDEO' ? '🎬 Video' : replyMsg.type === 'FILE' ? '📎 File' : replyMsg.type === 'POLL' ? '📊 Bình chọn' : (replyMsg.content?.replace(/<[^>]*>/g, '').slice(0, 80) || '')}
+                                    </Typography>
+                                </Box>
+                                <IconButton size="small" onClick={handleCancelReply}>
+                                    <CloseIcon sx={{ fontSize: 16, color: '#5b6b7a' }} />
+                                </IconButton>
+                            </Box>
+                        )}
+
                         {/* Toolbar với các icon - Giống Zalo */}
                         {!editingMessageId && (
                             <Box
@@ -2900,7 +3178,6 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                     size="small"
                                     onClick={() => {
                                         imageInputRef.current?.click();
-                                        setTypeMessage(MessageType.IMAGE);
                                     }}
                                     title="Gửi hình ảnh / video"
                                     sx={{ color: "#7589a3", "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" }, borderRadius: 1, p: 0.75 }}
@@ -2911,7 +3188,6 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                     size="small"
                                     onClick={() => {
                                         fileInputRef.current?.click();
-                                        setTypeMessage(MessageType.FILE);
                                     }}
                                     title="Đính kèm file"
                                     sx={{ color: "#7589a3", "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" }, borderRadius: 1, p: 0.75 }}
@@ -2999,7 +3275,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                     theme="snow"
                                     value={richTextContent}
                                     onChange={setRichTextContent}
-                                    placeholder={`Nhập tin nhắn tới ${selectedConversation.nickname || selectedConversation.fullName}...`}
+                                    placeholder={`Nhập tin nhắn tới ${selectedConversation.nickname || displayName}...`}
                                     modules={{
                                         toolbar: [
                                             ['bold', 'italic', 'underline', 'strike'],
@@ -3051,7 +3327,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                     fullWidth
                                     multiline
                                     maxRows={4}
-                                    placeholder={editingMessageId ? "Nhập nội dung mới..." : `Nhập @, tin nhắn tới ${selectedConversation.nickname || selectedConversation.fullName}`}
+                                    placeholder={editingMessageId ? "Nhập nội dung mới..." : `Nhập @, tin nhắn tới ${selectedConversation.nickname || displayName}`}
                                     value={editingMessageId ? editContent : newMessage}
                                     onChange={(e) => editingMessageId ? setEditContent(e.target.value) : setNewMessage(e.target.value)}
                                     onKeyDown={(e) => {
@@ -3298,350 +3574,23 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
             </Popover>
 
             {/* Dialog thêm bạn vào nhóm */}
-            <Dialog
+            <AddMemberDialog
                 open={addMemberDialogOpen}
                 onClose={() => {
                     setAddMemberDialogOpen(false);
-                    setSelectedFriends([]);
                 }}
-                maxWidth="sm"
-                fullWidth
-            >
-                <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <Typography fontWeight={600} fontSize={18}>
-                        {selectedConversation.type === "DIRECT" ? "Thêm bạn vào nhóm" : "Thêm người vào nhóm"}
-                    </Typography>
-                    <IconButton size="small" onClick={() => {
-                        setAddMemberDialogOpen(false);
-                        setSelectedFriends([]);
-                    }}>
-                        <CloseIcon />
-                    </IconButton>
-                </DialogTitle>
-                <DialogContent>
-                    <Box sx={{ mt: 1 }}>
-                        <TextField
-                            fullWidth
-                            placeholder="Tìm kiếm bạn bè"
-                            size="small"
-                            sx={{ mb: 2 }}
-                            InputProps={{
-                                startAdornment: (
-                                    <InputAdornment position="start">
-                                        <SearchIcon sx={{ color: '#9ca3af', fontSize: 18 }} />
-                                    </InputAdornment>
-                                ),
-                            }}
-                        />
-                        <List sx={{ maxHeight: 400, overflow: 'auto' }}>
-                            {friendsList.map((friend) => (
-                                <ListItem
-                                    key={friend._id}
-                                    sx={{
-                                        cursor: 'pointer',
-                                        '&:hover': { bgcolor: '#f3f4f6' },
-                                    }}
-                                    onClick={() => {
-                                        setSelectedFriends(prev =>
-                                            prev.includes(friend._id)
-                                                ? prev.filter(id => id !== friend._id)
-                                                : [...prev, friend._id]
-                                        );
-                                    }}
-                                >
-                                    <Checkbox
-                                        checked={selectedFriends.includes(friend._id)}
-                                        sx={{ mr: 1 }}
-                                    />
-                                    <ListItemAvatar>
-                                        <Avatar src={friend.avatar} />
-                                    </ListItemAvatar>
-                                    <ListItemText
-                                        primary={`${friend.firstName || ''} ${friend.lastName || ''}`.trim() || friend.username}
-                                        secondary={friend.username}
-                                    />
-                                </ListItem>
-                            ))}
-                        </List>
-                        <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1, mt: 2 }}>
-                            <Button
-                                onClick={() => {
-                                    setAddMemberDialogOpen(false);
-                                    setSelectedFriends([]);
-                                }}
-                            >
-                                Hủy
-                            </Button>
-                            <Button
-                                variant="contained"
-                                disabled={selectedFriends.length === 0 || isAddingMembers}
-                                onClick={async () => {
-                                    if (selectedFriends.length === 0 || !socketChat) return;
-                                    setIsAddingMembers(true);
-                                    try {
-                                        // Add members one by one using socket
-                                        for (const friendId of selectedFriends) {
-                                            const result = await new Promise<{ success: boolean; error?: string }>((resolve) => {
-                                                socketChat.emit(
-                                                    'conversation:member:add',
-                                                    { conversationId: selectedConversation._id, newUserId: friendId },
-                                                    (response: { success: boolean; error?: string }) => resolve(response)
-                                                );
-                                            });
-
-                                            if (!result.success) {
-                                                throw new Error(result.error || 'Không thể thêm thành viên');
-                                            }
-                                        }
-
-                                        toast.success(`Đã thêm ${selectedFriends.length} thành viên vào nhóm`);
-                                        setAddMemberDialogOpen(false);
-                                        setSelectedFriends([]);
-                                    } catch (error) {
-                                        console.error("Failed to add members:", error);
-                                        toast.error((error as Error)?.message || "Không thể thêm thành viên. Vui lòng thử lại.");
-                                    } finally {
-                                        setIsAddingMembers(false);
-                                    }
-                                }}
-                            >
-                                {isAddingMembers ? "Đang thêm..." : `Thêm ${selectedFriends.length} người`}
-                            </Button>
-                        </Box>
-                    </Box>
-                </DialogContent>
-            </Dialog>
+                conversationId={selectedConversation._id}
+                friends={friendsList}
+            />
 
             {/* Dialog tạo nhóm */}
-            <Dialog
+            <CreateGroupDialog
                 open={createGroupDialogOpen}
-                onClose={() => {
-                    setCreateGroupDialogOpen(false);
-                    setSelectedFriends([]);
-                    setGroupName('');
-                    setGroupAvatar(null);
-                    setFilterTab('Tất cả');
+                onClose={() => setCreateGroupDialogOpen(false)}
+                onCreated={(conversation) => {
+                    router.push(`/chat/${conversation._id}`);
                 }}
-                maxWidth="sm"
-                fullWidth
-            >
-                <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', pb: 1 }}>
-                    <Typography fontWeight={600} fontSize={18}>
-                        Tạo nhóm
-                    </Typography>
-                    <IconButton size="small" onClick={() => {
-                        setCreateGroupDialogOpen(false);
-                        setSelectedFriends([]);
-                        setGroupName('');
-                        setGroupAvatar(null);
-                        setFilterTab('Tất cả');
-                    }}>
-                        <CloseIcon />
-                    </IconButton>
-                </DialogTitle>
-                <DialogContent sx={{ pt: 0 }}>
-                    <Box sx={{ mt: 1 }}>
-                        {/* Group Name và Avatar */}
-                        <Box sx={{ display: 'flex', gap: 2, mb: 2, alignItems: 'center' }}>
-                            <IconButton
-                                component="label"
-                                sx={{
-                                    width: 56,
-                                    height: 56,
-                                    borderRadius: '50%',
-                                    bgcolor: '#e4e6eb',
-                                    border: '2px solid #e4e6eb',
-                                    '&:hover': { bgcolor: '#d1d5db' },
-                                }}
-                            >
-                                {groupAvatar ? (
-                                    <Avatar src={groupAvatar} sx={{ width: 52, height: 52 }} />
-                                ) : (
-                                    <PhotoCameraIcon sx={{ color: '#65676b' }} />
-                                )}
-                                <input
-                                    type="file"
-                                    hidden
-                                    accept="image/*"
-                                    onChange={async (e) => {
-                                        const file = e.target.files?.[0];
-                                        if (!file) return;
-                                        try {
-                                            const uploadResult = await uploadService.uploadFile(file);
-                                            setGroupAvatar(uploadResult.url);
-                                        } catch (error) {
-                                            console.error("Failed to upload avatar:", error);
-                                        }
-                                    }}
-                                />
-                            </IconButton>
-                            <TextField
-                                fullWidth
-                                placeholder="Nhập tên nhóm..."
-                                value={groupName}
-                                onChange={(e) => setGroupName(e.target.value)}
-                                size="small"
-                                sx={{
-                                    '& .MuiOutlinedInput-root': {
-                                        borderRadius: 2,
-                                    },
-                                }}
-                            />
-                        </Box>
-
-                        {/* Search Bar */}
-                        <TextField
-                            fullWidth
-                            placeholder="Nhập tên, số điện thoại, hoặc danh sách số điện thoại"
-                            value={searchFriendQuery}
-                            onChange={(e) => setSearchFriendQuery(e.target.value)}
-                            size="small"
-                            sx={{ mb: 2 }}
-                            InputProps={{
-                                startAdornment: (
-                                    <InputAdornment position="start">
-                                        <SearchIcon sx={{ color: '#9ca3af', fontSize: 18 }} />
-                                    </InputAdornment>
-                                ),
-                                sx: {
-                                    borderRadius: 2,
-                                },
-                            }}
-                        />
-
-                        {/* Filter Tabs */}
-                        <Box sx={{ display: 'flex', gap: 1, mb: 2, overflowX: 'auto', pb: 1 }}>
-                            {['Tất cả', 'Khách hàng', 'Gia đình', 'Công việc', 'Bạn bè', 'Trả lời sau'].map((tab) => (
-                                <Chip
-                                    key={tab}
-                                    label={tab}
-                                    onClick={() => setFilterTab(tab)}
-                                    sx={{
-                                        bgcolor: filterTab === tab ? '#1877f2' : '#e4e6eb',
-                                        color: filterTab === tab ? 'white' : '#050505',
-                                        fontWeight: filterTab === tab ? 600 : 400,
-                                        '&:hover': {
-                                            bgcolor: filterTab === tab ? '#1565c0' : '#d1d5db',
-                                        },
-                                    }}
-                                />
-                            ))}
-                        </Box>
-
-                        {/* Recent Conversations / Friends List */}
-                        <Typography fontWeight={600} fontSize={14} sx={{ mb: 1, color: '#050505' }}>
-                            Trò chuyện gần đây
-                        </Typography>
-                        <List sx={{ maxHeight: 300, overflow: 'auto', mb: 2 }}>
-                            {friendsList
-                                .filter(friend => {
-                                    const name = `${friend.firstName || ''} ${friend.lastName || ''}`.trim() || friend.username;
-                                    const matchesSearch = name.toLowerCase().includes(searchFriendQuery.toLowerCase()) ||
-                                        friend.username?.toLowerCase().includes(searchFriendQuery.toLowerCase());
-                                    // Filter logic có thể mở rộng dựa trên filterTab
-                                    return matchesSearch;
-                                })
-                                .map((friend) => (
-                                    <ListItem
-                                        key={friend._id}
-                                        sx={{
-                                            cursor: 'pointer',
-                                            borderRadius: 2,
-                                            '&:hover': { bgcolor: '#f3f4f6' },
-                                        }}
-                                        onClick={() => {
-                                            setSelectedFriends(prev =>
-                                                prev.includes(friend._id)
-                                                    ? prev.filter(id => id !== friend._id)
-                                                    : [...prev, friend._id]
-                                            );
-                                        }}
-                                    >
-                                        <Checkbox
-                                            checked={selectedFriends.includes(friend._id)}
-                                            sx={{ mr: 1 }}
-                                        />
-                                        <ListItemAvatar>
-                                            <Avatar src={friend.avatar} />
-                                        </ListItemAvatar>
-                                        <ListItemText
-                                            primary={`${friend.firstName || ''} ${friend.lastName || ''}`.trim() || friend.username}
-                                            secondary={friend.username}
-                                        />
-                                    </ListItem>
-                                ))}
-                        </List>
-
-                        {/* Action Buttons */}
-                        <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1, pt: 2, borderTop: '1px solid #e4e6eb' }}>
-                            <Button
-                                onClick={() => {
-                                    setCreateGroupDialogOpen(false);
-                                    setSelectedFriends([]);
-                                    setGroupName('');
-                                    setGroupAvatar(null);
-                                    setFilterTab('Tất cả');
-                                }}
-                                sx={{ color: '#65676b' }}
-                            >
-                                Hủy
-                            </Button>
-                            <Button
-                                variant="contained"
-                                disabled={selectedFriends.length < 2 || isCreatingGroup}
-                                onClick={async () => {
-                                    if (selectedFriends.length < 2) return;
-                                    if (!socketChat) {
-                                        console.error('Socket not connected');
-                                        return;
-                                    }
-                                    setIsCreatingGroup(true);
-                                    try {
-                                        // Use socket to create group (includes system message)
-                                        const result = await new Promise<{ success: boolean; conversation?: ConversationResponseData; error?: string }>((resolve) => {
-                                            socketChat.emit(
-                                                'conversation:create-group',
-                                                { memberIds: selectedFriends, groupName: groupName || undefined },
-                                                (response: { success: boolean; conversation?: ConversationResponseData; error?: string }) => resolve(response)
-                                            );
-                                        });
-
-                                        if (result.success && result.conversation) {
-                                            // Invalidate query to ensure creator sees the new group
-                                            await queryClient.invalidateQueries({
-                                                queryKey: [QUERY_KEYS.CONVERSATION_BY_USER, userId]
-                                            });
-                                            // Update avatar if uploaded
-                                            if (groupAvatar) {
-                                                await conversationService.updateGroupAvatar(result.conversation._id, groupAvatar);
-                                            }
-                                            router.push(`/chat/${result.conversation._id}`);
-                                            setCreateGroupDialogOpen(false);
-                                            setSelectedFriends([]);
-                                            setGroupName('');
-                                            setGroupAvatar(null);
-                                            setFilterTab('Tất cả');
-                                        } else {
-                                            throw new Error(result.error || 'Không thể tạo nhóm');
-                                        }
-                                    } catch (error) {
-                                        console.error("Failed to create group:", error + "");
-                                    } finally {
-                                        setIsCreatingGroup(false);
-                                    }
-                                }}
-                                sx={{
-                                    bgcolor: '#1877f2',
-                                    '&:hover': { bgcolor: '#1565c0' },
-                                    '&:disabled': { bgcolor: '#e4e6eb', color: '#bcc0c4' },
-                                }}
-                            >
-                                {isCreatingGroup ? "Đang tạo..." : `Tạo nhóm (${selectedFriends.length})`}
-                            </Button>
-                        </Box>
-                    </Box>
-                </DialogContent>
-            </Dialog>
+            />
 
             {/* Recall Message Modal */}
             <RecallMessageModal
@@ -3657,22 +3606,9 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
             <NewChatInfoSidebar
                 isOpen={sidebarOpen}
                 onClose={() => setSidebarOpen(false)}
-                conversation={{
-                    _id: selectedConversation._id,
-                    fullName: selectedConversation.fullName,
-                    avatar: selectedConversation.avatar,
-                    status: selectedConversation.status,
-                    otherId: selectedConversation.otherId,
-                    lastActive: selectedConversation.lastActive,
-                    nickname: selectedConversation.nickname,
-                    type: selectedConversation.type,
-                    participantsCount: selectedConversation.participantsCount,
-                    creator: selectedConversation.creator,
-                    participants: selectedConversation.participants,
-                    settings: selectedConversation.settings,
-                }}
+                conversation={selectedConversation}
                 userId={userId}
-                isMuted={selectedConversation.isMuted}
+                isMuted={selectedConversation.participants?.find(p => p.user._id === userId)?.isMuted}
                 isPinned={selectedConversation.participants?.find(p => p.user._id === userId)?.isPinned ?? false}
                 onMuteToggle={handleMuteToggle}
                 onPinToggle={handlePinToggle}
@@ -3710,7 +3646,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                 </DialogTitle>
                 <DialogContent>
                     <Typography variant="body2" color="text.secondary">
-                        Bạn có chắc chắn muốn rời khỏi nhóm &quot;{selectedConversation.groupName || selectedConversation.fullName}&quot;? Bạn sẽ không thể xem tin nhắn trong nhóm nữa.
+                        Bạn có chắc chắn muốn rời khỏi nhóm &quot;{selectedConversation.nickname || displayName}&quot;? Bạn sẽ không thể xem tin nhắn trong nhóm nữa.
                     </Typography>
                     <Box sx={{ display: 'flex', gap: 1.5, justifyContent: 'flex-end', mt: 3 }}>
                         <Button
@@ -3820,6 +3756,33 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                 open={createPollDialogOpen}
                 onClose={() => setCreatePollDialogOpen(false)}
                 conversationId={selectedConversation._id}
+                onCreated={(pollMessage) => {
+                    // Inject poll message into cache to ensure it shows immediately
+                    queryClient.setQueryData<InfiniteData<MessagesResponse>>(
+                        [QUERY_KEYS.CHATS, selectedConversation._id],
+                        (oldData) => {
+                            if (!oldData) {
+                                return {
+                                    pages: [{ data: [pollMessage], pagination: { page: 1, limit: 15, total: 1, hasMore: false } }],
+                                    pageParams: [undefined],
+                                };
+                            }
+                            // Check if already exists (from message:new event)
+                            const exists = oldData.pages.some(p => p.data.some(m => m._id === pollMessage._id));
+                            if (exists) return oldData;
+                            const newPages = [...oldData.pages];
+                            const lastIndex = newPages.length - 1;
+                            newPages[lastIndex] = {
+                                ...newPages[lastIndex],
+                                data: [...newPages[lastIndex].data, pollMessage],
+                            };
+                            return { ...oldData, pages: newPages };
+                        }
+                    );
+                    setTimeout(() => {
+                        virtuosoRef.current?.scrollToIndex({ index: 'LAST', behavior: 'smooth' });
+                    }, 100);
+                }}
             />
         </Box>
     );

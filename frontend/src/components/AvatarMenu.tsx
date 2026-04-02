@@ -61,6 +61,12 @@ export default function AvatarMenu({ onClose }: AvatarMenuProps) {
         } catch (e) {
             console.warn('Backend logout failed:', e);
         }
+        // Clear cookies via Next.js API route
+        try {
+            await fetch('/api/auth/session', { method: 'DELETE' });
+        } catch {
+            // ignore
+        }
         logout();
         toast.success('Đã đăng xuất thành công!');
         router.push(CLIENT_PATH.LOGIN);

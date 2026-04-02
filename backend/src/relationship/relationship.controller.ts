@@ -6,6 +6,7 @@ import {
   Patch,
   Param,
   Delete,
+  Query,
   NotFoundException,
 } from '@nestjs/common';
 import { RelationshipService } from './relationship.service';
@@ -62,26 +63,42 @@ export class RelationshipController {
 
   // Lấy danh sách mà người dùng nhận được lời mời kết bạn
   @Get('/received-requests')
-  getReceivedFriendRequests(@UserInfo() user: any) {
-    return this.relationshipService.getReceivedFriendRequests(user._id);
+  getReceivedFriendRequests(
+    @UserInfo() user: any,
+    @Query('sort') sort?: string,
+    @Query('search') search?: string
+  ) {
+    return this.relationshipService.getReceivedFriendRequests(user._id, { sort, search });
   }
 
   // Lấy danh sách mà người dùng gửi lời mời kết bạn
   @Get('/sent-requests')
-  getSentFriendRequests(@UserInfo() user: any) {
-    return this.relationshipService.getSentFriendRequests(user._id);
+  getSentFriendRequests(
+    @UserInfo() user: any,
+    @Query('sort') sort?: string,
+    @Query('search') search?: string
+  ) {
+    return this.relationshipService.getSentFriendRequests(user._id, { sort, search });
   }
 
   // Lấy danh sách bạn bè hiện tại của người dùng đang đăng nhập
   @Get('/friends')
-  getFriends(@UserInfo() user: any) {
-    return this.relationshipService.getFriendsList(user._id);
+  getFriends(
+    @UserInfo() user: any,
+    @Query('sort') sort?: string,
+    @Query('search') search?: string
+  ) {
+    return this.relationshipService.getFriendsList(user._id, { sort, search });
   }
 
   // Lấy danh sách bạn bè của một người dùng cụ thể (theo userId)
   @Get('/friends/:userId')
-  getFriendsByUserId(@Param('userId') userId: string) {
-    return this.relationshipService.getFriendsList(userId);
+  getFriendsByUserId(
+    @Param('userId') userId: string,
+    @Query('sort') sort?: string,
+    @Query('search') search?: string
+  ) {
+    return this.relationshipService.getFriendsList(userId, { sort, search });
   }
 
   // Kiểm tra trạng thái kết bạn giữa user hiện tại và target user

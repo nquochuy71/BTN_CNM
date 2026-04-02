@@ -323,11 +323,11 @@ export default function Header() {
                                     width: 40,
                                     height: 40,
                                     borderRadius: '50%',
-                                    bgcolor: 'primary.main',
+                                    bgcolor: '#0068ff',
                                     display: 'flex',
                                     alignItems: 'center',
                                     justifyContent: 'center',
-                                    fontSize: '24px',
+                                    fontSize: '20px',
                                     fontWeight: 'bold',
                                     color: 'white',
                                     cursor: 'pointer',
@@ -336,7 +336,7 @@ export default function Header() {
                                     }
                                 }}
                             >
-                                f
+                                Z
                             </Box>
                         ) : (
                             <Link href={CLIENT_PATH.HOME} style={{ textDecoration: 'none' }}>
@@ -345,11 +345,11 @@ export default function Header() {
                                         width: 40,
                                         height: 40,
                                         borderRadius: '50%',
-                                        bgcolor: 'primary.main',
+                                        bgcolor: '#0068ff',
                                         display: 'flex',
                                         alignItems: 'center',
                                         justifyContent: 'center',
-                                        fontSize: '24px',
+                                        fontSize: '20px',
                                         fontWeight: 'bold',
                                         color: 'white',
                                         cursor: 'pointer',
@@ -358,7 +358,7 @@ export default function Header() {
                                         }
                                     }}
                                 >
-                                    f
+                                    Z
                                 </Box>
                             </Link>
                         )}
@@ -389,7 +389,7 @@ export default function Header() {
                                         whiteSpace: 'nowrap'
                                     }}
                                 >
-                                    Tìm kiếm trên Facebook
+                                    Tìm kiếm trên Zalo
                                 </Typography>
                             </Box>
                         </Link>

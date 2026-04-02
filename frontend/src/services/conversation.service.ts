@@ -90,6 +90,32 @@ class ConversationService {
   async deleteConversation(conversationId: string): Promise<void> {
     await axios.delete(`/conversation/${conversationId}`);
   }
+
+  async getGroups(params?: {
+    sort?: string;
+    search?: string;
+  }): Promise<APIResponse<ConversationResponseData[]>> {
+    const queryParams = new URLSearchParams();
+    if (params?.sort) queryParams.append("sort", params.sort);
+    if (params?.search) queryParams.append("search", params.search);
+    const qs = queryParams.toString();
+    const response = await axios.get<APIResponse<ConversationResponseData[]>>(
+      `/conversation/groups${qs ? `?${qs}` : ""}`,
+    );
+    return response.data;
+  }
+
+  async getGroupByInviteLink(shortId: string) {
+    const response = await axios.get(`/conversation/join/${shortId}`);
+    return response.data;
+  }
+
+  async joinGroupByInviteLink(shortId: string, description?: string) {
+    const response = await axios.post(`/conversation/join/${shortId}`, {
+      description,
+    });
+    return response.data;
+  }
 }
 
 export const conversationService = new ConversationService();

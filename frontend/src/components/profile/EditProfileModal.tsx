@@ -16,19 +16,11 @@ import {
     InputLabel,
     Select,
     MenuItem,
-    Divider,
-    List,
-    ListItem,
-    ListItemIcon,
-    ListItemText,
     CircularProgress,
-    useTheme,
 } from '@mui/material';
 import {
     Close as CloseIcon,
     PhotoCamera as PhotoCameraIcon,
-    School as SchoolIcon,
-    Work as WorkIcon,
     Home as HomeIcon,
     Male as MaleIcon,
     Female as FemaleIcon,
@@ -50,10 +42,6 @@ interface EditProfileModalProps {
 }
 
 export default function EditProfileModal({ open, onClose, profile, onUpdate }: EditProfileModalProps) {
-    const theme = useTheme();
-    const isDark = theme.palette.mode === 'dark';
-    const inputBg = isDark ? 'rgba(255,255,255,0.1)' : '#f0f2f5';
-    const hoverBg = isDark ? 'rgba(255,255,255,0.15)' : '#e4e6eb';
     const [loading, setLoading] = useState(false);
     const [uploadingAvatar, setUploadingAvatar] = useState(false);
     const [uploadingCover, setUploadingCover] = useState(false);
@@ -160,13 +148,14 @@ export default function EditProfileModal({ open, onClose, profile, onUpdate }: E
         <Dialog
             open={open}
             onClose={onClose}
-            maxWidth="sm"
+            maxWidth="xs"
             fullWidth
             PaperProps={{
                 sx: {
                     bgcolor: 'background.paper',
-                    borderRadius: 3,
-                    maxHeight: '90vh'
+                    borderRadius: 2,
+                    maxHeight: '90vh',
+                    overflow: 'hidden',
                 }
             }}
         >
@@ -190,194 +179,91 @@ export default function EditProfileModal({ open, onClose, profile, onUpdate }: E
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                borderBottom: `1px solid ${theme.palette.divider}`,
-                pb: 1
+                borderBottom: '1px solid #e4e6eb',
+                py: 1.5,
+                px: 2.5,
             }}>
-                <Typography variant="h6" fontWeight={700} color="text.primary">
-                    Chỉnh sửa trang cá nhân
+                <Typography fontSize={17} fontWeight={700} color="#081c36">
+                    Cập nhật thông tin
                 </Typography>
-                <IconButton onClick={onClose} size="small">
-                    <CloseIcon />
+                <IconButton onClick={onClose} size="small" sx={{ color: '#7589a3' }}>
+                    <CloseIcon fontSize="small" />
                 </IconButton>
             </DialogTitle>
 
-            <DialogContent sx={{ p: 0 }}>
-                {/* Profile Picture Section */}
-                <Box sx={{ p: 2 }}>
-                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
-                        <Typography fontWeight={600} color="text.primary">
-                            Ảnh đại diện
-                        </Typography>
-                        <Button
-                            sx={{ textTransform: 'none', color: 'primary.main' }}
-                            onClick={() => avatarInputRef.current?.click()}
-                            disabled={uploadingAvatar}
-                        >
-                            {uploadingAvatar ? 'Đang tải...' : 'Chọn ảnh'}
-                        </Button>
+            <DialogContent sx={{ p: 0, overflow: 'auto' }}>
+                {/* Cover Photo + Avatar overlay (Zalo-style) */}
+                <Box sx={{ position: 'relative', mb: 5 }}>
+                    <Box
+                        sx={{
+                            height: 140,
+                            background: formData.background
+                                ? `url(${formData.background}) center/cover no-repeat`
+                                : 'linear-gradient(135deg, #0068ff 0%, #00a8ff 100%)',
+                            cursor: 'pointer',
+                            position: 'relative',
+                            '&:hover .cover-overlay': { opacity: 1 },
+                        }}
+                        onClick={() => coverInputRef.current?.click()}
+                    >
+                        <Box className="cover-overlay" sx={{
+                            position: 'absolute', inset: 0,
+                            bgcolor: 'rgba(0,0,0,0.3)',
+                            display: 'flex', alignItems: 'center', justifyContent: 'center',
+                            opacity: 0, transition: 'opacity 0.2s',
+                        }}>
+                            {uploadingCover ? (
+                                <CircularProgress size={28} sx={{ color: 'white' }} />
+                            ) : (
+                                <AddAPhotoIcon sx={{ color: 'white', fontSize: 28 }} />
+                            )}
+                        </Box>
                     </Box>
-                    <Box sx={{ display: 'flex', justifyContent: 'center' }}>
+                    {/* Avatar centered at bottom of cover */}
+                    <Box sx={{ position: 'absolute', bottom: -36, left: '50%', transform: 'translateX(-50%)' }}>
                         <Box sx={{ position: 'relative' }}>
                             <Avatar
                                 src={formData.avatar}
                                 sx={{
-                                    width: 120,
-                                    height: 120,
-                                    bgcolor: hoverBg,
-                                    color: 'text.secondary',
-                                    fontSize: 48,
+                                    width: 72, height: 72,
+                                    border: '3px solid white',
+                                    bgcolor: '#e4e6eb',
+                                    fontSize: 28,
                                 }}
                             >
                                 {!formData.avatar && fullName.charAt(0)}
                             </Avatar>
                             {uploadingAvatar && (
                                 <Box sx={{
-                                    position: 'absolute',
-                                    top: 0,
-                                    left: 0,
-                                    right: 0,
-                                    bottom: 0,
+                                    position: 'absolute', inset: 0,
                                     borderRadius: '50%',
                                     bgcolor: 'rgba(0,0,0,0.5)',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center'
+                                    display: 'flex', alignItems: 'center', justifyContent: 'center',
                                 }}>
-                                    <CircularProgress size={30} sx={{ color: 'white' }} />
+                                    <CircularProgress size={24} sx={{ color: 'white' }} />
                                 </Box>
                             )}
                             <IconButton
                                 sx={{
-                                    position: 'absolute',
-                                    bottom: 0,
-                                    right: 0,
-                                    bgcolor: hoverBg,
-                                    border: `2px solid ${theme.palette.background.paper}`,
-                                    '&:hover': { bgcolor: isDark ? 'rgba(255,255,255,0.2)' : '#d8dadf' }
+                                    position: 'absolute', bottom: -2, right: -2,
+                                    width: 28, height: 28,
+                                    bgcolor: '#e4e6eb',
+                                    border: '2px solid white',
+                                    '&:hover': { bgcolor: '#d1d5db' },
                                 }}
                                 onClick={() => avatarInputRef.current?.click()}
                                 disabled={uploadingAvatar}
                             >
-                                <PhotoCameraIcon sx={{ fontSize: 18, color: 'text.primary' }} />
+                                <PhotoCameraIcon sx={{ fontSize: 14, color: '#081c36' }} />
                             </IconButton>
                         </Box>
                     </Box>
                 </Box>
 
-                <Divider />
-
-                {/* Cover Photo Section */}
-                <Box sx={{ p: 2 }}>
-                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
-                        <Typography fontWeight={600} color="text.primary">
-                            Ảnh bìa
-                        </Typography>
-                        <Button
-                            sx={{ textTransform: 'none', color: 'primary.main' }}
-                            onClick={() => coverInputRef.current?.click()}
-                            disabled={uploadingCover}
-                        >
-                            {uploadingCover ? 'Đang tải...' : 'Chọn ảnh'}
-                        </Button>
-                    </Box>
-                    <Box
-                        sx={{
-                            position: 'relative',
-                            height: 120,
-                            borderRadius: 2,
-                            overflow: 'hidden',
-                            background: formData.background
-                                ? `url(${formData.background}) center/cover no-repeat`
-                                : 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
-                            cursor: 'pointer',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            '&:hover': {
-                                '&::after': {
-                                    content: '""',
-                                    position: 'absolute',
-                                    top: 0,
-                                    left: 0,
-                                    right: 0,
-                                    bottom: 0,
-                                    bgcolor: 'rgba(0,0,0,0.3)',
-                                }
-                            }
-                        }}
-                        onClick={() => coverInputRef.current?.click()}
-                    >
-                        {uploadingCover && (
-                            <Box sx={{
-                                position: 'absolute',
-                                top: 0,
-                                left: 0,
-                                right: 0,
-                                bottom: 0,
-                                bgcolor: 'rgba(0,0,0,0.5)',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                zIndex: 1
-                            }}>
-                                <CircularProgress sx={{ color: 'white' }} />
-                            </Box>
-                        )}
-                        {!formData.background && !uploadingCover && (
-                            <Box sx={{ textAlign: 'center', color: 'white', zIndex: 1 }}>
-                                <AddAPhotoIcon sx={{ fontSize: 32 }} />
-                                <Typography fontSize={14}>Nhấn để chọn ảnh bìa</Typography>
-                            </Box>
-                        )}
-                    </Box>
-                </Box>
-
-                <Divider />
-
-                {/* Bio Section */}
-                <Box sx={{ p: 2 }}>
-                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
-                        <Typography fontWeight={600} color="text.primary">
-                            Tiểu sử
-                        </Typography>
-                    </Box>
-                    <TextField
-                        placeholder="Mô tả bản thân..."
-                        value={formData.bio || ''}
-                        onChange={(e) => handleChange('bio', e.target.value)}
-                        multiline
-                        rows={3}
-                        fullWidth
-                        inputProps={{ maxLength: 101 }}
-                        sx={{
-                            '& .MuiOutlinedInput-root': {
-                                bgcolor: inputBg,
-                            },
-                            '& .MuiOutlinedInput-input': {
-                                color: 'text.primary',
-                                textAlign: 'center'
-                            }
-                        }}
-                    />
-                    <Typography
-                        fontSize={12}
-                        color="text.secondary"
-                        textAlign="right"
-                        sx={{ mt: 0.5 }}
-                    >
-                        {(formData.bio?.length || 0)}/101
-                    </Typography>
-                </Box>
-
-                <Divider />
-
-                {/* Basic Info Section */}
-                <Box sx={{ p: 2 }}>
-                    <Typography fontWeight={600} color="text.primary" gutterBottom>
-                        Thông tin cơ bản
-                    </Typography>
-
-                    <Box sx={{ display: 'flex', gap: 2, mb: 2 }}>
+                {/* Form fields - Zalo-style compact layout */}
+                <Box sx={{ px: 2.5, pb: 2 }}>
+                    {/* Name row */}
+                    <Box sx={{ display: 'flex', gap: 1.5, mb: 2 }}>
                         <TextField
                             label="Họ"
                             value={formData.firstName}
@@ -386,10 +272,13 @@ export default function EditProfileModal({ open, onClose, profile, onUpdate }: E
                             size="small"
                             sx={{
                                 '& .MuiOutlinedInput-root': {
-                                    bgcolor: inputBg,
+                                    borderRadius: 1.5,
+                                    fontSize: 14,
+                                    '& fieldset': { borderColor: '#d4d9e1' },
+                                    '&:hover fieldset': { borderColor: '#0068ff' },
+                                    '&.Mui-focused fieldset': { borderColor: '#0068ff' },
                                 },
-                                '& .MuiInputLabel-root': { color: 'text.secondary' },
-                                '& .MuiOutlinedInput-input': { color: 'text.primary' }
+                                '& .MuiInputLabel-root': { fontSize: 13 },
                             }}
                         />
                         <TextField
@@ -400,31 +289,97 @@ export default function EditProfileModal({ open, onClose, profile, onUpdate }: E
                             size="small"
                             sx={{
                                 '& .MuiOutlinedInput-root': {
-                                    bgcolor: inputBg,
+                                    borderRadius: 1.5,
+                                    fontSize: 14,
+                                    '& fieldset': { borderColor: '#d4d9e1' },
+                                    '&:hover fieldset': { borderColor: '#0068ff' },
+                                    '&.Mui-focused fieldset': { borderColor: '#0068ff' },
                                 },
-                                '& .MuiInputLabel-root': { color: 'text.secondary' },
-                                '& .MuiOutlinedInput-input': { color: 'text.primary' }
+                                '& .MuiInputLabel-root': { fontSize: 13 },
                             }}
                         />
                     </Box>
 
+                    {/* Bio */}
                     <TextField
-                        label="Email"
-                        type="email"
-                        value={formData.email}
-                        onChange={(e) => handleChange('email', e.target.value)}
+                        placeholder="Giới thiệu bản thân..."
+                        value={formData.bio || ''}
+                        onChange={(e) => handleChange('bio', e.target.value)}
+                        multiline
+                        rows={2}
                         fullWidth
                         size="small"
+                        inputProps={{ maxLength: 101 }}
                         sx={{
-                            mb: 2,
+                            mb: 0.5,
                             '& .MuiOutlinedInput-root': {
-                                bgcolor: '#f0f2f5',
+                                borderRadius: 1.5,
+                                fontSize: 14,
+                                '& fieldset': { borderColor: '#d4d9e1' },
+                                '&:hover fieldset': { borderColor: '#0068ff' },
+                                '&.Mui-focused fieldset': { borderColor: '#0068ff' },
                             },
-                            '& .MuiInputLabel-root': { color: 'text.secondary' },
-                            '& .MuiOutlinedInput-input': { color: 'text.primary' }
                         }}
                     />
+                    <Typography fontSize={11} color="#7589a3" textAlign="right" sx={{ mb: 2 }}>
+                        {(formData.bio?.length || 0)}/101
+                    </Typography>
 
+                    {/* Gender + Birthday row */}
+                    <Box sx={{ display: 'flex', gap: 1.5, mb: 2 }}>
+                        <FormControl fullWidth size="small">
+                            <InputLabel sx={{ fontSize: 13 }}>Giới tính</InputLabel>
+                            <Select
+                                value={formData.gender}
+                                label="Giới tính"
+                                onChange={(e) => handleChange('gender', e.target.value)}
+                                sx={{
+                                    borderRadius: 1.5,
+                                    fontSize: 14,
+                                    '& fieldset': { borderColor: '#d4d9e1' },
+                                    '&:hover fieldset': { borderColor: '#0068ff' },
+                                    '&.Mui-focused fieldset': { borderColor: '#0068ff' },
+                                }}
+                            >
+                                <MenuItem value="MALE">
+                                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                        <MaleIcon sx={{ color: '#0068ff', fontSize: 18 }} /> Nam
+                                    </Box>
+                                </MenuItem>
+                                <MenuItem value="FEMALE">
+                                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                        <FemaleIcon sx={{ color: '#e91e8c', fontSize: 18 }} /> Nữ
+                                    </Box>
+                                </MenuItem>
+                                <MenuItem value="OTHER">
+                                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                        <TransgenderIcon sx={{ color: '#7589a3', fontSize: 18 }} /> Khác
+                                    </Box>
+                                </MenuItem>
+                            </Select>
+                        </FormControl>
+                        <TextField
+                            label="Ngày sinh"
+                            type="date"
+                            value={formData.birthday}
+                            onChange={(e) => handleChange('birthday', e.target.value)}
+                            fullWidth
+                            size="small"
+                            slotProps={{ inputLabel: { shrink: true } }}
+                            sx={{
+                                '& .MuiOutlinedInput-root': {
+                                    borderRadius: 1.5,
+                                    fontSize: 14,
+                                    '& fieldset': { borderColor: '#d4d9e1' },
+                                    '&:hover fieldset': { borderColor: '#0068ff' },
+                                    '&.Mui-focused fieldset': { borderColor: '#0068ff' },
+                                },
+                                '& .MuiInputLabel-root': { fontSize: 13 },
+                            }}
+                        />
+                    </Box>
+
+                    {/* Phone */}
                     <TextField
                         label="Số điện thoại"
                         value={formData.phone}
@@ -434,100 +389,39 @@ export default function EditProfileModal({ open, onClose, profile, onUpdate }: E
                         sx={{
                             mb: 2,
                             '& .MuiOutlinedInput-root': {
-                                bgcolor: '#f0f2f5',
+                                borderRadius: 1.5,
+                                fontSize: 14,
+                                '& fieldset': { borderColor: '#d4d9e1' },
+                                '&:hover fieldset': { borderColor: '#0068ff' },
+                                '&.Mui-focused fieldset': { borderColor: '#0068ff' },
                             },
-                            '& .MuiInputLabel-root': { color: 'text.secondary' },
-                            '& .MuiOutlinedInput-input': { color: 'text.primary' }
+                            '& .MuiInputLabel-root': { fontSize: 13 },
                         }}
                     />
 
-                    <FormControl fullWidth size="small" sx={{ mb: 2 }}>
-                        <InputLabel sx={{ color: 'text.secondary' }}>Giới tính</InputLabel>
-                        <Select
-                            value={formData.gender}
-                            label="Giới tính"
-                            onChange={(e) => handleChange('gender', e.target.value)}
-                            sx={{
-                                bgcolor: inputBg,
-                                color: 'text.primary',
-                                '& .MuiSelect-icon': { color: 'text.secondary' }
-                            }}
-                        >
-                            <MenuItem value="MALE">
-                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                                    <MaleIcon sx={{ color: 'primary.main' }} /> Nam
-                                </Box>
-                            </MenuItem>
-                            <MenuItem value="FEMALE">
-                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                                    <FemaleIcon sx={{ color: '#e91e8c' }} /> Nữ
-                                </Box>
-                            </MenuItem>
-                            <MenuItem value="OTHER">
-                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                                    <TransgenderIcon sx={{ color: 'text.secondary' }} /> Khác
-                                </Box>
-                            </MenuItem>
-                        </Select>
-                    </FormControl>
-
-                    <TextField
-                        label="Ngày sinh"
-                        type="date"
-                        value={formData.birthday}
-                        onChange={(e) => handleChange('birthday', e.target.value)}
-                        fullWidth
-                        size="small"
-                        slotProps={{
-                            inputLabel: { shrink: true }
-                        }}
-                        sx={{
-                            '& .MuiOutlinedInput-root': {
-                                bgcolor: inputBg,
-                            },
-                            '& .MuiInputLabel-root': { color: 'text.secondary' },
-                            '& .MuiOutlinedInput-input': { color: 'text.primary' }
-                        }}
-                    />
-                </Box>
-
-                <Divider />
-
-                {/* Address Section */}
-                <Box sx={{ p: 2 }}>
-                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
-                        <Typography fontWeight={600} color="text.primary">
-                            Địa chỉ
-                        </Typography>
-                    </Box>
-
-                    {/* Display existing addresses */}
+                    {/* Address */}
+                    <Typography fontSize={13} fontWeight={600} color="#081c36" sx={{ mb: 1 }}>
+                        Địa chỉ
+                    </Typography>
                     {formData.addresses && formData.addresses.length > 0 ? (
-                        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, mb: 2 }}>
+                        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75, mb: 1.5 }}>
                             {formData.addresses.map((addr, idx) => (
                                 <Box
                                     key={idx}
                                     sx={{
-                                        p: 1.5,
-                                        bgcolor: inputBg,
-                                        borderRadius: 2,
+                                        p: 1.25,
+                                        bgcolor: '#f0f4f8',
+                                        borderRadius: 1.5,
                                         display: 'flex',
                                         justifyContent: 'space-between',
-                                        alignItems: 'center'
+                                        alignItems: 'center',
                                     }}
                                 >
-                                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                                        <HomeIcon sx={{ color: 'text.secondary' }} />
-                                        <Box>
-                                            <Typography fontSize={14} color="text.primary">
-                                                {addr.ward?.name}, {addr.district?.name}, {addr.province?.name}
-                                            </Typography>
-                                            {addr.detailAddress && (
-                                                <Typography fontSize={12} color="text.secondary">
-                                                    {addr.detailAddress}
-                                                </Typography>
-                                            )}
-                                        </Box>
+                                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0, flex: 1 }}>
+                                        <HomeIcon sx={{ color: '#7589a3', fontSize: 18, flexShrink: 0 }} />
+                                        <Typography fontSize={13} color="#081c36" noWrap>
+                                            {addr.ward?.name}, {addr.district?.name}, {addr.province?.name}
+                                        </Typography>
                                     </Box>
                                     <IconButton
                                         size="small"
@@ -535,113 +429,49 @@ export default function EditProfileModal({ open, onClose, profile, onUpdate }: E
                                             const newAddresses = formData.addresses?.filter((_, i) => i !== idx) || [];
                                             handleChange('addresses', newAddresses);
                                         }}
-                                        sx={{ color: 'text.secondary' }}
+                                        sx={{ color: '#7589a3', ml: 0.5 }}
                                     >
-                                        <CloseIcon fontSize="small" />
+                                        <CloseIcon sx={{ fontSize: 16 }} />
                                     </IconButton>
                                 </Box>
                             ))}
                         </Box>
                     ) : (
-                        <Typography color="text.secondary" fontSize={14} sx={{ mb: 2 }}>
+                        <Typography color="#7589a3" fontSize={13} sx={{ mb: 1.5 }}>
                             Chưa có địa chỉ nào
                         </Typography>
                     )}
-
-                    {/* Add new address button */}
                     <Button
                         fullWidth
                         variant="outlined"
-                        startIcon={<AddIcon />}
+                        startIcon={<AddIcon sx={{ fontSize: 18 }} />}
                         sx={{
-                            color: 'primary.main',
-                            borderColor: 'primary.main',
+                            color: '#0068ff',
+                            borderColor: '#d4d9e1',
                             textTransform: 'none',
-                            '&:hover': {
-                                borderColor: 'primary.dark',
-                                bgcolor: isDark ? 'rgba(45, 136, 255, 0.1)' : '#e7f3ff'
-                            }
+                            fontSize: 13,
+                            borderRadius: 1.5,
+                            py: 0.75,
+                            '&:hover': { borderColor: '#0068ff', bgcolor: '#e5efff' },
                         }}
                         onClick={() => setAddressPickerOpen(true)}
                     >
                         Thêm địa chỉ
                     </Button>
                 </Box>
-
-                <Divider />
-
-                {/* Additional Info */}
-                <Box sx={{ p: 2 }}>
-                    <Typography fontWeight={600} color="text.primary" gutterBottom>
-                        Chi tiết khác
-                    </Typography>
-                    <Typography color="text.secondary" fontSize={13} sx={{ mb: 2 }}>
-                        Thông tin bạn chọn sẽ ở chế độ Công khai và hiển thị ở đầu trang cá nhân của bạn.
-                    </Typography>
-
-                    <List disablePadding>
-                        <ListItem
-                            sx={{
-                                bgcolor: inputBg,
-                                borderRadius: 2,
-                                mb: 1,
-                                cursor: 'pointer',
-                                '&:hover': { bgcolor: hoverBg }
-                            }}
-                        >
-                            <ListItemIcon sx={{ minWidth: 40 }}>
-                                <WorkIcon sx={{ color: 'text.secondary' }} />
-                            </ListItemIcon>
-                            <ListItemText
-                                primary={<Typography color="primary.main" fontSize={14}>Thêm nơi làm việc</Typography>}
-                            />
-                        </ListItem>
-
-                        <ListItem
-                            sx={{
-                                bgcolor: inputBg,
-                                borderRadius: 2,
-                                mb: 1,
-                                cursor: 'pointer',
-                                '&:hover': { bgcolor: hoverBg }
-                            }}
-                        >
-                            <ListItemIcon sx={{ minWidth: 40 }}>
-                                <SchoolIcon sx={{ color: 'text.secondary' }} />
-                            </ListItemIcon>
-                            <ListItemText
-                                primary={<Typography color="primary.main" fontSize={14}>Thêm trường học</Typography>}
-                            />
-                        </ListItem>
-
-                        <ListItem
-                            sx={{
-                                bgcolor: inputBg,
-                                borderRadius: 2,
-                                mb: 1,
-                                cursor: 'pointer',
-                                '&:hover': { bgcolor: hoverBg }
-                            }}
-                        >
-                            <ListItemIcon sx={{ minWidth: 40 }}>
-                                <HomeIcon sx={{ color: 'text.secondary' }} />
-                            </ListItemIcon>
-                            <ListItemText
-                                primary={<Typography color="primary.main" fontSize={14}>Thêm địa chỉ</Typography>}
-                            />
-                        </ListItem>
-                    </List>
-                </Box>
             </DialogContent>
 
-            <DialogActions sx={{ p: 2, borderTop: `1px solid ${theme.palette.divider}` }}>
+            <DialogActions sx={{ px: 2.5, py: 1.5, borderTop: '1px solid #e4e6eb', gap: 1 }}>
                 <Button
                     onClick={onClose}
                     sx={{
                         textTransform: 'none',
-                        color: 'text.primary',
+                        color: '#081c36',
                         fontWeight: 600,
-                        '&:hover': { bgcolor: hoverBg }
+                        fontSize: 13,
+                        borderRadius: 1.5,
+                        px: 2.5,
+                        '&:hover': { bgcolor: '#f0f2f5' },
                     }}
                 >
                     Hủy
@@ -652,13 +482,17 @@ export default function EditProfileModal({ open, onClose, profile, onUpdate }: E
                     disabled={loading}
                     sx={{
                         textTransform: 'none',
-                        bgcolor: 'primary.main',
+                        bgcolor: '#0068ff',
                         fontWeight: 600,
-                        '&:hover': { bgcolor: 'primary.dark' },
-                        '&:disabled': { bgcolor: isDark ? 'rgba(255,255,255,0.1)' : '#e4e6eb' }
+                        fontSize: 13,
+                        borderRadius: 1.5,
+                        px: 2.5,
+                        boxShadow: 'none',
+                        '&:hover': { bgcolor: '#0052cc', boxShadow: 'none' },
+                        '&:disabled': { bgcolor: '#c4cdd5' },
                     }}
                 >
-                    {loading ? <CircularProgress size={20} color="inherit" /> : 'Lưu'}
+                    {loading ? <CircularProgress size={18} sx={{ color: 'white' }} /> : 'Cập nhật'}
                 </Button>
             </DialogActions>
 

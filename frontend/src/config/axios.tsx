@@ -6,29 +6,35 @@ import axios, {
   InternalAxiosRequestConfig,
 } from "axios";
 import { toast } from "sonner";
-// import useAuthStore from "../hooks/useAuthStore";
 
 declare module "axios" {
   export interface AxiosRequestConfig {
-    isSecure?: boolean; // Optional flag - defaults to false (public endpoint)
+    isSecure?: boolean;
   }
+}
+
+function getCookie(name: string): string | null {
+  if (typeof document === "undefined") return null;
+  const match = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
+  return match ? decodeURIComponent(match[1]) : null;
 }
 
 const baseURL = process.env.NEXT_PUBLIC_BACKEND_API_URL;
 
 const instance = axios.create({
-  baseURL, // No /secure prefix here - will be added dynamically
+  baseURL,
   timeout: 10000,
-  withCredentials: true, // Keep true for cookie support
-  headers: {
-    "Content-Type": "application/json",
-  },
+  withCredentials: true,
+  headers: { "Content-Type": "application/json" },
 });
 
-// ✅ Request interceptor: Add /secure prefix and token based on isSecure flag
+// Request interceptor: Add Bearer token from cookie or store
 instance.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
-    const token = typeof window !== "undefined" ? useAuthStore.getState().accessToken || "" : "";
+    const token =
+      typeof window !== "undefined"
+        ? getCookie("accessToken") || useAuthStore.getState().accessToken || ""
+        : "";
     if (token && config.url !== "/auth/login" && config.url !== "/accounts/register") {
       config.headers.Authorization = `Bearer ${token}`;
     }
@@ -41,55 +47,35 @@ instance.interceptors.request.use(
 );
 
 let isRefreshing = false;
-let failedQueue: {
-  resolve: (value?: unknown) => void;
-  reject: (error: unknown) => void;
-}[] = [];
+let failedQueue: { resolve: (value?: unknown) => void; reject: (error: unknown) => void }[] = [];
 
 const processQueue = (error: unknown, token: string | null = null) => {
   failedQueue.forEach((prom) => {
-    if (error) {
-      prom.reject(error);
-    } else {
-      prom.resolve(token);
-    }
+    if (error) prom.reject(error);
+    else prom.resolve(token);
   });
   failedQueue = [];
 };
 
 instance.interceptors.response.use(
-  (response: AxiosResponse) => {
-    return response;
-  },
+  (response: AxiosResponse) => response,
   async (error: AxiosError) => {
-    const originalRequest = error.config as InternalAxiosRequestConfig & {
-      _retry?: boolean;
-    };
+    const originalRequest = error.config as InternalAxiosRequestConfig & { _retry?: boolean };
 
     if (error.response) {
       const status = error.response.status;
-      const data = error.response.data as {
-        message: string;
-        code: number;
-        data?: unknown;
-      };
+      const data = error.response.data as { message: string; code: number; data?: unknown };
 
-      // 🔄 Nếu accessToken hết hạn → refresh
       const isAuthEndpoint =
-        originalRequest.url?.includes('/auth/login') ||
-        originalRequest.url?.includes('/auth/signup') ||
-        originalRequest.url?.includes('/auth/refresh-token');
+        originalRequest.url?.includes("/auth/login") ||
+        originalRequest.url?.includes("/auth/signup") ||
+        originalRequest.url?.includes("/auth/refresh-token") ||
+        originalRequest.url?.includes("/api/auth/");
 
-      if (
-        status === 401 &&
-        !originalRequest._retry &&
-        !isAuthEndpoint
-      ) {
-        console.log(`🔄 [AXIOS] 401 detected on ${originalRequest.url} → starting refresh...`);
+      if (status === 401 && !originalRequest._retry && !isAuthEndpoint) {
         originalRequest._retry = true;
 
         if (isRefreshing) {
-          console.log(`🔄 [AXIOS] Already refreshing, queuing request: ${originalRequest.url}`);
           return new Promise((resolve, reject) => {
             failedQueue.push({ resolve, reject });
           })
@@ -105,67 +91,50 @@ instance.interceptors.response.use(
         isRefreshing = true;
 
         try {
-          const sessionId = useAuthStore.getState().sessionId;
-          if (!sessionId) {
-            console.error('🔄 [AXIOS] ❌ No sessionId in store!');
-            throw new Error('No sessionId');
-          }
+          // Use Next.js API route which reads httpOnly sessionId cookie
+          const res = await fetch("/api/auth/refresh", { method: "POST" });
 
-          console.log(`🔄 [AXIOS] Calling /auth/refresh-token with sessionId=${sessionId}`);
+          if (!res.ok) throw new Error("Refresh failed");
 
-          const refreshInstance = axios.create({
-            baseURL,
-            withCredentials: true,
-            headers: { "Content-Type": "application/json" }
+          const refreshData = await res.json();
+          const newAccessToken = refreshData.access_token as string;
+          const userData = refreshData.payload as {
+            _id: string; username: string; fullname: string;
+            email?: string; avatar?: string; role?: string; gender?: string;
+          } | undefined;
+
+          // Update store
+          useAuthStore.setState({
+            accessToken: newAccessToken,
+            user: userData
+              ? {
+                id: userData._id,
+                username: userData.username,
+                fullName: userData.fullname,
+                email: userData.email,
+                avatar: userData.avatar,
+                role: userData.role,
+                gender: userData.gender,
+              }
+              : useAuthStore.getState().user,
           });
 
-          const response = await refreshInstance.post("/auth/refresh-token", { sessionId });
-          const pathname = window.location.pathname;
+          processQueue(null, newAccessToken);
 
-          if (response.status === 200 || response.status === 201) {
-            const responseData = response.data?.data || response.data;
-            const accessToken = responseData?.access_token;
-            const userData = responseData?.payload;
-
-            if (accessToken) {
-              console.log(`🔄 [AXIOS] ✅ Refresh success! New token received for user=${userData?.username}`);
-
-              useAuthStore.setState({
-                accessToken: accessToken,
-                user: userData ? {
-                  id: userData._id,
-                  username: userData.username,
-                  fullName: userData.fullname,
-                  email: userData.email,
-                  avatar: userData.avatar,
-                  role: userData.role,
-                  gender: userData.gender,
-                } : useAuthStore.getState().user
-              });
-
-              if (pathname === CLIENT_PATH.LOGIN) {
-                window.location.href = CLIENT_PATH.HOME;
-              }
-
-              processQueue(null, accessToken);
-              if (originalRequest.headers) {
-                originalRequest.headers["Authorization"] = `Bearer ${accessToken}`;
-              }
-
-              console.log(`🔄 [AXIOS] ✅ Retrying original request: ${originalRequest.url}`);
-              return instance(originalRequest);
-            }
+          if (originalRequest.headers) {
+            originalRequest.headers["Authorization"] = `Bearer ${newAccessToken}`;
           }
+          return instance(originalRequest);
         } catch (err) {
-          console.error(`🔄 [AXIOS] ❌ Refresh FAILED:`, err);
           processQueue(err, null);
-          useAuthStore.setState({ accessToken: null, user: null });
+          useAuthStore.setState({ accessToken: null, user: null, sessionId: null });
+
+          // Clear cookies via Next.js API
+          fetch("/api/auth/session", { method: "DELETE" }).catch(() => { });
+
           toast.error("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
           if (typeof window !== "undefined") {
-            const pathname = window.location.pathname;
-            if (pathname.startsWith("/")) {
-              window.location.href = CLIENT_PATH.LOGIN;
-            }
+            window.location.href = CLIENT_PATH.LOGIN;
           }
           return Promise.reject(err);
         } finally {
@@ -188,7 +157,6 @@ instance.interceptors.response.use(
           toast.info("Không tìm thấy tài nguyên (404)");
           break;
         case 500:
-          // toast.error("Lỗi máy chủ (500). Vui lòng thử lại sau.");
           break;
         default:
           toast.error(data.message || "Đã xảy ra lỗi không xác định");
@@ -204,6 +172,4 @@ instance.interceptors.response.use(
 );
 
 export default instance;
-
-// ✅ Export legacy names for backward compatibility
 export { instance as adminAxios, instance as publicAxios };

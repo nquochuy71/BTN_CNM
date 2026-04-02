@@ -3,26 +3,45 @@ import { relationshipService } from "@/services/relationship.service";
 import { RelationshipEnum } from "@/types/relationship";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-export function useReceivedRequestFriends(userId: string) {
+export function useReceivedRequestFriends(
+  userId: string,
+  params?: { sort?: string; search?: string },
+) {
   return useQuery({
-    queryKey: [QUERY_KEYS.RECEIVED_REQUEST_FRIENDS, userId],
-    queryFn: () => relationshipService.getReceivedFriendRequests(),
+    queryKey: [
+      QUERY_KEYS.RECEIVED_REQUEST_FRIENDS,
+      userId,
+      params?.sort,
+      params?.search,
+    ],
+    queryFn: () => relationshipService.getReceivedFriendRequests(params),
     enabled: !!userId,
   });
 }
 
-export function useSentRequestFriends(userId: string) {
+export function useSentRequestFriends(
+  userId: string,
+  params?: { sort?: string; search?: string },
+) {
   return useQuery({
-    queryKey: [QUERY_KEYS.SENT_REQUEST_FRIENDS, userId],
-    queryFn: () => relationshipService.getSentFriendRequests(),
+    queryKey: [
+      QUERY_KEYS.SENT_REQUEST_FRIENDS,
+      userId,
+      params?.sort,
+      params?.search,
+    ],
+    queryFn: () => relationshipService.getSentFriendRequests(params),
     enabled: !!userId,
   });
 }
 
-export function useDisplayListFriends(userId: string) {
+export function useDisplayListFriends(
+  userId: string,
+  params?: { sort?: string; search?: string },
+) {
   return useQuery({
-    queryKey: [QUERY_KEYS.FRIENDS, userId],
-    queryFn: () => relationshipService.getFriends(),
+    queryKey: [QUERY_KEYS.FRIENDS, userId, params?.sort, params?.search],
+    queryFn: () => relationshipService.getFriends(params),
     enabled: !!userId,
   });
 }
@@ -57,7 +76,7 @@ export function useUpdateStatusRelationshipMutation(userId: string) {
       relationshipService.updateStatusRelationship(
         data.userId,
         data.friendId,
-        data.status
+        data.status,
       ),
     onSuccess: async () => {
       await Promise.all([

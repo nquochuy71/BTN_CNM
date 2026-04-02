@@ -29,24 +29,45 @@ class RelationshipService {
     });
   }
 
-  async getReceivedFriendRequests(): Promise<APIResponse<FriendType[]>> {
+  async getReceivedFriendRequests(params?: {
+    sort?: string;
+    search?: string;
+  }): Promise<APIResponse<FriendType[]>> {
+    const queryParams = new URLSearchParams();
+    if (params?.sort) queryParams.append("sort", params.sort);
+    if (params?.search) queryParams.append("search", params.search);
+    const qs = queryParams.toString();
     const response = await axios.get<APIResponse<FriendType[]>>(
-      "/relationship/received-requests",
+      `/relationship/received-requests${qs ? `?${qs}` : ""}`,
     );
     return response.data;
   }
 
-  async getSentFriendRequests(): Promise<APIResponse<FriendType[]>> {
+  async getSentFriendRequests(params?: {
+    sort?: string;
+    search?: string;
+  }): Promise<APIResponse<FriendType[]>> {
+    const queryParams = new URLSearchParams();
+    if (params?.sort) queryParams.append("sort", params.sort);
+    if (params?.search) queryParams.append("search", params.search);
+    const qs = queryParams.toString();
     const response = await axios.get<APIResponse<FriendType[]>>(
-      "/relationship/sent-requests",
+      `/relationship/sent-requests${qs ? `?${qs}` : ""}`,
     );
     return response.data;
   }
 
   // Get all friends
-  async getFriends(): Promise<APIResponse<FriendType[]>> {
+  async getFriends(params?: {
+    sort?: string;
+    search?: string;
+  }): Promise<APIResponse<FriendType[]>> {
+    const queryParams = new URLSearchParams();
+    if (params?.sort) queryParams.append("sort", params.sort);
+    if (params?.search) queryParams.append("search", params.search);
+    const qs = queryParams.toString();
     const response = await axios.get<APIResponse<FriendType[]>>(
-      "/relationship/friends",
+      `/relationship/friends${qs ? `?${qs}` : ""}`,
     );
     return response.data;
   }

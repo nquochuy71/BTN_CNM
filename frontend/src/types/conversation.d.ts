@@ -17,14 +17,24 @@ export interface ConversationParticipant {
   joinedAt: Date;
   isAdmin: boolean;
   nickname: string;
-  kickedAt?: Date; // Thời điểm thành viên bị kick (null nếu chưa bị kick)
-  leftAt?: Date; // Thời điểm thành viên tự rời nhóm (null nếu chưa rời)
+  isMuted?: boolean;
+  kickedAt?: Date;
+  leftAt?: Date;
+  isPinned?: boolean; // Ghim conversation cho user
+  pinnedAt?: Date; // Thời điểm ghim
+  deletedAt?: Date; // Soft delete cho user
 }
 
 export interface ConversationSettings {
-  allowMembersToAdd: boolean; // Cho phép thành viên thêm người mới
-  onlyAdminCanChat: boolean; // Chỉ admin mới được nhắn tin
+  allowMembersToAdd?: boolean; // Cho phép thành viên thêm người mới
+  onlyAdminCanChat?: boolean; // Chỉ admin mới được nhắn tin
   requireApproval?: boolean; // Yêu cầu duyệt trước khi tham gia nhóm
+  allowMembersToChangeName?: boolean; // Cho phép thành viên đổi tên & ảnh nhóm
+  allowMembersToPin?: boolean; // Cho phép thành viên ghim tin nhắn
+  allowMembersToCreateNote?: boolean; // Cho phép tạo ghi chú, nhắc hẹn
+  allowMembersToCreatePoll?: boolean; // Cho phép tạo bình chọn
+  markAdminMessages?: boolean; // Đánh dấu tin nhắn từ trưởng/phó nhóm
+  allowNewMembersToReadHistory?: boolean; // Cho phép thành viên mới đọc tin nhắn cũ
 }
 
 export interface JoinRequest {
@@ -58,18 +68,7 @@ export interface ConversationResponseData {
   pinnedMessage?: string; // ID of pinned message
   pinnedBy?: string; // ID of user who pinned
   pinnedAt?: Date; // When message was pinned
-  participants: Array<{
-    user: ConversationParticipantUser;
-    joinedAt: Date;
-    isAdmin: boolean;
-    nickname: string;
-    isMuted?: boolean;
-    kickedAt?: Date;
-    leftAt?: Date;
-    isPinned?: boolean; // Ghim conversation cho user
-    pinnedAt?: Date; // Thời điểm ghim
-    deletedAt?: Date; // Soft delete cho user
-  }>;
+  participants: Array<ConversationParticipant>;
   lastMessage?: {
     _id: string;
     type: MessageType;
