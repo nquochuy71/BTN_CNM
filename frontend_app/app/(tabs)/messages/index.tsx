@@ -1,7 +1,7 @@
 import { SearchHeader } from '@/src/components/common/SearchHeader';
 import { chatDB } from '@/src/db/database';
 import { conversationService } from '@/src/services/conversationService';
-import { onLocalConversationRead, onNewMessage, onUnreadReset } from '@/src/socket/message-emitter';
+import { onConversationDeleted, onLocalConversationRead, onNewMessage, onUnreadReset } from '@/src/socket/message-emitter';
 import { useAuthStore } from '@/src/store/useAuthStore'; // Sửa từ AuthContext sang useAuthStore
 import { parseSystemMessage } from '@/src/utils/messageParser';
 import { unreadCountCache } from '@/src/utils/unreadCountCache';
@@ -9,14 +9,14 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
-  FlatList,
-  Image,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  useColorScheme,
-  View,
+    ActivityIndicator,
+    FlatList,
+    Image,
+    StyleSheet,
+    Text,
+    TouchableOpacity,
+    useColorScheme,
+    View,
 } from 'react-native';
 
 interface Participant {
@@ -276,16 +276,29 @@ export default function MessagesScreen() {
       // Trust the server-sent unread:reset event instead
     };
 
+    const handleConversationDeleted = (data: { conversationId: string }) => {
+      console.log('[MessageList] Received conversation:deleted event', data);
+      
+      setConversations(prev => prev.filter(c => c._id !== data.conversationId));
+      
+      // Remove from local database
+      chatDB.deleteConversation(data.conversationId).catch((error) => {
+        console.warn('[MessageList] Failed to delete conversation from database:', error);
+      });
+    };
+
     // Subscribe to emitter events - these return cleanup functions that work reliably
     const unsubscribeMessage = onNewMessage(handleNewMessage);
     const unsubscribeUnread = onUnreadReset(handleUnreadReset);
     const unsubscribeLocalRead = onLocalConversationRead(handleLocalConversationRead);
+    const unsubscribeConversationDeleted = onConversationDeleted(handleConversationDeleted);
     
     return () => {
       console.log('[MessageList] Cleaning up message emitter listeners');
       unsubscribeMessage();
       unsubscribeUnread();
       unsubscribeLocalRead();
+      unsubscribeConversationDeleted();
     };
   }, []);
 

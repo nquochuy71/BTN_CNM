@@ -13,6 +13,7 @@ export const MESSAGE_EVENTS = {
   USER_ONLINE: 'user:online',
   USER_OFFLINE: 'user:offline',
   CONVERSATION_READ: 'conversation:read',
+  CONVERSATION_DELETED: 'conversation:deleted',
 };
 
 // Helper functions
@@ -31,6 +32,11 @@ export const onLocalConversationRead = (callback: (conversationId: string) => vo
   return () => messageEmitter.off(MESSAGE_EVENTS.LOCAL_CONVERSATION_READ, callback);
 };
 
+export const onConversationDeleted = (callback: (data: { conversationId: string }) => void) => {
+  messageEmitter.on(MESSAGE_EVENTS.CONVERSATION_DELETED, callback);
+  return () => messageEmitter.off(MESSAGE_EVENTS.CONVERSATION_DELETED, callback);
+};
+
 export const emitNewMessage = (data: any) => {
   messageEmitter.emit(MESSAGE_EVENTS.NEW_MESSAGE, data);
 };
@@ -41,4 +47,8 @@ export const emitUnreadReset = (data: any) => {
 
 export const emitLocalConversationRead = (conversationId: string) => {
   messageEmitter.emit(MESSAGE_EVENTS.LOCAL_CONVERSATION_READ, conversationId);
+};
+
+export const emitConversationDeleted = (data: { conversationId: string }) => {
+  messageEmitter.emit(MESSAGE_EVENTS.CONVERSATION_DELETED, data);
 };
