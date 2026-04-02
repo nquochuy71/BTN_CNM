@@ -454,6 +454,25 @@ export class ChatDatabase {
     }
   }
 
+  async deleteConversation(conversationId: string) {
+    if (!this.db) throw new Error('Database not initialized');
+
+    try {
+      await this.db.runAsync(
+        `DELETE FROM conversations WHERE _id = ?`,
+        [conversationId]
+      );
+      // Xoá cả những messages local thuộc về conversation đó
+      await this.db.runAsync(
+        `DELETE FROM messages WHERE conversationId = ?`,
+        [conversationId]
+      );
+      console.log(`[DB] Deleted conversation ${conversationId}`);
+    } catch (error) {
+      console.error('[DB] Failed to delete conversation:', error);
+    }
+  }
+
   // ============= CLEAR DATA =============
 
   async clearAllData() {

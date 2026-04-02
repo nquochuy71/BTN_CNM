@@ -1,26 +1,24 @@
-import React, { useState } from 'react';
-import {
-  View,
-  Text,
-  ScrollView,
-  TouchableOpacity,
-  StyleSheet,
-  Image,
-  Switch,
-  Platform,
-  Modal,
-  TextInput,
-  ActivityIndicator,
-  Alert,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter, useLocalSearchParams } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import { useColorScheme } from 'react-native';
 import { conversationService } from '@/src/services/conversationService';
 import { chatSocket } from '@/src/socket/chat.socket';
 import { useAuthStore } from '@/src/store/useAuthStore';
-import { useEffect } from 'react';
+import { Ionicons } from '@expo/vector-icons';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import React, { useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Image,
+  Modal,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  useColorScheme,
+  View
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 export default function ChatInfoScreen() {
   const router = useRouter();
@@ -93,6 +91,31 @@ export default function ChatInfoScreen() {
         Alert.alert('Lỗi', res.error || 'Cập nhật biệt danh thất bại.');
       }
     });
+  };
+
+  const handleDeleteConversation = () => {
+    Alert.alert(
+      'Xóa lịch sử trò chuyện',
+      'Bạn có chắc chắn muốn xóa toàn bộ lịch sử trò chuyện này không? Hành động này không thể hoàn tác.',
+      [
+        { text: 'Hủy', style: 'cancel' },
+        { 
+          text: 'Xóa', 
+          style: 'destructive',
+          onPress: () => {
+            chatSocket.deleteConversation(conversationId, (res: any) => {
+              if (res && !res.success) {
+                Alert.alert('Lỗi', res.error || 'Xóa cuộc trò chuyện thất bại.');
+              } else {
+                // Return to messages list and remove this screen from history
+                router.dismissAll();
+                router.replace('/(tabs)/messages');
+              }
+            });
+          }
+        }
+      ]
+    );
   };
 
   // Colors
@@ -242,7 +265,7 @@ export default function ChatInfoScreen() {
           {renderOption('warning-outline', 'Báo xấu', () => {})}
           {renderOption('ban-outline', 'Quản lý chặn', () => {})}
           {renderOption('pie-chart-outline', 'Dung lượng trò chuyện', () => {})}
-          {renderOption('trash-outline', 'Xóa lịch sử trò chuyện', () => {}, true)}
+          {renderOption('trash-outline', 'Xóa lịch sử trò chuyện', handleDeleteConversation, true)}
         </View>
       </ScrollView>
 

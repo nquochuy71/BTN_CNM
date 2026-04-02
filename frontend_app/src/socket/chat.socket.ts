@@ -1,6 +1,6 @@
 import { io, Socket } from 'socket.io-client';
 import { API_CONFIG } from '../config/api.config';
-import { emitNewMessage, emitUnreadReset } from './message-emitter';
+import { emitConversationDeleted, emitNewMessage, emitUnreadReset } from './message-emitter';
 
 const CHAT_SOCKET_URL = API_CONFIG.SOCKET_URLs.CHAT;
 
@@ -56,6 +56,11 @@ class ChatSocket {
     this.socket.on('conversation:unread:reset', (data: any) => {
       console.log('[ChatSocket] Received conversation:unread:reset from server');
       emitUnreadReset(data);
+    });
+
+    this.socket.on('conversation:deleted', (data: any) => {
+      console.log('[ChatSocket] Received conversation:deleted from server');
+      emitConversationDeleted(data);
     });
 
     this.socket.on('typing:start', (data: any) => {
@@ -157,6 +162,18 @@ class ChatSocket {
 
   changeNickname(data: { conversationId: string; targetUserId: string; nickname: string }, callback?: (res: any) => void) {
     this.socket?.emit('conversation:changeNickname', data, callback);
+  }
+
+  deleteConversation(conversationId: string, callback?: (res: any) => void) {
+    this.socket?.emit('conversation:delete', { conversationId }, callback);
+  }
+
+  onConversationDeleted(callback: (data: { conversationId: string }) => void) {
+    this.socket?.on('conversation:deleted', callback);
+  }
+
+  offConversationDeleted(callback: (data: { conversationId: string }) => void) {
+    this.socket?.off('conversation:deleted', callback);
   }
 
   markRead(conversationId: string, messageId?: string) {
