@@ -63,14 +63,22 @@ export class RelationshipController {
 
   // Lấy danh sách mà người dùng nhận được lời mời kết bạn
   @Get('/received-requests')
-  getReceivedFriendRequests(@UserInfo() user: any) {
-    return this.relationshipService.getReceivedFriendRequests(user._id);
+  getReceivedFriendRequests(
+    @UserInfo() user: any,
+    @Query('sort') sort?: string,
+    @Query('search') search?: string
+  ) {
+    return this.relationshipService.getReceivedFriendRequests(user._id, { sort, search });
   }
 
   // Lấy danh sách mà người dùng gửi lời mời kết bạn
   @Get('/sent-requests')
-  getSentFriendRequests(@UserInfo() user: any) {
-    return this.relationshipService.getSentFriendRequests(user._id);
+  getSentFriendRequests(
+    @UserInfo() user: any,
+    @Query('sort') sort?: string,
+    @Query('search') search?: string
+  ) {
+    return this.relationshipService.getSentFriendRequests(user._id, { sort, search });
   }
 
   // Lấy danh sách bạn bè hiện tại của người dùng đang đăng nhập

@@ -21,9 +21,7 @@ import {
     ListItemText,
     Menu,
     MenuItem,
-    InputAdornment,
     Button,
-    Checkbox,
 } from "@mui/material";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import AccessTimeIcon from "@mui/icons-material/AccessTime";
@@ -45,8 +43,7 @@ import MoreVertIcon from "@mui/icons-material/MoreVert";
 import ReplyIcon from "@mui/icons-material/Reply";
 import PersonAddIcon from "@mui/icons-material/PersonAdd";
 import GroupAddOutlinedIcon from "@mui/icons-material/GroupAddOutlined";
-import PhotoCameraIcon from "@mui/icons-material/PhotoCamera";
-import Chip from "@mui/material/Chip";
+import LockIcon from "@mui/icons-material/Lock";
 import SearchIcon from "@mui/icons-material/Search";
 import AttachFileIcon from "@mui/icons-material/AttachFile";
 import BoltIcon from "@mui/icons-material/Bolt";
@@ -569,6 +566,25 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         return 10000 - totalOlderMessages;
     }, [pages]);
 
+    // Scroll to bottom after initial data loads (ensures poll and latest messages are visible)
+    const hasScrolledRef = useRef(false);
+    useEffect(() => {
+        if (!isLoading && allMessages.length > 0 && !hasScrolledRef.current) {
+            hasScrolledRef.current = true;
+            // Use requestAnimationFrame to ensure Virtuoso has rendered items
+            requestAnimationFrame(() => {
+                setTimeout(() => {
+                    virtuosoRef.current?.scrollToIndex({ index: 'LAST', behavior: 'auto' });
+                }, 100);
+            });
+        }
+    }, [isLoading, allMessages.length]);
+
+    // Reset scroll flag when conversation changes
+    useEffect(() => {
+        hasScrolledRef.current = false;
+    }, [selectedConversation._id]);
+
     /**
      * Handle chọn file / hình ảnh từ input.
      * Yêu cầu: chọn xong là gửi luôn, không cần bấm nút gửi nữa.
@@ -968,8 +984,8 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         const addOptimisticMessage = (content: string) => {
             const tempMsg: MessageResponse = {
                 _id: `temp_${Date.now()}`,
-                conversationId: selectedConversation._id as unknown as import("mongoose").Types.ObjectId,
-                senderId: userId as unknown as import("mongoose").Types.ObjectId,
+                conversationId: selectedConversation._id,
+                senderId: userId,
                 type: 'TEXT',
                 content,
                 createdAt: new Date(),
@@ -1121,27 +1137,6 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         socketChat.emit("message:edit", payload);
         handleCancelEdit()
     }
-
-    // Handler for quick reaction change
-    const handleQuickReactionChange = (emoji: string) => {
-        if (!socketChat) return;
-        socketChat.emit('conversation:changeQuickReaction', {
-            conversationId: selectedConversation._id,
-            quickReactionEmoji: emoji,
-        });
-        setQuickReaction(emoji);
-    };
-
-    // Handler for theme change
-    const handleThemeChange = (themeId: string) => {
-        if (!socketChat) return;
-        socketChat.emit('conversation:changeTheme', {
-            conversationId: selectedConversation._id,
-            themeId: themeId,
-        });
-        setChatThemeId(themeId);
-    };
-
     // Handler for mute toggle
     const handleMuteToggle = (muted: boolean) => {
         if (!socketChat) return;
@@ -1174,14 +1169,6 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
             }
         });
     };
-
-    // Handler for manage group
-    const handleManageGroupClick = () => {
-        // Open group settings or management panel
-        setSidebarOpen(true);
-        toast.info("Mở cài đặt nhóm trong sidebar");
-    };
-
     // Handler for leave group - open dialog instead of confirm
     const handleLeaveGroup = () => {
         // Creator cannot leave the group
@@ -1332,8 +1319,8 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
             // Optimistic update: show emoji immediately
             const tempMsg: MessageResponse = {
                 _id: `temp_${Date.now()}`,
-                conversationId: selectedConversation._id as unknown as import("mongoose").Types.ObjectId,
-                senderId: userId as unknown as import("mongoose").Types.ObjectId,
+                conversationId: selectedConversation._id,
+                senderId: userId,
                 type: 'EMOJI',
                 content: quickReaction,
                 emojiSize: finalSize,
@@ -1840,7 +1827,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                 }
 
                                 // POLL message - bình chọn
-                                if (message.type === 'POLL' || message.type === MessageType.POLL) {
+                                if (message.type === 'POLL') {
                                     if (!message.pollData) {
                                         // Poll data not loaded — show placeholder
                                         return (
@@ -2474,8 +2461,6 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                         >
                                                             {message.attachments.map((att, idx) => {
                                                                 const fileExists = att.url && att.url.trim() !== '';
-                                                                const fileExtension = att.fileName?.split('.').pop()?.toUpperCase() || '';
-
                                                                 return (
                                                                     <Paper
                                                                         key={idx}

@@ -1,6 +1,6 @@
 "use client";
 import React, { useState, useEffect } from "react";
-import { Box, Avatar, IconButton, Typography } from "@mui/material";
+import { Box } from "@mui/material";
 import { toast } from "sonner";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useConversationByUserId } from "@/queries/useConversationQueries";
@@ -9,7 +9,7 @@ import ChatSidebar from "@/components/chats/ChatSidebar";
 import { useSocket } from "@/contexts/SocketContext";
 import { useQueryClient } from "@tanstack/react-query";
 import { QUERY_KEYS } from "@/constants/query-keys";
-import { ConversationResponseData } from "@/types/conversation";
+import { ConversationParticipant, ConversationResponseData } from "@/types/conversation";
 import { MessageResponse } from "@/types/chat";
 import { playNotificationSound } from "@/utils/sound";
 import { useWebRTC } from "../../../../hooks/useWebRTC";
@@ -67,7 +67,6 @@ export default function ChatPage() {
     const queryClient = useQueryClient();
     const [callDialogOpen, setCallDialogOpen] = useState(false);
     const [incomingCallOpen, setIncomingCallOpen] = useState(false);
-    const [callStartTime, setCallStartTime] = useState<number>(0);
     const [groupCallOpen, setGroupCallOpen] = useState(false);
     const [isGroupCallInitiator, setIsGroupCallInitiator] = useState(false);
     const [groupCallType, setGroupCallType] = useState<"video" | "audio">("video");
@@ -179,7 +178,6 @@ export default function ChatPage() {
 
         endCall();
         setCallDialogOpen(false);
-        setCallStartTime(0); // Reset call start time
     };
     useEffect(() => {
         if (!socketCall) return;
@@ -249,10 +247,6 @@ export default function ChatPage() {
                 }
             }
 
-            // Set call start time để đồng bộ timer
-            if (data.startTime) {
-                setCallStartTime(data.startTime);
-            }
             setIncomingCallOpen(true);
         });
         // Người nhận chấp nhận cuộc gọi (đổi tên event cho khớp backend)
@@ -318,7 +312,6 @@ export default function ChatPage() {
             console.log("Call rejected:", data);
             endCall();
             setCallDialogOpen(false);
-            setCallStartTime(0);
             alert("Cuộc gọi bị từ chối");
         });
         // Cuộc gọi kết thúc
@@ -327,7 +320,6 @@ export default function ChatPage() {
             endCall();
             setCallDialogOpen(false);
             setGroupCallOpen(false);
-            setCallStartTime(0);
             setIncomingCallOpen(false);
             setIncomingCallData(null);
         });
@@ -336,7 +328,6 @@ export default function ChatPage() {
             console.log("Group call ended:", data);
             endCall();
             setGroupCallOpen(false);
-            setCallStartTime(0);
             setIncomingCallOpen(false);
             setIncomingCallData(null);
         });
@@ -351,7 +342,7 @@ export default function ChatPage() {
             socketCall.off("call:ended");
             socketCall.off("group-call:ended");
         };
-    }, [socketCall, localStream, createPeerConnection, addLocalStream, createOffer, createAnswer, setRemoteAnswer, addIceCandidate, endCall, listConversation, user?.id]);
+    }, [socketCall, localStream, createPeerConnection, addLocalStream, createOffer, createAnswer, setRemoteAnswer, addIceCandidate, endCall, listConversation, user?.id, localStreamRef]);
     // Listen for new messages to update sidebar lastMessage
     useEffect(() => {
         if (!socketChat) return;
@@ -393,7 +384,7 @@ export default function ChatPage() {
                                     type: msg.type,
                                     content: msg.content,
                                     createdAt: msg.createdAt,
-                                    senderId: typeof msg.senderId === 'object' ? (msg.senderId as any)._id : msg.senderId,
+                                    senderId: typeof msg.senderId === 'object' ? msg.senderId._id : msg.senderId,
                                 },
                                 lastMessageAt: msg.createdAt,
                                 unreadCount: newUnreadCount,
@@ -472,21 +463,21 @@ export default function ChatPage() {
         };
 
         // Handle member added - update participantsCount + refetch
-        const handleMemberAdded = async (data: { conversation: any; newUserId: string }) => {
+        const handleMemberAdded = async (data: { conversation: ConversationResponseData; newUserId: string }) => {
             console.log('👥 Member added, refetching conversations...');
             await refetchConversations();
             // Update selectedConversation nếu đang xem conversation đó
             if (selectedConversation && data.conversation && data.conversation._id === selectedConversation._id) {
-                setSelectConversation((prev: any) => prev ? {
+                setSelectConversation((prev) => prev ? {
                     ...prev,
-                    participantsCount: data.conversation.participants?.length || (prev.participantsCount + 1),
-                    participants: data.conversation.participants?.map((p: any) => ({
+                    participantsCount: data.conversation.participants?.length || ((prev.participantsCount || 0) + 1),
+                    participants: data.conversation.participants?.map((p: ConversationParticipant) => ({
                         user: {
-                            _id: p.user?._id || p.user,
+                            _id: p.user._id,
                             avatar: p.user?.avatar,
                             firstName: p.user?.firstName,
                             lastName: p.user?.lastName,
-                            username: p.user?.username,
+                            username: p.user?.username || '',
                         }
                     })),
                 } : prev);
@@ -494,20 +485,20 @@ export default function ChatPage() {
         };
 
         // Handle member removed - update participantsCount + refetch
-        const handleMemberRemoved = async (data: { conversation: any; removedUserId: string }) => {
+        const handleMemberRemoved = async (data: { conversation: ConversationResponseData; removedUserId: string }) => {
             console.log('👥 Member removed, refetching conversations...');
             await refetchConversations();
             if (selectedConversation && data.conversation && data.conversation._id === selectedConversation._id) {
-                setSelectConversation((prev: any) => prev ? {
+                setSelectConversation((prev) => prev ? {
                     ...prev,
-                    participantsCount: data.conversation.participants?.filter((p: any) => !p.kickedAt && !p.leftAt).length || Math.max(0, (prev.participantsCount || 0) - 1),
-                    participants: data.conversation.participants?.map((p: any) => ({
+                    participantsCount: data.conversation.participants?.filter((p: ConversationParticipant) => !p.kickedAt && !p.leftAt).length || Math.max(0, (prev.participantsCount || 0) - 1),
+                    participants: data.conversation.participants?.map((p: ConversationParticipant) => ({
                         user: {
-                            _id: p.user?._id || p.user,
+                            _id: p.user._id,
                             avatar: p.user?.avatar,
                             firstName: p.user?.firstName,
                             lastName: p.user?.lastName,
-                            username: p.user?.username,
+                            username: p.user?.username || '',
                         },
                         isAdmin: p.isAdmin,
                         kickedAt: p.kickedAt,
@@ -529,20 +520,20 @@ export default function ChatPage() {
         };
 
         // Handle member left
-        const handleMemberLeft = async (data: { conversation: any; leftUserId: string }) => {
+        const handleMemberLeft = async (data: { conversation: ConversationResponseData; leftUserId: string }) => {
             console.log('👋 Member left, refetching conversations...');
             await refetchConversations();
             if (selectedConversation && data.conversation && data.conversation._id === selectedConversation._id) {
-                setSelectConversation((prev: any) => prev ? {
+                setSelectConversation((prev) => prev ? {
                     ...prev,
-                    participantsCount: data.conversation.participants?.filter((p: any) => !p.kickedAt && !p.leftAt).length || Math.max(0, (prev.participantsCount || 0) - 1),
-                    participants: data.conversation.participants?.map((p: any) => ({
+                    participantsCount: data.conversation.participants?.filter((p: ConversationParticipant) => !p.kickedAt && !p.leftAt).length || Math.max(0, (prev.participantsCount || 0) - 1),
+                    participants: data.conversation.participants?.map((p: ConversationParticipant) => ({
                         user: {
-                            _id: p.user?._id || p.user,
+                            _id: p.user._id,
                             avatar: p.user?.avatar,
                             firstName: p.user?.firstName,
                             lastName: p.user?.lastName,
-                            username: p.user?.username,
+                            username: p.user?.username || '',
                         },
                         isAdmin: p.isAdmin,
                         kickedAt: p.kickedAt,
@@ -553,10 +544,10 @@ export default function ChatPage() {
         };
 
         // Handle group name updated
-        const handleGroupNameUpdated = (data: { conversation: any; name: string }) => {
+        const handleGroupNameUpdated = (data: { conversation: ConversationResponseData; name: string }) => {
             // Update selectedConversation
             if (selectedConversation && data.conversation?._id === selectedConversation._id) {
-                setSelectConversation((prev: any) => prev ? {
+                setSelectConversation((prev) => prev ? {
                     ...prev,
                     fullName: data.name,
                     groupName: data.name,
@@ -579,11 +570,11 @@ export default function ChatPage() {
         };
 
         // Handle group avatar updated
-        const handleGroupAvatarUpdated = (data: { conversation: any; updatedBy: string }) => {
+        const handleGroupAvatarUpdated = (data: { conversation: ConversationResponseData; updatedBy: string }) => {
             const eventConvId = String(data.conversation?._id);
             // Update selectedConversation
             if (selectedConversation && eventConvId === selectedConversation._id) {
-                setSelectConversation((prev: any) => prev ? {
+                setSelectConversation((prev) => prev ? {
                     ...prev,
                     avatar: data.conversation.avatar || prev.avatar,
                 } : prev);
@@ -616,11 +607,11 @@ export default function ChatPage() {
 
             // Update selectedConversation immediately if it matches
             if (selectedConversation && data.conversationId === selectedConversation._id) {
-                setSelectConversation((prev: any) => {
+                setSelectConversation((prev) => {
                     if (!prev) return prev;
                     return {
                         ...prev,
-                        participants: prev.participants?.map((p: any) =>
+                        participants: prev.participants?.map((p) =>
                             p.user._id === currentUserId ? { ...p, isPinned: data.isPinned } : p
                         ),
                     };
@@ -673,11 +664,11 @@ export default function ChatPage() {
         };
 
         // Handle conversation settings updated
-        const handleSettingsUpdated = (data: { conversation: any; settings: { allowMembersToAdd?: boolean; onlyAdminCanChat?: boolean } }) => {
+        const handleSettingsUpdated = (data: { conversation: ConversationResponseData; settings: { allowMembersToAdd?: boolean; onlyAdminCanChat?: boolean } }) => {
             console.log('⚙️ Group settings updated:', data);
             // Update selectedConversation
             if (selectedConversation && data.conversation?._id === selectedConversation._id) {
-                setSelectConversation((prev: any) => prev ? {
+                setSelectConversation((prev) => prev ? {
                     ...prev,
                     settings: {
                         ...prev.settings,

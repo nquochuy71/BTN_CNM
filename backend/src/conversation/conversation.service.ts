@@ -121,6 +121,52 @@ export class ConversationService {
     return result;
   }
 
+  async findGroupConversations(userId: string, options?: { sort?: string; search?: string }) {
+    const filter: any = {
+      type: 'GROUP',
+      participants: {
+        $elemMatch: {
+          user: userId,
+          deletedAt: { $exists: false },
+        },
+      },
+    };
+
+    let sortOption: any = { lastMessageAt: -1 };
+    if (options?.sort) {
+      switch (options.sort) {
+        case 'name-asc':
+          sortOption = { name: 1 };
+          break;
+        case 'name-desc':
+          sortOption = { name: -1 };
+          break;
+        case 'recent':
+          sortOption = { lastMessageAt: -1 };
+          break;
+        case 'oldest':
+          sortOption = { lastMessageAt: 1 };
+          break;
+      }
+    }
+
+    let conversations: Conversation[] = await this.conversationModel
+      .find(filter)
+      .populate('participants.user', 'firstName lastName username avatar status lastActive')
+      .populate('lastMessage', 'content type createdAt senderId')
+      .sort(sortOption)
+      .exec();
+
+    if (options?.search) {
+      const searchLower = options.search.toLowerCase();
+      conversations = conversations.filter((conv) =>
+        conv.nickname?.toLowerCase().includes(searchLower)
+      );
+    }
+
+    return conversations;
+  }
+
   async updateLastMessage(id: string, lastMessageId: string) {
     return await this.conversationModel
       .updateOne({ _id: id }, { $set: { lastMessage: lastMessageId, lastMessageAt: new Date() } })

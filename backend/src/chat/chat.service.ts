@@ -41,7 +41,11 @@ export class ChatService {
     limit: number = 15,
     before?: string // cursor: load messages before this messageId
   ) {
-    const query: any = { conversationId };
+    // Use $or to match both ObjectId and string conversationId (handles legacy data)
+    const objectId = new Types.ObjectId(conversationId);
+    const query: Record<string, unknown> = {
+      $or: [{ conversationId: objectId }, { conversationId: conversationId }],
+    };
 
     // If cursor provided, get messages before that message
     if (before) {
@@ -57,7 +61,9 @@ export class ChatService {
         .sort({ createdAt: -1 }) // Newest first for pagination
         .limit(limit)
         .lean(),
-      this.messageModel.countDocuments({ conversationId }),
+      this.messageModel.countDocuments({
+        $or: [{ conversationId: objectId }, { conversationId: conversationId }],
+      }),
     ]);
 
     // Reverse to show oldest first in UI

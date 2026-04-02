@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Patch, Param, Delete } from '@nestjs/common';
+import { Controller, Get, Post, Body, Patch, Param, Delete, Query } from '@nestjs/common';
 import { ConversationService } from './conversation.service';
 import { CreateConversationDto } from './dto/create-conversation.dto';
 import { UpdateConversationDto } from './dto/update-conversation.dto';
@@ -32,6 +32,15 @@ export class ConversationController {
   @Get('alone')
   findOrCreateAlone(@UserInfo() user: Account) {
     return this.conversationService.findOrCreateAloneConversation(user._id.toString());
+  }
+
+  @Get('groups')
+  findGroups(
+    @UserInfo() user: Account,
+    @Query('sort') sort?: string,
+    @Query('search') search?: string
+  ) {
+    return this.conversationService.findGroupConversations(user._id.toString(), { sort, search });
   }
 
   @Post('alone')

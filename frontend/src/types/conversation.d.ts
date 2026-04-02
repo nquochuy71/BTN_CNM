@@ -17,8 +17,12 @@ export interface ConversationParticipant {
   joinedAt: Date;
   isAdmin: boolean;
   nickname: string;
-  kickedAt?: Date; // Thời điểm thành viên bị kick (null nếu chưa bị kick)
-  leftAt?: Date; // Thời điểm thành viên tự rời nhóm (null nếu chưa rời)
+  isMuted?: boolean;
+  kickedAt?: Date;
+  leftAt?: Date;
+  isPinned?: boolean; // Ghim conversation cho user
+  pinnedAt?: Date; // Thời điểm ghim
+  deletedAt?: Date; // Soft delete cho user
 }
 
 export interface ConversationSettings {
@@ -58,18 +62,7 @@ export interface ConversationResponseData {
   pinnedMessage?: string; // ID of pinned message
   pinnedBy?: string; // ID of user who pinned
   pinnedAt?: Date; // When message was pinned
-  participants: Array<{
-    user: ConversationParticipantUser;
-    joinedAt: Date;
-    isAdmin: boolean;
-    nickname: string;
-    isMuted?: boolean;
-    kickedAt?: Date;
-    leftAt?: Date;
-    isPinned?: boolean; // Ghim conversation cho user
-    pinnedAt?: Date; // Thời điểm ghim
-    deletedAt?: Date; // Soft delete cho user
-  }>;
+  participants: Array<ConversationParticipant>;
   lastMessage?: {
     _id: string;
     type: MessageType;

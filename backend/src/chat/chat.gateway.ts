@@ -1854,8 +1854,8 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       }));
 
       const pollMessage = new this.messageModel({
-        conversationId: new Types.ObjectId(data.conversationId),
-        senderId: new Types.ObjectId(userId),
+        conversationId: data.conversationId,
+        senderId: userId,
         type: MessageType.POLL,
         content: data.question.trim(),
         pollData: {
