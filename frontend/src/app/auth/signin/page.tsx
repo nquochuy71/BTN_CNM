@@ -24,6 +24,7 @@ import Link from "next/link";
 export default function SigninPage() {
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
+  const [username, setUsername] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -38,8 +39,12 @@ export default function SigninPage() {
   const handleSign = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!firstName || !lastName || !phone || !email || !password || !confirmPassword) {
+    if (!firstName || !lastName || !username || !phone || !email || !password || !confirmPassword) {
       toast.error("Vui lòng nhập đầy đủ thông tin");
+      return;
+    }
+    if (!/^[a-zA-Z0-9_]{3,30}$/.test(username)) {
+      toast.error("Username chỉ gồm chữ, số, dấu _ (3-30 ký tự)");
       return;
     }
     if (!/^(0[3|5|7|8|9])+([0-9]{8})$/.test(phone)) {
@@ -58,7 +63,7 @@ export default function SigninPage() {
     setLoading(true);
     try {
       const response = await authService.signup({
-        firstName, lastName, phone, email, password, confirmPassword,
+        firstName, lastName, username, phone, email, password, confirmPassword,
       });
 
       if (response.data) {
@@ -84,18 +89,20 @@ export default function SigninPage() {
     }
   };
 
-  const isFormValid = firstName && lastName && phone && email && password && confirmPassword;
+  const isFormValid = firstName && lastName && username && phone && email && password && confirmPassword;
 
   const inputSx = {
     "& .MuiOutlinedInput-root": {
-      borderRadius: "8px",
-      "& fieldset": { borderColor: "#ddd" },
-      "&:hover fieldset": { borderColor: "#0068FF" },
+      borderRadius: "10px",
+      bgcolor: "#f5f7fa",
+      "& fieldset": { borderColor: "transparent" },
+      "&:hover fieldset": { borderColor: "#c8d6e5" },
       "&.Mui-focused fieldset": { borderColor: "#0068FF", borderWidth: "1.5px" },
+      "&.Mui-focused": { bgcolor: "#fff" },
     },
     "& .MuiInputBase-input": {
-      py: 1.5, px: 1.5, fontSize: "14px",
-      "&::placeholder": { color: "#999", opacity: 1 },
+      py: 1.5, px: 1.75, fontSize: "14px",
+      "&::placeholder": { color: "#9ca3af", opacity: 1 },
     },
   };
 
@@ -103,7 +110,7 @@ export default function SigninPage() {
     <Box
       sx={{
         minHeight: "100vh",
-        background: "linear-gradient(135deg, #0068FF 0%, #0093E9 50%, #80D0C7 100%)",
+        background: "linear-gradient(160deg, #e8f0fe 0%, #f0f4f8 40%, #e2e8f0 100%)",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
@@ -115,23 +122,23 @@ export default function SigninPage() {
           width: "100%",
           maxWidth: 450,
           background: "white",
-          borderRadius: "12px",
-          boxShadow: "0 8px 32px rgba(0,0,0,0.15)",
+          borderRadius: "16px",
+          boxShadow: "0 4px 24px rgba(0,0,0,0.08)",
           overflow: "hidden",
         }}
       >
         {/* Header */}
         <Box
           sx={{
-            background: "linear-gradient(135deg, #0068FF, #0050cc)",
-            py: 3,
+            background: "linear-gradient(135deg, #0068FF 0%, #0052cc 100%)",
+            py: 3.5,
             px: 4,
             textAlign: "center",
           }}
         >
           <Typography
             sx={{
-              fontSize: "42px",
+              fontSize: "38px",
               fontWeight: 800,
               color: "white",
               fontFamily: "'Helvetica Neue', Arial, sans-serif",
@@ -140,23 +147,37 @@ export default function SigninPage() {
           >
             Zalo
           </Typography>
-          <Typography sx={{ fontSize: "14px", color: "rgba(255,255,255,0.85)", mt: 0.5 }}>
+          <Typography sx={{ fontSize: "14px", color: "rgba(255,255,255,0.9)", mt: 0.5, fontWeight: 500 }}>
             Đăng ký tài khoản Zalo
           </Typography>
-          <Typography sx={{ fontSize: "13px", color: "rgba(255,255,255,0.65)", mt: 0.3 }}>
+          <Typography sx={{ fontSize: "12px", color: "rgba(255,255,255,0.6)", mt: 0.3 }}>
             để kết nối với bạn bè và gia đình
           </Typography>
         </Box>
 
         {/* Form */}
-        <Box sx={{ p: 4 }}>
+        <Box sx={{ p: 3.5 }}>
           <form onSubmit={handleSign}>
-            <Stack spacing={2}>
+            <Stack spacing={1.75}>
               {/* Họ + Tên */}
-              <Stack direction="row" spacing={2}>
+              <Stack direction="row" spacing={1.5}>
                 <TextField placeholder="Họ" value={firstName} onChange={(e) => setFirstName(e.target.value)} fullWidth variant="outlined" size="small" disabled={loading} sx={inputSx} />
                 <TextField placeholder="Tên" value={lastName} onChange={(e) => setLastName(e.target.value)} fullWidth variant="outlined" size="small" disabled={loading} sx={inputSx} />
               </Stack>
+
+              {/* Username */}
+              <TextField
+                placeholder="Username (duy nhất, 3-30 ký tự)"
+                value={username}
+                onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ""))}
+                fullWidth
+                variant="outlined"
+                size="small"
+                disabled={loading}
+                helperText={username && !/^[a-zA-Z0-9_]{3,30}$/.test(username) ? "Chỉ gồm chữ, số, dấu _ (3-30 ký tự)" : ""}
+                error={!!username && !/^[a-zA-Z0-9_]{3,30}$/.test(username)}
+                sx={inputSx}
+              />
 
               {/* Số điện thoại */}
               <TextField
@@ -183,7 +204,7 @@ export default function SigninPage() {
                 InputProps={{
                   endAdornment: (
                     <InputAdornment position="end">
-                      <IconButton onClick={() => setShowPassword(!showPassword)} edge="end" size="small" sx={{ color: "#666" }}>
+                      <IconButton onClick={() => setShowPassword(!showPassword)} edge="end" size="small" sx={{ color: "#9ca3af" }}>
                         {showPassword ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}
                       </IconButton>
                     </InputAdornment>
@@ -204,7 +225,7 @@ export default function SigninPage() {
                 InputProps={{
                   endAdornment: (
                     <InputAdornment position="end">
-                      <IconButton onClick={() => setShowConfirm(!showConfirm)} edge="end" size="small" sx={{ color: "#666" }}>
+                      <IconButton onClick={() => setShowConfirm(!showConfirm)} edge="end" size="small" sx={{ color: "#9ca3af" }}>
                         {showConfirm ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}
                       </IconButton>
                     </InputAdornment>
@@ -214,7 +235,7 @@ export default function SigninPage() {
               />
 
               {/* Terms */}
-              <Typography sx={{ fontSize: "12px", color: "#666", textAlign: "center", lineHeight: 1.5 }}>
+              <Typography sx={{ fontSize: "11px", color: "#64748b", textAlign: "center", lineHeight: 1.5 }}>
                 Bằng việc đăng ký, bạn đã đồng ý với{" "}
                 <Link href="#" style={{ color: "#0068FF", textDecoration: "none" }}>Điều khoản sử dụng</Link> của Zalo
               </Typography>
@@ -226,14 +247,15 @@ export default function SigninPage() {
                 fullWidth
                 disabled={loading || !isFormValid}
                 sx={{
-                  py: 1.3,
+                  py: 1.4,
                   fontSize: "14px",
                   fontWeight: 600,
                   textTransform: "none",
-                  borderRadius: "8px",
-                  background: "linear-gradient(135deg, #0068FF, #0050cc)",
-                  "&:hover": { background: "linear-gradient(135deg, #0050cc, #003da5)" },
-                  "&:disabled": { background: "#cce0ff", color: "white" },
+                  borderRadius: "10px",
+                  bgcolor: "#0068FF",
+                  boxShadow: "none",
+                  "&:hover": { bgcolor: "#0052cc", boxShadow: "0 2px 8px rgba(0,104,255,0.3)" },
+                  "&:disabled": { bgcolor: "#e2e8f0", color: "#94a3b8" },
                 }}
               >
                 {loading ? <CircularProgress size={20} sx={{ color: "white" }} /> : "Đăng ký"}
@@ -243,8 +265,8 @@ export default function SigninPage() {
         </Box>
 
         {/* Footer */}
-        <Box sx={{ borderTop: "1px solid #e5e7eb", py: 2.5, px: 4, textAlign: "center", background: "#fafafa" }}>
-          <Typography sx={{ fontSize: "13px", color: "#333" }}>
+        <Box sx={{ borderTop: "1px solid #f0f0f0", py: 2.5, px: 4, textAlign: "center", background: "#fafbfc" }}>
+          <Typography sx={{ fontSize: "13px", color: "#475569" }}>
             Đã có tài khoản?{" "}
             <Link href={CLIENT_PATH.LOGIN} style={{ color: "#0068FF", textDecoration: "none", fontWeight: 600 }}>
               Đăng nhập ngay

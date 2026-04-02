@@ -26,6 +26,8 @@ import {
     Checkbox,
 } from "@mui/material";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
+import AccessTimeIcon from "@mui/icons-material/AccessTime";
+import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutline";
 import EditIcon from "@mui/icons-material/Edit";
 import DeleteIcon from "@mui/icons-material/Delete";
 import ForwardIcon from "@mui/icons-material/Forward";
@@ -86,6 +88,7 @@ import "react-quill-new/dist/quill.snow.css";
 import DOMPurify from "dompurify";
 import CreatePollDialog from "@/components/shared/CreatePollDialog";
 import PollIcon from "@mui/icons-material/Poll";
+import SearchMessages from "./SearchMessages";
 
 const ReactQuill = dynamic(() => import("react-quill-new"), { ssr: false });
 
@@ -402,6 +405,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
     const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
     const [editContent, setEditContent] = useState<string>('');
     const [sidebarOpen, setSidebarOpen] = useState(false);
+    const [searchOpen, setSearchOpen] = useState(false);
     const [quickReaction, setQuickReaction] = useState(selectedConversation.quickReaction || '👍');
     const [chatThemeId, setChatThemeId] = useState(selectedConversation.theme || 'default');
     const chatTheme = getThemeById(chatThemeId);
@@ -1508,8 +1512,12 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                         {/* Icon Search */}
                         <IconButton
                             size="small"
+                            onClick={() => {
+                                setSearchOpen(!searchOpen);
+                                if (!searchOpen) setSidebarOpen(false);
+                            }}
                             sx={{
-                                color: "#5b6b7a",
+                                color: searchOpen ? "#0068ff" : "#5b6b7a",
                                 "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" },
                                 borderRadius: 1.5,
                             }}
@@ -1519,7 +1527,10 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                         {/* Icon Sidebar Toggle/Grid */}
                         <IconButton
                             size="small"
-                            onClick={() => setSidebarOpen(!sidebarOpen)}
+                            onClick={() => {
+                                setSidebarOpen(!sidebarOpen);
+                                if (!sidebarOpen) setSearchOpen(false);
+                            }}
                             sx={{
                                 color: "#5b6b7a",
                                 "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" },
@@ -1772,6 +1783,8 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                 if (message.type === 'POLL' && message.pollData) {
                                     const poll = message.pollData;
                                     const totalVotes = poll.options.reduce((sum, opt) => sum + (opt.voters?.length || 0), 0);
+                                    const isClosed = poll.closedAt ? new Date(poll.closedAt) < new Date() : false;
+                                    const userHasVoted = poll.options.some((opt) => opt.voters?.some((v: string) => v === userId || v?.toString() === userId));
                                     return (
                                         <Box
                                             key={message._id}
@@ -1795,32 +1808,60 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                             )}
                                             <Box
                                                 sx={{
-                                                    maxWidth: 360,
-                                                    minWidth: 280,
+                                                    maxWidth: 380,
+                                                    minWidth: 300,
                                                     bgcolor: "white",
                                                     borderRadius: 3,
                                                     border: "1px solid #e4e6eb",
                                                     overflow: "hidden",
-                                                    boxShadow: "0 1px 4px rgba(0,0,0,0.06)",
+                                                    boxShadow: "0 1px 6px rgba(0,0,0,0.08)",
+                                                    transition: "box-shadow 0.2s",
+                                                    "&:hover": { boxShadow: "0 2px 12px rgba(0,0,0,0.12)" },
                                                 }}
                                             >
-                                                <Box sx={{ px: 2, pt: 2, pb: 1.5 }}>
-                                                    <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}>
-                                                        <PollIcon sx={{ fontSize: 20, color: "#0068ff" }} />
-                                                        <Typography fontSize={11} fontWeight={600} color="#0068ff" textTransform="uppercase">
+                                                {/* Poll Header */}
+                                                <Box sx={{
+                                                    px: 2,
+                                                    pt: 2,
+                                                    pb: 1,
+                                                    background: "linear-gradient(135deg, #f0f7ff 0%, #e7f3ff 100%)",
+                                                    borderBottom: "1px solid #e4e6eb",
+                                                }}>
+                                                    <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 0.75 }}>
+                                                        <PollIcon sx={{ fontSize: 18, color: "#0068ff" }} />
+                                                        <Typography fontSize={11} fontWeight={700} color="#0068ff" textTransform="uppercase" letterSpacing={0.5}>
                                                             Bình chọn
                                                         </Typography>
+                                                        {isClosed && (
+                                                            <Box sx={{
+                                                                display: "flex",
+                                                                alignItems: "center",
+                                                                gap: 0.3,
+                                                                ml: "auto",
+                                                                bgcolor: "#fef2f2",
+                                                                px: 1,
+                                                                py: 0.25,
+                                                                borderRadius: 1,
+                                                            }}>
+                                                                <LockIcon sx={{ fontSize: 12, color: "#ef4444" }} />
+                                                                <Typography fontSize={10} fontWeight={600} color="#ef4444">
+                                                                    Đã đóng
+                                                                </Typography>
+                                                            </Box>
+                                                        )}
                                                     </Box>
-                                                    <Typography fontSize={15} fontWeight={600} color="#081c36">
+                                                    <Typography fontSize={15} fontWeight={600} color="#081c36" lineHeight={1.4}>
                                                         {poll.question}
                                                     </Typography>
                                                     {poll.allowMultiple && (
-                                                        <Typography fontSize={12} color="#65676b" sx={{ mt: 0.5 }}>
+                                                        <Typography fontSize={11} color="#65676b" sx={{ mt: 0.5 }}>
                                                             Được chọn nhiều đáp án
                                                         </Typography>
                                                     )}
                                                 </Box>
-                                                <Box sx={{ px: 2, pb: 2 }}>
+
+                                                {/* Poll Options */}
+                                                <Box sx={{ px: 2, py: 1.5 }}>
                                                     {poll.options.map((option) => {
                                                         const voterCount = option.voters?.length || 0;
                                                         const percentage = totalVotes > 0 ? Math.round((voterCount / totalVotes) * 100) : 0;
@@ -1829,6 +1870,10 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                             <Box
                                                                 key={option.id}
                                                                 onClick={() => {
+                                                                    if (isClosed) {
+                                                                        toast.error("Bình chọn đã kết thúc");
+                                                                        return;
+                                                                    }
                                                                     if (!socketChat) return;
                                                                     socketChat.emit("poll:vote", {
                                                                         messageId: message._id,
@@ -1842,9 +1887,13 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                                     borderRadius: 2,
                                                                     border: hasVoted ? "2px solid #0068ff" : "1px solid #e4e6eb",
                                                                     overflow: "hidden",
-                                                                    cursor: "pointer",
-                                                                    "&:hover": { borderColor: "#0068ff" },
-                                                                    transition: "all 0.15s",
+                                                                    cursor: isClosed ? "default" : "pointer",
+                                                                    opacity: isClosed && !hasVoted ? 0.7 : 1,
+                                                                    "&:hover": isClosed ? {} : {
+                                                                        borderColor: "#0068ff",
+                                                                        bgcolor: "rgba(0,104,255,0.02)",
+                                                                    },
+                                                                    transition: "all 0.2s ease",
                                                                 }}
                                                             >
                                                                 {/* Background bar */}
@@ -1855,8 +1904,8 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                                         left: 0,
                                                                         height: "100%",
                                                                         width: `${percentage}%`,
-                                                                        bgcolor: hasVoted ? "rgba(0,104,255,0.12)" : "rgba(0,0,0,0.04)",
-                                                                        transition: "width 0.3s ease",
+                                                                        bgcolor: hasVoted ? "rgba(0,104,255,0.1)" : "rgba(0,0,0,0.03)",
+                                                                        transition: "width 0.4s ease",
                                                                     }}
                                                                 />
                                                                 <Box
@@ -1869,30 +1918,74 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                                         py: 1,
                                                                     }}
                                                                 >
-                                                                    <Typography
-                                                                        fontSize={14}
-                                                                        fontWeight={hasVoted ? 600 : 400}
-                                                                        color={hasVoted ? "#0068ff" : "#081c36"}
-                                                                    >
-                                                                        {option.text}
-                                                                    </Typography>
-                                                                    <Typography
-                                                                        fontSize={13}
-                                                                        fontWeight={500}
-                                                                        color="#65676b"
-                                                                    >
-                                                                        {voterCount > 0 ? `${percentage}%` : ""}
-                                                                    </Typography>
+                                                                    <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
+                                                                        {hasVoted && (
+                                                                            <CheckCircleOutlineIcon sx={{ fontSize: 16, color: "#0068ff" }} />
+                                                                        )}
+                                                                        <Typography
+                                                                            fontSize={13}
+                                                                            fontWeight={hasVoted ? 600 : 400}
+                                                                            color={hasVoted ? "#0068ff" : "#081c36"}
+                                                                        >
+                                                                            {option.text}
+                                                                        </Typography>
+                                                                    </Box>
+                                                                    <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
+                                                                        {voterCount > 0 && (
+                                                                            <Typography fontSize={12} fontWeight={500} color="#65676b">
+                                                                                {voterCount}
+                                                                            </Typography>
+                                                                        )}
+                                                                        <Typography
+                                                                            fontSize={12}
+                                                                            fontWeight={600}
+                                                                            color={hasVoted ? "#0068ff" : "#65676b"}
+                                                                        >
+                                                                            {voterCount > 0 ? `${percentage}%` : ""}
+                                                                        </Typography>
+                                                                    </Box>
                                                                 </Box>
                                                             </Box>
                                                         );
                                                     })}
-                                                    <Typography fontSize={12} color="#65676b" sx={{ mt: 0.5 }}>
-                                                        {totalVotes} lượt bình chọn
-                                                    </Typography>
                                                 </Box>
-                                                <Box sx={{ px: 2, py: 0.75, borderTop: "1px solid #e4e6eb" }}>
-                                                    <Typography fontSize={11} color="#65676b">
+
+                                                {/* Poll Footer */}
+                                                <Box sx={{
+                                                    px: 2,
+                                                    py: 1,
+                                                    borderTop: "1px solid #f0f2f5",
+                                                    display: "flex",
+                                                    justifyContent: "space-between",
+                                                    alignItems: "center",
+                                                    bgcolor: "#fafbfc",
+                                                }}>
+                                                    <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                                                        <Typography fontSize={12} color="#65676b">
+                                                            {totalVotes} lượt bình chọn
+                                                        </Typography>
+                                                        {userHasVoted && (
+                                                            <Typography fontSize={11} color="#0068ff" fontWeight={500}>
+                                                                • Đã bình chọn
+                                                            </Typography>
+                                                        )}
+                                                    </Box>
+                                                    {poll.closedAt && !isClosed && (
+                                                        <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                                                            <AccessTimeIcon sx={{ fontSize: 13, color: "#f59e0b" }} />
+                                                            <Typography fontSize={11} color="#f59e0b" fontWeight={500}>
+                                                                {new Date(poll.closedAt).toLocaleString("vi-VN", {
+                                                                    day: "2-digit",
+                                                                    month: "2-digit",
+                                                                    hour: "2-digit",
+                                                                    minute: "2-digit",
+                                                                })}
+                                                            </Typography>
+                                                        </Box>
+                                                    )}
+                                                </Box>
+                                                <Box sx={{ px: 2, py: 0.5, bgcolor: "#fafbfc" }}>
+                                                    <Typography fontSize={11} color="#9ca3af">
                                                         {formatTime(message.createdAt)}
                                                     </Typography>
                                                 </Box>
@@ -3589,6 +3682,14 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                 onDeleteHistory={handleDeleteHistoryClick}
                 onLeaveGroup={handleLeaveGroup}
                 onReport={handleReport}
+            />
+
+            {/* Search Messages Panel */}
+            <SearchMessages
+                isOpen={searchOpen}
+                onClose={() => setSearchOpen(false)}
+                conversationId={selectedConversation._id}
+                participants={selectedConversation.participants}
             />
 
             {/* Confirm Leave Group Dialog */}

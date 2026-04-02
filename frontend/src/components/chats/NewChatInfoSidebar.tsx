@@ -39,6 +39,8 @@ import PersonRemoveIcon from "@mui/icons-material/PersonRemove";
 import VpnKeyIcon from "@mui/icons-material/VpnKey";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
 import DescriptionIcon from "@mui/icons-material/Description";
+import CloudQueueIcon from "@mui/icons-material/CloudQueue";
+import ScheduleIcon from "@mui/icons-material/Schedule";
 import { useSocket } from "@/contexts/SocketContext";
 import { chatService } from "@/services/chat.service";
 import { uploadService } from "@/services/upload.service";
@@ -372,6 +374,7 @@ export default function NewChatInfoSidebar({
   const [selectedMember, setSelectedMember] = useState<ConversationParticipant | null>(null);
 
   const isGroup = conversation.type === "GROUP";
+  const isAlone = conversation.fullName === "My Document";
   const isCreator = conversation.creator === userId;
   // Check if current user is admin (deputy)
   const myParticipant = (conversation.participants || []).find(
@@ -584,7 +587,7 @@ export default function NewChatInfoSidebar({
         }}
       >
         <Typography fontWeight={600} fontSize={16} color="#050505">
-          {isGroup ? "Thông tin nhóm" : "Thông tin hội thoại"}
+          {isAlone ? "Thông tin hội thoại" : isGroup ? "Thông tin nhóm" : "Thông tin hội thoại"}
         </Typography>
         <IconButton
           size="small"
@@ -607,7 +610,11 @@ export default function NewChatInfoSidebar({
             pb: 2,
           }}
         >
-          {isGroup ? (
+          {isAlone ? (
+            <Avatar sx={{ width: 80, height: 80, bgcolor: '#e5efff', mb: 2 }}>
+              <CloudQueueIcon sx={{ fontSize: 40, color: '#1d4ed8' }} />
+            </Avatar>
+          ) : isGroup ? (
             <Box sx={{ position: "relative", mb: 2 }}>
               {localAvatar ? (
                 <Avatar
@@ -758,7 +765,7 @@ export default function NewChatInfoSidebar({
               mb: 2,
             }}
           >
-            {isGroup ? (
+            {isAlone ? (
               <>
                 <Box
                   sx={{
@@ -771,13 +778,13 @@ export default function NewChatInfoSidebar({
                   <IconButton
                     onClick={() => onMuteToggle && onMuteToggle(!isMuted)}
                     sx={{
-                      width: 48,
-                      height: 48,
+                      width: 36,
+                      height: 36,
                       bgcolor: isMuted ? "#e4e6eb" : "transparent",
-                      color: "#1877f2",
+                      color: "#65676b",
                     }}
                   >
-                    {isMuted ? <NotificationsOffIcon /> : <NotificationsIcon />}
+                    {isMuted ? <NotificationsOffIcon sx={{ fontSize: 20 }} /> : <NotificationsIcon sx={{ fontSize: 20 }} />}
                   </IconButton>
                   <Typography fontSize={11} color="#65676b" textAlign="center">
                     {isMuted ? "Bật thông báo" : "Tắt thông báo"}
@@ -794,13 +801,62 @@ export default function NewChatInfoSidebar({
                   <IconButton
                     onClick={handleLocalPinToggle}
                     sx={{
-                      width: 48,
-                      height: 48,
-                      color: "#1877f2",
+                      width: 36,
+                      height: 36,
+                      color: "#65676b",
                       bgcolor: localIsPinned ? "#e7f3ff" : "transparent",
                     }}
                   >
-                    {localIsPinned ? <PushPinIcon /> : <PushPinOutlinedIcon />}
+                    {localIsPinned ? <PushPinIcon sx={{ fontSize: 20 }} /> : <PushPinOutlinedIcon sx={{ fontSize: 20 }} />}
+                  </IconButton>
+                  <Typography fontSize={11} color="#65676b" textAlign="center">
+                    {localIsPinned ? "Bỏ ghim" : "Ghim hội thoại"}
+                  </Typography>
+                </Box>
+              </>
+            ) : isGroup ? (
+              <>
+                <Box
+                  sx={{
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "center",
+                    gap: 0.5,
+                  }}
+                >
+                  <IconButton
+                    onClick={() => onMuteToggle && onMuteToggle(!isMuted)}
+                    sx={{
+                      width: 36,
+                      height: 36,
+                      bgcolor: isMuted ? "#e4e6eb" : "transparent",
+                      color: "#65676b",
+                    }}
+                  >
+                    {isMuted ? <NotificationsOffIcon sx={{ fontSize: 20 }} /> : <NotificationsIcon sx={{ fontSize: 20 }} />}
+                  </IconButton>
+                  <Typography fontSize={11} color="#65676b" textAlign="center">
+                    {isMuted ? "Bật thông báo" : "Tắt thông báo"}
+                  </Typography>
+                </Box>
+                <Box
+                  sx={{
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "center",
+                    gap: 0.5,
+                  }}
+                >
+                  <IconButton
+                    onClick={handleLocalPinToggle}
+                    sx={{
+                      width: 36,
+                      height: 36,
+                      color: "#65676b",
+                      bgcolor: localIsPinned ? "#e7f3ff" : "transparent",
+                    }}
+                  >
+                    {localIsPinned ? <PushPinIcon sx={{ fontSize: 20 }} /> : <PushPinOutlinedIcon sx={{ fontSize: 20 }} />}
                   </IconButton>
                   <Typography fontSize={11} color="#65676b" textAlign="center">
                     {localIsPinned ? "Bỏ ghim" : "Ghim hội thoại"}
@@ -816,9 +872,9 @@ export default function NewChatInfoSidebar({
                 >
                   <IconButton
                     onClick={onAddMember}
-                    sx={{ width: 48, height: 48, color: "#1877f2" }}
+                    sx={{ width: 36, height: 36, color: "#65676b" }}
                   >
-                    <GroupAddIcon />
+                    <GroupAddIcon sx={{ fontSize: 20 }} />
                   </IconButton>
                   <Typography fontSize={11} color="#65676b" textAlign="center">
                     Thêm thành viên
@@ -834,9 +890,9 @@ export default function NewChatInfoSidebar({
                 >
                   <IconButton
                     onClick={onManageGroup}
-                    sx={{ width: 48, height: 48, color: "#1877f2" }}
+                    sx={{ width: 36, height: 36, color: "#65676b" }}
                   >
-                    <SettingsIcon />
+                    <SettingsIcon sx={{ fontSize: 20 }} />
                   </IconButton>
                   <Typography fontSize={11} color="#65676b" textAlign="center">
                     Quản lý nhóm
@@ -856,13 +912,13 @@ export default function NewChatInfoSidebar({
                   <IconButton
                     onClick={() => onMuteToggle && onMuteToggle(!isMuted)}
                     sx={{
-                      width: 48,
-                      height: 48,
+                      width: 36,
+                      height: 36,
                       bgcolor: isMuted ? "#e4e6eb" : "transparent",
-                      color: "#1877f2",
+                      color: "#65676b",
                     }}
                   >
-                    {isMuted ? <NotificationsOffIcon /> : <NotificationsIcon />}
+                    {isMuted ? <NotificationsOffIcon sx={{ fontSize: 20 }} /> : <NotificationsIcon sx={{ fontSize: 20 }} />}
                   </IconButton>
                   <Typography fontSize={11} color="#65676b" textAlign="center">
                     {isMuted ? "Bật thông báo" : "Tắt thông báo"}
@@ -879,13 +935,13 @@ export default function NewChatInfoSidebar({
                   <IconButton
                     onClick={handleLocalPinToggle}
                     sx={{
-                      width: 48,
-                      height: 48,
-                      color: "#1877f2",
+                      width: 36,
+                      height: 36,
+                      color: "#65676b",
                       bgcolor: localIsPinned ? "#e7f3ff" : "transparent",
                     }}
                   >
-                    {localIsPinned ? <PushPinIcon /> : <PushPinOutlinedIcon />}
+                    {localIsPinned ? <PushPinIcon sx={{ fontSize: 20 }} /> : <PushPinOutlinedIcon sx={{ fontSize: 20 }} />}
                   </IconButton>
                   <Typography fontSize={11} color="#65676b" textAlign="center">
                     {localIsPinned ? "Bỏ ghim" : "Ghim hội thoại"}
@@ -901,9 +957,9 @@ export default function NewChatInfoSidebar({
                 >
                   <IconButton
                     onClick={onCreateGroup}
-                    sx={{ width: 48, height: 48, color: "#1877f2" }}
+                    sx={{ width: 36, height: 36, color: "#65676b" }}
                   >
-                    <GroupAddIcon />
+                    <GroupAddIcon sx={{ fontSize: 20 }} />
                   </IconButton>
                   <Typography fontSize={11} color="#65676b" textAlign="center">
                     Tạo nhóm trò chuyện
@@ -913,6 +969,38 @@ export default function NewChatInfoSidebar({
             )}
           </Box>
         </Box>
+
+        {/* My Document: Storage info */}
+        {isAlone && (
+          <>
+            <Divider sx={{ my: 1 }} />
+            <Box sx={{ px: 2, py: 1.5 }}>
+              <Typography fontSize={14} fontWeight={600} color="#050505" sx={{ mb: 1 }}>
+                My Documents
+              </Typography>
+              <Typography fontSize={12} color="#65676b" sx={{ mb: 1.5 }}>
+                Lưu trữ và truy cập nhanh những nội dung quan trọng của bạn ngay trên Zalo
+              </Typography>
+            </Box>
+            <Divider sx={{ my: 1 }} />
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                gap: 1.5,
+                px: 2,
+                py: 1.5,
+                cursor: "pointer",
+                "&:hover": { bgcolor: "#f0f2f5" },
+              }}
+            >
+              <ScheduleIcon sx={{ fontSize: 20, color: "#65676b" }} />
+              <Typography fontSize={14} color="#050505">
+                Danh sách nhắc hẹn
+              </Typography>
+            </Box>
+          </>
+        )}
 
         <Divider sx={{ my: 1 }} />
 
