@@ -765,56 +765,7 @@ export default function NewChatInfoSidebar({
               mb: 2,
             }}
           >
-            {isAlone ? (
-              <>
-                <Box
-                  sx={{
-                    display: "flex",
-                    flexDirection: "column",
-                    alignItems: "center",
-                    gap: 0.5,
-                  }}
-                >
-                  <IconButton
-                    onClick={() => onMuteToggle && onMuteToggle(!isMuted)}
-                    sx={{
-                      width: 36,
-                      height: 36,
-                      bgcolor: isMuted ? "#e4e6eb" : "transparent",
-                      color: "#65676b",
-                    }}
-                  >
-                    {isMuted ? <NotificationsOffIcon sx={{ fontSize: 20 }} /> : <NotificationsIcon sx={{ fontSize: 20 }} />}
-                  </IconButton>
-                  <Typography fontSize={11} color="#65676b" textAlign="center">
-                    {isMuted ? "Bật thông báo" : "Tắt thông báo"}
-                  </Typography>
-                </Box>
-                <Box
-                  sx={{
-                    display: "flex",
-                    flexDirection: "column",
-                    alignItems: "center",
-                    gap: 0.5,
-                  }}
-                >
-                  <IconButton
-                    onClick={handleLocalPinToggle}
-                    sx={{
-                      width: 36,
-                      height: 36,
-                      color: "#65676b",
-                      bgcolor: localIsPinned ? "#e7f3ff" : "transparent",
-                    }}
-                  >
-                    {localIsPinned ? <PushPinIcon sx={{ fontSize: 20 }} /> : <PushPinOutlinedIcon sx={{ fontSize: 20 }} />}
-                  </IconButton>
-                  <Typography fontSize={11} color="#65676b" textAlign="center">
-                    {localIsPinned ? "Bỏ ghim" : "Ghim hội thoại"}
-                  </Typography>
-                </Box>
-              </>
-            ) : isGroup ? (
+            {isAlone ? null : isGroup ? (
               <>
                 <Box
                   sx={{

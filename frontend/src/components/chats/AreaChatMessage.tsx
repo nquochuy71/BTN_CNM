@@ -87,6 +87,8 @@ import dynamic from "next/dynamic";
 import "react-quill-new/dist/quill.snow.css";
 import DOMPurify from "dompurify";
 import CreatePollDialog from "@/components/shared/CreatePollDialog";
+import CreateGroupDialog from "@/components/shared/CreateGroupDialog";
+import AddMemberDialog from "@/components/shared/AddMemberDialog";
 import PollIcon from "@mui/icons-material/Poll";
 import SearchMessages from "./SearchMessages";
 
@@ -902,14 +904,14 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         const handlePollUpdated = (updatedMessage: MessageResponse) => {
             if (updatedMessage.conversationId?.toString() !== selectedConversation._id) return;
             queryClient.setQueryData<InfiniteData<MessagesResponse>>(
-                [QUERY_KEYS.MESSAGES, selectedConversation._id],
+                [QUERY_KEYS.CHATS, selectedConversation._id],
                 (old) => {
                     if (!old) return old;
                     return {
                         ...old,
                         pages: old.pages.map((page) => ({
                             ...page,
-                            messages: page.data.map((msg) =>
+                            data: page.data.map((msg) =>
                                 msg._id === updatedMessage._id ? updatedMessage : msg
                             ),
                         })),
@@ -1201,7 +1203,6 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
     const handleAddMember = async () => {
         try {
             const friendsResponse = await relationshipService.getFriends();
-            // Filter out friends who are already in the conversation
             const existingMemberIds = selectedConversation.participants?.map(p => p.user._id) || [];
             const availableFriends = (friendsResponse.data || []).filter(
                 friend => !existingMemberIds.includes(friend._id)
@@ -1214,39 +1215,29 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         }
     };
     const handleOpenDialogAddmember = async () => {
-        const friendsResponse = await relationshipService.getFriends();
-        const resdata = friendsResponse.data || [];
-        const currentActiveConversation = selectedConversation;
-        if (currentActiveConversation.type !== "GROUP") {
-            // Không cho thêm thành viên vào cuộc trò chuyện trực tiếp
-            return;
+        if (selectedConversation.type !== "GROUP") return;
+        try {
+            const friendsResponse = await relationshipService.getFriends();
+            const currentMembers = selectedConversation.participants?.map(p => p.user._id) || [];
+            const availableFriends = (friendsResponse.data || []).filter(
+                friend => !currentMembers.includes(friend._id)
+            );
+            setFriendsList(availableFriends);
+            setSelectedFriends([]);
+            setAddMemberDialogOpen(true);
+        } catch (error) {
+            console.error("Failed to load friends:", error);
         }
-        const currentMembers = currentActiveConversation.participants?.map(p => p.user._id) || [];
-        const availableFriends = resdata.filter(
-            friend => !currentMembers.includes(friend._id)
-        );
-        setFriendsList(availableFriends);
-        setAddMemberDialogOpen(true);
     }
 
     // Handler for manage group
     const handleManageGroup = () => {
-        // Open sidebar to manage group settings
         setSidebarOpen(true);
     };
 
     // Handler for create group from direct chat
-    const handleCreateGroup = async () => {
-        try {
-            const friendsResponse = await relationshipService.getFriends();
-            setFriendsList(friendsResponse.data || []);
-            setSelectedFriends([]);
-            setGroupName('');
-            setGroupAvatar(null);
-            setCreateGroupDialogOpen(true);
-        } catch (error) {
-            console.error("Failed to load friends:", error);
-        }
+    const handleCreateGroup = () => {
+        setCreateGroupDialogOpen(true);
     };
 
     // Press-hold handlers for quick reaction button
@@ -1429,23 +1420,11 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                         </Box>
                     </Box>
                     <Box sx={{ display: "flex", gap: 0.5, alignItems: "center" }}>
-                        {/* Icon Tạo nhóm - Chỉ hiển thị khi là DIRECT chat */}
-                        {selectedConversation.type !== "GROUP" && (
+                        {/* Icon Tạo nhóm - Chỉ hiển thị khi là DIRECT chat (không hiện cho ALONE/My Document) */}
+                        {selectedConversation.type !== "GROUP" && selectedConversation.fullName !== 'My Document' && (
                             <IconButton
                                 size="small"
-                                onClick={async () => {
-                                    try {
-                                        const friendsResponse = await relationshipService.getFriends();
-                                        setFriendsList(friendsResponse.data || []);
-                                        setSelectedFriends([]);
-                                        setGroupName('');
-                                        setGroupAvatar(null);
-                                        setFilterTab('Tất cả');
-                                        setCreateGroupDialogOpen(true);
-                                    } catch (error) {
-                                        console.error("Failed to load friends:", error);
-                                    }
-                                }}
+                                onClick={() => setCreateGroupDialogOpen(true)}
                                 sx={{
                                     color: "#5b6b7a",
                                     "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" },
@@ -1497,18 +1476,20 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                 <PersonAddIcon fontSize="small" />
                             </IconButton>
                         )}
-                        {/* Icon Video Call */}
-                        <IconButton
-                            size="small"
-                            onClick={onVideoCall}
-                            sx={{
-                                color: "#5b6b7a",
-                                "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" },
-                                borderRadius: 1.5,
-                            }}
-                        >
-                            <VideocamIcon fontSize="small" />
-                        </IconButton>
+                        {/* Icon Video Call - Không hiện cho ALONE/My Document */}
+                        {selectedConversation.fullName !== 'My Document' && (
+                            <IconButton
+                                size="small"
+                                onClick={onVideoCall}
+                                sx={{
+                                    color: "#5b6b7a",
+                                    "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" },
+                                    borderRadius: 1.5,
+                                }}
+                            >
+                                <VideocamIcon fontSize="small" />
+                            </IconButton>
+                        )}
                         {/* Icon Search */}
                         <IconButton
                             size="small"
@@ -3298,350 +3279,24 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
             </Popover>
 
             {/* Dialog thêm bạn vào nhóm */}
-            <Dialog
+            <AddMemberDialog
                 open={addMemberDialogOpen}
                 onClose={() => {
                     setAddMemberDialogOpen(false);
                     setSelectedFriends([]);
                 }}
-                maxWidth="sm"
-                fullWidth
-            >
-                <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <Typography fontWeight={600} fontSize={18}>
-                        {selectedConversation.type === "DIRECT" ? "Thêm bạn vào nhóm" : "Thêm người vào nhóm"}
-                    </Typography>
-                    <IconButton size="small" onClick={() => {
-                        setAddMemberDialogOpen(false);
-                        setSelectedFriends([]);
-                    }}>
-                        <CloseIcon />
-                    </IconButton>
-                </DialogTitle>
-                <DialogContent>
-                    <Box sx={{ mt: 1 }}>
-                        <TextField
-                            fullWidth
-                            placeholder="Tìm kiếm bạn bè"
-                            size="small"
-                            sx={{ mb: 2 }}
-                            InputProps={{
-                                startAdornment: (
-                                    <InputAdornment position="start">
-                                        <SearchIcon sx={{ color: '#9ca3af', fontSize: 18 }} />
-                                    </InputAdornment>
-                                ),
-                            }}
-                        />
-                        <List sx={{ maxHeight: 400, overflow: 'auto' }}>
-                            {friendsList.map((friend) => (
-                                <ListItem
-                                    key={friend._id}
-                                    sx={{
-                                        cursor: 'pointer',
-                                        '&:hover': { bgcolor: '#f3f4f6' },
-                                    }}
-                                    onClick={() => {
-                                        setSelectedFriends(prev =>
-                                            prev.includes(friend._id)
-                                                ? prev.filter(id => id !== friend._id)
-                                                : [...prev, friend._id]
-                                        );
-                                    }}
-                                >
-                                    <Checkbox
-                                        checked={selectedFriends.includes(friend._id)}
-                                        sx={{ mr: 1 }}
-                                    />
-                                    <ListItemAvatar>
-                                        <Avatar src={friend.avatar} />
-                                    </ListItemAvatar>
-                                    <ListItemText
-                                        primary={`${friend.firstName || ''} ${friend.lastName || ''}`.trim() || friend.username}
-                                        secondary={friend.username}
-                                    />
-                                </ListItem>
-                            ))}
-                        </List>
-                        <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1, mt: 2 }}>
-                            <Button
-                                onClick={() => {
-                                    setAddMemberDialogOpen(false);
-                                    setSelectedFriends([]);
-                                }}
-                            >
-                                Hủy
-                            </Button>
-                            <Button
-                                variant="contained"
-                                disabled={selectedFriends.length === 0 || isAddingMembers}
-                                onClick={async () => {
-                                    if (selectedFriends.length === 0 || !socketChat) return;
-                                    setIsAddingMembers(true);
-                                    try {
-                                        // Add members one by one using socket
-                                        for (const friendId of selectedFriends) {
-                                            const result = await new Promise<{ success: boolean; error?: string }>((resolve) => {
-                                                socketChat.emit(
-                                                    'conversation:member:add',
-                                                    { conversationId: selectedConversation._id, newUserId: friendId },
-                                                    (response: { success: boolean; error?: string }) => resolve(response)
-                                                );
-                                            });
-
-                                            if (!result.success) {
-                                                throw new Error(result.error || 'Không thể thêm thành viên');
-                                            }
-                                        }
-
-                                        toast.success(`Đã thêm ${selectedFriends.length} thành viên vào nhóm`);
-                                        setAddMemberDialogOpen(false);
-                                        setSelectedFriends([]);
-                                    } catch (error) {
-                                        console.error("Failed to add members:", error);
-                                        toast.error((error as Error)?.message || "Không thể thêm thành viên. Vui lòng thử lại.");
-                                    } finally {
-                                        setIsAddingMembers(false);
-                                    }
-                                }}
-                            >
-                                {isAddingMembers ? "Đang thêm..." : `Thêm ${selectedFriends.length} người`}
-                            </Button>
-                        </Box>
-                    </Box>
-                </DialogContent>
-            </Dialog>
+                conversationId={selectedConversation._id}
+                friends={friendsList}
+            />
 
             {/* Dialog tạo nhóm */}
-            <Dialog
+            <CreateGroupDialog
                 open={createGroupDialogOpen}
-                onClose={() => {
-                    setCreateGroupDialogOpen(false);
-                    setSelectedFriends([]);
-                    setGroupName('');
-                    setGroupAvatar(null);
-                    setFilterTab('Tất cả');
+                onClose={() => setCreateGroupDialogOpen(false)}
+                onCreated={(conversation) => {
+                    router.push(`/chat/${conversation._id}`);
                 }}
-                maxWidth="sm"
-                fullWidth
-            >
-                <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', pb: 1 }}>
-                    <Typography fontWeight={600} fontSize={18}>
-                        Tạo nhóm
-                    </Typography>
-                    <IconButton size="small" onClick={() => {
-                        setCreateGroupDialogOpen(false);
-                        setSelectedFriends([]);
-                        setGroupName('');
-                        setGroupAvatar(null);
-                        setFilterTab('Tất cả');
-                    }}>
-                        <CloseIcon />
-                    </IconButton>
-                </DialogTitle>
-                <DialogContent sx={{ pt: 0 }}>
-                    <Box sx={{ mt: 1 }}>
-                        {/* Group Name và Avatar */}
-                        <Box sx={{ display: 'flex', gap: 2, mb: 2, alignItems: 'center' }}>
-                            <IconButton
-                                component="label"
-                                sx={{
-                                    width: 56,
-                                    height: 56,
-                                    borderRadius: '50%',
-                                    bgcolor: '#e4e6eb',
-                                    border: '2px solid #e4e6eb',
-                                    '&:hover': { bgcolor: '#d1d5db' },
-                                }}
-                            >
-                                {groupAvatar ? (
-                                    <Avatar src={groupAvatar} sx={{ width: 52, height: 52 }} />
-                                ) : (
-                                    <PhotoCameraIcon sx={{ color: '#65676b' }} />
-                                )}
-                                <input
-                                    type="file"
-                                    hidden
-                                    accept="image/*"
-                                    onChange={async (e) => {
-                                        const file = e.target.files?.[0];
-                                        if (!file) return;
-                                        try {
-                                            const uploadResult = await uploadService.uploadFile(file);
-                                            setGroupAvatar(uploadResult.url);
-                                        } catch (error) {
-                                            console.error("Failed to upload avatar:", error);
-                                        }
-                                    }}
-                                />
-                            </IconButton>
-                            <TextField
-                                fullWidth
-                                placeholder="Nhập tên nhóm..."
-                                value={groupName}
-                                onChange={(e) => setGroupName(e.target.value)}
-                                size="small"
-                                sx={{
-                                    '& .MuiOutlinedInput-root': {
-                                        borderRadius: 2,
-                                    },
-                                }}
-                            />
-                        </Box>
-
-                        {/* Search Bar */}
-                        <TextField
-                            fullWidth
-                            placeholder="Nhập tên, số điện thoại, hoặc danh sách số điện thoại"
-                            value={searchFriendQuery}
-                            onChange={(e) => setSearchFriendQuery(e.target.value)}
-                            size="small"
-                            sx={{ mb: 2 }}
-                            InputProps={{
-                                startAdornment: (
-                                    <InputAdornment position="start">
-                                        <SearchIcon sx={{ color: '#9ca3af', fontSize: 18 }} />
-                                    </InputAdornment>
-                                ),
-                                sx: {
-                                    borderRadius: 2,
-                                },
-                            }}
-                        />
-
-                        {/* Filter Tabs */}
-                        <Box sx={{ display: 'flex', gap: 1, mb: 2, overflowX: 'auto', pb: 1 }}>
-                            {['Tất cả', 'Khách hàng', 'Gia đình', 'Công việc', 'Bạn bè', 'Trả lời sau'].map((tab) => (
-                                <Chip
-                                    key={tab}
-                                    label={tab}
-                                    onClick={() => setFilterTab(tab)}
-                                    sx={{
-                                        bgcolor: filterTab === tab ? '#1877f2' : '#e4e6eb',
-                                        color: filterTab === tab ? 'white' : '#050505',
-                                        fontWeight: filterTab === tab ? 600 : 400,
-                                        '&:hover': {
-                                            bgcolor: filterTab === tab ? '#1565c0' : '#d1d5db',
-                                        },
-                                    }}
-                                />
-                            ))}
-                        </Box>
-
-                        {/* Recent Conversations / Friends List */}
-                        <Typography fontWeight={600} fontSize={14} sx={{ mb: 1, color: '#050505' }}>
-                            Trò chuyện gần đây
-                        </Typography>
-                        <List sx={{ maxHeight: 300, overflow: 'auto', mb: 2 }}>
-                            {friendsList
-                                .filter(friend => {
-                                    const name = `${friend.firstName || ''} ${friend.lastName || ''}`.trim() || friend.username;
-                                    const matchesSearch = name.toLowerCase().includes(searchFriendQuery.toLowerCase()) ||
-                                        friend.username?.toLowerCase().includes(searchFriendQuery.toLowerCase());
-                                    // Filter logic có thể mở rộng dựa trên filterTab
-                                    return matchesSearch;
-                                })
-                                .map((friend) => (
-                                    <ListItem
-                                        key={friend._id}
-                                        sx={{
-                                            cursor: 'pointer',
-                                            borderRadius: 2,
-                                            '&:hover': { bgcolor: '#f3f4f6' },
-                                        }}
-                                        onClick={() => {
-                                            setSelectedFriends(prev =>
-                                                prev.includes(friend._id)
-                                                    ? prev.filter(id => id !== friend._id)
-                                                    : [...prev, friend._id]
-                                            );
-                                        }}
-                                    >
-                                        <Checkbox
-                                            checked={selectedFriends.includes(friend._id)}
-                                            sx={{ mr: 1 }}
-                                        />
-                                        <ListItemAvatar>
-                                            <Avatar src={friend.avatar} />
-                                        </ListItemAvatar>
-                                        <ListItemText
-                                            primary={`${friend.firstName || ''} ${friend.lastName || ''}`.trim() || friend.username}
-                                            secondary={friend.username}
-                                        />
-                                    </ListItem>
-                                ))}
-                        </List>
-
-                        {/* Action Buttons */}
-                        <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1, pt: 2, borderTop: '1px solid #e4e6eb' }}>
-                            <Button
-                                onClick={() => {
-                                    setCreateGroupDialogOpen(false);
-                                    setSelectedFriends([]);
-                                    setGroupName('');
-                                    setGroupAvatar(null);
-                                    setFilterTab('Tất cả');
-                                }}
-                                sx={{ color: '#65676b' }}
-                            >
-                                Hủy
-                            </Button>
-                            <Button
-                                variant="contained"
-                                disabled={selectedFriends.length < 2 || isCreatingGroup}
-                                onClick={async () => {
-                                    if (selectedFriends.length < 2) return;
-                                    if (!socketChat) {
-                                        console.error('Socket not connected');
-                                        return;
-                                    }
-                                    setIsCreatingGroup(true);
-                                    try {
-                                        // Use socket to create group (includes system message)
-                                        const result = await new Promise<{ success: boolean; conversation?: ConversationResponseData; error?: string }>((resolve) => {
-                                            socketChat.emit(
-                                                'conversation:create-group',
-                                                { memberIds: selectedFriends, groupName: groupName || undefined },
-                                                (response: { success: boolean; conversation?: ConversationResponseData; error?: string }) => resolve(response)
-                                            );
-                                        });
-
-                                        if (result.success && result.conversation) {
-                                            // Invalidate query to ensure creator sees the new group
-                                            await queryClient.invalidateQueries({
-                                                queryKey: [QUERY_KEYS.CONVERSATION_BY_USER, userId]
-                                            });
-                                            // Update avatar if uploaded
-                                            if (groupAvatar) {
-                                                await conversationService.updateGroupAvatar(result.conversation._id, groupAvatar);
-                                            }
-                                            router.push(`/chat/${result.conversation._id}`);
-                                            setCreateGroupDialogOpen(false);
-                                            setSelectedFriends([]);
-                                            setGroupName('');
-                                            setGroupAvatar(null);
-                                            setFilterTab('Tất cả');
-                                        } else {
-                                            throw new Error(result.error || 'Không thể tạo nhóm');
-                                        }
-                                    } catch (error) {
-                                        console.error("Failed to create group:", error + "");
-                                    } finally {
-                                        setIsCreatingGroup(false);
-                                    }
-                                }}
-                                sx={{
-                                    bgcolor: '#1877f2',
-                                    '&:hover': { bgcolor: '#1565c0' },
-                                    '&:disabled': { bgcolor: '#e4e6eb', color: '#bcc0c4' },
-                                }}
-                            >
-                                {isCreatingGroup ? "Đang tạo..." : `Tạo nhóm (${selectedFriends.length})`}
-                            </Button>
-                        </Box>
-                    </Box>
-                </DialogContent>
-            </Dialog>
+            />
 
             {/* Recall Message Modal */}
             <RecallMessageModal
