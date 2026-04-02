@@ -651,7 +651,7 @@ export default function ChatSidebar({
                                             myNickname: myNickname,
                                             isMuted: myParticipant?.isMuted,
                                             theme: conversation.theme,
-                                            type: conversation.type,
+                                            type: conversation.type as "DIRECT" | "GROUP" | undefined,
                                             participantsCount: isGroup ? conversation.participants.length : undefined,
                                             creator: conversation.creator,
                                             settings: conversation.settings,

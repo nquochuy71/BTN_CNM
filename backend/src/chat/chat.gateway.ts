@@ -1836,6 +1836,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       options: string[];
       allowMultiple?: boolean;
       isAnonymous?: boolean;
+      closedAt?: string;
     },
     @ConnectedSocket() client: Socket
   ) {
@@ -1862,6 +1863,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
           options: pollOptions,
           allowMultiple: data.allowMultiple || false,
           isAnonymous: data.isAnonymous || false,
+          closedAt: data.closedAt ? new Date(data.closedAt) : undefined,
         },
       });
 
@@ -1898,6 +1900,11 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       const message = await this.messageModel.findById(data.messageId);
       if (!message || message.type !== MessageType.POLL || !message.pollData) {
         return { success: false, error: 'Bình chọn không tồn tại' };
+      }
+
+      // Check if poll is closed
+      if (message.pollData.closedAt && new Date(message.pollData.closedAt) < new Date()) {
+        return { success: false, error: 'Bình chọn đã kết thúc' };
       }
 
       const option = message.pollData.options.find((o) => o.id === data.optionId);
