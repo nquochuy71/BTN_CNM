@@ -19,10 +19,13 @@ export function useSentRequestFriends(userId: string) {
   });
 }
 
-export function useDisplayListFriends(userId: string) {
+export function useDisplayListFriends(
+  userId: string,
+  params?: { sort?: string; search?: string },
+) {
   return useQuery({
-    queryKey: [QUERY_KEYS.FRIENDS, userId],
-    queryFn: () => relationshipService.getFriends(),
+    queryKey: [QUERY_KEYS.FRIENDS, userId, params?.sort, params?.search],
+    queryFn: () => relationshipService.getFriends(params),
     enabled: !!userId,
   });
 }
@@ -57,7 +60,7 @@ export function useUpdateStatusRelationshipMutation(userId: string) {
       relationshipService.updateStatusRelationship(
         data.userId,
         data.friendId,
-        data.status
+        data.status,
       ),
     onSuccess: async () => {
       await Promise.all([

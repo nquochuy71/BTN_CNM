@@ -150,7 +150,7 @@ export class RelationshipService {
   }
 
   // Lấy danh sách bạn bè hiện tại của người dùng
-  async getFriendsList(userId: string) {
+  async getFriendsList(userId: string, options?: { sort?: string; search?: string }) {
     const relationships = await this.relationshipModel
       .find({
         $or: [
@@ -164,7 +164,7 @@ export class RelationshipService {
 
     // Lọc trùng để chỉ trả về bạn bè
     // Hide status and lastActive if user has showActivityStatus = false
-    return relationships.map((rel: any) => {
+    let friends = relationships.map((rel: any) => {
       const friend =
         rel.userId._id.toString() === userId
           ? { ...rel.friendId, time: rel.sendRequestAt }
@@ -181,6 +181,32 @@ export class RelationshipService {
 
       return friend;
     });
+
+    // Search filter by name
+    if (options?.search) {
+      const searchLower = options.search.toLowerCase();
+      friends = friends.filter((f: any) => {
+        const name = `${f.firstName || ''} ${f.lastName || ''}`.trim().toLowerCase();
+        return name.includes(searchLower);
+      });
+    }
+
+    // Sort by name
+    if (options?.sort === 'name-asc' || options?.sort === 'asc') {
+      friends.sort((a: any, b: any) => {
+        const nameA = `${a.firstName || ''} ${a.lastName || ''}`.trim().toLowerCase();
+        const nameB = `${b.firstName || ''} ${b.lastName || ''}`.trim().toLowerCase();
+        return nameA.localeCompare(nameB, 'vi');
+      });
+    } else if (options?.sort === 'name-desc' || options?.sort === 'desc') {
+      friends.sort((a: any, b: any) => {
+        const nameA = `${a.firstName || ''} ${a.lastName || ''}`.trim().toLowerCase();
+        const nameB = `${b.firstName || ''} ${b.lastName || ''}`.trim().toLowerCase();
+        return nameB.localeCompare(nameA, 'vi');
+      });
+    }
+
+    return friends;
   }
 
   // Kiểm tra xem 2 người dùng có phải là bạn bè không

@@ -1713,7 +1713,8 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                             data={allMessages}
                             firstItemIndex={firstItemIndex}
                             initialTopMostItemIndex={allMessages.length - 1}
-                            followOutput={(isAtBottom: boolean) => isAtBottom ? 'smooth' : false}
+                            followOutput="smooth"
+                            alignToBottom
                             overscan={200}
                             startReached={handleStartReached}
                             components={{
@@ -3598,6 +3599,33 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                 open={createPollDialogOpen}
                 onClose={() => setCreatePollDialogOpen(false)}
                 conversationId={selectedConversation._id}
+                onCreated={(pollMessage) => {
+                    // Inject poll message into cache to ensure it shows immediately
+                    queryClient.setQueryData<InfiniteData<MessagesResponse>>(
+                        [QUERY_KEYS.CHATS, selectedConversation._id],
+                        (oldData) => {
+                            if (!oldData) {
+                                return {
+                                    pages: [{ data: [pollMessage], pagination: { page: 1, limit: 15, total: 1, hasMore: false } }],
+                                    pageParams: [undefined],
+                                };
+                            }
+                            // Check if already exists (from message:new event)
+                            const exists = oldData.pages.some(p => p.data.some(m => m._id === pollMessage._id));
+                            if (exists) return oldData;
+                            const newPages = [...oldData.pages];
+                            const lastIndex = newPages.length - 1;
+                            newPages[lastIndex] = {
+                                ...newPages[lastIndex],
+                                data: [...newPages[lastIndex].data, pollMessage],
+                            };
+                            return { ...oldData, pages: newPages };
+                        }
+                    );
+                    setTimeout(() => {
+                        virtuosoRef.current?.scrollToIndex({ index: 'LAST', behavior: 'smooth' });
+                    }, 100);
+                }}
             />
         </Box>
     );

@@ -32,9 +32,9 @@ export default function Sidebar() {
             avatarSrc: user?.avatar,
             path: user?.username ? CLIENT_PATH.PROFILE_BY_USERNAME(user.username) : '/'
         },
-        { icon: <PeopleIcon sx={{ fontSize: 28 }} />, label: 'Bạn bè', path: '/friends', color: '#1877f2' },
+        { icon: <PeopleIcon sx={{ fontSize: 28 }} />, label: 'Bạn bè', path: '/friends', color: '#0068ff' },
         { icon: <GroupsIcon sx={{ fontSize: 28 }} />, label: 'Nhóm', path: '/groups', color: '#1e9f1cff' },
-        { icon: <VideoIcon sx={{ fontSize: 28 }} />, label: 'Watch', path: '/reels', color: '#1877f2' },
+        { icon: <VideoIcon sx={{ fontSize: 28 }} />, label: 'Watch', path: '/reels', color: '#0068ff' },
         { icon: <BookmarkIcon sx={{ fontSize: 28 }} />, label: 'Đã lưu', path: '/saved', color: '#a333c8' },
     ];
 

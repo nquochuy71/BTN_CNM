@@ -1,5 +1,5 @@
 "use client";
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import {
     Box,
     Typography,
@@ -69,12 +69,21 @@ export default function ContactsSidebar({
     const [groupSortAnchor, setGroupSortAnchor] = useState<HTMLElement | null>(null);
     const [groupSearchQuery, setGroupSearchQuery] = useState("");
 
+    // Debounced search for backend
+    const [debouncedSearch, setDebouncedSearch] = useState("");
+    const searchTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+    const handleSearchChange = useCallback((value: string) => {
+        setSearchQuery(value);
+        if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+        searchTimerRef.current = setTimeout(() => setDebouncedSearch(value), 300);
+    }, []);
+
     // Dialog states
     const [createGroupOpen, setCreateGroupOpen] = useState(false);
     const [addFriendOpen, setAddFriendOpen] = useState(false);
 
     const { data: listFriends, isLoading: isLoadingListFriends } =
-        useDisplayListFriends(user?.id || "");
+        useDisplayListFriends(user?.id || "", { sort: sortOrder, search: debouncedSearch || undefined });
 
     useEffect(() => {
         if (!socketRelationship) return;
@@ -149,27 +158,13 @@ export default function ContactsSidebar({
     const sortedFriendsWithHeaders = useMemo(() => {
         if (!listFriends?.data) return [];
         const friends = [...listFriends.data];
-        const lowerSearch = searchQuery.toLowerCase();
 
-        const filtered = lowerSearch
-            ? friends.filter((f) => {
-                const name = `${f.firstName || ""} ${f.lastName || ""}`.trim().toLowerCase();
-                return name.includes(lowerSearch);
-            })
-            : friends;
-
-        filtered.sort((a, b) => {
-            const nameA = `${a.firstName || ""} ${a.lastName || ""}`.trim().toLowerCase();
-            const nameB = `${b.firstName || ""} ${b.lastName || ""}`.trim().toLowerCase();
-            const cmp = nameA.localeCompare(nameB, "vi");
-            return sortOrder === "asc" ? cmp : -cmp;
-        });
-
+        // Data is already sorted/filtered by backend, just group by first letter
         const result: Array<
             { type: "header"; letter: string } | { type: "friend"; data: FriendType }
         > = [];
         let lastLetter = "";
-        filtered.forEach((friend) => {
+        friends.forEach((friend) => {
             const name = `${friend.firstName || ""} ${friend.lastName || ""}`.trim();
             const firstChar = name.charAt(0).toUpperCase();
             if (firstChar !== lastLetter) {
@@ -179,7 +174,7 @@ export default function ContactsSidebar({
             result.push({ type: "friend", data: friend });
         });
         return result;
-    }, [listFriends, searchQuery, sortOrder]);
+    }, [listFriends]);
 
     const handleApproveJoinRequest = (conversationId: string, requestUserId: string) => {
         if (!socketChat) return;
@@ -346,7 +341,7 @@ export default function ContactsSidebar({
                                     placeholder="Tìm bạn"
                                     size="small"
                                     value={searchQuery}
-                                    onChange={(e) => setSearchQuery(e.target.value)}
+                                    onChange={(e) => handleSearchChange(e.target.value)}
                                     InputProps={{
                                         startAdornment: (
                                             <InputAdornment position="start">

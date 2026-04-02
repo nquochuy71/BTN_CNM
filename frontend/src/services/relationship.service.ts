@@ -44,9 +44,16 @@ class RelationshipService {
   }
 
   // Get all friends
-  async getFriends(): Promise<APIResponse<FriendType[]>> {
+  async getFriends(params?: {
+    sort?: string;
+    search?: string;
+  }): Promise<APIResponse<FriendType[]>> {
+    const queryParams = new URLSearchParams();
+    if (params?.sort) queryParams.append("sort", params.sort);
+    if (params?.search) queryParams.append("search", params.search);
+    const qs = queryParams.toString();
     const response = await axios.get<APIResponse<FriendType[]>>(
-      "/relationship/friends",
+      `/relationship/friends${qs ? `?${qs}` : ""}`,
     );
     return response.data;
   }
