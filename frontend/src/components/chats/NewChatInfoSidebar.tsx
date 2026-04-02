@@ -45,6 +45,7 @@ import { useSocket } from "@/contexts/SocketContext";
 import { chatService } from "@/services/chat.service";
 import { uploadService } from "@/services/upload.service";
 import { MessageResponse } from "@/types/chat";
+import MediaStorageView from "./MediaStorageView";
 
 interface ConversationParticipant {
   user: {
@@ -332,6 +333,7 @@ export default function NewChatInfoSidebar({
   const [membersExpanded, setMembersExpanded] = useState(true);
   const [hideChat, setHideChat] = useState(false);
   const [settingsLoading, setSettingsLoading] = useState(false);
+  const [storageView, setStorageView] = useState<{ open: boolean; tab: number }>({ open: false, tab: 0 });
 
   // Edit group name
   const [editingName, setEditingName] = useState(false);
@@ -424,7 +426,7 @@ export default function NewChatInfoSidebar({
 
   const loadLinks = async () => {
     try {
-      const res = await chatService.getMessagesByConversationId(conversation._id, 50);
+      const res = await chatService.getLinkMessages(conversation._id, 1, 5);
       const links: { url: string; domain: string; date: string }[] = [];
       (res.data || []).forEach((msg: MessageResponse) => {
         const urls = extractLinks(msg.content || "");
@@ -562,6 +564,27 @@ export default function NewChatInfoSidebar({
   };
 
   if (!isOpen) return null;
+
+  // Show storage view when "Xem tất cả" is clicked
+  if (storageView.open) {
+    return (
+      <Box
+        sx={{
+          width: 320,
+          height: "100vh",
+          bgcolor: "white",
+          borderLeft: "1px solid #e4e6eb",
+        }}
+      >
+        <MediaStorageView
+          conversationId={conversation._id}
+          initialTab={storageView.tab}
+          participants={activeParticipants}
+          onBack={() => setStorageView({ open: false, tab: 0 })}
+        />
+      </Box>
+    );
+  }
 
   return (
     <Box
@@ -1215,6 +1238,7 @@ export default function NewChatInfoSidebar({
                   <Button
                     fullWidth
                     variant="outlined"
+                    onClick={() => setStorageView({ open: true, tab: 0 })}
                     sx={{
                       borderColor: "#e4e6eb",
                       color: "#050505",
@@ -1276,6 +1300,7 @@ export default function NewChatInfoSidebar({
                   {fileMessages.slice(0, 5).map((msg) => {
                     const att = msg.attachments?.[0];
                     if (!att) return null;
+                    const ext = att.fileName?.split(".").pop()?.toUpperCase() || "FILE";
                     return (
                       <Box
                         key={msg._id}
@@ -1298,17 +1323,17 @@ export default function NewChatInfoSidebar({
                           sx={{
                             width: 40,
                             height: 40,
-                            borderRadius: 1,
-                            bgcolor: "#f0f2f5",
+                            borderRadius: 1.5,
+                            bgcolor: getFileIconColor(att.fileName) + "18",
                             display: "flex",
                             alignItems: "center",
                             justifyContent: "center",
                             flexShrink: 0,
                           }}
                         >
-                          <DescriptionIcon
-                            sx={{ fontSize: 22, color: getFileIconColor(att.fileName) }}
-                          />
+                          <Typography fontSize={10} fontWeight={700} color={getFileIconColor(att.fileName)}>
+                            {ext.length > 4 ? ext.substring(0, 4) : ext}
+                          </Typography>
                         </Box>
                         <Box sx={{ flex: 1, minWidth: 0 }}>
                           <Typography
@@ -1319,10 +1344,11 @@ export default function NewChatInfoSidebar({
                           >
                             {att.fileName || "File"}
                           </Typography>
-                          <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                          <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
                             <Typography fontSize={11} color="#65676b">
                               {formatFileSize(att.fileSize)}
                             </Typography>
+                            <AccessTimeIcon sx={{ fontSize: 12, color: "#65676b" }} />
                             <Typography fontSize={11} color="#65676b">
                               {new Date(msg.createdAt).toLocaleDateString("vi-VN")}
                             </Typography>
@@ -1334,6 +1360,7 @@ export default function NewChatInfoSidebar({
                   <Button
                     fullWidth
                     variant="outlined"
+                    onClick={() => setStorageView({ open: true, tab: 1 })}
                     sx={{
                       borderColor: "#e4e6eb",
                       color: "#050505",
@@ -1446,6 +1473,7 @@ export default function NewChatInfoSidebar({
                   <Button
                     fullWidth
                     variant="outlined"
+                    onClick={() => setStorageView({ open: true, tab: 2 })}
                     sx={{
                       borderColor: "#e4e6eb",
                       color: "#050505",

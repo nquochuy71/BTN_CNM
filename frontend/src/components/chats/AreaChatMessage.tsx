@@ -774,17 +774,31 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                     );
                     if (messageExists) return oldData;
 
-                    // Add to the LAST page (most recent messages)
-                    const newPages = [...oldData.pages];
+                    // If this is our own message, remove matching optimistic (temp_*) message
+                    const isSelf = msg.senderId?.toString() === userId;
+                    let pages = oldData.pages;
+                    if (isSelf) {
+                        let removed = false;
+                        pages = pages.map(page => ({
+                            ...page,
+                            data: page.data.filter(m => {
+                                if (!removed && typeof m._id === 'string' && m._id.startsWith('temp_') && m.content === msg.content) {
+                                    removed = true;
+                                    return false;
+                                }
+                                return true;
+                            }),
+                        }));
+                    }
+
+                    // Add real message to the LAST page
+                    const newPages = [...pages];
                     const lastIndex = newPages.length - 1;
                     newPages[lastIndex] = {
                         ...newPages[lastIndex],
                         data: [...newPages[lastIndex].data, msg],
                     };
-                    return {
-                        ...oldData,
-                        pages: newPages,
-                    };
+                    return { ...oldData, pages: newPages };
                 }
             );
             // Scroll to bottom when new message
@@ -957,6 +971,38 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
             }
         }
 
+        const addOptimisticMessage = (content: string) => {
+            const tempMsg: MessageResponse = {
+                _id: `temp_${Date.now()}`,
+                conversationId: selectedConversation._id as unknown as import("mongoose").Types.ObjectId,
+                senderId: userId as unknown as import("mongoose").Types.ObjectId,
+                type: 'TEXT',
+                content,
+                createdAt: new Date(),
+            };
+            queryClient.setQueryData<InfiniteData<MessagesResponse>>(
+                [QUERY_KEYS.CHATS, selectedConversation._id],
+                (oldData) => {
+                    if (!oldData) {
+                        return {
+                            pages: [{ data: [tempMsg], pagination: { page: 1, limit: 15, total: 1, hasMore: false } }],
+                            pageParams: [undefined],
+                        };
+                    }
+                    const newPages = [...oldData.pages];
+                    const lastIndex = newPages.length - 1;
+                    newPages[lastIndex] = {
+                        ...newPages[lastIndex],
+                        data: [...newPages[lastIndex].data, tempMsg],
+                    };
+                    return { ...oldData, pages: newPages };
+                }
+            );
+            setTimeout(() => {
+                virtuosoRef.current?.scrollToIndex({ index: 'LAST', behavior: 'smooth' });
+            }, 50);
+        };
+
         // Rich text mode: strip HTML to check if there's real content, send as HTML
         if (richTextMode) {
             const stripped = richTextContent.replace(/<[^>]*>/g, '').trim();
@@ -967,6 +1013,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                     type: 'TEXT',
                     content: richTextContent,
                 };
+                addOptimisticMessage(richTextContent);
                 socketChat.emit("message", payload);
                 setRichTextContent("");
             }
@@ -980,6 +1027,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                 type: 'TEXT',
                 content: newMessage,
             };
+            addOptimisticMessage(newMessage);
             socketChat.emit("message", payload);
             setNewMessage("");
         }
@@ -1858,6 +1906,40 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                                                         return;
                                                                     }
                                                                     if (!socketChat) return;
+
+                                                                    // Optimistic update: toggle vote instantly in cache
+                                                                    queryClient.setQueryData<InfiniteData<MessagesResponse>>(
+                                                                        [QUERY_KEYS.CHATS, selectedConversation._id],
+                                                                        (oldData) => {
+                                                                            if (!oldData) return oldData;
+                                                                            return {
+                                                                                ...oldData,
+                                                                                pages: oldData.pages.map(page => ({
+                                                                                    ...page,
+                                                                                    data: page.data.map(m => {
+                                                                                        if (m._id !== message._id || !m.pollData) return m;
+                                                                                        return {
+                                                                                            ...m,
+                                                                                            pollData: {
+                                                                                                ...m.pollData,
+                                                                                                options: m.pollData.options.map(o => {
+                                                                                                    if (o.id !== option.id) return o;
+                                                                                                    const alreadyVoted = o.voters?.some((v: string) => v === userId || v?.toString() === userId);
+                                                                                                    return {
+                                                                                                        ...o,
+                                                                                                        voters: alreadyVoted
+                                                                                                            ? (o.voters || []).filter((v: string) => v !== userId && v?.toString() !== userId)
+                                                                                                            : [...(o.voters || []), userId],
+                                                                                                    };
+                                                                                                }),
+                                                                                            },
+                                                                                        };
+                                                                                    }),
+                                                                                })),
+                                                                            };
+                                                                        }
+                                                                    );
+
                                                                     socketChat.emit("poll:vote", {
                                                                         messageId: message._id,
                                                                         optionId: option.id,

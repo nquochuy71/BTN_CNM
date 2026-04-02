@@ -326,10 +326,15 @@ export class ChatService {
   }
 
   // Get media messages (images/videos) for a conversation with pagination
-  async findMediaMessages(conversationId: string, page: number = 1, limit: number = 20) {
+  async findMediaMessages(
+    conversationId: string,
+    page: number = 1,
+    limit: number = 20,
+    filters: { senderId?: string; startDate?: Date; endDate?: Date } = {}
+  ) {
     const skip = (page - 1) * limit;
 
-    const query = {
+    const query: Record<string, unknown> = {
       conversationId,
       isDeleted: { $ne: true },
       $or: [
@@ -338,6 +343,15 @@ export class ChatService {
         { 'attachments.mediaType': { $in: ['IMAGE', 'VIDEO'] } },
       ],
     };
+
+    if (filters.senderId && Types.ObjectId.isValid(filters.senderId)) {
+      query.senderId = new Types.ObjectId(filters.senderId);
+    }
+    if (filters.startDate || filters.endDate) {
+      query.createdAt = {};
+      if (filters.startDate) (query.createdAt as Record<string, Date>).$gte = filters.startDate;
+      if (filters.endDate) (query.createdAt as Record<string, Date>).$lte = filters.endDate;
+    }
 
     const [messages, total] = await Promise.all([
       this.messageModel.find(query).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
@@ -357,17 +371,82 @@ export class ChatService {
   }
 
   // Get file messages (documents/RAW files) for a conversation with pagination
-  async findFileMessages(conversationId: string, page: number = 1, limit: number = 20) {
+  async findFileMessages(
+    conversationId: string,
+    page: number = 1,
+    limit: number = 20,
+    filters: { senderId?: string; startDate?: Date; endDate?: Date; search?: string } = {}
+  ) {
     const skip = (page - 1) * limit;
 
-    const query = {
+    const query: Record<string, unknown> = {
       conversationId,
       isDeleted: { $ne: true },
       $or: [{ type: 'FILE' }, { 'attachments.mediaType': 'RAW' }],
     };
 
+    if (filters.senderId && Types.ObjectId.isValid(filters.senderId)) {
+      query.senderId = new Types.ObjectId(filters.senderId);
+    }
+    if (filters.startDate || filters.endDate) {
+      query.createdAt = {};
+      if (filters.startDate) (query.createdAt as Record<string, Date>).$gte = filters.startDate;
+      if (filters.endDate) (query.createdAt as Record<string, Date>).$lte = filters.endDate;
+    }
+    if (filters.search && filters.search.trim()) {
+      query['attachments.fileName'] = { $regex: filters.search.trim(), $options: 'i' };
+    }
+
     const [messages, total] = await Promise.all([
       this.messageModel.find(query).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+      this.messageModel.countDocuments(query),
+    ]);
+
+    return {
+      data: messages,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+        hasMore: page * limit < total,
+      },
+    };
+  }
+
+  // Get messages containing links/URLs
+  async findLinkMessages(
+    conversationId: string,
+    page: number = 1,
+    limit: number = 20,
+    filters: { senderId?: string; startDate?: Date; endDate?: Date } = {}
+  ) {
+    const skip = (page - 1) * limit;
+
+    const query: Record<string, unknown> = {
+      conversationId,
+      isDeleted: { $ne: true },
+      isRecalled: { $ne: true },
+      content: { $regex: 'https?://', $options: 'i' },
+    };
+
+    if (filters.senderId && Types.ObjectId.isValid(filters.senderId)) {
+      query.senderId = new Types.ObjectId(filters.senderId);
+    }
+    if (filters.startDate || filters.endDate) {
+      query.createdAt = {};
+      if (filters.startDate) (query.createdAt as Record<string, Date>).$gte = filters.startDate;
+      if (filters.endDate) (query.createdAt as Record<string, Date>).$lte = filters.endDate;
+    }
+
+    const [messages, total] = await Promise.all([
+      this.messageModel
+        .find(query)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .populate('senderId', 'firstName lastName _id avatar username')
+        .lean(),
       this.messageModel.countDocuments(query),
     ]);
 

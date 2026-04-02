@@ -1,94 +1,84 @@
 "use client";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { CLIENT_PATH } from "@/constants/paths";
-
-function getCookie(name: string): string | null {
-    if (typeof document === "undefined") return null;
-    const match = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
-    return match ? decodeURIComponent(match[1]) : null;
-}
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
     const router = useRouter();
     const pathname = usePathname();
-    const { user, setUser, logout, setLoading, setAccessToken, accessToken, setSessionId } = useAuthStore();
+    const { setUser, logout, setLoading, setAccessToken, setSessionId } = useAuthStore();
+    const [hydrated, setHydrated] = useState(false);
+
+    // Wait for Zustand persist to finish hydrating from localStorage
+    useEffect(() => {
+        if (useAuthStore.persist.hasHydrated()) {
+            setHydrated(true);
+        }
+        const unsub = useAuthStore.persist.onFinishHydration(() => setHydrated(true));
+        return () => unsub();
+    }, []);
 
     useEffect(() => {
+        if (!hydrated) return;
+
         const init = async () => {
-            if (typeof window === "undefined") return;
+            const storeUser = useAuthStore.getState().user;
+            const storeToken = useAuthStore.getState().accessToken;
 
-            // Read cookies
-            const cookieSessionId = getCookie("sessionId");
-            const cookieAccessToken = getCookie("accessToken");
-
-            // Already hydrated
-            if (user !== null && accessToken !== null) {
+            // Store already has auth data from localStorage → done
+            if (storeUser && storeToken) {
                 setLoading(false);
-                return;
-            }
-
-            // Have session cookie but no access token → refresh
-            if (cookieSessionId && !cookieAccessToken) {
-                setLoading(true);
-                try {
-                    const res = await fetch("/api/auth/refresh", { method: "POST" });
-
-                    if (res.ok) {
-                        const data = await res.json();
-                        setAccessToken(data.access_token);
-                        setSessionId(cookieSessionId);
-
-                        if (data.payload) {
-                            setUser({
-                                id: data.payload._id,
-                                username: data.payload.username,
-                                fullName: data.payload.fullname,
-                                email: data.payload.email,
-                                avatar: data.payload.avatar,
-                                role: data.payload.role,
-                                gender: data.payload.gender,
-                            });
-                        }
-                        if (pathname === CLIENT_PATH.LOGIN) {
-                            router.replace(CLIENT_PATH.HOME);
-                        }
-                    } else {
-                        logout();
-                        if (!pathname.startsWith("/auth") && pathname !== "/") {
-                            router.replace(CLIENT_PATH.LOGIN);
-                        }
-                    }
-                } catch {
-                    logout();
-                    if (!pathname.startsWith("/auth") && pathname !== "/") {
-                        router.replace(CLIENT_PATH.LOGIN);
-                    }
-                } finally {
-                    setLoading(false);
+                // If on login page with valid session, redirect to home
+                if (pathname === CLIENT_PATH.LOGIN || pathname === "/auth/signin") {
+                    router.replace(CLIENT_PATH.HOME);
                 }
                 return;
             }
 
-            // Have both cookies → hydrate store
-            if (cookieSessionId && cookieAccessToken) {
-                setAccessToken(cookieAccessToken);
-                setSessionId(cookieSessionId);
-                // User data will be in Zustand persist; if missing, profile fetch will populate
-                setLoading(false);
-                return;
-            }
+            // No store data → try refresh via server (httpOnly sessionId cookie)
+            setLoading(true);
+            try {
+                const res = await fetch("/api/auth/refresh", { method: "POST" });
+                if (res.ok) {
+                    const data = await res.json();
+                    setAccessToken(data.access_token);
 
-            // No session at all
-            setLoading(false);
-            if (!pathname.startsWith("/auth") && pathname !== "/") {
-                router.replace(CLIENT_PATH.LOGIN);
+                    if (data.payload) {
+                        setSessionId(data.payload._id);
+                        setUser({
+                            id: data.payload._id,
+                            username: data.payload.username,
+                            fullName: data.payload.fullname,
+                            email: data.payload.email,
+                            avatar: data.payload.avatar,
+                            role: data.payload.role,
+                            gender: data.payload.gender,
+                        });
+                    }
+                    if (pathname === CLIENT_PATH.LOGIN || pathname === "/auth/signin") {
+                        router.replace(CLIENT_PATH.HOME);
+                    }
+                } else {
+                    // Refresh failed → clear store, redirect if on protected page
+                    logout();
+                    if (!pathname.startsWith("/auth") && pathname !== "/") {
+                        router.replace(CLIENT_PATH.LOGIN);
+                    }
+                }
+            } catch {
+                logout();
+                if (!pathname.startsWith("/auth") && pathname !== "/") {
+                    router.replace(CLIENT_PATH.LOGIN);
+                }
+            } finally {
+                setLoading(false);
             }
         };
 
         init();
-    }, [router, pathname, user, setUser, logout, setLoading, setAccessToken, setSessionId, accessToken]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [hydrated]);
 
     return <>{children}</>;
 }

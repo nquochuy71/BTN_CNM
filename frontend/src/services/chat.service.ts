@@ -34,9 +34,16 @@ class ChatService {
     conversationId: string,
     page: number = 1,
     limit: number = 20,
+    filters?: { senderId?: string; startDate?: string; endDate?: string },
   ): Promise<MessagesResponse> {
+    const params = new URLSearchParams();
+    params.append("page", page.toString());
+    params.append("limit", limit.toString());
+    if (filters?.senderId) params.append("senderId", filters.senderId);
+    if (filters?.startDate) params.append("startDate", filters.startDate);
+    if (filters?.endDate) params.append("endDate", filters.endDate);
     const response = await axios.get(
-      `/chat/messages/${conversationId}/media?page=${page}&limit=${limit}`,
+      `/chat/messages/${conversationId}/media?${params.toString()}`,
     );
     return response.data?.data || response.data;
   }
@@ -45,9 +52,40 @@ class ChatService {
     conversationId: string,
     page: number = 1,
     limit: number = 20,
+    filters?: {
+      senderId?: string;
+      startDate?: string;
+      endDate?: string;
+      search?: string;
+    },
   ): Promise<MessagesResponse> {
+    const params = new URLSearchParams();
+    params.append("page", page.toString());
+    params.append("limit", limit.toString());
+    if (filters?.senderId) params.append("senderId", filters.senderId);
+    if (filters?.startDate) params.append("startDate", filters.startDate);
+    if (filters?.endDate) params.append("endDate", filters.endDate);
+    if (filters?.search) params.append("search", filters.search);
     const response = await axios.get(
-      `/chat/messages/${conversationId}/files?page=${page}&limit=${limit}`,
+      `/chat/messages/${conversationId}/files?${params.toString()}`,
+    );
+    return response.data?.data || response.data;
+  }
+
+  async getLinkMessages(
+    conversationId: string,
+    page: number = 1,
+    limit: number = 20,
+    filters?: { senderId?: string; startDate?: string; endDate?: string },
+  ): Promise<MessagesResponse> {
+    const params = new URLSearchParams();
+    params.append("page", page.toString());
+    params.append("limit", limit.toString());
+    if (filters?.senderId) params.append("senderId", filters.senderId);
+    if (filters?.startDate) params.append("startDate", filters.startDate);
+    if (filters?.endDate) params.append("endDate", filters.endDate);
+    const response = await axios.get(
+      `/chat/messages/${conversationId}/links?${params.toString()}`,
     );
     return response.data?.data || response.data;
   }
