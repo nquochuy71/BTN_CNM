@@ -43,6 +43,38 @@ export class ConversationController {
     return this.conversationService.findGroupConversations(user._id.toString(), { sort, search });
   }
 
+  @Get('join/:shortId')
+  async getGroupByInviteLink(@Param('shortId') shortId: string) {
+    const conversation = await this.conversationService.findByShortId(shortId);
+    // Return safe public info only
+    const activeParticipants = (conversation.participants || []).filter(
+      (p: any) => !p.kickedAt && !p.leftAt
+    );
+    return {
+      _id: conversation._id,
+      type: conversation.type,
+      nickname: conversation.nickname,
+      avatar: conversation.avatar,
+      memberCount: activeParticipants.length,
+      requireApproval: conversation.settings?.requireApproval || false,
+      members: activeParticipants.slice(0, 5).map((p: any) => ({
+        _id: p.user._id,
+        firstName: p.user.firstName,
+        lastName: p.user.lastName,
+        avatar: p.user.avatar,
+      })),
+    };
+  }
+
+  @Post('join/:shortId')
+  async joinGroupByInviteLink(
+    @Param('shortId') shortId: string,
+    @Body() body: { description?: string },
+    @UserInfo() user: Account
+  ) {
+    return this.conversationService.joinGroupByLink(shortId, user._id.toString(), body.description);
+  }
+
   @Post('alone')
   createAloneConversation(@UserInfo() user: Account) {
     return this.conversationService.findOrCreateAloneConversation(user._id.toString());

@@ -23,7 +23,6 @@ import EditIcon from "@mui/icons-material/Edit";
 import CheckIcon from "@mui/icons-material/Check";
 import NotificationsOffIcon from "@mui/icons-material/NotificationsOff";
 import NotificationsIcon from "@mui/icons-material/Notifications";
-import PushPinIcon from "@mui/icons-material/PushPin";
 import PushPinOutlinedIcon from "@mui/icons-material/PushPinOutlined";
 import GroupAddIcon from "@mui/icons-material/GroupAdd";
 import SettingsIcon from "@mui/icons-material/Settings";
@@ -43,13 +42,18 @@ import VpnKeyIcon from "@mui/icons-material/VpnKey";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
 import DescriptionIcon from "@mui/icons-material/Description";
 import CloudQueueIcon from "@mui/icons-material/CloudQueue";
+import ContentCopyIcon from "@mui/icons-material/ContentCopy";
+import ShareIcon from "@mui/icons-material/Share";
+import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import ScheduleIcon from "@mui/icons-material/Schedule";
 import { useSocket } from "@/contexts/SocketContext";
 import { chatService } from "@/services/chat.service";
 import { uploadService } from "@/services/upload.service";
 import { MessageResponse } from "@/types/chat";
 import MediaStorageView from "./MediaStorageView";
+import ShareDialog from "./ShareDialog";
 import { ConversationParticipant, ConversationResponseData } from "@/types/conversation";
+import { AccountType } from "@/types/account";
 
 interface NewChatInfoSidebarProps {
   isOpen: boolean;
@@ -302,6 +306,14 @@ export default function NewChatInfoSidebar({
   const [settingsLoading, setSettingsLoading] = useState(false);
   const [storageView, setStorageView] = useState<{ open: boolean; tab: number }>({ open: false, tab: 0 });
   const [manageGroupView, setManageGroupView] = useState(false);
+  const [memberListView, setMemberListView] = useState(false);
+  const [shareDialogOpen, setShareDialogOpen] = useState(false);
+  const [localJoinRequests, setLocalJoinRequests] = useState(conversation.joinRequests || []);
+
+  // Sync join requests from prop
+  useEffect(() => {
+    setLocalJoinRequests(conversation.joinRequests || []);
+  }, [conversation.joinRequests]);
 
   // Edit group name
   const [editingName, setEditingName] = useState(false);
@@ -329,6 +341,41 @@ export default function NewChatInfoSidebar({
     socketChat.on('conversation:avatar:updated', handleAvatarUpdated);
     return () => {
       socketChat.off('conversation:avatar:updated', handleAvatarUpdated);
+    };
+  }, [socketChat, conversation._id]);
+
+  // Listen for join request events
+  useEffect(() => {
+    if (!socketChat) return;
+    const handleJoinRequested = (data: { conversationId: string; user: AccountType; description?: string; requestedAt: Date }) => {
+      if (data.conversationId === conversation._id) {
+        setLocalJoinRequests(prev => [...prev, { user: data.user, description: data.description, requestedAt: data.requestedAt }]);
+      }
+    };
+    const handleJoinApproved = (data: { conversation?: ConversationResponseData; requestUserId: string }) => {
+      const convId = data.conversation?._id || conversation._id;
+      if (String(convId) === conversation._id) {
+        setLocalJoinRequests(prev => prev.filter(r => {
+          const uid = typeof r.user === 'object' ? r.user._id : String(r.user);
+          return uid !== data.requestUserId;
+        }));
+      }
+    };
+    const handleJoinRejected = (data: { conversationId: string; requestUserId: string }) => {
+      if (data.conversationId === conversation._id) {
+        setLocalJoinRequests(prev => prev.filter(r => {
+          const uid = typeof r.user === 'object' ? r.user._id : String(r.user);
+          return uid !== data.requestUserId;
+        }));
+      }
+    };
+    socketChat.on('group:joinRequested', handleJoinRequested);
+    socketChat.on('group:joinApproved', handleJoinApproved);
+    socketChat.on('group:joinRejected', handleJoinRejected);
+    return () => {
+      socketChat.off('group:joinRequested', handleJoinRequested);
+      socketChat.off('group:joinApproved', handleJoinApproved);
+      socketChat.off('group:joinRejected', handleJoinRejected);
     };
   }, [socketChat, conversation._id]);
 
@@ -717,6 +764,167 @@ export default function NewChatInfoSidebar({
     );
   }
 
+  // Show member list sub-page (Zalo style — image 3)
+  if (memberListView) {
+    return (
+      <Box
+        sx={{
+          width: 320,
+          height: "100vh",
+          bgcolor: "white",
+          borderLeft: "1px solid #e4e6eb",
+          display: "flex",
+          flexDirection: "column",
+        }}
+      >
+        {/* Header */}
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            p: 2,
+            borderBottom: "1px solid #e4e6eb",
+            gap: 1,
+          }}
+        >
+          <IconButton onClick={() => setMemberListView(false)} sx={{ p: 0.5 }}>
+            <ArrowBackIcon sx={{ fontSize: 20 }} />
+          </IconButton>
+          <Typography fontWeight={600} fontSize={16} color="#050505" sx={{ flex: 1, textAlign: "center", mr: 3.5 }}>
+            Thành viên
+          </Typography>
+        </Box>
+
+        {/* Add member button */}
+        <Box sx={{ px: 2, pt: 2, pb: 1 }}>
+          <Button
+            variant="outlined"
+            fullWidth
+            startIcon={<GroupAddIcon />}
+            onClick={onAddMember}
+            sx={{
+              borderColor: "#1877f2",
+              color: "#1877f2",
+              borderRadius: 3,
+              textTransform: "none",
+              fontWeight: 600,
+              fontSize: 13,
+              py: 1,
+              "&:hover": { borderColor: "#1877f2", bgcolor: "rgba(24,119,242,0.04)" },
+            }}
+          >
+            Thêm thành viên
+          </Button>
+        </Box>
+
+        {/* Member count + list */}
+        <Box sx={{ px: 2, pt: 1, pb: 0.5, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+          <Typography fontSize={13} fontWeight={600} color="#050505">
+            Danh sách thành viên ({activeParticipants.length})
+          </Typography>
+        </Box>
+
+        {/* Member list */}
+        <Box sx={{ flex: 1, overflow: "auto", px: 1, pb: 2 }}>
+          {activeParticipants.map((p) => {
+            const fullName =
+              `${p.user.firstName || ""} ${p.user.lastName || ""}`.trim() ||
+              p.user.username ||
+              "Unknown";
+            const isMemberCreator = p.user._id === conversation.creator;
+            const isMemberAdmin = p.isAdmin;
+            const isMe = p.user._id === userId;
+
+            return (
+              <Box
+                key={p.user._id}
+                sx={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 1.5,
+                  px: 1,
+                  py: 1,
+                  borderRadius: 1.5,
+                  "&:hover": { bgcolor: "#f0f2f5" },
+                }}
+              >
+                <Box sx={{ position: "relative" }}>
+                  <Avatar src={p.user.avatar} sx={{ width: 40, height: 40 }} />
+                  {isMemberCreator && (
+                    <Box
+                      sx={{
+                        position: "absolute",
+                        bottom: -2,
+                        right: -2,
+                        width: 18,
+                        height: 18,
+                        borderRadius: "50%",
+                        bgcolor: "#111827",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        border: "2px solid white",
+                      }}
+                    >
+                      <VpnKeyIcon sx={{ fontSize: 10, color: "#facc15" }} />
+                    </Box>
+                  )}
+                </Box>
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Typography fontSize={14} fontWeight={isMemberCreator ? 600 : 400} color="#050505" noWrap>
+                    {isMe ? "Bạn" : fullName}
+                  </Typography>
+                  {isMemberCreator && (
+                    <Typography fontSize={11} color="#1877f2">Trưởng nhóm</Typography>
+                  )}
+                  {isMemberAdmin && !isMemberCreator && (
+                    <Typography fontSize={11} color="#1877f2">Phó nhóm</Typography>
+                  )}
+                </Box>
+                {isAdmin && !isMe && (
+                  <IconButton
+                    size="small"
+                    onClick={(e) => {
+                      setMemberMenuAnchor(e.currentTarget);
+                      setSelectedMember(p);
+                    }}
+                    sx={{ p: 0.5 }}
+                  >
+                    <MoreVertIcon sx={{ fontSize: 16, color: "#65676b" }} />
+                  </IconButton>
+                )}
+              </Box>
+            );
+          })}
+        </Box>
+
+        {/* Context menu for member actions */}
+        <Menu
+          anchorEl={memberMenuAnchor}
+          open={Boolean(memberMenuAnchor)}
+          onClose={() => { setMemberMenuAnchor(null); setSelectedMember(null); }}
+          PaperProps={{ sx: { borderRadius: 2, minWidth: 180 } }}
+        >
+          {isCreator && selectedMember && selectedMember.user._id !== conversation.creator && (
+            <MenuItem onClick={() => selectedMember && handleToggleAdminStatus(selectedMember)}>
+              <VpnKeyIcon sx={{ fontSize: 18, mr: 1, color: "#1877f2" }} />
+              <Typography fontSize={13} color="#1877f2">
+                {selectedMember?.isAdmin ? "Hủy bỏ phó nhóm" : "Bổ nhiệm phó nhóm"}
+              </Typography>
+            </MenuItem>
+          )}
+          {selectedMember && selectedMember.user._id !== conversation.creator &&
+            (!selectedMember.isAdmin || isCreator) && (
+              <MenuItem onClick={() => selectedMember && handleRemoveMember(selectedMember)}>
+                <PersonRemoveIcon sx={{ fontSize: 18, mr: 1, color: "#e41e3f" }} />
+                <Typography fontSize={13} color="#e41e3f">Xóa khỏi nhóm</Typography>
+              </MenuItem>
+            )}
+        </Menu>
+      </Box>
+    );
+  }
+
   return (
     <Box
       sx={{
@@ -958,13 +1166,24 @@ export default function NewChatInfoSidebar({
                       width: 36,
                       height: 36,
                       color: "#65676b",
-                      bgcolor: localIsPinned ? "#e7f3ff" : "transparent",
+                      bgcolor: localIsPinned ? "#e4e6eb" : "transparent",
+                      position: "relative",
                     }}
                   >
-                    {localIsPinned ? <PushPinIcon sx={{ fontSize: 20 }} /> : <PushPinOutlinedIcon sx={{ fontSize: 20 }} />}
+                    <PushPinOutlinedIcon sx={{ fontSize: 20 }} />
+                    {localIsPinned && (
+                      <Box sx={{
+                        position: "absolute",
+                        width: 22,
+                        height: 2,
+                        bgcolor: "#65676b",
+                        transform: "rotate(-45deg)",
+                        borderRadius: 1,
+                      }} />
+                    )}
                   </IconButton>
-                  <Typography fontSize={11} color="#65676b" textAlign="center">
-                    {localIsPinned ? "Bỏ ghim" : "Ghim hội thoại"}
+                  <Typography fontSize={11} color="#65676b" textAlign="center" sx={{ whiteSpace: "pre-line" }}>
+                    {localIsPinned ? "Bỏ ghim\nhội thoại" : "Ghim hội\nthoại"}
                   </Typography>
                 </Box>
                 <Box
@@ -1043,13 +1262,24 @@ export default function NewChatInfoSidebar({
                       width: 36,
                       height: 36,
                       color: "#65676b",
-                      bgcolor: localIsPinned ? "#e7f3ff" : "transparent",
+                      bgcolor: localIsPinned ? "#e4e6eb" : "transparent",
+                      position: "relative",
                     }}
                   >
-                    {localIsPinned ? <PushPinIcon sx={{ fontSize: 20 }} /> : <PushPinOutlinedIcon sx={{ fontSize: 20 }} />}
+                    <PushPinOutlinedIcon sx={{ fontSize: 20 }} />
+                    {localIsPinned && (
+                      <Box sx={{
+                        position: "absolute",
+                        width: 22,
+                        height: 2,
+                        bgcolor: "#65676b",
+                        transform: "rotate(-45deg)",
+                        borderRadius: 1,
+                      }} />
+                    )}
                   </IconButton>
-                  <Typography fontSize={11} color="#65676b" textAlign="center">
-                    {localIsPinned ? "Bỏ ghim" : "Ghim hội thoại"}
+                  <Typography fontSize={11} color="#65676b" textAlign="center" sx={{ whiteSpace: "pre-line" }}>
+                    {localIsPinned ? "Bỏ ghim\nhội thoại" : "Ghim hội\nthoại"}
                   </Typography>
                 </Box>
                 <Box
@@ -1073,220 +1303,140 @@ export default function NewChatInfoSidebar({
               </>
             )}
           </Box>
-        </Box>
+        </Box >
 
         {/* My Document: Storage info */}
-        {isAlone && (
-          <>
-            <Divider sx={{ my: 1 }} />
-            <Box sx={{ px: 2, py: 1.5 }}>
-              <Typography fontSize={14} fontWeight={600} color="#050505" sx={{ mb: 1 }}>
-                My Documents
-              </Typography>
-              <Typography fontSize={12} color="#65676b" sx={{ mb: 1.5 }}>
-                Lưu trữ và truy cập nhanh những nội dung quan trọng của bạn ngay trên Zalo
-              </Typography>
-            </Box>
-            <Divider sx={{ my: 1 }} />
-            <Box
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                gap: 1.5,
-                px: 2,
-                py: 1.5,
-                cursor: "pointer",
-                "&:hover": { bgcolor: "#f0f2f5" },
-              }}
-            >
-              <ScheduleIcon sx={{ fontSize: 20, color: "#65676b" }} />
-              <Typography fontSize={14} color="#050505">
-                Danh sách nhắc hẹn
-              </Typography>
-            </Box>
-          </>
-        )}
+        {
+          isAlone && (
+            <>
+              <Divider sx={{ my: 1 }} />
+              <Box sx={{ px: 2, py: 1.5 }}>
+                <Typography fontSize={14} fontWeight={600} color="#050505" sx={{ mb: 1 }}>
+                  My Documents
+                </Typography>
+                <Typography fontSize={12} color="#65676b" sx={{ mb: 1.5 }}>
+                  Lưu trữ và truy cập nhanh những nội dung quan trọng của bạn ngay trên Zalo
+                </Typography>
+              </Box>
+              <Divider sx={{ my: 1 }} />
+              <Box
+                sx={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 1.5,
+                  px: 2,
+                  py: 1.5,
+                  cursor: "pointer",
+                  "&:hover": { bgcolor: "#f0f2f5" },
+                }}
+              >
+                <ScheduleIcon sx={{ fontSize: 20, color: "#65676b" }} />
+                <Typography fontSize={14} color="#050505">
+                  Danh sách nhắc hẹn
+                </Typography>
+              </Box>
+            </>
+          )
+        }
 
         <Divider sx={{ my: 1 }} />
 
-        {/* ========== GROUP: Members Section ========== */}
-        {isGroup && (
-          <>
-            <Box
-              sx={{
-                px: 2,
-                py: 1.5,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                cursor: "pointer",
-                "&:hover": { bgcolor: "#f0f2f5" },
-              }}
-              onClick={() => setMembersExpanded(!membersExpanded)}
-            >
-              <Typography fontSize={14} fontWeight={600} color="#050505">
-                Thành viên nhóm ({activeParticipants.length || conversation.participants?.length || 0})
-              </Typography>
-              {membersExpanded ? (
-                <ExpandLessIcon sx={{ fontSize: 20, color: "#65676b" }} />
-              ) : (
-                <ExpandMoreIcon sx={{ fontSize: 20, color: "#65676b" }} />
-              )}
-            </Box>
-            <Collapse in={membersExpanded}>
-              <Box sx={{ px: 1, pb: 1.5 }}>
-                {activeParticipants.length > 0 ? (
-                  activeParticipants.map((p) => {
-                    const fullName =
-                      `${p.user.firstName || ""} ${p.user.lastName || ""}`.trim() ||
-                      p.user.username ||
-                      "Unknown";
-                    const isCreator = p.user._id === conversation.creator;
-                    const isMemberAdmin = p.isAdmin;
-                    const isMe = p.user._id === userId;
-
-                    return (
-                      <Box
-                        key={p.user._id}
-                        sx={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 1.5,
-                          px: 1,
-                          py: 0.75,
-                          borderRadius: 1,
-                          "&:hover": { bgcolor: "#f0f2f5" },
-                        }}
-                      >
-                        <Box sx={{ position: "relative" }}>
-                          <Avatar src={p.user.avatar} sx={{ width: 36, height: 36 }} />
-                          {isCreator && (
-                            <Box
-                              sx={{
-                                position: "absolute",
-                                bottom: -2,
-                                right: -2,
-                                width: 16,
-                                height: 16,
-                                borderRadius: "50%",
-                                bgcolor: "#111827",
-                                display: "flex",
-                                alignItems: "center",
-                                justifyContent: "center",
-                                border: "2px solid white",
-                              }}
-                            >
-                              <VpnKeyIcon sx={{ fontSize: 9, color: "#facc15" }} />
-                            </Box>
-                          )}
-                        </Box>
-                        <Box sx={{ flex: 1, minWidth: 0 }}>
-                          <Typography
-                            fontSize={13}
-                            fontWeight={isCreator ? 600 : 400}
-                            color="#050505"
-                            noWrap
-                          >
-                            {fullName} {isMe && "(Bạn)"}
-                          </Typography>
-                          {p.nickname && (
-                            <Typography fontSize={11} color="#65676b" noWrap>
-                              Biệt danh: {p.nickname}
-                            </Typography>
-                          )}
-                          {isCreator && (
-                            <Typography fontSize={11} color="#1877f2">
-                              Trưởng nhóm
-                            </Typography>
-                          )}
-                          {isMemberAdmin && !isCreator && (
-                            <Typography fontSize={11} color="#1877f2">
-                              Phó nhóm
-                            </Typography>
-                          )}
-                        </Box>
-                        {isAdmin && !isMe && (
-                          <IconButton
-                            size="small"
-                            onClick={(e) => {
-                              setMemberMenuAnchor(e.currentTarget);
-                              setSelectedMember(p);
-                            }}
-                            sx={{ p: 0.5 }}
-                          >
-                            <MoreVertIcon sx={{ fontSize: 16, color: "#65676b" }} />
-                          </IconButton>
-                        )}
-                      </Box>
-                    );
-                  })
+        {/* ========== GROUP: Members Section (compact — click to expand) ========== */}
+        {
+          isGroup && (
+            <>
+              <Box
+                sx={{
+                  px: 2,
+                  py: 1.5,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  cursor: "pointer",
+                  "&:hover": { bgcolor: "#f0f2f5" },
+                }}
+                onClick={() => setMembersExpanded(!membersExpanded)}
+              >
+                <Typography fontSize={14} fontWeight={600} color="#050505">
+                  Thành viên nhóm
+                </Typography>
+                {membersExpanded ? (
+                  <ExpandLessIcon sx={{ fontSize: 20, color: "#65676b" }} />
                 ) : (
-                  <Box sx={{ px: 1, py: 1 }}>
-                    <Typography fontSize={13} color="#65676b">
-                      {conversation.participants?.length || 0} thành viên
-                    </Typography>
-                  </Box>
+                  <ExpandMoreIcon sx={{ fontSize: 20, color: "#65676b" }} />
                 )}
-                <Box
-                  onClick={onAddMember}
-                  sx={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 1.5,
-                    px: 1,
-                    py: 0.75,
-                    borderRadius: 1,
-                    cursor: "pointer",
-                    "&:hover": { bgcolor: "#f0f2f5" },
-                  }}
-                >
-                  <Avatar sx={{ width: 36, height: 36, bgcolor: "#e4e6eb" }}>
-                    <GroupAddIcon sx={{ fontSize: 18, color: "#1877f2" }} />
-                  </Avatar>
-                  <Typography fontSize={13} color="#1877f2" fontWeight={500}>
-                    Thêm thành viên
-                  </Typography>
-                </Box>
               </Box>
-            </Collapse>
-
-            <Menu
-              anchorEl={memberMenuAnchor}
-              open={Boolean(memberMenuAnchor)}
-              onClose={() => {
-                setMemberMenuAnchor(null);
-                setSelectedMember(null);
-              }}
-              PaperProps={{ sx: { borderRadius: 2, minWidth: 180 } }}
-            >
-              {/* Bổ nhiệm/Hủy bỏ phó nhóm - chỉ creator thấy */}
-              {isCreator && selectedMember && selectedMember.user._id !== conversation.creator && (
-                <MenuItem onClick={() => selectedMember && handleToggleAdminStatus(selectedMember)}>
-                  <VpnKeyIcon sx={{ fontSize: 18, mr: 1, color: "#1877f2" }} />
-                  <Typography fontSize={13} color="#1877f2">
-                    {selectedMember.isAdmin ? "Hủy bỏ phó nhóm" : "Bổ nhiệm phó nhóm"}
-                  </Typography>
-                </MenuItem>
-              )}
-              {/* Xóa khỏi nhóm - admin có thể kick, nhưng deputy chỉ kick được member thường */}
-              {selectedMember && selectedMember.user._id !== conversation.creator && (
-                // Deputy không thể kick deputy khác
-                (!selectedMember.isAdmin || isCreator) && (
-                  <MenuItem
-                    onClick={() => selectedMember && handleRemoveMember(selectedMember)}
+              <Collapse in={membersExpanded}>
+                <Box sx={{ px: 1, pb: 1 }}>
+                  {/* Member count — click opens full member list */}
+                  <Box
+                    onClick={() => setMemberListView(true)}
+                    sx={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 1.5,
+                      px: 1,
+                      py: 0.75,
+                      borderRadius: 1,
+                      cursor: "pointer",
+                      "&:hover": { bgcolor: "#f0f2f5" },
+                    }}
                   >
-                    <PersonRemoveIcon sx={{ fontSize: 18, mr: 1, color: "#e41e3f" }} />
-                    <Typography fontSize={13} color="#e41e3f">
-                      Xóa khỏi nhóm
+                    <PeopleIcon sx={{ fontSize: 20, color: "#65676b" }} />
+                    <Typography fontSize={13} color="#050505" sx={{ flex: 1 }}>
+                      {activeParticipants.length} thành viên
                     </Typography>
-                  </MenuItem>
-                )
-              )}
-            </Menu>
+                    <ChevronRightIcon sx={{ fontSize: 18, color: "#65676b" }} />
+                  </Box>
 
-            <Divider sx={{ my: 1 }} />
-          </>
-        )}
+                  {/* Group invite link */}
+                  <Box
+                    sx={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 1.5,
+                      px: 1,
+                      py: 0.75,
+                      borderRadius: 1,
+                    }}
+                  >
+                    <LinkIcon sx={{ fontSize: 20, color: "#65676b" }} />
+                    <Box sx={{ flex: 1, minWidth: 0 }}>
+                      <Typography fontSize={12} color="#65676b">
+                        Link tham gia nhóm
+                      </Typography>
+                      <Typography fontSize={12} color="#1877f2" noWrap>
+                        {typeof window !== "undefined"
+                          ? `${window.location.origin}/join/${conversation._id?.slice(-8)}`
+                          : `join/${conversation._id?.slice(-8)}`}
+                      </Typography>
+                    </Box>
+                    <IconButton
+                      size="small"
+                      onClick={() => {
+                        const link = `${window.location.origin}/join/${conversation._id?.slice(-8)}`;
+                        navigator.clipboard.writeText(link);
+                        toast.success("Đã sao chép link");
+                      }}
+                      sx={{ p: 0.5 }}
+                    >
+                      <ContentCopyIcon sx={{ fontSize: 16, color: "#65676b" }} />
+                    </IconButton>
+                    <IconButton
+                      size="small"
+                      onClick={() => setShareDialogOpen(true)}
+                      sx={{ p: 0.5 }}
+                    >
+                      <ShareIcon sx={{ fontSize: 16, color: "#65676b" }} />
+                    </IconButton>
+                  </Box>
+                </Box>
+              </Collapse>
+
+              <Divider sx={{ my: 1 }} />
+            </>
+          )
+        }
 
         {/* ========== Photos/Videos Section ========== */}
         <Box>
@@ -1635,169 +1785,184 @@ export default function NewChatInfoSidebar({
 
 
         {/* ========== Join Requests (Yêu cầu tham gia nhóm) ========== */}
-        {isGroup && isAdmin && conversation.settings?.requireApproval && (
-          <>
-            <Box>
-              <Box
-                sx={{
-                  px: 2,
-                  py: 1.5,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  cursor: "pointer",
-                  "&:hover": { bgcolor: "#f0f2f5" },
-                }}
-                onClick={() => setJoinRequestsExpanded(!joinRequestsExpanded)}
-              >
-                <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-                  <Typography fontSize={14} fontWeight={600} color="#050505">
-                    Yêu cầu tham gia
-                  </Typography>
-                  {(conversation.joinRequests?.length ?? 0) > 0 && (
-                    <Box
-                      sx={{
-                        bgcolor: "#e74c3c",
-                        color: "white",
-                        borderRadius: "50%",
-                        width: 20,
-                        height: 20,
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        fontSize: 11,
-                        fontWeight: 700,
-                      }}
-                    >
-                      {conversation.joinRequests?.length}
-                    </Box>
-                  )}
-                </Box>
-                {joinRequestsExpanded ? (
-                  <ExpandLessIcon sx={{ fontSize: 20, color: "#65676b" }} />
-                ) : (
-                  <ExpandMoreIcon sx={{ fontSize: 20, color: "#65676b" }} />
-                )}
-              </Box>
-              <Collapse in={joinRequestsExpanded}>
-                <Box sx={{ px: 2, pb: 1.5 }}>
-                  {(!conversation.joinRequests || conversation.joinRequests.length === 0) ? (
-                    <Typography fontSize={13} color="#9ca3af" sx={{ py: 1, textAlign: "center" }}>
-                      Không có yêu cầu nào
+        {
+          isGroup && isAdmin && conversation.settings?.requireApproval && (
+            <>
+              <Box>
+                <Box
+                  sx={{
+                    px: 2,
+                    py: 1.5,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    cursor: "pointer",
+                    "&:hover": { bgcolor: "#f0f2f5" },
+                  }}
+                  onClick={() => setJoinRequestsExpanded(!joinRequestsExpanded)}
+                >
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                    <Typography fontSize={14} fontWeight={600} color="#050505">
+                      Yêu cầu tham gia
                     </Typography>
+                    {localJoinRequests.length > 0 && (
+                      <Box
+                        sx={{
+                          bgcolor: "#e74c3c",
+                          color: "white",
+                          borderRadius: "50%",
+                          width: 20,
+                          height: 20,
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          fontSize: 11,
+                          fontWeight: 700,
+                        }}
+                      >
+                        {localJoinRequests.length}
+                      </Box>
+                    )}
+                  </Box>
+                  {joinRequestsExpanded ? (
+                    <ExpandLessIcon sx={{ fontSize: 20, color: "#65676b" }} />
                   ) : (
-                    conversation.joinRequests.map((request) => {
-                      const reqUser = request.user;
-                      const reqName = reqUser
-                        ? `${reqUser.firstName || ""} ${reqUser.lastName || ""}`.trim() || reqUser.username || "Ai đó"
-                        : "Ai đó";
-                      return (
-                        <Box
-                          key={typeof reqUser === 'object' ? reqUser._id : String(reqUser)}
-                          sx={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 1.5,
-                            py: 1,
-                            borderBottom: "1px solid #f0f2f5",
-                            "&:last-child": { borderBottom: "none" },
-                          }}
-                        >
-                          <Avatar
-                            src={typeof reqUser === 'object' ? reqUser.avatar : undefined}
-                            sx={{ width: 36, height: 36 }}
-                          />
-                          <Box sx={{ flex: 1, minWidth: 0 }}>
-                            <Typography fontSize={13} fontWeight={600} color="#050505" noWrap>
-                              {reqName}
-                            </Typography>
-                            {request.description && (
-                              <Typography fontSize={12} color="#65676b" noWrap>
-                                {request.description}
-                              </Typography>
-                            )}
-                          </Box>
-                          <Box sx={{ display: "flex", gap: 0.5 }}>
-                            <Button
-                              size="small"
-                              variant="contained"
-                              onClick={() => {
-                                if (!socketChat) return;
-                                const reqUserId = typeof reqUser === 'object' ? reqUser._id : String(reqUser);
-                                socketChat.emit(
-                                  "group:approveJoin",
-                                  {
-                                    conversationId: conversation._id,
-                                    requestUserId: reqUserId,
-                                  },
-                                  (response: { success: boolean; error?: string }) => {
-                                    if (response?.success) {
-                                      toast.success(`Đã duyệt ${reqName} vào nhóm`);
-                                    } else {
-                                      toast.error(response?.error || "Thao tác thất bại");
-                                    }
-                                  }
-                                );
-                              }}
-                              sx={{
-                                minWidth: 0,
-                                px: 1.5,
-                                py: 0.5,
-                                fontSize: 12,
-                                borderRadius: 1.5,
-                                bgcolor: "#0068ff",
-                                textTransform: "none",
-                                "&:hover": { bgcolor: "#0055d4" },
-                              }}
-                            >
-                              Duyệt
-                            </Button>
-                            <Button
-                              size="small"
-                              variant="outlined"
-                              onClick={() => {
-                                if (!socketChat) return;
-                                const reqUserId = typeof reqUser === 'object' ? reqUser._id : String(reqUser);
-                                socketChat.emit(
-                                  "group:rejectJoin",
-                                  {
-                                    conversationId: conversation._id,
-                                    requestUserId: reqUserId,
-                                  },
-                                  (response: { success: boolean; error?: string }) => {
-                                    if (response?.success) {
-                                      toast.success(`Đã từ chối ${reqName}`);
-                                    } else {
-                                      toast.error(response?.error || "Thao tác thất bại");
-                                    }
-                                  }
-                                );
-                              }}
-                              sx={{
-                                minWidth: 0,
-                                px: 1.5,
-                                py: 0.5,
-                                fontSize: 12,
-                                borderRadius: 1.5,
-                                color: "#65676b",
-                                borderColor: "#d1d5db",
-                                textTransform: "none",
-                                "&:hover": { bgcolor: "#f0f2f5", borderColor: "#c4c4c4" },
-                              }}
-                            >
-                              Từ chối
-                            </Button>
-                          </Box>
-                        </Box>
-                      );
-                    })
+                    <ExpandMoreIcon sx={{ fontSize: 20, color: "#65676b" }} />
                   )}
                 </Box>
-              </Collapse>
-            </Box>
-            <Divider sx={{ my: 1 }} />
-          </>
-        )}
+                <Collapse in={joinRequestsExpanded}>
+                  <Box sx={{ px: 2, pb: 1.5 }}>
+                    {localJoinRequests.length === 0 ? (
+                      <Typography fontSize={13} color="#9ca3af" sx={{ py: 1, textAlign: "center" }}>
+                        Không có yêu cầu nào
+                      </Typography>
+                    ) : (
+                      localJoinRequests.map((request) => {
+                        const reqUser = request.user;
+                        const reqName = reqUser
+                          ? `${reqUser.firstName || ""} ${reqUser.lastName || ""}`.trim() || reqUser.username || "Ai đó"
+                          : "Ai đó";
+                        return (
+                          <Box
+                            key={typeof reqUser === 'object' ? reqUser._id : String(reqUser)}
+                            sx={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 1.5,
+                              py: 1,
+                              borderBottom: "1px solid #f0f2f5",
+                              "&:last-child": { borderBottom: "none" },
+                            }}
+                          >
+                            <Avatar
+                              src={typeof reqUser === 'object' ? reqUser.avatar : undefined}
+                              sx={{ width: 36, height: 36 }}
+                            />
+                            <Box sx={{ flex: 1, minWidth: 0 }}>
+                              <Typography fontSize={13} fontWeight={600} color="#050505" noWrap>
+                                {reqName}
+                              </Typography>
+                              {request.description && (
+                                <Typography fontSize={12} color="#65676b" noWrap>
+                                  {request.description}
+                                </Typography>
+                              )}
+                              {request.requestedAt && (
+                                <Typography fontSize={11} color="#9ca3af">
+                                  {new Date(request.requestedAt).toLocaleDateString("vi-VN")}
+                                </Typography>
+                              )}
+                            </Box>
+                            <Box sx={{ display: "flex", gap: 0.5 }}>
+                              <Button
+                                size="small"
+                                variant="contained"
+                                onClick={() => {
+                                  if (!socketChat) return;
+                                  const reqUserId = typeof reqUser === 'object' ? reqUser._id : String(reqUser);
+                                  socketChat.emit(
+                                    "group:approveJoin",
+                                    {
+                                      conversationId: conversation._id,
+                                      requestUserId: reqUserId,
+                                    },
+                                    (response: { success: boolean; error?: string }) => {
+                                      if (response?.success) {
+                                        toast.success(`Đã duyệt ${reqName} vào nhóm`);
+                                        setLocalJoinRequests(prev => prev.filter(r => {
+                                          const uid = typeof r.user === 'object' ? r.user._id : String(r.user);
+                                          return uid !== reqUserId;
+                                        }));
+                                      } else {
+                                        toast.error(response?.error || "Thao tác thất bại");
+                                      }
+                                    }
+                                  );
+                                }}
+                                sx={{
+                                  minWidth: 0,
+                                  px: 1.5,
+                                  py: 0.5,
+                                  fontSize: 12,
+                                  borderRadius: 1.5,
+                                  bgcolor: "#0068ff",
+                                  textTransform: "none",
+                                  "&:hover": { bgcolor: "#0055d4" },
+                                }}
+                              >
+                                Duyệt
+                              </Button>
+                              <Button
+                                size="small"
+                                variant="outlined"
+                                onClick={() => {
+                                  if (!socketChat) return;
+                                  const reqUserId = typeof reqUser === 'object' ? reqUser._id : String(reqUser);
+                                  socketChat.emit(
+                                    "group:rejectJoin",
+                                    {
+                                      conversationId: conversation._id,
+                                      requestUserId: reqUserId,
+                                    },
+                                    (response: { success: boolean; error?: string }) => {
+                                      if (response?.success) {
+                                        toast.success(`Đã từ chối ${reqName}`);
+                                        setLocalJoinRequests(prev => prev.filter(r => {
+                                          const uid = typeof r.user === 'object' ? r.user._id : String(r.user);
+                                          return uid !== reqUserId;
+                                        }));
+                                      } else {
+                                        toast.error(response?.error || "Thao tác thất bại");
+                                      }
+                                    }
+                                  );
+                                }}
+                                sx={{
+                                  minWidth: 0,
+                                  px: 1.5,
+                                  py: 0.5,
+                                  fontSize: 12,
+                                  borderRadius: 1.5,
+                                  color: "#65676b",
+                                  borderColor: "#d1d5db",
+                                  textTransform: "none",
+                                  "&:hover": { bgcolor: "#f0f2f5", borderColor: "#c4c4c4" },
+                                }}
+                              >
+                                Từ chối
+                              </Button>
+                            </Box>
+                          </Box>
+                        );
+                      })
+                    )}
+                  </Box>
+                </Collapse>
+              </Box>
+              <Divider sx={{ my: 1 }} />
+            </>
+          )
+        }
 
         {/* ========== Security Settings ========== */}
         <Box>
@@ -1931,6 +2096,18 @@ export default function NewChatInfoSidebar({
           )}
         </Box>
       </Box>
+
+      {/* Share Dialog */}
+      <ShareDialog
+        open={shareDialogOpen}
+        onClose={() => setShareDialogOpen(false)}
+        shareLink={typeof window !== "undefined" ? `${window.location.origin}/join/${conversation._id?.slice(-8)}` : ""}
+        shareTitle={displayName}
+        shareDescription="Bấm vào đây để tham gia nhóm"
+        userId={userId}
+        shareAvatar={conversation.avatar}
+        isGroupLink={isGroup}
+      />
     </Box>
   );
 }

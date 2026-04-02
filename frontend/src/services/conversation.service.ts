@@ -104,6 +104,18 @@ class ConversationService {
     );
     return response.data;
   }
+
+  async getGroupByInviteLink(shortId: string) {
+    const response = await axios.get(`/conversation/join/${shortId}`);
+    return response.data;
+  }
+
+  async joinGroupByInviteLink(shortId: string, description?: string) {
+    const response = await axios.post(`/conversation/join/${shortId}`, {
+      description,
+    });
+    return response.data;
+  }
 }
 
 export const conversationService = new ConversationService();

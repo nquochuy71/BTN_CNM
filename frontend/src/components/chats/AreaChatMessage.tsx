@@ -1,5 +1,5 @@
 "use client";
-import React, { useState, useEffect, useMemo, useCallback, useRef, startTransition } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { toast } from "sonner";
 import {
     Box,
@@ -460,6 +460,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
     const [newMessage, setNewMessage] = useState("");
     const [richTextMode, setRichTextMode] = useState(false);
     const [richTextContent, setRichTextContent] = useState("");
+    const [replyMsg, setReplyMsg] = useState<MessageResponse | null>(null);
 
     // Real-time status from store
     const otherUserStatus = useMemo(() => {
@@ -548,11 +549,11 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
 
         if (!socketChat || !files || files.length === 0) return;
 
-        // Reset input so same file can be selected again
-        e.target.value = '';
-
         try {
             const fileArray = Array.from(files);
+
+            // Reset input so same file can be selected again (AFTER copying FileList)
+            e.target.value = '';
 
             // Determine message type from first file
             const firstFile = fileArray[0];
@@ -962,27 +963,27 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         socketChat.on("message:pinned", handleMessagePinned);
         socketChat.on("message:unpinned", handleMessageUnpinned);
 
-        // Poll update handler — surgical: only clone the page containing the target message
+        // Poll update handler — update poll data in-place (position already handled by optimistic update)
         const handlePollUpdated = (updatedMessage: MessageResponse) => {
             if (updatedMessage.conversationId?.toString() !== selectedConversation._id) return;
-            startTransition(() => {
-                queryClient.setQueryData<InfiniteData<MessagesResponse>>(
-                    [QUERY_KEYS.CHATS, selectedConversation._id],
-                    (old) => {
-                        if (!old) return old;
-                        const pageIdx = old.pages.findIndex(p => p.data.some(m => m._id === updatedMessage._id));
-                        if (pageIdx === -1) return old;
-                        const newPages = [...old.pages];
-                        newPages[pageIdx] = {
-                            ...newPages[pageIdx],
-                            data: newPages[pageIdx].data.map(msg =>
-                                msg._id === updatedMessage._id ? updatedMessage : msg
-                            ),
-                        };
-                        return { ...old, pages: newPages };
-                    }
-                );
-            });
+            queryClient.setQueryData<InfiniteData<MessagesResponse>>(
+                [QUERY_KEYS.CHATS, selectedConversation._id],
+                (old) => {
+                    if (!old) return old;
+                    const pageIdx = old.pages.findIndex(p => p.data.some(m => m._id === updatedMessage._id));
+                    if (pageIdx === -1) return old;
+                    const newPages = [...old.pages];
+                    newPages[pageIdx] = {
+                        ...newPages[pageIdx],
+                        data: newPages[pageIdx].data.map(msg =>
+                            msg._id === updatedMessage._id
+                                ? { ...updatedMessage, createdAt: msg.createdAt }
+                                : msg
+                        ),
+                    };
+                    return { ...old, pages: newPages };
+                }
+            );
         };
         socketChat.on("poll:updated", handlePollUpdated);
 
@@ -1056,29 +1057,35 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         if (richTextMode) {
             const stripped = richTextContent.replace(/<[^>]*>/g, '').trim();
             if (stripped && socketChat) {
+                const currentReplyMsg = replyMsg;
                 const payload: SendMessagePayload = {
                     conversationId: selectedConversation._id,
                     senderId: userId,
                     type: 'TEXT',
                     content: richTextContent,
+                    replyTo: currentReplyMsg?._id,
                 };
                 addOptimisticMessage(richTextContent);
                 socketChat.emit("message", payload);
                 setRichTextContent("");
+                setReplyMsg(null);
             }
             return;
         }
 
         if (newMessage.trim() && socketChat) {
+            const currentReplyMsg = replyMsg;
             const payload: SendMessagePayload = {
                 conversationId: selectedConversation._id,
                 senderId: userId,
                 type: 'TEXT',
                 content: newMessage,
+                replyTo: currentReplyMsg?._id,
             };
             addOptimisticMessage(newMessage);
             socketChat.emit("message", payload);
             setNewMessage("");
+            setReplyMsg(null);
         }
     };
 
@@ -1093,6 +1100,14 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         setMenuAnchor({ element: null, message: null });
         setMenuOpenTime(0);
     };
+
+    const handleReply = useCallback((message: MessageResponse) => {
+        setReplyMsg(message);
+    }, []);
+
+    const handleCancelReply = useCallback(() => {
+        setReplyMsg(null);
+    }, []);
 
     const handleOpenRecallModal = () => {
         if (menuAnchor.message) {
@@ -1968,7 +1983,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                     }
                                                                     if (!socketChat) return;
 
-                                                                    // Optimistic update: surgical — only clone the page containing this message
+                                                                    // Optimistic update: move poll to latest position
                                                                     queryClient.setQueryData<InfiniteData<MessagesResponse>>(
                                                                         [QUERY_KEYS.CHATS, selectedConversation._id],
                                                                         (oldData) => {
@@ -1976,27 +1991,36 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                             const pageIdx = oldData.pages.findIndex(p => p.data.some(m => m._id === message._id));
                                                                             if (pageIdx === -1) return oldData;
                                                                             const newPages = [...oldData.pages];
+                                                                            // Build updated message with toggled vote
+                                                                            const originalMsg = newPages[pageIdx].data.find(m => m._id === message._id);
+                                                                            if (!originalMsg || !originalMsg.pollData) return oldData;
+                                                                            const updatedMsg = {
+                                                                                ...originalMsg,
+                                                                                createdAt: new Date(),
+                                                                                pollData: {
+                                                                                    ...originalMsg.pollData,
+                                                                                    options: originalMsg.pollData.options.map(o => {
+                                                                                        if (o.id !== option.id) return o;
+                                                                                        const alreadyVoted = o.voters?.some((v: string) => v === userId || v?.toString() === userId);
+                                                                                        return {
+                                                                                            ...o,
+                                                                                            voters: alreadyVoted
+                                                                                                ? (o.voters || []).filter((v: string) => v !== userId && v?.toString() !== userId)
+                                                                                                : [...(o.voters || []), userId],
+                                                                                        };
+                                                                                    }),
+                                                                                },
+                                                                            };
+                                                                            // Remove from original page
                                                                             newPages[pageIdx] = {
                                                                                 ...newPages[pageIdx],
-                                                                                data: newPages[pageIdx].data.map(m => {
-                                                                                    if (m._id !== message._id || !m.pollData) return m;
-                                                                                    return {
-                                                                                        ...m,
-                                                                                        pollData: {
-                                                                                            ...m.pollData,
-                                                                                            options: m.pollData.options.map(o => {
-                                                                                                if (o.id !== option.id) return o;
-                                                                                                const alreadyVoted = o.voters?.some((v: string) => v === userId || v?.toString() === userId);
-                                                                                                return {
-                                                                                                    ...o,
-                                                                                                    voters: alreadyVoted
-                                                                                                        ? (o.voters || []).filter((v: string) => v !== userId && v?.toString() !== userId)
-                                                                                                        : [...(o.voters || []), userId],
-                                                                                                };
-                                                                                            }),
-                                                                                        },
-                                                                                    };
-                                                                                }),
+                                                                                data: newPages[pageIdx].data.filter(m => m._id !== message._id),
+                                                                            };
+                                                                            // Add to last page (latest)
+                                                                            const lastIdx = newPages.length - 1;
+                                                                            newPages[lastIdx] = {
+                                                                                ...newPages[lastIdx],
+                                                                                data: [...newPages[lastIdx].data, updatedMsg],
                                                                             };
                                                                             return { ...oldData, pages: newPages };
                                                                         }
@@ -2225,7 +2249,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                         >
                                                             <MoreVertIcon sx={{ fontSize: 16 }} />
                                                         </IconButton>
-                                                        <IconButton size="small" sx={{ p: 0.5, color: '#7589a3', '&:hover': { color: '#0068ff' } }}>
+                                                        <IconButton size="small" onClick={() => handleReply(message)} sx={{ p: 0.5, color: '#7589a3', '&:hover': { color: '#0068ff' } }}>
                                                             <ReplyIcon sx={{ fontSize: 16 }} />
                                                         </IconButton>
                                                         <IconButton
@@ -2309,6 +2333,41 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                             </Typography>
                                                         );
                                                     })()}
+                                                    {/* Reply-to preview */}
+                                                    {message.replyTo && typeof message.replyTo === 'object' && message.replyTo.content !== undefined && (
+                                                        <Box
+                                                            sx={{
+                                                                bgcolor: isOwn ? '#d0e4ff' : '#f0f2f5',
+                                                                borderRadius: '12px 12px 4px 4px',
+                                                                px: 1.5,
+                                                                py: 0.75,
+                                                                mb: -0.5,
+                                                                borderLeft: '3px solid #0068ff',
+                                                                maxWidth: 300,
+                                                                cursor: 'pointer',
+                                                            }}
+                                                        >
+                                                            <Typography fontSize={11} color="#0068ff" fontWeight={600} noWrap>
+                                                                {(() => {
+                                                                    const reply = message.replyTo;
+                                                                    const replySenderId = typeof reply.senderId === 'object' ? reply.senderId?._id : reply.senderId;
+                                                                    if (replySenderId?.toString() === userId) return 'Chính mình';
+                                                                    const sender = selectedConversation.participants?.find(p => p.user._id === replySenderId?.toString());
+                                                                    return sender ? `${sender.user.firstName || ''} ${sender.user.lastName || ''}`.trim() || sender.user.username : 'Ai đó';
+                                                                })()}
+                                                            </Typography>
+                                                            <Typography fontSize={11} color="#65676b" noWrap>
+                                                                {(() => {
+                                                                    const reply = message.replyTo;
+                                                                    if (reply.type === 'IMAGE') return '📷 Hình ảnh';
+                                                                    if (reply.type === 'VIDEO') return '🎬 Video';
+                                                                    if (reply.type === 'FILE') return '📎 File';
+                                                                    if (reply.type === 'POLL') return '📊 Bình chọn';
+                                                                    return (reply.content || '').replace(/<[^>]*>/g, '').slice(0, 60);
+                                                                })()}
+                                                            </Typography>
+                                                        </Box>
+                                                    )}
                                                     {message.type === 'EMOJI' ? (
                                                         // EMOJI type - display emoji only, no bubble
                                                         <Box
@@ -2351,10 +2410,13 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                         <Box
                                                             sx={{
                                                                 display: 'grid',
-                                                                gridTemplateColumns: 'repeat(2, 1fr)',
+                                                                gridTemplateColumns: message.attachments.length === 1 ? '1fr' : 'repeat(2, 1fr)',
                                                                 gap: 0.5,
-                                                                maxWidth: 360,
+                                                                maxWidth: message.attachments.length === 1 ? 280 : 360,
+                                                                width: '100%',
                                                                 position: 'relative',
+                                                                overflow: 'hidden',
+                                                                borderRadius: 2,
                                                             }}
                                                         >
                                                             {/* Upload loading overlay */}
@@ -2392,7 +2454,6 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                         }}
                                                                         sx={{
                                                                             position: 'relative',
-                                                                            maxWidth: 180,
                                                                             borderRadius: 2,
                                                                             overflow: 'hidden',
                                                                             border: '1px solid rgba(0,0,0,0.08)',
@@ -2405,7 +2466,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                         <Image
                                                                             src={att.url}
                                                                             alt={att.fileName}
-                                                                            style={{ width: '100%', aspectRatio: '1 / 1', objectFit: 'cover' }}
+                                                                            style={{ width: '100%', height: '100%', aspectRatio: '1 / 1', objectFit: 'cover', display: 'block' }}
                                                                             width={200}
                                                                             height={200}
                                                                         />
@@ -3066,6 +3127,38 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                     </Typography>
                                 </Box>
                                 <IconButton size="small" onClick={handleCancelEdit}>
+                                    <CloseIcon sx={{ fontSize: 16, color: '#5b6b7a' }} />
+                                </IconButton>
+                            </Box>
+                        )}
+
+                        {/* Reply preview bar */}
+                        {replyMsg && !editingMessageId && (
+                            <Box sx={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                bgcolor: '#f0f2f5',
+                                borderRadius: 2,
+                                px: 2,
+                                py: 1,
+                                mb: 1,
+                                borderLeft: '3px solid #0068ff',
+                            }}>
+                                <Box sx={{ flex: 1, minWidth: 0 }}>
+                                    <Typography fontSize={12} color="#0068ff" fontWeight={600}>
+                                        Trả lời {(() => {
+                                            const senderId = typeof replyMsg.senderId === 'object' ? replyMsg.senderId._id : replyMsg.senderId;
+                                            if (senderId === userId) return 'chính mình';
+                                            const sender = selectedConversation.participants?.find(p => p.user._id === senderId?.toString());
+                                            return sender ? `${sender.user.firstName || ''} ${sender.user.lastName || ''}`.trim() || sender.user.username : '';
+                                        })()}
+                                    </Typography>
+                                    <Typography fontSize={12} color="#65676b" noWrap>
+                                        {replyMsg.type === 'IMAGE' ? '📷 Hình ảnh' : replyMsg.type === 'VIDEO' ? '🎬 Video' : replyMsg.type === 'FILE' ? '📎 File' : replyMsg.type === 'POLL' ? '📊 Bình chọn' : (replyMsg.content?.replace(/<[^>]*>/g, '').slice(0, 80) || '')}
+                                    </Typography>
+                                </Box>
+                                <IconButton size="small" onClick={handleCancelReply}>
                                     <CloseIcon sx={{ fontSize: 16, color: '#5b6b7a' }} />
                                 </IconButton>
                             </Box>

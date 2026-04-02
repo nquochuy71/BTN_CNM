@@ -1,5 +1,5 @@
 "use client";
-import React from "react";
+import React, { useState } from "react";
 import { Box, Avatar, IconButton, Tooltip } from "@mui/material";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useRouter } from "next/navigation";
@@ -10,6 +10,7 @@ import { AiOutlineCloud } from "react-icons/ai";
 import { PiFolderSimple } from "react-icons/pi";
 import { BsBriefcase } from "react-icons/bs";
 import { FiSettings } from "react-icons/fi";
+import SettingsDialog from "./SettingsDialog";
 
 export type SidebarMode = "chat" | "contacts";
 
@@ -21,6 +22,7 @@ interface LeftNavigationSidebarProps {
 export default function LeftNavigationSidebar({ mode = "chat", onModeChange }: LeftNavigationSidebarProps) {
     const { user } = useAuthStore();
     const router = useRouter();
+    const [settingsOpen, setSettingsOpen] = useState(false);
 
     const getInitials = (name?: string) => {
         if (!name) return "U";
@@ -194,11 +196,13 @@ export default function LeftNavigationSidebar({ mode = "chat", onModeChange }: L
                 </Tooltip>
 
                 <Tooltip title="Cài đặt" placement="right">
-                    <IconButton onClick={() => router.push("/settings")} sx={bottomIconSx}>
+                    <IconButton onClick={() => setSettingsOpen(true)} sx={bottomIconSx}>
                         <FiSettings size={22} />
                     </IconButton>
                 </Tooltip>
             </Box>
+
+            <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
         </Box>
     );
 }

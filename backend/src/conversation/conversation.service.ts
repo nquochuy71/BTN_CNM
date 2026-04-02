@@ -615,6 +615,53 @@ export class ConversationService {
     return { ...updated.toObject(), changedSettings };
   }
 
+  // Tìm conversation bằng shortId (8 ký tự cuối của _id)
+  async findByShortId(shortId: string): Promise<any> {
+    const conversations = await this.conversationModel
+      .find({ type: 'GROUP' })
+      .populate('participants.user', 'firstName lastName username avatar')
+      .lean()
+      .exec();
+
+    const match = conversations.find((c) => c._id.toString().slice(-8) === shortId);
+
+    if (!match) {
+      throw new NotFoundException('Không tìm thấy nhóm');
+    }
+
+    return match;
+  }
+
+  // Tham gia nhóm qua link mời
+  async joinGroupByLink(shortId: string, userId: string, description?: string) {
+    const conversation = await this.findByShortId(shortId);
+    const conversationId = conversation._id.toString();
+
+    // Kiểm tra đã là thành viên chưa
+    const existingMember = conversation.participants.find(
+      (p: any) => p.user._id?.toString() === userId && !p.kickedAt && !p.leftAt
+    );
+    if (existingMember) {
+      throw new BadRequestException('Bạn đã là thành viên của nhóm');
+    }
+
+    // Nếu cần duyệt → tạo yêu cầu
+    if (conversation.settings?.requireApproval) {
+      return {
+        requireApproval: true,
+        result: await this.requestJoinGroup(
+          conversationId,
+          userId,
+          description || 'Tham gia qua link nhóm'
+        ),
+      };
+    }
+
+    // Thêm trực tiếp
+    const updated = await this.addMember(conversationId, userId, userId);
+    return { requireApproval: false, result: updated };
+  }
+
   // Gửi yêu cầu tham gia nhóm
   async requestJoinGroup(conversationId: string, userId: string, description?: string) {
     const conversation = await this.conversationModel.findById(conversationId);

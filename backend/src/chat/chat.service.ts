@@ -60,6 +60,7 @@ export class ChatService {
         .find(query)
         .sort({ createdAt: -1 }) // Newest first for pagination
         .limit(limit)
+        .populate('replyTo', 'content type senderId attachments createdAt')
         .lean(),
       this.messageModel.countDocuments({
         $or: [{ conversationId: objectId }, { conversationId: conversationId }],

@@ -285,10 +285,36 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         userId
       );
 
+      // Populate replyTo if present
+      let populatedReplyTo:
+        | {
+            _id: Types.ObjectId;
+            content: string;
+            type: string;
+            senderId: Types.ObjectId;
+            attachments: any;
+            createdAt: Date;
+          }
+        | undefined = undefined;
+      if (savedMessage.replyTo) {
+        const replyMessage = await this.chatService.findOne(savedMessage.replyTo.toString());
+        if (replyMessage) {
+          populatedReplyTo = {
+            _id: replyMessage._id,
+            content: replyMessage.content,
+            type: replyMessage.type,
+            senderId: replyMessage.senderId,
+            attachments: replyMessage?.attachments as any,
+            createdAt: replyMessage.createdAt,
+          };
+        }
+      }
+
       const messageToEmit = {
         ...savedMessage.toObject(),
         conversationId: data.conversationId.toString(),
         _unreadCount: updatedUnreadCount?.unreadCount,
+        ...(populatedReplyTo ? { replyTo: populatedReplyTo } : {}),
       };
 
       // Only emit to active participants
