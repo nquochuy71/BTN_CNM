@@ -1871,7 +1871,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       const populated = await this.messageModel.findById(saved._id).lean().exec();
 
       // Broadcast to conversation room
-      this.server.to(data.conversationId).emit('message:new', populated);
+      this.server.to(`room:${data.conversationId}`).emit('message:new', populated);
 
       // Update conversation lastMessage
       await this.conversationService.updateLastMessage(data.conversationId, saved._id.toString());
@@ -1933,7 +1933,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       const updated = await this.messageModel.findById(data.messageId).lean().exec();
 
       // Broadcast updated poll to room
-      this.server.to(data.conversationId).emit('poll:updated', updated);
+      this.server.to(`room:${data.conversationId}`).emit('poll:updated', updated);
 
       return { success: true, message: updated };
     } catch (error) {

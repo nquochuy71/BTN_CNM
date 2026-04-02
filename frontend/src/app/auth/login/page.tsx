@@ -59,7 +59,17 @@ export default function LoginPage() {
     }
   }, []);
 
-  const handleLoginSuccess = useCallback((data: LoginResponseData) => {
+  const handleLoginSuccess = useCallback(async (data: LoginResponseData) => {
+    // Save cookies via Next.js API route (sessionId is httpOnly)
+    await fetch("/api/auth/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sessionId: data.sessionId,
+        accessToken: data.access_token,
+      }),
+    });
+
     const userData = {
       id: data.payload?._id || data.sessionId,
       username: data.payload?.username,

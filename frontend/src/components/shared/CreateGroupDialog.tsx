@@ -387,7 +387,7 @@ export default function CreateGroupDialog({
                         boxShadow: "none",
                     }}
                 >
-                    {isCreating ? "Đang tạo..." : "Tạo nhóm"}
+                    {isCreating ? <><CircularProgress size={16} sx={{ color: "white", mr: 1 }} />Đang tạo...</> : "Tạo nhóm"}
                 </Button>
             </DialogActions>
         </Dialog>

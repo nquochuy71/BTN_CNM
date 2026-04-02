@@ -306,7 +306,7 @@ export default function AddMemberDialog({
                         boxShadow: "none",
                     }}
                 >
-                    {isAdding ? "Đang thêm..." : `Thêm ${selectedFriends.length} người`}
+                    {isAdding ? <><CircularProgress size={16} sx={{ color: "white", mr: 1 }} />Đang thêm...</> : `Thêm ${selectedFriends.length} người`}
                 </Button>
             </DialogActions>
         </Dialog>

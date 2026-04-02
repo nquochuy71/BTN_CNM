@@ -351,7 +351,7 @@ export default function NewChatInfoSidebar({
   // Listen for avatar update socket events
   useEffect(() => {
     if (!socketChat) return;
-    const handleAvatarUpdated = (data: { conversation: any; updatedBy: string }) => {
+    const handleAvatarUpdated = (data: { conversation: { _id: string; avatar?: string }; updatedBy: string }) => {
       if (String(data.conversation?._id) === conversation._id) {
         setLocalAvatar(data.conversation.avatar);
       }
@@ -452,7 +452,7 @@ export default function NewChatInfoSidebar({
     socketChat.emit(
       "conversation:name",
       { conversationId: conversation._id, name: editedName.trim() },
-      (response: any) => {
+      (response: { success: boolean; error?: string }) => {
         setIsSavingName(false);
         setEditingName(false);
         if (response?.success) {
@@ -485,7 +485,7 @@ export default function NewChatInfoSidebar({
       socketChat.emit(
         "conversation:avatar",
         { conversationId: conversation._id, avatar: uploadResult.url },
-        (response: any) => {
+        (response: { success: boolean; error?: string }) => {
           console.log("Socket response:", response);
           setIsUploadingAvatar(false);
           if (response?.success) {
@@ -524,7 +524,7 @@ export default function NewChatInfoSidebar({
     socketChat.emit(
       "conversation:member:remove",
       { conversationId: conversation._id, targetUserId: member.user._id },
-      (response: any) => {
+      (response: { success: boolean; error?: string }) => {
         if (response?.success) {
           toast.success(
             `Đã xóa ${member.user.firstName || member.user.username} khỏi nhóm`
@@ -549,7 +549,7 @@ export default function NewChatInfoSidebar({
     socketChat.emit(
       "conversation:admin",
       { conversationId: conversation._id, targetUserId: member.user._id, isAdmin: !member.isAdmin },
-      (response: any) => {
+      (response: { success: boolean; error?: string }) => {
         if (response?.success) {
           toast.success(member.isAdmin ? "Đã hủy bỏ phó nhóm" : "Đã bổ nhiệm làm phó nhóm");
         } else {
@@ -1516,7 +1516,7 @@ export default function NewChatInfoSidebar({
                           conversationId: conversation._id,
                           settings: { onlyAdminCanChat: e.target.checked },
                         },
-                        (response: any) => {
+                        (response: { success: boolean; error?: string }) => {
                           setSettingsLoading(false);
                           if (response?.success) {
                             toast.success(
@@ -1556,7 +1556,7 @@ export default function NewChatInfoSidebar({
                           conversationId: conversation._id,
                           settings: { allowMembersToAdd: e.target.checked },
                         },
-                        (response: any) => {
+                        (response: { success: boolean; error?: string }) => {
                           setSettingsLoading(false);
                           if (response?.success) {
                             toast.success(
@@ -1596,7 +1596,7 @@ export default function NewChatInfoSidebar({
                           conversationId: conversation._id,
                           settings: { requireApproval: e.target.checked },
                         },
-                        (response: any) => {
+                        (response: { success: boolean; error?: string }) => {
                           setSettingsLoading(false);
                           if (response?.success) {
                             toast.success(
@@ -1714,7 +1714,7 @@ export default function NewChatInfoSidebar({
                                     conversationId: conversation._id,
                                     requestUserId: reqUserId,
                                   },
-                                  (response: any) => {
+                                  (response: { success: boolean; error?: string }) => {
                                     if (response?.success) {
                                       toast.success(`Đã duyệt ${reqName} vào nhóm`);
                                     } else {
@@ -1748,7 +1748,7 @@ export default function NewChatInfoSidebar({
                                     conversationId: conversation._id,
                                     requestUserId: reqUserId,
                                   },
-                                  (response: any) => {
+                                  (response: { success: boolean; error?: string }) => {
                                     if (response?.success) {
                                       toast.success(`Đã từ chối ${reqName}`);
                                     } else {

@@ -68,6 +68,17 @@ export default function SigninPage() {
 
       if (response.data) {
         const data = response.data;
+
+        // Save cookies via Next.js API route (sessionId is httpOnly)
+        await fetch("/api/auth/session", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sessionId: data.sessionId,
+            accessToken: data.access_token,
+          }),
+        });
+
         setAccessToken(data.access_token);
         setSessionId(data.sessionId);
         setUser({

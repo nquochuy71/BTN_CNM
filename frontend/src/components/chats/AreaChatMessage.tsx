@@ -380,11 +380,13 @@ export enum MessageType {
     IMAGE = 'IMAGE',
     VIDEO = 'VIDEO',
     FILE = 'FILE',
-    SYSTEM = 'SYSTEM', // Thông báo hệ thống (vd: X đã tham gia nhóm)
-    POST = 'POST', // Bài viết được chia sẻ
-    STORY_REPLY = 'STORY_REPLY', // Trả lời story
-    CHATBOT = 'CHATBOT', // Tin nhắn từ AI chatbot
-    CALL = 'CALL', // Cuộc gọi video/audio
+    SYSTEM = 'SYSTEM',
+    POST = 'POST',
+    STORY_REPLY = 'STORY_REPLY',
+    CHATBOT = 'CHATBOT',
+    CALL = 'CALL',
+    POLL = 'POLL',
+    EMOJI = 'EMOJI',
 }
 
 export enum CallStatus {
@@ -401,7 +403,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
     userAvatar: string,
     onVideoCall: () => void;
     onVoiceCall?: () => void;
-    onConversationUpdate?: (conversation: any) => void;
+    onConversationUpdate?: (conversation: ConversationResponseData) => void;
 }) {
     const { socketChat } = useSocket();
     const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
@@ -751,7 +753,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
 
         const handleNewMessage = (msg: MessageResponse) => {
             // Only add if message belongs to this conversation
-            if (msg.conversationId !== selectedConversation._id) return;
+            if (msg.conversationId?.toString() !== selectedConversation._id) return;
 
             // Mark conversation as read immediately when receiving new message in active conversation
             socketChat.emit("conversation:markRead", { conversationId: selectedConversation._id });
@@ -1122,7 +1124,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
         const event = isPinned ? 'conversation:unpin' : 'conversation:pin';
         const successMessage = isPinned ? 'Đã bỏ ghim hội thoại' : 'Đã ghim hội thoại';
 
-        socketChat.emit(event, { conversationId: selectedConversation._id }, (response: { success: boolean; error?: string; conversation?: any }) => {
+        socketChat.emit(event, { conversationId: selectedConversation._id }, (response: { success: boolean; error?: string; conversation?: ConversationResponseData }) => {
             if (response.success) {
                 toast.success(successMessage);
             } else {
@@ -1401,7 +1403,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                 >
                                     <PeopleIcon sx={{ fontSize: 14, color: "#7589a3" }} />
                                     <Typography variant="body2" fontSize={12} color="#7589a3">
-                                        {selectedConversation.participants.filter((p: any) => !p.kickedAt && !p.leftAt).length} thành viên
+                                        {selectedConversation.participants.filter((p: { kickedAt?: Date; leftAt?: Date }) => !p.kickedAt && !p.leftAt).length} thành viên
                                     </Typography>
                                 </Box>
                             ) : selectedConversation.fullName === 'My Document' ? (
@@ -1643,8 +1645,8 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                             }}
                             itemContent={(index, message) => {
                                 const actualIndex = index - firstItemIndex;
-                                const isOwn = message.senderId === userId;
-                                const showAvatar = actualIndex === 0 || (allMessages[actualIndex - 1]?.senderId !== message.senderId);
+                                const isOwn = message.senderId?.toString() === userId;
+                                const showAvatar = actualIndex === 0 || (allMessages[actualIndex - 1]?.senderId?.toString() !== message.senderId?.toString());
 
                                 // SYSTEM message - centered giống Zalo
                                 if (message.type === 'SYSTEM') {
