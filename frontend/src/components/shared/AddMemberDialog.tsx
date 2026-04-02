@@ -150,7 +150,7 @@ export default function AddMemberDialog({
                 </IconButton>
             </DialogTitle>
 
-            <DialogContent sx={{ px: 3, pt: 2, pb: 0, flex: 1, overflow: "hidden", display: "flex", flexDirection: "column" }}>
+            <DialogContent sx={{ px: 3, pt: 2.5, pb: 0, flex: 1, overflow: "hidden", display: "flex", flexDirection: "column" }}>
                 {/* Search */}
                 <Box
                     sx={{
@@ -268,7 +268,7 @@ export default function AddMemberDialog({
             <DialogActions
                 sx={{
                     px: 3,
-                    py: 2,
+                    py: 1.5,
                     borderTop: "1px solid #e4e6eb",
                     gap: 1,
                 }}
@@ -279,12 +279,13 @@ export default function AddMemberDialog({
                         color: "#081c36",
                         textTransform: "none",
                         fontWeight: 600,
-                        fontSize: 14,
-                        borderRadius: 2,
-                        px: 3,
-                        py: 1,
+                        fontSize: 13,
+                        borderRadius: 1.5,
+                        px: 2,
+                        py: 0.6,
                         bgcolor: "#e4e6eb",
                         "&:hover": { bgcolor: "#d1d5db" },
+                        minHeight: 0,
                     }}
                 >
                     Hủy
@@ -299,14 +300,15 @@ export default function AddMemberDialog({
                         "&:disabled": { bgcolor: "#e4e6eb", color: "#bcc0c4" },
                         textTransform: "none",
                         fontWeight: 600,
-                        fontSize: 14,
-                        borderRadius: 2,
-                        px: 3,
-                        py: 1,
+                        fontSize: 13,
+                        borderRadius: 1.5,
+                        px: 2,
+                        py: 0.6,
                         boxShadow: "none",
+                        minHeight: 0,
                     }}
                 >
-                    {isAdding ? <><CircularProgress size={16} sx={{ color: "white", mr: 1 }} />Đang thêm...</> : `Thêm ${selectedFriends.length} người`}
+                    {isAdding ? <><CircularProgress size={14} sx={{ color: "white", mr: 0.5 }} />Đang thêm...</> : `Thêm ${selectedFriends.length} người`}
                 </Button>
             </DialogActions>
         </Dialog>

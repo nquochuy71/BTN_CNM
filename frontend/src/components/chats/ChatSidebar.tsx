@@ -444,7 +444,7 @@ export default function ChatSidebar({
             }}
         >
             {/* Header: ô tìm kiếm + 2 icon giống Zalo */}
-            <Box sx={{ p: 2, borderBottom: '1px solid #e4e6eb' }}>
+            <Box sx={{ px: 2, pt: 2, pb: 1.5, borderBottom: '1px solid #e4e6eb' }}>
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                     <TextField
                         fullWidth
@@ -792,9 +792,24 @@ export default function ChatSidebar({
                                                         fontWeight: unreadForUser ? 600 : 400,
                                                     }}
                                                 >
-                                                    {conversation.lastMessage
-                                                        ? `${conversation.lastMessage.senderId === user?.id ? 'Bạn: ' : ''}${conversation.lastMessage.content}`
-                                                        : 'Bắt đầu cuộc trò chuyện mới'}
+                                                    {(() => {
+                                                        const lastMsg = conversation.lastMessage;
+                                                        if (!lastMsg) return 'Bắt đầu cuộc trò chuyện mới';
+                                                        const prefix = lastMsg.senderId === user?.id ? 'Bạn: ' : '';
+                                                        switch (lastMsg.type) {
+                                                            case 'IMAGE': return `${prefix}đã gửi một ảnh`;
+                                                            case 'VIDEO': return `${prefix}đã gửi một video`;
+                                                            case 'FILE': return `${prefix}đã gửi một tệp`;
+                                                            case 'POLL': return `${prefix}đã tạo bình chọn`;
+                                                            case 'POST': return `${prefix}đã chia sẻ bài viết`;
+                                                            case 'CALL': return `${prefix}Cuộc gọi`;
+                                                            case 'STORY_REPLY': return `${prefix}đã trả lời story`;
+                                                            case 'SYSTEM': return lastMsg.content || 'Thông báo hệ thống';
+                                                            case 'EMOJI': return `${prefix}${lastMsg.content || '👍'}`;
+                                                            case 'CHATBOT': return `AI: ${(lastMsg.content || '').substring(0, 50)}`;
+                                                            default: return `${prefix}${lastMsg.content || ''}`;
+                                                        }
+                                                    })()}
                                                 </Typography>
                                                 <Typography
                                                     component="span"

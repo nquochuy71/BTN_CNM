@@ -801,13 +801,7 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                     return { ...oldData, pages: newPages };
                 }
             );
-            // Scroll to bottom when new message
-            setTimeout(() => {
-                virtuosoRef.current?.scrollToIndex({
-                    index: 'LAST',
-                    behavior: 'smooth',
-                });
-            }, 100);
+            // followOutput handles auto-scroll when user is at bottom
         };
 
         // Listen for quick reaction updates
@@ -1334,6 +1328,39 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                 content: quickReaction,
                 emojiSize: finalSize,
             };
+
+            // Optimistic update: show emoji immediately
+            const tempMsg: MessageResponse = {
+                _id: `temp_${Date.now()}`,
+                conversationId: selectedConversation._id as unknown as import("mongoose").Types.ObjectId,
+                senderId: userId as unknown as import("mongoose").Types.ObjectId,
+                type: 'EMOJI',
+                content: quickReaction,
+                emojiSize: finalSize,
+                createdAt: new Date(),
+            };
+            queryClient.setQueryData<InfiniteData<MessagesResponse>>(
+                [QUERY_KEYS.CHATS, selectedConversation._id],
+                (oldData) => {
+                    if (!oldData) {
+                        return {
+                            pages: [{ data: [tempMsg], pagination: { page: 1, limit: 15, total: 1, hasMore: false } }],
+                            pageParams: [undefined],
+                        };
+                    }
+                    const newPages = [...oldData.pages];
+                    const lastIndex = newPages.length - 1;
+                    newPages[lastIndex] = {
+                        ...newPages[lastIndex],
+                        data: [...newPages[lastIndex].data, tempMsg],
+                    };
+                    return { ...oldData, pages: newPages };
+                }
+            );
+            setTimeout(() => {
+                virtuosoRef.current?.scrollToIndex({ index: 'LAST', behavior: 'smooth' });
+            }, 50);
+
             socketChat.emit("message", payload);
         }
 
@@ -1686,7 +1713,8 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                             data={allMessages}
                             firstItemIndex={firstItemIndex}
                             initialTopMostItemIndex={allMessages.length - 1}
-                            followOutput="smooth"
+                            followOutput={(isAtBottom: boolean) => isAtBottom ? 'smooth' : false}
+                            overscan={200}
                             startReached={handleStartReached}
                             components={{
                                 Header,
@@ -1811,7 +1839,18 @@ export default function AreaChatMessages({ selectedConversation, userId, userFul
                                 }
 
                                 // POLL message - bình chọn
-                                if (message.type === 'POLL' && message.pollData) {
+                                if (message.type === 'POLL' || message.type === MessageType.POLL) {
+                                    if (!message.pollData) {
+                                        // Poll data not loaded — show placeholder
+                                        return (
+                                            <Box key={message._id} sx={{ display: "flex", justifyContent: isOwn ? "flex-end" : "flex-start", px: 2, py: 0.5 }}>
+                                                <Box sx={{ bgcolor: "white", borderRadius: 3, p: 2, maxWidth: 320, boxShadow: "0 1px 2px rgba(0,0,0,0.08)" }}>
+                                                    <Typography fontSize={12} color="#0068ff" fontWeight={700}>📊 BÌNH CHỌN</Typography>
+                                                    <Typography fontSize={13} color="#65676b" sx={{ mt: 0.5 }}>Đang tải bình chọn...</Typography>
+                                                </Box>
+                                            </Box>
+                                        );
+                                    }
                                     const poll = message.pollData;
                                     const totalVotes = poll.options.reduce((sum, opt) => sum + (opt.voters?.length || 0), 0);
                                     const isClosed = poll.closedAt ? new Date(poll.closedAt) < new Date() : false;
