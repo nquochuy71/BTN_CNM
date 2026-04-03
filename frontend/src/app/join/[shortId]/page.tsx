@@ -5,7 +5,7 @@ export function generateStaticParams() {
     return [];
 }
 
-export const dynamicParams = false;
+export const dynamicParams = true;
 
 export default function JoinGroupPage() {
     return <JoinGroupClient />;

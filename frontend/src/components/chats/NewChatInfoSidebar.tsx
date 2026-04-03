@@ -998,7 +998,12 @@ export default function NewChatInfoSidebar({
               {localAvatar ? (
                 <Avatar
                   src={localAvatar}
-                  sx={{ width: 80, height: 80, bgcolor: "#e4e6eb" }}
+                  sx={{ width: 80, height: 80, bgcolor: "#e4e6eb", cursor: "pointer" }}
+                  onClick={() => {
+                    setLbSlides([{ src: localAvatar }]);
+                    setLbIndex(0);
+                    setLbOpen(true);
+                  }}
                 />
               ) : conversation.participants && conversation.participants.length > 0 ? (
                 <GroupAvatarComposite participants={conversation.participants} size={80} />
@@ -1039,7 +1044,14 @@ export default function NewChatInfoSidebar({
           ) : (
             <Avatar
               src={localAvatar}
-              sx={{ width: 80, height: 80, bgcolor: "#e4e6eb", mb: 2 }}
+              sx={{ width: 80, height: 80, bgcolor: "#e4e6eb", mb: 2, cursor: localAvatar ? "pointer" : "default" }}
+              onClick={() => {
+                if (localAvatar) {
+                  setLbSlides([{ src: localAvatar }]);
+                  setLbIndex(0);
+                  setLbOpen(true);
+                }
+              }}
             />
           )}
 
@@ -1384,7 +1396,7 @@ export default function NewChatInfoSidebar({
                 )}
               </Box>
               <Collapse in={membersExpanded}>
-                <Box sx={{ px: 1, pb: 1 }}>
+                <Box sx={{ px: 1.5, pb: 1.5 }}>
                   {/* Member count — click opens full member list */}
                   <Box
                     onClick={() => setMemberListView(true)}
@@ -1392,15 +1404,15 @@ export default function NewChatInfoSidebar({
                       display: "flex",
                       alignItems: "center",
                       gap: 1.5,
-                      px: 1,
-                      py: 0.75,
-                      borderRadius: 1,
+                      px: 1.5,
+                      py: 1,
+                      borderRadius: 2,
                       cursor: "pointer",
                       "&:hover": { bgcolor: "#f0f2f5" },
                     }}
                   >
                     <PeopleIcon sx={{ fontSize: 20, color: "#65676b" }} />
-                    <Typography fontSize={13} color="#050505" sx={{ flex: 1 }}>
+                    <Typography fontSize={14} color="#050505" sx={{ flex: 1 }}>
                       {activeParticipants.length} thành viên
                     </Typography>
                     <ChevronRightIcon sx={{ fontSize: 18, color: "#65676b" }} />
@@ -1414,6 +1426,7 @@ export default function NewChatInfoSidebar({
                       gap: 1,
                       px: 1.5,
                       py: 1,
+                      mt: 1,
                       mx: 0.5,
                       borderRadius: 2,
                       bgcolor: "#f7f8fa",
