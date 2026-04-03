@@ -71,8 +71,9 @@ export default function ChatInfoScreen() {
   const activeNickname = otherParticipant?.nickname;
   const targetUserId = otherParticipant?.user?._id;
 
-  const defaultName = activeNickname || name || (otherParticipant?.user ? `${otherParticipant.user.firstName} ${otherParticipant.user.lastName}` : 'Quốc Huy');
-  const defaultAvatar = avatar || otherParticipant?.user?.avatar || 'https://api.dicebear.com/7.x/avataaars/svg?seed=Huy';
+  // Ưu tiên dùng activeNickname (từ API mới nhất), nếu chưa load xong API thì dùng cái `name` truyền từ router sang (nghĩa là đã bao gồm cả nickname sẵn). KHÔNG hardcode.
+  const defaultName = activeNickname || name || (otherParticipant?.user ? `${otherParticipant.user.firstName} ${otherParticipant.user.lastName}` : 'Đang tải...');
+  const defaultAvatar = avatar || otherParticipant?.user?.avatar || 'https://api.dicebear.com/7.x/avataaars/svg?seed=default';
 
   const handleChangeNickname = () => {
     if (!targetUserId) {

@@ -73,7 +73,8 @@ export class ChatController {
       conversationId,
       page ? parseInt(page) : 1,
       limit ? parseInt(limit) : 15,
-      before
+      before,
+      user._id.toString() // Passed user ID to check deletedAt
     );
   }
 

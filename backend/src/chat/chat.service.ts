@@ -39,16 +39,37 @@ export class ChatService {
     conversationId: string,
     page: number = 1,
     limit: number = 15,
-    before?: string // cursor: load messages before this messageId
+    before?: string,
+    userId?: string
   ) {
     const query: any = { conversationId };
 
-    // If cursor provided, get messages before that message
+    // Get the deletedAt timestamp for this user in the conversation
+    let userDeletedAt: Date | null = null;
+    if (userId) {
+      const conversation = await this.conversationModel.findById(conversationId);
+      if (conversation) {
+        const participant = conversation.participants.find(
+          (p: any) => p.user && p.user._id.toString() === userId
+        );
+        if (participant && participant.deletedAt) {
+          userDeletedAt = participant.deletedAt;
+        }
+      }
+    }
+
+    // Apply cursor limit if provided
     if (before) {
       const cursorMessage = await this.messageModel.findById(before);
       if (cursorMessage) {
         query.createdAt = { $lt: cursorMessage.createdAt };
       }
+    }
+
+    // Apply soft delete filter (only return messages newer than deletedAt)
+    if (userDeletedAt) {
+      query.createdAt = query.createdAt || {};
+      query.createdAt.$gt = userDeletedAt;
     }
 
     const [messages, total] = await Promise.all([
@@ -57,7 +78,7 @@ export class ChatService {
         .sort({ createdAt: -1 }) // Newest first for pagination
         .limit(limit)
         .lean(),
-      this.messageModel.countDocuments({ conversationId }),
+      this.messageModel.countDocuments(query), // Also count with query filter
     ]);
 
     // Reverse to show oldest first in UI

@@ -125,8 +125,15 @@ export default function MessagesScreen() {
       // 3. CACHE MERGED DATA TO DATABASE (after applying cache logic)
       console.log('[MessageList] Caching merged data to database...');
       try {
-        await chatDB.cacheConversations(mergedConversations);
-      } catch (cacheError: any) {
+          await chatDB.cacheConversations(mergedConversations);
+          
+          const validIds = new Set(mergedConversations.map((c: any) => c._id));
+          for (const cc of cachedConversations) {
+            if (!validIds.has(cc._id)) {
+               await chatDB.deleteConversation(cc._id).catch(() => {});
+            }
+          }
+        } catch (cacheError: any) {
         if (cacheError?.message?.includes('not initialized')) {
           console.warn('[MessageList] DB not ready for caching yet, will retry on next load');
         } else {
@@ -528,3 +535,5 @@ const styles = StyleSheet.create({
   centerContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   emptyContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingVertical: 100 },
 });
+
+

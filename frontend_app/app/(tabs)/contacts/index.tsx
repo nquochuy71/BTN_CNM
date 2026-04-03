@@ -1,23 +1,19 @@
+import { SearchHeader } from '@/src/components/common/SearchHeader';
 import { relationshipService } from '@/src/services/relationshipService';
 import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Dimensions,
   FlatList,
-  Platform,
   StatusBar,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   useColorScheme,
   View
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { SearchHeader } from '@/src/components/common/SearchHeader';
 
 import { ContactItem } from '@/src/components/contact/ContacItem';
 import { Colors } from '@/src/constants/colors';
@@ -71,7 +67,15 @@ export default function ContactsScreen() {
     <ContactItem
       item={item}
       isDark={isDark}
-      onPress={() => router.push(`/(tabs)/profile/${item.id}`)}
+      onPress={() => router.push({
+        pathname: '/(tabs)/messages/[conversationId]',
+        params: {
+          conversationId: item.id, // This will trigger findOrCreateAlone in message screen or fallback logic
+          name: item.name,
+          avatar: item.avatar,
+          isNewFromContact: 'true'
+        }
+      } as any)}
     />
   ), [isDark]);
 

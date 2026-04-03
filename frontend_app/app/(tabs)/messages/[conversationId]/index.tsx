@@ -9,17 +9,17 @@ import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
-  FlatList,
-  KeyboardAvoidingView,
-  Platform,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  useColorScheme,
-  View
+    ActivityIndicator,
+    Alert,
+    FlatList,
+    KeyboardAvoidingView,
+    Platform,
+    StyleSheet,
+    Text,
+    TextInput,
+    TouchableOpacity,
+    useColorScheme,
+    View
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -59,7 +59,10 @@ const TypingIndicator = () => {
 
 export default function ChatDetailScreen() {
   const router = useRouter();
-  const { conversationId, name: initialName, avatar: initialAvatar, status: initialStatus } = useLocalSearchParams<any>();
+  const params = useLocalSearchParams<any>();
+  const isNewFromContact = params.isNewFromContact === 'true';
+  const { name: initialName, avatar: initialAvatar, status: initialStatus } = params;
+  
   const { user } = useAuthStore();
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
@@ -68,6 +71,7 @@ export default function ChatDetailScreen() {
   const [conversation, setConversation] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [isTyping, setIsTyping] = useState(false);
+  const [conversationId, setConversationId] = useState(params.conversationId);
   const flatListRef = useRef<FlatList>(null);
 
   // Derived header data with Instant UI support
@@ -109,10 +113,10 @@ export default function ChatDetailScreen() {
     router.push(`/(tabs)/video-call/${conversationId}?${query}` as any);
   };
 
-  const fetchMessages = useCallback(async () => {
-    if (!conversationId) return;
+  const fetchMessages = useCallback(async (cId: string = conversationId) => {
+    if (!cId) return;
     try {
-      const res = await messageService.getMessages(conversationId);
+      const res = await messageService.getMessages(cId);
       if (res && res.data) {
         setMessages(res.data.sort((a: any, b: any) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()));
       }
@@ -124,35 +128,53 @@ export default function ChatDetailScreen() {
   }, [conversationId]);
 
   const fetchConversationInfo = useCallback(async () => {
-    if (!conversationId) return;
+    if (!conversationId && !isNewFromContact) return;
+    
     try {
-      const info = await conversationService.getById(conversationId);
-      // Backend returns structure with data or direct object depending on workaround
-      const actualInfo = info?.data ? info.data : info;
-      setConversation(actualInfo);
+      if (isNewFromContact && params.conversationId) {
+        // Here params.conversationId is actually the target user's ID
+        const targetUserId = params.conversationId;
+        console.log('[ChatDetail] Creating/getting conversation with user:', targetUserId);
+        const res = await conversationService.getOrCreateAloneConversation(targetUserId);
+        
+        if (res && res._id) {
+          setConversationId(res._id);
+          setConversation(res);
+          return res;
+        }
+      } else if (conversationId) {
+        const info = await conversationService.getById(conversationId);
+        // Backend returns structure with data or direct object depending on workaround
+        const actualInfo = info?.data ? info.data : info;
+        setConversation(actualInfo);
+        return actualInfo;
+      }
     } catch (error) {
       console.error('Failed to fetch conversation info:', error);
     }
-  }, [conversationId]);
+  }, [conversationId, isNewFromContact, params.conversationId]);
 
   useEffect(() => {
-    fetchMessages();
-    fetchConversationInfo();
-
-    // Đảm bảo socket đã connect trước khi join room
-    if (conversationId) {
-      // Add delay to ensure socket is connected
-      const timer = setTimeout(() => {
-        chatSocket.joinRoom(conversationId);
-        chatSocket.markRead(conversationId); // Mark as read khi vào cuộc trò chuyện
+    fetchConversationInfo().then((info) => {
+      if (info && info._id) {
+        fetchMessages(info._id);
         
-        // Emit local event to immediately reset unreadCount in messages list
-        emitLocalConversationRead(conversationId);
-      }, 100);
+        // Ensure socket is connected and join room
+        const timer = setTimeout(() => {
+          chatSocket.joinRoom(info._id);
+          chatSocket.markRead(info._id); // Mark as read khi vào cuộc trò chuyện
+          
+          // Emit local event to immediately reset unreadCount in messages list
+          emitLocalConversationRead(info._id);
+        }, 100);
 
-      return () => clearTimeout(timer);
-    }
-  }, [conversationId, fetchMessages, fetchConversationInfo]);
+        return () => clearTimeout(timer);
+      } else {
+        setLoading(false);
+      }
+    });
+
+  }, [fetchConversationInfo, fetchMessages]);
 
   useEffect(() => {
     const handleNewMessage = (msg: any) => {
@@ -305,7 +327,7 @@ export default function ChatDetailScreen() {
         <TouchableOpacity style={styles.headerButton} onPress={() => startCall('video')}>
           <Ionicons name="videocam" size={20} color="#0084ff" />
         </TouchableOpacity>
-        <TouchableOpacity style={styles.headerButton} onPress={() => router.push(`/(tabs)/messages/${conversationId}/info`)}>
+          <TouchableOpacity style={styles.headerButton} onPress={() => router.push(`/(tabs)/messages/${conversationId}/info?name=${encodeURIComponent(displayName || '')}&avatar=${encodeURIComponent(displayAvatar || '')}`)}>
           <Ionicons name="information-circle" size={22} color="#0084ff" />
         </TouchableOpacity>
       </View>

@@ -30,12 +30,18 @@ export class ConversationController {
   }
 
   @Get('alone')
-  findOrCreateAlone(@UserInfo() user: Account) {
+  findOrCreateAlone(@UserInfo() user: Account, @Body() body: { targetUserId: string }) {
+    if (body && body.targetUserId) {
+      return this.conversationService.findOrCreateAloneConversation(user._id.toString(), body.targetUserId);
+    }
     return this.conversationService.findOrCreateAloneConversation(user._id.toString());
   }
 
   @Post('alone')
-  createAloneConversation(@UserInfo() user: Account) {
+  createAloneConversation(@UserInfo() user: Account, @Body() body: { targetUserId: string }) {
+    if (body.targetUserId) {
+      return this.conversationService.findOrCreateAloneConversation(user._id.toString(), body.targetUserId);
+    }
     return this.conversationService.findOrCreateAloneConversation(user._id.toString());
   }
 
