@@ -52,6 +52,7 @@ import CloudDownloadIcon from "@mui/icons-material/CloudDownload";
 import CloudQueueIcon from "@mui/icons-material/CloudQueue";
 import VpnKeyIcon from "@mui/icons-material/VpnKey";
 import PeopleIcon from "@mui/icons-material/People";
+import GroupsIcon from "@mui/icons-material/Groups";
 import FolderIcon from "@mui/icons-material/Folder";
 import ViewModuleIcon from "@mui/icons-material/ViewModule";
 import PictureAsPdfIcon from "@mui/icons-material/PictureAsPdf";
@@ -79,6 +80,10 @@ import RecallMessageModal, { RecallType } from "./RecallMessageModal";
 import Image from "next/image";
 import Lightbox from "yet-another-react-lightbox";
 import "yet-another-react-lightbox/styles.css";
+import Zoom from "yet-another-react-lightbox/plugins/zoom";
+import Download from "yet-another-react-lightbox/plugins/download";
+import Counter from "yet-another-react-lightbox/plugins/counter";
+import "yet-another-react-lightbox/plugins/counter.css";
 import dynamic from "next/dynamic";
 import DOMPurify from "dompurify";
 import CreatePollDialog from "@/components/shared/CreatePollDialog";
@@ -420,6 +425,9 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
     const [lightboxImages, setLightboxImages] = useState<{ src: string }[]>([]);
     const [lightboxIndex, setLightboxIndex] = useState(0);
 
+    // State for highlighted search message
+    const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
+
     // Track when menu was opened to check message edit/delete eligibility
     const [menuOpenTime, setMenuOpenTime] = useState<number>(0);
 
@@ -534,6 +542,16 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
             });
         }
     }, [isLoading, allMessages.length]);
+
+    // Handle search result click — scroll to message and highlight
+    const handleSearchMessageClick = useCallback((messageId: string) => {
+        const index = allMessages.findIndex(m => m._id === messageId);
+        if (index !== -1) {
+            virtuosoRef.current?.scrollToIndex({ index, behavior: 'smooth', align: 'center' });
+            setHighlightedMessageId(messageId);
+            setTimeout(() => setHighlightedMessageId(null), 2500);
+        }
+    }, [allMessages]);
 
     // Reset scroll flag when conversation changes
     useEffect(() => {
@@ -2147,6 +2165,9 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                             pt: showAvatar ? 0.75 : 0.15,
                                             pb: 0.15,
                                             gap: 1,
+                                            transition: 'background-color 0.3s ease',
+                                            bgcolor: highlightedMessageId === message._id ? 'rgba(0, 104, 255, 0.12)' : 'transparent',
+                                            borderRadius: 2,
                                         }}
                                     >
                                         {!isOwn && (
@@ -2714,6 +2735,88 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                 );
                                                             })}
                                                         </Box>
+                                                    ) : message.type === 'SHARE_GROUP' ? (
+                                                        // Share group card - Zalo style
+                                                        (() => {
+                                                            const lines = (message.content || '').split('\n');
+                                                            const groupName = lines[0] || 'Nhóm';
+                                                            const inviteText = lines[1] || 'Bấm vào đây để tham gia nhóm';
+                                                            const link = lines[2] || '';
+                                                            return (
+                                                                <Paper
+                                                                    onClick={() => { if (link) window.open(link, '_blank', 'noopener'); }}
+                                                                    sx={{
+                                                                        width: 260,
+                                                                        borderRadius: 3,
+                                                                        overflow: 'hidden',
+                                                                        cursor: link ? 'pointer' : 'default',
+                                                                        boxShadow: '0 2px 8px rgba(0,0,0,0.12)',
+                                                                        '&:hover': link ? { boxShadow: '0 4px 16px rgba(0,0,0,0.18)' } : {},
+                                                                        transition: 'box-shadow 0.2s',
+                                                                    }}
+                                                                >
+                                                                    {/* Blue gradient header */}
+                                                                    <Box
+                                                                        sx={{
+                                                                            background: 'linear-gradient(135deg, #0068ff 0%, #00c6ff 100%)',
+                                                                            display: 'flex',
+                                                                            alignItems: 'center',
+                                                                            gap: 1.5,
+                                                                            px: 2,
+                                                                            py: 2,
+                                                                        }}
+                                                                    >
+                                                                        <Box
+                                                                            sx={{
+                                                                                width: 48,
+                                                                                height: 48,
+                                                                                borderRadius: '50%',
+                                                                                bgcolor: 'rgba(255,255,255,0.25)',
+                                                                                display: 'flex',
+                                                                                alignItems: 'center',
+                                                                                justifyContent: 'center',
+                                                                                flexShrink: 0,
+                                                                            }}
+                                                                        >
+                                                                            <GroupsIcon sx={{ color: 'white', fontSize: 28 }} />
+                                                                        </Box>
+                                                                        <Box sx={{ minWidth: 0 }}>
+                                                                            <Typography
+                                                                                fontSize={15}
+                                                                                fontWeight={700}
+                                                                                color="white"
+                                                                                noWrap
+                                                                                title={groupName}
+                                                                            >
+                                                                                {groupName}
+                                                                            </Typography>
+                                                                            <Typography
+                                                                                fontSize={12}
+                                                                                color="rgba(255,255,255,0.85)"
+                                                                                noWrap
+                                                                            >
+                                                                                {inviteText}
+                                                                            </Typography>
+                                                                        </Box>
+                                                                    </Box>
+                                                                    {/* Footer */}
+                                                                    <Box
+                                                                        sx={{
+                                                                            bgcolor: '#f0f4ff',
+                                                                            px: 2,
+                                                                            py: 1.25,
+                                                                            display: 'flex',
+                                                                            alignItems: 'center',
+                                                                            justifyContent: 'center',
+                                                                        }}
+                                                                    >
+                                                                        <Typography fontSize={13} fontWeight={600} color="#0068ff">
+                                                                            Tham gia nhóm
+                                                                        </Typography>
+                                                                    </Box>
+                                                                </Paper>
+                                                            );
+                                                        })()
                                                     ) : (
                                                         // Normal message with bubble - giống Zalo
                                                         <Paper
@@ -3617,6 +3720,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                 onClose={() => setSearchOpen(false)}
                 conversationId={selectedConversation._id}
                 participants={selectedConversation.participants}
+                onMessageClick={handleSearchMessageClick}
             />
 
             {/* Confirm Leave Group Dialog */}
@@ -3709,9 +3813,18 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                 close={() => setLightboxOpen(false)}
                 slides={lightboxImages}
                 index={lightboxIndex}
+                plugins={[Zoom, Download, Counter]}
+                zoom={{
+                    maxZoomPixelRatio: 5,
+                    scrollToZoom: true,
+                }}
                 on={{
                     view: ({ index }) => setLightboxIndex(index),
                 }}
+                styles={{
+                    container: { backgroundColor: "rgba(0, 0, 0, 0.92)" },
+                }}
+                carousel={{ finite: lightboxImages.length <= 1 }}
             />
 
             {/* Toolbar "..." More Menu */}

@@ -458,13 +458,22 @@ export default function SearchMessages({
                             </Typography>
                         </Box>
                         {results.map((msg) => {
+                            // senderId may be populated as object {_id, firstName, lastName, avatar, username} or a plain string
+                            const senderId = typeof msg.senderId === 'object' && msg.senderId !== null
+                                ? (msg.senderId as { _id?: string })._id
+                                : msg.senderId?.toString();
+                            const populatedSender = typeof msg.senderId === 'object' && msg.senderId !== null
+                                ? msg.senderId as { _id?: string; firstName?: string; lastName?: string; avatar?: string; username?: string }
+                                : null;
                             const sender = participants?.find(
-                                (p) => p.user._id === msg.senderId?.toString()
+                                (p) => p.user._id === senderId
                             );
                             const senderName = sender
                                 ? `${sender.user.firstName || ""} ${sender.user.lastName || ""}`.trim() || sender.user.username
-                                : "Unknown";
-                            const senderAvatar = sender?.user.avatar;
+                                : populatedSender
+                                    ? `${populatedSender.firstName || ""} ${populatedSender.lastName || ""}`.trim() || populatedSender.username || "Unknown"
+                                    : "Unknown";
+                            const senderAvatar = sender?.user.avatar || populatedSender?.avatar;
 
                             return (
                                 <Box

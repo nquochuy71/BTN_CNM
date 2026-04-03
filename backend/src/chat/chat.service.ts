@@ -51,14 +51,25 @@ export class ChatService {
     if (before) {
       const cursorMessage = await this.messageModel.findById(before);
       if (cursorMessage) {
-        query.createdAt = { $lt: cursorMessage.createdAt };
+        const cursorUpdatedAt =
+          (cursorMessage as unknown as { updatedAt?: Date; createdAt: Date }).updatedAt ||
+          cursorMessage.createdAt;
+        // Paginate based on updatedAt (with createdAt tiebreaker)
+        query.$and = [
+          {
+            $or: [
+              { updatedAt: { $lt: cursorUpdatedAt } },
+              { updatedAt: cursorUpdatedAt, createdAt: { $lt: cursorMessage.createdAt } },
+            ],
+          },
+        ];
       }
     }
 
     const [messages, total] = await Promise.all([
       this.messageModel
         .find(query)
-        .sort({ createdAt: -1 }) // Newest first for pagination
+        .sort({ updatedAt: -1, createdAt: -1 }) // Sort by updatedAt so poll votes move messages down
         .limit(limit)
         .populate('replyTo', 'content type senderId attachments createdAt')
         .populate('pollData.options.voters', '_id firstName lastName avatar')
