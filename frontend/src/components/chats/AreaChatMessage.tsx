@@ -60,6 +60,7 @@ import DescriptionIcon from "@mui/icons-material/Description";
 import ImageIcon from "@mui/icons-material/Image";
 import InsertDriveFileIcon from "@mui/icons-material/InsertDriveFile";
 import { useChatByConversationId } from "@/queries/useChatQueries";
+import { useGetAllConversations } from "@/queries/useConversationQueries";
 import data from '@emoji-mart/data';
 import Picker from '@emoji-mart/react';
 import { MessageResponse, SendMessagePayload } from "@/types/chat";
@@ -344,6 +345,34 @@ export enum CallStatus {
     ENDED = 'ENDED',
 }
 
+// Small helper component to render join group URL messages as Zalo-style cards
+function JoinGroupCard({ link, shortId, allConversationsData }: { link: string; shortId: string; allConversationsData: { _id?: string }[] | undefined }) {
+    const isAlreadyMember = allConversationsData?.some(c => c._id?.slice(-8) === shortId || c._id?.endsWith(shortId)) ?? false;
+    return (
+        <Paper
+            onClick={() => { if (!isAlreadyMember) window.open(link, '_blank', 'noopener'); }}
+            sx={{ width: 300, borderRadius: 3, overflow: 'hidden', cursor: isAlreadyMember ? 'default' : 'pointer', boxShadow: '0 2px 12px rgba(0,0,0,0.14)', '&:hover': !isAlreadyMember ? { boxShadow: '0 4px 20px rgba(0,0,0,0.2)' } : {}, transition: 'box-shadow 0.2s' }}
+        >
+            <Box sx={{ background: 'linear-gradient(135deg, #0068ff 0%, #00c6ff 100%)', display: 'flex', alignItems: 'center', gap: 2, px: 2.5, py: 2.5 }}>
+                <Box sx={{ width: 56, height: 56, borderRadius: '50%', bgcolor: 'rgba(255,255,255,0.25)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    <GroupsIcon sx={{ color: 'white', fontSize: 32 }} />
+                </Box>
+                <Box sx={{ minWidth: 0 }}>
+                    <Typography fontSize={16} fontWeight={700} color="white" sx={{ wordBreak: 'break-word', lineHeight: 1.3 }}>Nhóm</Typography>
+                    <Typography fontSize={13} color="rgba(255,255,255,0.85)" sx={{ mt: 0.5 }}>Bấm vào đây để tham gia nhóm</Typography>
+                </Box>
+            </Box>
+            <Box sx={{ bgcolor: isAlreadyMember ? '#f0fdf4' : '#f0f4ff', px: 2, py: 1.5, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.75 }}>
+                {isAlreadyMember ? (
+                    <><CheckCircleIcon sx={{ fontSize: 16, color: '#16a34a' }} /><Typography fontSize={14} fontWeight={600} color="#16a34a">Bạn đã là thành viên</Typography></>
+                ) : (
+                    <Typography fontSize={14} fontWeight={600} color="#0068ff">Tham gia nhóm</Typography>
+                )}
+            </Box>
+        </Paper>
+    );
+}
+
 export default function AreaChatMessages({ selectedConversation, userId, onVideoCall }: {
     selectedConversation: ConversationResponseData,
     userId: string,
@@ -465,6 +494,15 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         isLoading
     } = useChatByConversationId(selectedConversation._id);
 
+    // Get user's all conversations to detect if already a member of a linked group
+    const { data: allConversationsData } = useGetAllConversations();
+    // allConversationsData is APIResponse<ConversationResponseData[]> — the array lives at .data
+    const allConversationsList = Array.isArray(allConversationsData)
+        ? allConversationsData
+        : Array.isArray(allConversationsData?.data)
+            ? allConversationsData.data
+            : undefined;
+
     const [newMessage, setNewMessage] = useState("");
     const [richTextMode, setRichTextMode] = useState(false);
     const [richTextContent, setRichTextContent] = useState("");
@@ -544,14 +582,50 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
     }, [isLoading, allMessages.length]);
 
     // Handle search result click — scroll to message and highlight
+    // If message isn't loaded yet, keep fetching older pages until found
+    const pendingScrollRef = useRef<string | null>(null);
+    const pendingScrollAttemptsRef = useRef(0);
+
     const handleSearchMessageClick = useCallback((messageId: string) => {
         const index = allMessages.findIndex(m => m._id === messageId);
         if (index !== -1) {
             virtuosoRef.current?.scrollToIndex({ index, behavior: 'smooth', align: 'center' });
             setHighlightedMessageId(messageId);
             setTimeout(() => setHighlightedMessageId(null), 2500);
+        } else {
+            // Message not yet in loaded pages — store as pending and start fetching older pages
+            pendingScrollRef.current = messageId;
+            pendingScrollAttemptsRef.current = 0;
+            if (hasPreviousPage) {
+                fetchPreviousPage();
+            }
         }
-    }, [allMessages]);
+    }, [allMessages, hasPreviousPage, fetchPreviousPage]);
+
+    // When allMessages changes, check if we have a pending scroll target
+    useEffect(() => {
+        const pendingId = pendingScrollRef.current;
+        if (!pendingId) return;
+        const index = allMessages.findIndex(m => m._id === pendingId);
+        if (index !== -1) {
+            pendingScrollRef.current = null;
+            // Small delay to let Virtuoso render the newly loaded items
+            setTimeout(() => {
+                virtuosoRef.current?.scrollToIndex({ index, behavior: 'smooth', align: 'center' });
+                setHighlightedMessageId(pendingId);
+                setTimeout(() => setHighlightedMessageId(null), 2500);
+            }, 150);
+        } else if (hasPreviousPage && !isFetchingPreviousPage) {
+            pendingScrollAttemptsRef.current += 1;
+            if (pendingScrollAttemptsRef.current < 20) {
+                // Keep loading more pages
+                fetchPreviousPage();
+            } else {
+                // Give up after 20 attempts
+                pendingScrollRef.current = null;
+            }
+        }
+    }, [allMessages, hasPreviousPage, isFetchingPreviousPage, fetchPreviousPage]);
 
     // Reset scroll flag when conversation changes
     useEffect(() => {
@@ -1900,7 +1974,16 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                     const poll = message.pollData;
                                     const totalVotes = poll.options.reduce((sum, opt) => sum + (opt.voters?.length || 0), 0);
                                     const isClosed = poll.closedAt ? new Date(poll.closedAt) < new Date() : false;
-                                    const userHasVoted = poll.options.some((opt) => opt.voters?.some((v: string) => v === userId || v?.toString() === userId));
+                                    // Voters can be plain ID strings, ObjectId strings, or populated objects {_id, ...}
+                                    const matchVoterId = (v: unknown) => {
+                                        if (typeof v === 'string') return v === userId;
+                                        if (typeof v === 'object' && v !== null) {
+                                            const obj = v as { _id?: string; toString?: () => string };
+                                            return obj._id?.toString() === userId || obj.toString?.() === userId;
+                                        }
+                                        return false;
+                                    };
+                                    const userHasVoted = poll.options.some((opt) => opt.voters?.some(matchVoterId));
                                     return (
                                         <Box
                                             key={message._id}
@@ -1981,7 +2064,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                     {poll.options.map((option) => {
                                                         const voterCount = option.voters?.length || 0;
                                                         const percentage = totalVotes > 0 ? Math.round((voterCount / totalVotes) * 100) : 0;
-                                                        const hasVoted = option.voters?.some((v: string) => v === userId || v?.toString() === userId);
+                                                        const hasVoted = option.voters?.some(matchVoterId);
                                                         return (
                                                             <Box
                                                                 key={option.id}
@@ -2010,11 +2093,11 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                                     ...originalMsg.pollData,
                                                                                     options: originalMsg.pollData.options.map(o => {
                                                                                         if (o.id !== option.id) return o;
-                                                                                        const alreadyVoted = o.voters?.some((v: string) => v === userId || v?.toString() === userId);
+                                                                                        const alreadyVoted = o.voters?.some(matchVoterId);
                                                                                         return {
                                                                                             ...o,
                                                                                             voters: alreadyVoted
-                                                                                                ? (o.voters || []).filter((v: string) => v !== userId && v?.toString() !== userId)
+                                                                                                ? (o.voters || []).filter((v: unknown) => !matchVoterId(v))
                                                                                                 : [...(o.voters || []), userId],
                                                                                         };
                                                                                     }),
@@ -2742,16 +2825,21 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                             const groupName = lines[0] || 'Nhóm';
                                                             const inviteText = lines[1] || 'Bấm vào đây để tham gia nhóm';
                                                             const link = lines[2] || '';
+                                                            // Extract shortId from link and check if user is already a member
+                                                            const shortId = link.match(/\/join\/([^/?#]+)/)?.[1];
+                                                            const isAlreadyMember = shortId
+                                                                ? allConversationsList?.some(c => c._id?.slice(-8) === shortId || c._id?.endsWith(shortId))
+                                                                : false;
                                                             return (
                                                                 <Paper
-                                                                    onClick={() => { if (link) window.open(link, '_blank', 'noopener'); }}
+                                                                    onClick={() => { if (link && !isAlreadyMember) window.open(link, '_blank', 'noopener'); }}
                                                                     sx={{
-                                                                        width: 260,
+                                                                        width: 300,
                                                                         borderRadius: 3,
                                                                         overflow: 'hidden',
-                                                                        cursor: link ? 'pointer' : 'default',
-                                                                        boxShadow: '0 2px 8px rgba(0,0,0,0.12)',
-                                                                        '&:hover': link ? { boxShadow: '0 4px 16px rgba(0,0,0,0.18)' } : {},
+                                                                        cursor: link && !isAlreadyMember ? 'pointer' : 'default',
+                                                                        boxShadow: '0 2px 12px rgba(0,0,0,0.14)',
+                                                                        '&:hover': link && !isAlreadyMember ? { boxShadow: '0 4px 20px rgba(0,0,0,0.2)' } : {},
                                                                         transition: 'box-shadow 0.2s',
                                                                     }}
                                                                 >
@@ -2761,15 +2849,15 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                             background: 'linear-gradient(135deg, #0068ff 0%, #00c6ff 100%)',
                                                                             display: 'flex',
                                                                             alignItems: 'center',
-                                                                            gap: 1.5,
-                                                                            px: 2,
-                                                                            py: 2,
+                                                                            gap: 2,
+                                                                            px: 2.5,
+                                                                            py: 2.5,
                                                                         }}
                                                                     >
                                                                         <Box
                                                                             sx={{
-                                                                                width: 48,
-                                                                                height: 48,
+                                                                                width: 56,
+                                                                                height: 56,
                                                                                 borderRadius: '50%',
                                                                                 bgcolor: 'rgba(255,255,255,0.25)',
                                                                                 display: 'flex',
@@ -2778,22 +2866,22 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                                 flexShrink: 0,
                                                                             }}
                                                                         >
-                                                                            <GroupsIcon sx={{ color: 'white', fontSize: 28 }} />
+                                                                            <GroupsIcon sx={{ color: 'white', fontSize: 32 }} />
                                                                         </Box>
                                                                         <Box sx={{ minWidth: 0 }}>
                                                                             <Typography
-                                                                                fontSize={15}
+                                                                                fontSize={16}
                                                                                 fontWeight={700}
                                                                                 color="white"
-                                                                                noWrap
+                                                                                sx={{ wordBreak: 'break-word', lineHeight: 1.3 }}
                                                                                 title={groupName}
                                                                             >
                                                                                 {groupName}
                                                                             </Typography>
                                                                             <Typography
-                                                                                fontSize={12}
+                                                                                fontSize={13}
                                                                                 color="rgba(255,255,255,0.85)"
-                                                                                noWrap
+                                                                                sx={{ mt: 0.5 }}
                                                                             >
                                                                                 {inviteText}
                                                                             </Typography>
@@ -2802,21 +2890,38 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                     {/* Footer */}
                                                                     <Box
                                                                         sx={{
-                                                                            bgcolor: '#f0f4ff',
+                                                                            bgcolor: isAlreadyMember ? '#f0fdf4' : '#f0f4ff',
                                                                             px: 2,
-                                                                            py: 1.25,
+                                                                            py: 1.5,
                                                                             display: 'flex',
                                                                             alignItems: 'center',
                                                                             justifyContent: 'center',
+                                                                            gap: 0.75,
                                                                         }}
                                                                     >
-                                                                        <Typography fontSize={13} fontWeight={600} color="#0068ff">
-                                                                            Tham gia nhóm
-                                                                        </Typography>
+                                                                        {isAlreadyMember ? (
+                                                                            <>
+                                                                                <CheckCircleIcon sx={{ fontSize: 16, color: '#16a34a' }} />
+                                                                                <Typography fontSize={14} fontWeight={600} color="#16a34a">
+                                                                                    Bạn đã là thành viên
+                                                                                </Typography>
+                                                                            </>
+                                                                        ) : (
+                                                                            <Typography fontSize={14} fontWeight={600} color="#0068ff">
+                                                                                Tham gia nhóm
+                                                                            </Typography>
+                                                                        )}
                                                                     </Box>
                                                                 </Paper>
                                                             );
                                                         })()
+                                                    ) : message.content.trim().match(/^https?:\/\/[^\s]*\/join\/([^/\s?#]+)/) ? (
+                                                        // Join URL text message - render as join group card
+                                                        <JoinGroupCard
+                                                            link={message.content.trim()}
+                                                            shortId={message.content.trim().match(/\/join\/([^/\s?#]+)/)![1]}
+                                                            allConversationsData={allConversationsList}
+                                                        />
                                                     ) : (
                                                         // Normal message with bubble - giống Zalo
                                                         <Paper
@@ -2826,7 +2931,6 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                 bgcolor: isOwn ? chatTheme.messageBgOwn : chatTheme.messageBgOther,
                                                                 color: (() => {
                                                                     const bg = isOwn ? chatTheme.messageBgOwn : chatTheme.messageBgOther;
-                                                                    // Dark bg needs white text
                                                                     if (bg && bg !== '#dbf0ff' && bg !== '#ffffff' && bg !== '#fff') {
                                                                         const hex = bg.replace('#', '');
                                                                         if (hex.length === 6) {
@@ -3332,7 +3436,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                         {richTextMode && !editingMessageId ? (
                             /* Rich Text Editor Mode */
                             <Box sx={{
-                                border: '1px solid #d1d5db',
+                                border: '1px solid #dce0e3',
                                 borderRadius: 2,
                                 overflow: 'hidden',
                                 '& .ql-toolbar': {
@@ -3888,6 +3992,6 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                     }, 100);
                 }}
             />
-        </Box>
+        </Box >
     );
 }

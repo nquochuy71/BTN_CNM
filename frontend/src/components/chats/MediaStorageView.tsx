@@ -19,6 +19,10 @@ import LinkIcon from "@mui/icons-material/Link";
 import AccessTimeIcon from "@mui/icons-material/AccessTime";
 import { chatService } from "@/services/chat.service";
 import { MessageResponse } from "@/types/chat";
+import Lightbox from "yet-another-react-lightbox";
+import "yet-another-react-lightbox/styles.css";
+import LightboxZoom from "yet-another-react-lightbox/plugins/zoom";
+import LightboxDownload from "yet-another-react-lightbox/plugins/download";
 
 interface ConversationParticipant {
     user: {
@@ -104,6 +108,11 @@ export default function MediaStorageView({
     const [page, setPage] = useState(1);
     const [hasMore, setHasMore] = useState(true);
 
+    // Lightbox state
+    const [lbOpen, setLbOpen] = useState(false);
+    const [lbSlides, setLbSlides] = useState<{ src: string; download?: string }[]>([]);
+    const [lbIndex, setLbIndex] = useState(0);
+
     // Filters
     const [senderId, setSenderId] = useState<string>("");
     const [dateFilter, setDateFilter] = useState<string>("");
@@ -184,238 +193,187 @@ export default function MediaStorageView({
     const grouped = groupByDate(data);
 
     return (
-        <Box sx={{ width: "100%", height: "100vh", display: "flex", flexDirection: "column", bgcolor: "white" }}>
-            {/* Header */}
-            <Box sx={{ display: "flex", alignItems: "center", px: 1, py: 1.5, borderBottom: "1px solid #e4e6eb" }}>
-                <IconButton onClick={onBack} size="small">
-                    <ArrowBackIcon sx={{ fontSize: 22, color: "#050505" }} />
-                </IconButton>
-                <Typography fontSize={16} fontWeight={700} color="#050505" sx={{ flex: 1, textAlign: "center" }}>
-                    Kho lưu trữ
-                </Typography>
-                <Box sx={{ width: 34 }} />
-            </Box>
-
-            {/* Tabs */}
-            <Tabs
-                value={activeTab}
-                onChange={(_, v) => { setActiveTab(v); setSenderId(""); setDateFilter(""); setFileSearch(""); }}
-                variant="fullWidth"
-                sx={{
-                    borderBottom: "1px solid #e4e6eb",
-                    minHeight: 40,
-                    "& .MuiTab-root": {
-                        textTransform: "none",
-                        fontWeight: 600,
-                        fontSize: 13,
-                        minHeight: 40,
-                        color: "#65676b",
-                        "&.Mui-selected": { color: "#0068ff" },
-                    },
-                    "& .MuiTabs-indicator": { backgroundColor: "#0068ff", height: 2 },
-                }}
-            >
-                <Tab label="Ảnh/Video" />
-                <Tab label="Files" />
-                <Tab label="Links" />
-            </Tabs>
-
-            {/* Filters */}
-            <Box sx={{ px: 2, py: 1.5, display: "flex", flexWrap: "wrap", gap: 1, borderBottom: "1px solid #f0f2f5" }}>
-                {activeTab === 1 && (
-                    <TextField
-                        placeholder="Tìm kiếm File"
-                        size="small"
-                        fullWidth
-                        value={fileSearch}
-                        onChange={(e) => setFileSearch(e.target.value)}
-                        InputProps={{
-                            startAdornment: (
-                                <InputAdornment position="start">
-                                    <SearchIcon sx={{ fontSize: 18, color: "#65676b" }} />
-                                </InputAdornment>
-                            ),
-                        }}
-                        sx={{
-                            mb: 1,
-                            "& .MuiOutlinedInput-root": {
-                                borderRadius: 4,
-                                bgcolor: "#f0f2f5",
-                                "& fieldset": { border: "none" },
-                                fontSize: 13,
-                                height: 36,
-                            },
-                        }}
-                    />
-                )}
-                <FormControl size="small">
-                    <Select
-                        value={senderId}
-                        onChange={(e) => setSenderId(e.target.value)}
-                        displayEmpty
-                        sx={filterSelectSx}
-                    >
-                        <MenuItem value="">Người gửi</MenuItem>
-                        {participants.map((p) => (
-                            <MenuItem key={p.user._id} value={p.user._id}>
-                                {p.user.firstName || p.user.lastName
-                                    ? `${p.user.lastName || ""} ${p.user.firstName || ""}`.trim()
-                                    : p.user.username || p.user._id}
-                            </MenuItem>
-                        ))}
-                    </Select>
-                </FormControl>
-                <FormControl size="small">
-                    <Select
-                        value={dateFilter}
-                        onChange={(e) => setDateFilter(e.target.value)}
-                        displayEmpty
-                        sx={filterSelectSx}
-                    >
-                        <MenuItem value="">Ngày gửi</MenuItem>
-                        <MenuItem value="7d">7 ngày qua</MenuItem>
-                        <MenuItem value="30d">30 ngày qua</MenuItem>
-                        <MenuItem value="90d">90 ngày qua</MenuItem>
-                    </Select>
-                </FormControl>
-            </Box>
-
-            {/* Content */}
-            <Box sx={{ flex: 1, overflow: "auto", px: 2, py: 1 }} onScroll={handleScroll}>
-                {loading && data.length === 0 ? (
-                    <Box sx={{ display: "flex", justifyContent: "center", py: 4 }}>
-                        <CircularProgress size={28} />
-                    </Box>
-                ) : data.length === 0 ? (
-                    <Typography fontSize={13} color="#65676b" textAlign="center" sx={{ py: 4 }}>
-                        {activeTab === 0 ? "Chưa có ảnh/video" : activeTab === 1 ? "Chưa có file" : "Chưa có link"}
+        <>
+            <Box sx={{ width: "100%", height: "100vh", display: "flex", flexDirection: "column", bgcolor: "white" }}>
+                {/* Header */}
+                <Box sx={{ display: "flex", alignItems: "center", px: 1, py: 1.5, borderBottom: "1px solid #e4e6eb" }}>
+                    <IconButton onClick={onBack} size="small">
+                        <ArrowBackIcon sx={{ fontSize: 22, color: "#050505" }} />
+                    </IconButton>
+                    <Typography fontSize={16} fontWeight={700} color="#050505" sx={{ flex: 1, textAlign: "center" }}>
+                        Kho lưu trữ
                     </Typography>
-                ) : (
-                    <>
-                        {/* Tab 0: Media grid grouped by date */}
-                        {activeTab === 0 && grouped.map((group) => (
-                            <Box key={group.label} sx={{ mb: 2 }}>
-                                <Typography fontSize={13} fontWeight={600} color="#050505" sx={{ mb: 1 }}>
-                                    {group.label}
-                                </Typography>
-                                <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 0.5 }}>
+                    <Box sx={{ width: 34 }} />
+                </Box>
+
+                {/* Tabs */}
+                <Tabs
+                    value={activeTab}
+                    onChange={(_, v) => { setActiveTab(v); setSenderId(""); setDateFilter(""); setFileSearch(""); }}
+                    variant="fullWidth"
+                    sx={{
+                        borderBottom: "1px solid #e4e6eb",
+                        minHeight: 40,
+                        "& .MuiTab-root": {
+                            textTransform: "none",
+                            fontWeight: 600,
+                            fontSize: 13,
+                            minHeight: 40,
+                            color: "#65676b",
+                            "&.Mui-selected": { color: "#0068ff" },
+                        },
+                        "& .MuiTabs-indicator": { backgroundColor: "#0068ff", height: 2 },
+                    }}
+                >
+                    <Tab label="Ảnh/Video" />
+                    <Tab label="Files" />
+                    <Tab label="Links" />
+                </Tabs>
+
+                {/* Filters */}
+                <Box sx={{ px: 2, py: 1.5, display: "flex", flexWrap: "wrap", gap: 1, borderBottom: "1px solid #f0f2f5" }}>
+                    {activeTab === 1 && (
+                        <TextField
+                            placeholder="Tìm kiếm File"
+                            size="small"
+                            fullWidth
+                            value={fileSearch}
+                            onChange={(e) => setFileSearch(e.target.value)}
+                            InputProps={{
+                                startAdornment: (
+                                    <InputAdornment position="start">
+                                        <SearchIcon sx={{ fontSize: 18, color: "#65676b" }} />
+                                    </InputAdornment>
+                                ),
+                            }}
+                            sx={{
+                                mb: 1,
+                                "& .MuiOutlinedInput-root": {
+                                    borderRadius: 4,
+                                    bgcolor: "#f0f2f5",
+                                    "& fieldset": { border: "none" },
+                                    fontSize: 13,
+                                    height: 36,
+                                },
+                            }}
+                        />
+                    )}
+                    <FormControl size="small">
+                        <Select
+                            value={senderId}
+                            onChange={(e) => setSenderId(e.target.value)}
+                            displayEmpty
+                            sx={filterSelectSx}
+                        >
+                            <MenuItem value="">Người gửi</MenuItem>
+                            {participants.map((p) => (
+                                <MenuItem key={p.user._id} value={p.user._id}>
+                                    {p.user.firstName || p.user.lastName
+                                        ? `${p.user.lastName || ""} ${p.user.firstName || ""}`.trim()
+                                        : p.user.username || p.user._id}
+                                </MenuItem>
+                            ))}
+                        </Select>
+                    </FormControl>
+                    <FormControl size="small">
+                        <Select
+                            value={dateFilter}
+                            onChange={(e) => setDateFilter(e.target.value)}
+                            displayEmpty
+                            sx={filterSelectSx}
+                        >
+                            <MenuItem value="">Ngày gửi</MenuItem>
+                            <MenuItem value="7d">7 ngày qua</MenuItem>
+                            <MenuItem value="30d">30 ngày qua</MenuItem>
+                            <MenuItem value="90d">90 ngày qua</MenuItem>
+                        </Select>
+                    </FormControl>
+                </Box>
+
+                {/* Content */}
+                <Box sx={{ flex: 1, overflow: "auto", px: 2, py: 1 }} onScroll={handleScroll}>
+                    {loading && data.length === 0 ? (
+                        <Box sx={{ display: "flex", justifyContent: "center", py: 4 }}>
+                            <CircularProgress size={28} />
+                        </Box>
+                    ) : data.length === 0 ? (
+                        <Typography fontSize={13} color="#65676b" textAlign="center" sx={{ py: 4 }}>
+                            {activeTab === 0 ? "Chưa có ảnh/video" : activeTab === 1 ? "Chưa có file" : "Chưa có link"}
+                        </Typography>
+                    ) : (
+                        <>
+                            {/* Tab 0: Media grid grouped by date */}
+                            {activeTab === 0 && grouped.map((group) => (
+                                <Box key={group.label} sx={{ mb: 2 }}>
+                                    <Typography fontSize={13} fontWeight={600} color="#050505" sx={{ mb: 1 }}>
+                                        {group.label}
+                                    </Typography>
+                                    <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 0.5 }}>
+                                        {group.items.map((msg) => {
+                                            const att = msg.attachments?.[0];
+                                            if (!att) return null;
+                                            return (
+                                                <Box
+                                                    key={msg._id}
+                                                    sx={{
+                                                        aspectRatio: "1",
+                                                        borderRadius: 1,
+                                                        overflow: "hidden",
+                                                        cursor: "pointer",
+                                                        bgcolor: "#e4e6eb",
+                                                        '&:hover': { opacity: 0.85 },
+                                                        transition: 'opacity 0.15s',
+                                                    }}
+                                                    onClick={() => {
+                                                        if (att.mediaType === 'IMAGE') {
+                                                            // Build all image slides from the flat data
+                                                            const allImages = data
+                                                                .flatMap(m => (m.attachments || []).filter(a => a.mediaType === 'IMAGE').map(a => ({ src: a.url, download: a.url })));
+                                                            const clickedSrc = att.url;
+                                                            const idx = allImages.findIndex(s => s.src === clickedSrc);
+                                                            setLbSlides(allImages);
+                                                            setLbIndex(Math.max(0, idx));
+                                                            setLbOpen(true);
+                                                        } else {
+                                                            window.open(att.url, '_blank', 'noopener');
+                                                        }
+                                                    }}
+                                                >
+                                                    {att.mediaType === "VIDEO" ? (
+                                                        <video
+                                                            src={att.url}
+                                                            style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                                                        />
+                                                    ) : (
+                                                        <img
+                                                            src={att.url}
+                                                            alt={att.fileName}
+                                                            style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                                                            loading="lazy"
+                                                        />
+                                                    )}
+                                                </Box>
+                                            );
+                                        })}
+                                    </Box>
+                                </Box>
+                            ))}
+
+                            {/* Tab 1: Files list grouped by date */}
+                            {activeTab === 1 && grouped.map((group) => (
+                                <Box key={group.label} sx={{ mb: 2 }}>
+                                    <Typography fontSize={13} fontWeight={600} color="#050505" sx={{ mb: 1 }}>
+                                        {group.label}
+                                    </Typography>
                                     {group.items.map((msg) => {
                                         const att = msg.attachments?.[0];
                                         if (!att) return null;
+                                        const ext = getFileIcon(att.fileName);
                                         return (
                                             <Box
                                                 key={msg._id}
-                                                sx={{
-                                                    aspectRatio: "1",
-                                                    borderRadius: 1,
-                                                    overflow: "hidden",
-                                                    cursor: "pointer",
-                                                    bgcolor: "#e4e6eb",
-                                                }}
-                                                onClick={() => window.open(att.url, "_blank")}
-                                            >
-                                                {att.mediaType === "VIDEO" ? (
-                                                    <video
-                                                        src={att.url}
-                                                        style={{ width: "100%", height: "100%", objectFit: "cover" }}
-                                                    />
-                                                ) : (
-                                                    <img
-                                                        src={att.url}
-                                                        alt={att.fileName}
-                                                        style={{ width: "100%", height: "100%", objectFit: "cover" }}
-                                                        loading="lazy"
-                                                    />
-                                                )}
-                                            </Box>
-                                        );
-                                    })}
-                                </Box>
-                            </Box>
-                        ))}
-
-                        {/* Tab 1: Files list grouped by date */}
-                        {activeTab === 1 && grouped.map((group) => (
-                            <Box key={group.label} sx={{ mb: 2 }}>
-                                <Typography fontSize={13} fontWeight={600} color="#050505" sx={{ mb: 1 }}>
-                                    {group.label}
-                                </Typography>
-                                {group.items.map((msg) => {
-                                    const att = msg.attachments?.[0];
-                                    if (!att) return null;
-                                    const ext = getFileIcon(att.fileName);
-                                    return (
-                                        <Box
-                                            key={msg._id}
-                                            component="a"
-                                            href={att.url}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            sx={{
-                                                display: "flex",
-                                                alignItems: "center",
-                                                gap: 1.5,
-                                                py: 1.5,
-                                                textDecoration: "none",
-                                                borderBottom: "1px solid #f0f2f5",
-                                                "&:hover": { bgcolor: "#f8f9fa" },
-                                            }}
-                                        >
-                                            <Box
-                                                sx={{
-                                                    width: 44,
-                                                    height: 44,
-                                                    borderRadius: 1.5,
-                                                    bgcolor: getFileIconColor(att.fileName) + "18",
-                                                    display: "flex",
-                                                    alignItems: "center",
-                                                    justifyContent: "center",
-                                                    flexShrink: 0,
-                                                }}
-                                            >
-                                                <Typography fontSize={11} fontWeight={700} color={getFileIconColor(att.fileName)}>
-                                                    {ext}
-                                                </Typography>
-                                            </Box>
-                                            <Box sx={{ flex: 1, minWidth: 0 }}>
-                                                <Typography fontSize={13} fontWeight={500} color="#050505" noWrap>
-                                                    {att.fileName || "File"}
-                                                </Typography>
-                                                <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mt: 0.3 }}>
-                                                    <Typography fontSize={11} color="#65676b">
-                                                        {formatFileSize(att.fileSize)}
-                                                    </Typography>
-                                                    <AccessTimeIcon sx={{ fontSize: 12, color: "#65676b" }} />
-                                                    <Typography fontSize={11} color="#65676b">
-                                                        Tải về để xem lâu dài
-                                                    </Typography>
-                                                </Box>
-                                            </Box>
-                                            <Typography fontSize={11} color="#65676b" flexShrink={0}>
-                                                {new Date(msg.createdAt).toLocaleDateString("vi-VN")}
-                                            </Typography>
-                                        </Box>
-                                    );
-                                })}
-                            </Box>
-                        ))}
-
-                        {/* Tab 2: Links list grouped by date */}
-                        {activeTab === 2 && grouped.map((group) => (
-                            <Box key={group.label} sx={{ mb: 2 }}>
-                                <Typography fontSize={13} fontWeight={600} color="#050505" sx={{ mb: 1 }}>
-                                    {group.label}
-                                </Typography>
-                                {group.items.map((msg) => {
-                                    const urls = extractLinks(msg.content || "");
-                                    return urls.map((url, idx) => {
-                                        let domain = url;
-                                        try { domain = new URL(url).hostname; } catch { /* ignore */ }
-                                        return (
-                                            <Box
-                                                key={`${msg._id}-${idx}`}
                                                 component="a"
-                                                href={url}
+                                                href={att.url}
                                                 target="_blank"
                                                 rel="noopener noreferrer"
                                                 sx={{
@@ -433,41 +391,121 @@ export default function MediaStorageView({
                                                         width: 44,
                                                         height: 44,
                                                         borderRadius: 1.5,
-                                                        bgcolor: "#e8f0fe",
+                                                        bgcolor: getFileIconColor(att.fileName) + "18",
                                                         display: "flex",
                                                         alignItems: "center",
                                                         justifyContent: "center",
                                                         flexShrink: 0,
                                                     }}
                                                 >
-                                                    <LinkIcon sx={{ fontSize: 22, color: "#1877f2" }} />
+                                                    <Typography fontSize={11} fontWeight={700} color={getFileIconColor(att.fileName)}>
+                                                        {ext}
+                                                    </Typography>
                                                 </Box>
                                                 <Box sx={{ flex: 1, minWidth: 0 }}>
                                                     <Typography fontSize={13} fontWeight={500} color="#050505" noWrap>
-                                                        {url.length > 50 ? url.substring(0, 50) + "..." : url}
+                                                        {att.fileName || "File"}
                                                     </Typography>
-                                                    <Typography fontSize={11} color="#1877f2">
-                                                        {domain}
-                                                    </Typography>
+                                                    <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mt: 0.3 }}>
+                                                        <Typography fontSize={11} color="#65676b">
+                                                            {formatFileSize(att.fileSize)}
+                                                        </Typography>
+                                                        <AccessTimeIcon sx={{ fontSize: 12, color: "#65676b" }} />
+                                                        <Typography fontSize={11} color="#65676b">
+                                                            Tải về để xem lâu dài
+                                                        </Typography>
+                                                    </Box>
                                                 </Box>
                                                 <Typography fontSize={11} color="#65676b" flexShrink={0}>
                                                     {new Date(msg.createdAt).toLocaleDateString("vi-VN")}
                                                 </Typography>
                                             </Box>
                                         );
-                                    });
-                                })}
-                            </Box>
-                        ))}
+                                    })}
+                                </Box>
+                            ))}
 
-                        {loading && (
-                            <Box sx={{ display: "flex", justifyContent: "center", py: 2 }}>
-                                <CircularProgress size={20} />
-                            </Box>
-                        )}
-                    </>
-                )}
+                            {/* Tab 2: Links list grouped by date */}
+                            {activeTab === 2 && grouped.map((group) => (
+                                <Box key={group.label} sx={{ mb: 2 }}>
+                                    <Typography fontSize={13} fontWeight={600} color="#050505" sx={{ mb: 1 }}>
+                                        {group.label}
+                                    </Typography>
+                                    {group.items.map((msg) => {
+                                        const urls = extractLinks(msg.content || "");
+                                        return urls.map((url, idx) => {
+                                            let domain = url;
+                                            try { domain = new URL(url).hostname; } catch { /* ignore */ }
+                                            return (
+                                                <Box
+                                                    key={`${msg._id}-${idx}`}
+                                                    component="a"
+                                                    href={url}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    sx={{
+                                                        display: "flex",
+                                                        alignItems: "center",
+                                                        gap: 1.5,
+                                                        py: 1.5,
+                                                        textDecoration: "none",
+                                                        borderBottom: "1px solid #f0f2f5",
+                                                        "&:hover": { bgcolor: "#f8f9fa" },
+                                                    }}
+                                                >
+                                                    <Box
+                                                        sx={{
+                                                            width: 44,
+                                                            height: 44,
+                                                            borderRadius: 1.5,
+                                                            bgcolor: "#e8f0fe",
+                                                            display: "flex",
+                                                            alignItems: "center",
+                                                            justifyContent: "center",
+                                                            flexShrink: 0,
+                                                        }}
+                                                    >
+                                                        <LinkIcon sx={{ fontSize: 22, color: "#1877f2" }} />
+                                                    </Box>
+                                                    <Box sx={{ flex: 1, minWidth: 0 }}>
+                                                        <Typography fontSize={13} fontWeight={500} color="#050505" noWrap>
+                                                            {url.length > 50 ? url.substring(0, 50) + "..." : url}
+                                                        </Typography>
+                                                        <Typography fontSize={11} color="#1877f2">
+                                                            {domain}
+                                                        </Typography>
+                                                    </Box>
+                                                    <Typography fontSize={11} color="#65676b" flexShrink={0}>
+                                                        {new Date(msg.createdAt).toLocaleDateString("vi-VN")}
+                                                    </Typography>
+                                                </Box>
+                                            );
+                                        });
+                                    })}
+                                </Box>
+                            ))}
+
+                            {loading && (
+                                <Box sx={{ display: "flex", justifyContent: "center", py: 2 }}>
+                                    <CircularProgress size={20} />
+                                </Box>
+                            )}
+                        </>
+                    )}
+                </Box>
             </Box>
-        </Box>
+
+            {/* Image Lightbox */}
+            <Lightbox
+                open={lbOpen}
+                close={() => setLbOpen(false)}
+                slides={lbSlides}
+                index={lbIndex}
+                plugins={[LightboxZoom, LightboxDownload]}
+                zoom={{ maxZoomPixelRatio: 5, scrollToZoom: true }}
+                on={{ view: ({ index }) => setLbIndex(index) }}
+                styles={{ container: { backgroundColor: "rgba(0,0,0,0.92)" } }}
+            />
+        </>
     );
 }

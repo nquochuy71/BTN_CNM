@@ -845,9 +845,16 @@ export default function ContactsSidebar({
                                                         src={typeof reqUser === "object" ? reqUser.avatar : undefined}
                                                         sx={{ width: 40, height: 40 }}
                                                     />
-                                                    <Typography flex={1} fontSize={14} fontWeight={500} color="#081c36" noWrap>
-                                                        {fullName}
-                                                    </Typography>
+                                                    <Box flex={1} sx={{ minWidth: 0 }}>
+                                                        <Typography fontSize={14} fontWeight={500} color="#081c36" noWrap>
+                                                            {fullName}
+                                                        </Typography>
+                                                        {req.description && (
+                                                            <Typography fontSize={12} color="#65676b" sx={{ mt: 0.25, overflow: 'hidden', textOverflow: 'ellipsis', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>
+                                                                {req.description}
+                                                            </Typography>
+                                                        )}
+                                                    </Box>
                                                     <Button
                                                         size="small"
                                                         variant="contained"

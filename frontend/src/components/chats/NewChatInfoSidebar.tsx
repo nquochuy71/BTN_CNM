@@ -54,6 +54,10 @@ import MediaStorageView from "./MediaStorageView";
 import ShareDialog from "./ShareDialog";
 import { ConversationParticipant, ConversationResponseData } from "@/types/conversation";
 import { AccountType } from "@/types/account";
+import Lightbox from "yet-another-react-lightbox";
+import "yet-another-react-lightbox/styles.css";
+import LightboxZoom from "yet-another-react-lightbox/plugins/zoom";
+import LightboxDownload from "yet-another-react-lightbox/plugins/download";
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || (typeof window !== "undefined" ? window.location.origin : "");
 
@@ -386,6 +390,11 @@ export default function NewChatInfoSidebar({
   const [linkMessages, setLinkMessages] = useState<{ url: string; domain: string; date: string }[]>([]);
   const [loadingMedia, setLoadingMedia] = useState(false);
   const [loadingFiles, setLoadingFiles] = useState(false);
+
+  // Lightbox state for media preview
+  const [lbOpen, setLbOpen] = useState(false);
+  const [lbSlides, setLbSlides] = useState<{ src: string; download?: string }[]>([]);
+  const [lbIndex, setLbIndex] = useState(0);
 
   // Join request detail modal
   const [selectedJoinRequest, setSelectedJoinRequest] = useState<{
@@ -1402,21 +1411,24 @@ export default function NewChatInfoSidebar({
                     sx={{
                       display: "flex",
                       alignItems: "center",
-                      gap: 1.5,
+                      gap: 1,
                       px: 1.5,
                       py: 1,
                       mx: 0.5,
                       borderRadius: 2,
-                      bgcolor: "#f0f7ff",
-                      border: "1px solid #d4e8ff",
+                      bgcolor: "#f7f8fa",
+                      border: "1px solid #e4e6eb",
                     }}
                   >
-                    <LinkIcon sx={{ fontSize: 20, color: "#0068ff" }} />
+                    <LinkIcon sx={{ fontSize: 16, color: "#0068ff", flexShrink: 0 }} />
                     <Box sx={{ flex: 1, minWidth: 0 }}>
-                      <Typography fontSize={11} fontWeight={500} color="#65676b" sx={{ mb: 0.25 }}>
-                        Link tham gia nhóm
-                      </Typography>
-                      <Typography fontSize={12} fontWeight={500} color="#0068ff" noWrap title={`${APP_URL}/join/${conversation._id?.slice(-8)}`}>
+                      <Typography
+                        fontSize={12}
+                        color="#0068ff"
+                        noWrap
+                        title={`${APP_URL}/join/${conversation._id?.slice(-8)}`}
+                        sx={{ fontWeight: 500 }}
+                      >
                         {`${APP_URL}/join/${conversation._id?.slice(-8)}`}
                       </Typography>
                     </Box>
@@ -1428,17 +1440,17 @@ export default function NewChatInfoSidebar({
                         toast.success("Đã sao chép link");
                       }}
                       title="Sao chép link"
-                      sx={{ p: 0.5, bgcolor: "white", border: "1px solid #e4e6eb", "&:hover": { bgcolor: "#e8f4fd" } }}
+                      sx={{ p: 0.5, flexShrink: 0, color: "#65676b", "&:hover": { color: "#0068ff", bgcolor: "#e8f4fd" } }}
                     >
-                      <ContentCopyIcon sx={{ fontSize: 14, color: "#0068ff" }} />
+                      <ContentCopyIcon sx={{ fontSize: 15 }} />
                     </IconButton>
                     <IconButton
                       size="small"
                       onClick={() => setShareDialogOpen(true)}
                       title="Chia sẻ link"
-                      sx={{ p: 0.5, bgcolor: "white", border: "1px solid #e4e6eb", "&:hover": { bgcolor: "#e8f4fd" } }}
+                      sx={{ p: 0.5, flexShrink: 0, color: "#65676b", "&:hover": { color: "#0068ff", bgcolor: "#e8f4fd" } }}
                     >
-                      <ShareIcon sx={{ fontSize: 14, color: "#0068ff" }} />
+                      <ShareIcon sx={{ fontSize: 15 }} />
                     </IconButton>
                   </Box>
                 </Box>
@@ -1488,18 +1500,39 @@ export default function NewChatInfoSidebar({
                       mb: 1.5,
                     }}
                   >
-                    {mediaMessages.slice(0, 9).map((msg) => {
+                    {mediaMessages.slice(0, 9).map((msg, msgIdx) => {
                       const attachment = msg.attachments?.[0];
                       if (!attachment) return null;
                       return (
                         <Box
                           key={msg._id}
+                          onClick={() => {
+                            if (attachment.mediaType === 'IMAGE') {
+                              // Build slides from all image attachments in mediaMessages
+                              const imageSlides = mediaMessages
+                                .flatMap(m => m.attachments || [])
+                                .filter(a => a.mediaType === 'IMAGE')
+                                .map(a => ({ src: a.url, download: a.url }));
+                              const clickedIdx = mediaMessages
+                                .flatMap(m => m.attachments || [])
+                                .filter(a => a.mediaType === 'IMAGE')
+                                .findIndex((_, i) => {
+                                  const total = mediaMessages.slice(0, msgIdx).reduce((s, m2) => s + (m2.attachments?.filter(a => a.mediaType === 'IMAGE').length || 0), 0);
+                                  return i === total;
+                                });
+                              setLbSlides(imageSlides);
+                              setLbIndex(Math.max(0, clickedIdx));
+                              setLbOpen(true);
+                            }
+                          }}
                           sx={{
                             aspectRatio: "1",
                             borderRadius: 1,
                             overflow: "hidden",
-                            cursor: "pointer",
+                            cursor: attachment.mediaType === 'IMAGE' ? "pointer" : "default",
                             bgcolor: "#e4e6eb",
+                            '&:hover': attachment.mediaType === 'IMAGE' ? { opacity: 0.85 } : {},
+                            transition: 'opacity 0.15s',
                           }}
                         >
                           {attachment.mediaType === "VIDEO" ? (
@@ -2200,6 +2233,18 @@ export default function NewChatInfoSidebar({
         userId={userId}
         shareAvatar={conversation.avatar}
         isGroupLink={isGroup}
+      />
+
+      {/* Image Lightbox */}
+      <Lightbox
+        open={lbOpen}
+        close={() => setLbOpen(false)}
+        slides={lbSlides}
+        index={lbIndex}
+        plugins={[LightboxZoom, LightboxDownload]}
+        zoom={{ maxZoomPixelRatio: 5, scrollToZoom: true }}
+        on={{ view: ({ index }) => setLbIndex(index) }}
+        styles={{ container: { backgroundColor: "rgba(0,0,0,0.92)" } }}
       />
     </Box>
   );

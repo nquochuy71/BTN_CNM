@@ -47,6 +47,7 @@ export class ConversationService {
       .populate('participants.user', 'firstName lastName username avatar status lastActive')
       .populate('lastMessage', 'content type createdAt senderId')
       .populate('pinnedMessage')
+      .populate('joinRequests.user', 'firstName lastName username avatar')
       .sort({ lastMessageAt: -1 })
       .exec();
 
@@ -154,6 +155,7 @@ export class ConversationService {
       .find(filter)
       .populate('participants.user', 'firstName lastName username avatar status lastActive')
       .populate('lastMessage', 'content type createdAt senderId')
+      .populate('joinRequests.user', 'firstName lastName username avatar')
       .sort(sortOption)
       .exec();
 

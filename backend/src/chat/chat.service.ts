@@ -9,7 +9,7 @@ import { UpdateMessageDto } from './dto/update-message.dto';
 import { InjectModel } from '@nestjs/mongoose';
 import { Conversation, ConversationDocument } from 'src/conversation/entities/conversation.entity';
 import { Model, Types } from 'mongoose';
-import { Message } from 'src/chat/entities/message.entity';
+import { Message, MessageType } from 'src/chat/entities/message.entity';
 import { ReactMessageDto } from './dto/react-message.dto';
 import { EditMessageDto } from './dto/edit-message.dto';
 import {
@@ -513,6 +513,7 @@ export class ChatService {
       $or: [{ conversationId: convId }, { conversationId }],
       isDeleted: { $ne: true },
       isRecalled: { $ne: true },
+      type: { $ne: MessageType.SYSTEM },
     };
 
     // Text search using regex (case-insensitive)
