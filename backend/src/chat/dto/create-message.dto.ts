@@ -1,5 +1,5 @@
 import { Types } from 'mongoose';
-import { MessageType } from 'src/chat/entities/message.entity';
+import { MessageType } from '../entities/message.entity';
 
 export class CreateMessageDto {
   conversationId: Types.ObjectId;

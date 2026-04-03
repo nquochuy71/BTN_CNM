@@ -12,13 +12,13 @@ import {
 import { CommentService } from './comment.service';
 import { CreateCommentDto } from './dto/create-comment.dto';
 import { UpdateCommentDto } from './dto/update-comment.dto';
-import { JwtAuthGuard } from 'src/auth/jwt-auth.guard';
-import { UserInfo } from 'decorators/customize';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { UserInfo } from '../../decorators/customize';
 
 @Controller('comment')
 @UseGuards(JwtAuthGuard)
 export class CommentController {
-  constructor(private readonly commentService: CommentService) { }
+  constructor(private readonly commentService: CommentService) {}
 
   @Post()
   create(@Body() createCommentDto: CreateCommentDto, @UserInfo() user: any) {

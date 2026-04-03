@@ -12,10 +12,10 @@ import {
   MuteConversationDto,
 } from './dto/update-conversation.dto';
 import { Model, Types } from 'mongoose';
-import { Conversation, ConversationDocument } from 'src/conversation/entities/conversation.entity';
+import { Conversation, ConversationDocument } from '../conversation/entities/conversation.entity';
 import { InjectModel } from '@nestjs/mongoose';
-import { Message } from 'src/chat/entities/message.entity';
-import { Account, AccountDocument } from 'src/account/entities/account.entity';
+import { Message } from '../chat/entities/message.entity';
+import { Account, AccountDocument } from '../account/entities/account.entity';
 
 @Injectable()
 export class ConversationService {

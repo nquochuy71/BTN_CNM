@@ -7,8 +7,8 @@ import {
   CreatePostReactionDto,
   CreateCommentReactionDto,
 } from './dto/create-reaction.dto';
-import { Post, PostDocument } from 'src/post/entities/post.entity';
-import { Comment, CommentDocument } from 'src/comment/entities/comment.entity';
+import { Post, PostDocument } from '../post/entities/post.entity';
+import { Comment, CommentDocument } from '../comment/entities/comment.entity';
 
 @Injectable()
 export class ReactionService implements OnModuleInit {
@@ -393,7 +393,7 @@ export class ReactionService implements OnModuleInit {
    */
   async getTopReactionsForFactor(
     factorId: string,
-    typeFactor: TypeFactor,
+    typeFactor: TypeFactor
   ): Promise<{ type: ReactionType; count: number }[]> {
     const factorObjId = new Types.ObjectId(factorId);
 

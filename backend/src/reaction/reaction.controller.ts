@@ -1,14 +1,18 @@
 import { Controller, Get, Post, Body, Param, Query, UseGuards } from '@nestjs/common';
 import { ReactionService } from './reaction.service';
-import { CreateReactionDto, CreatePostReactionDto, CreateCommentReactionDto } from './dto/create-reaction.dto';
-import { JwtAuthGuard } from 'src/auth/jwt-auth.guard';
-import { UserInfo } from 'decorators/customize';
+import {
+  CreateReactionDto,
+  CreatePostReactionDto,
+  CreateCommentReactionDto,
+} from './dto/create-reaction.dto';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { UserInfo } from '../../decorators/customize';
 import { TypeFactor } from './entities/reaction.entity';
 
 @Controller('reaction')
 @UseGuards(JwtAuthGuard)
 export class ReactionController {
-  constructor(private readonly reactionService: ReactionService) { }
+  constructor(private readonly reactionService: ReactionService) {}
 
   // ==================== POST ENDPOINTS ====================
 
@@ -150,4 +154,3 @@ export class ReactionController {
     return this.reactionService.migrateOldReactions();
   }
 }
-

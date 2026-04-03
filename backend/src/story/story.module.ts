@@ -3,7 +3,7 @@ import { MongooseModule } from '@nestjs/mongoose';
 import { StoryController } from './story.controller';
 import { StoryService } from './story.service';
 import { Story, StorySchema } from './entities/story.entity';
-import { Relationship, RelationshipSchema } from 'src/relationship/entities/relationship.entity';
+import { Relationship, RelationshipSchema } from '../relationship/entities/relationship.entity';
 
 @Module({
   imports: [

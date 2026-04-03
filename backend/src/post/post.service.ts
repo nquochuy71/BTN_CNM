@@ -4,10 +4,10 @@ import { Model, Types } from 'mongoose';
 import { CreatePostDto } from './dto/create-post.dto';
 import { UpdatePostDto } from './dto/update-post.dto';
 import { Post, PostDocument, PostPrivacy } from './entities/post.entity';
-import { HashtagService } from 'src/hashtag/hashtag.service';
-import { HashtagEntityType } from 'src/hashtag/entities/hashtag-mapping.entity';
-import { CloudinaryService } from 'src/cloudinary/cloudinary.service';
-import { ReactionService } from 'src/reaction/reaction.service';
+import { HashtagService } from '../hashtag/hashtag.service';
+import { HashtagEntityType } from '../hashtag/entities/hashtag-mapping.entity';
+import { CloudinaryService } from '../cloudinary/cloudinary.service';
+import { ReactionService } from '../reaction/reaction.service';
 
 interface ReactInfo {
   isReact: boolean;

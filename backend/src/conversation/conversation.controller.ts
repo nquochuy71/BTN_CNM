@@ -2,8 +2,8 @@ import { Controller, Get, Post, Body, Patch, Param, Delete, Query } from '@nestj
 import { ConversationService } from './conversation.service';
 import { CreateConversationDto } from './dto/create-conversation.dto';
 import { UpdateConversationDto } from './dto/update-conversation.dto';
-import { UserInfo } from 'decorators/customize';
-import { Account } from 'src/account/entities/account.entity';
+import { UserInfo } from '../../decorators/customize';
+import { Account } from '../account/entities/account.entity';
 
 @Controller('conversation')
 export class ConversationController {

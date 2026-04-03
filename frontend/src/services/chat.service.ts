@@ -131,6 +131,25 @@ class ChatService {
     );
     return response.data?.data || response.data;
   }
+
+  async getMessagesAround(
+    conversationId: string,
+    messageId: string,
+    limit: number = 30,
+  ): Promise<{
+    data: MessageResponse[];
+    targetMessageId: string;
+    pagination: {
+      total: number;
+      hasMoreBefore: boolean;
+      hasMoreAfter: boolean;
+    };
+  }> {
+    const response = await axios.get(
+      `/chat/messages/${conversationId}/around/${messageId}?limit=${limit}`,
+    );
+    return response.data?.data || response.data;
+  }
 }
 
 export const chatService = new ChatService();

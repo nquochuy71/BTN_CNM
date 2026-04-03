@@ -2,21 +2,21 @@ import { Module } from '@nestjs/common';
 import { ChatService } from './chat.service';
 import { ChatController } from './chat.controller';
 import { MongooseModule } from '@nestjs/mongoose';
-import { Conversation, ConversationSchema } from 'src/conversation/entities/conversation.entity';
-import { Message, MessageSchema } from 'src/chat/entities/message.entity';
 import {
   ConversationReadStatus,
   ConversationReadStatusSchema,
 } from './entities/conversation-read-status.entity';
-import { ChatGateway } from 'src/chat/chat.gateway';
-import { AuthModule } from 'src/auth/auth.module';
-import { ConversationModule } from 'src/conversation/conversation.module';
-import { Account, AccountSchema } from 'src/account/entities/account.entity';
-import { CloudinaryModule } from 'src/cloudinary/cloudinary.module';
-import { RelationshipModule } from 'src/relationship/relationship.module';
+import { Conversation, ConversationSchema } from '../conversation/entities/conversation.entity';
+import { Message, MessageSchema } from './entities/message.entity';
+import { Account, AccountSchema } from '../account/entities/account.entity';
+import { AuthModule } from '../auth/auth.module';
+import { ConversationModule } from '../conversation/conversation.module';
+import { CloudinaryModule } from '../cloudinary/cloudinary.module';
+import { RelationshipModule } from '../relationship/relationship.module';
+import { CommentModule } from '../comment/comment.module';
+import { ReactionModule } from '../reaction/reaction.module';
 import { HttpModule } from '@nestjs/axios';
-import { CommentModule } from 'src/comment/comment.module';
-import { ReactionModule } from 'src/reaction/reaction.module';
+import { ChatGateway } from './chat.gateway';
 
 @Module({
   imports: [

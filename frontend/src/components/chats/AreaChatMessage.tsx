@@ -69,7 +69,7 @@ import { useSocket } from "@/contexts/SocketContext";
 import { useQueryClient, InfiniteData } from "@tanstack/react-query";
 import { QUERY_KEYS } from "@/constants/query-keys";
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
-import { MessagesResponse } from "@/services/chat.service";
+import { MessagesResponse, chatService } from "@/services/chat.service";
 import { useOnlineStatusStore, formatLastActiveDetailed } from "@/stores/useOnlineStatusStore";
 import NewChatInfoSidebar from "./NewChatInfoSidebar";
 import { getThemeById } from "@/constants/chatThemes";
@@ -503,6 +503,8 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
     const [mentionAnchorEl, setMentionAnchorEl] = useState<HTMLElement | null>(null);
     const [mentionCursorPos, setMentionCursorPos] = useState(0);
     const messageInputRef = useRef<HTMLInputElement>(null);
+    // Track active mentions in the message: { _id, name, displayText }
+    const mentionsRef = useRef<Array<{ _id: string; name: string; displayText: string }>>([]);
 
     // Get active participants for mention (excluding self)
     const mentionParticipants = useMemo(() => {
@@ -535,10 +537,18 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         const lastAtIndex = beforeAt.lastIndexOf('@');
         if (lastAtIndex === -1) return;
 
-        const displayName = mention._id === 'ALL' ? '@All' : `@${mention.name}`;
+        const displayText = mention._id === 'ALL' ? '@All' : `@${mention.name}`;
         const before = newMessage.slice(0, lastAtIndex);
         const after = newMessage.slice(mentionCursorPos);
-        const updated = before + displayName + ' ' + after;
+        const updated = before + displayText + ' ' + after;
+
+        // Track this mention for encoding when sending
+        mentionsRef.current.push({
+            _id: mention._id,
+            name: mention.name,
+            displayText,
+        });
+
         setNewMessage(updated);
         setMentionOpen(false);
         setMentionFilter("");
@@ -572,6 +582,22 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         setMentionOpen(false);
         setMentionFilter("");
     }, [selectedConversation.type]);
+
+    // Encode mentions in message content: replace @DisplayName with @[userId:displayName]
+    const encodeMentions = useCallback((text: string) => {
+        let encoded = text;
+        // Sort mentions by displayText length descending to avoid partial replacements
+        const sorted = [...mentionsRef.current].sort((a, b) => b.displayText.length - a.displayText.length);
+        for (const m of sorted) {
+            const encoded_mention = m._id === 'ALL'
+                ? '@[ALL:All]'
+                : `@[${m._id}:${m.name}]`;
+            // Replace all occurrences of the displayText
+            encoded = encoded.split(m.displayText).join(encoded_mention);
+        }
+        mentionsRef.current = [];
+        return encoded;
+    }, []);
 
     // Real-time status from store
     const otherUserStatus = useMemo(() => {
@@ -647,23 +673,57 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
     }, [isLoading, allMessages.length]);
 
     // Handle search result click — scroll to message and highlight
-    // If message is already loaded, scroll directly. Otherwise, fetch older pages until found.
+    // Uses getMessagesAround to load messages centered on the target for free scrolling
     const pendingScrollRef = useRef<string | null>(null);
 
-    const handleSearchMessageClick = useCallback((messageId: string) => {
+    const handleSearchMessageClick = useCallback(async (messageId: string) => {
+        // First check if already loaded
         const index = allMessages.findIndex(m => m._id === messageId);
         if (index !== -1) {
             virtuosoRef.current?.scrollToIndex({ index, behavior: 'auto', align: 'center' });
             setHighlightedMessageId(messageId);
             setTimeout(() => setHighlightedMessageId(null), 2500);
-        } else {
-            // Message not yet in loaded pages — start fetching older pages
-            pendingScrollRef.current = messageId;
-            if (hasPreviousPage && !isFetchingPreviousPage) {
-                fetchPreviousPage();
-            }
+            return;
         }
-    }, [allMessages, hasPreviousPage, isFetchingPreviousPage, fetchPreviousPage]);
+
+        // Not loaded — fetch messages around the target
+        try {
+            const result = await chatService.getMessagesAround(
+                selectedConversation._id,
+                messageId,
+                40
+            );
+
+            if (!result?.data?.length) {
+                toast.error("Không tìm thấy tin nhắn trong lịch sử");
+                return;
+            }
+
+            // Replace the query data with centered messages
+            const aroundPage: MessagesResponse = {
+                data: result.data,
+                pagination: {
+                    page: 1,
+                    limit: result.data.length,
+                    total: result.pagination.total,
+                    hasMore: result.pagination.hasMoreBefore,
+                },
+            };
+
+            queryClient.setQueryData<InfiniteData<MessagesResponse>>(
+                [QUERY_KEYS.CHATS, selectedConversation._id],
+                {
+                    pages: [aroundPage],
+                    pageParams: [result.data[0]?._id],
+                }
+            );
+
+            // Set pending scroll to fire once new data renders
+            pendingScrollRef.current = messageId;
+        } catch {
+            toast.error("Không thể tải tin nhắn");
+        }
+    }, [allMessages, selectedConversation._id, queryClient]);
 
     // Watch for pending scroll target in loaded messages
     useEffect(() => {
@@ -678,15 +738,8 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                 setHighlightedMessageId(pendingId);
                 setTimeout(() => setHighlightedMessageId(null), 2500);
             }, 100);
-        } else if (hasPreviousPage && !isFetchingPreviousPage) {
-            // Keep fetching older pages
-            fetchPreviousPage();
-        } else if (!hasPreviousPage) {
-            // No more pages to load — give up
-            pendingScrollRef.current = null;
-            toast.error("Không tìm thấy tin nhắn trong lịch sử");
         }
-    }, [allMessages, hasPreviousPage, isFetchingPreviousPage, fetchPreviousPage]);
+    }, [allMessages]);
 
     // Reset scroll flag when conversation changes
     useEffect(() => {
@@ -1140,6 +1193,24 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         };
         socketChat.on("poll:updated", handlePollUpdated);
 
+        // Mention notification handler
+        const handleMentionNotification = (data: {
+            conversationId: string;
+            senderName: string;
+            conversationName: string;
+            content: string;
+            isGroup: boolean;
+        }) => {
+            // Show toast notification for mentions
+            const mentionContent = data.content.replace(/@\[([^\]:]+):([^\]]+)\]/g, '@$2');
+            const truncated = mentionContent.length > 60 ? mentionContent.slice(0, 60) + '...' : mentionContent;
+            const title = data.isGroup
+                ? `${data.senderName} đã nhắc bạn trong ${data.conversationName}`
+                : `${data.senderName} đã nhắc bạn`;
+            toast.info(title, { description: truncated, duration: 5000 });
+        };
+        socketChat.on("mention:new", handleMentionNotification);
+
         return () => {
             socketChat.off("message:new", handleNewMessage);
             socketChat.off("message:reacted", handleMessageReacted);
@@ -1152,6 +1223,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
             socketChat.off("message:pinned", handleMessagePinned);
             socketChat.off("message:unpinned", handleMessageUnpinned);
             socketChat.off("poll:updated", handlePollUpdated);
+            socketChat.off("mention:new", handleMentionNotification);
         };
     }, [socketChat, selectedConversation._id, queryClient, handleMessageReacted, handleMessageEdited, userId]);
 
@@ -1228,14 +1300,15 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
 
         if (newMessage.trim() && socketChat) {
             const currentReplyMsg = replyMsg;
+            const encodedContent = encodeMentions(newMessage);
             const payload: SendMessagePayload = {
                 conversationId: selectedConversation._id,
                 senderId: userId,
                 type: 'TEXT',
-                content: newMessage,
+                content: encodedContent,
                 replyTo: currentReplyMsg?._id,
             };
-            addOptimisticMessage(newMessage);
+            addOptimisticMessage(encodedContent);
             socketChat.emit("message", payload);
             setNewMessage("");
             setReplyMsg(null);
@@ -3031,13 +3104,23 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                     />
                                                                 ) : (
                                                                     <Typography fontSize={15} sx={{ lineHeight: 1.45, color: 'inherit', overflowWrap: 'break-word' }}>
-                                                                        {message.content.split(/(@\S+)/g).map((part, i) =>
-                                                                            part.startsWith('@') ? (
-                                                                                <Box component="span" key={i} sx={{ color: '#0068ff', fontWeight: 600 }}>{part}</Box>
-                                                                            ) : (
-                                                                                part
-                                                                            )
-                                                                        )}
+                                                                        {message.content.split(/(@\[[^\]]+\]|@\S+)/g).map((part, i) => {
+                                                                            // Parse encoded mention format: @[userId:displayName]
+                                                                            const encodedMatch = part.match(/^@\[([^\]:]+):([^\]]+)\]$/);
+                                                                            if (encodedMatch) {
+                                                                                const displayName = encodedMatch[2];
+                                                                                return (
+                                                                                    <Box component="span" key={i} sx={{ color: '#0068ff', fontWeight: 600 }}>@{displayName}</Box>
+                                                                                );
+                                                                            }
+                                                                            // Fallback: old-style plain @mention
+                                                                            if (part.startsWith('@') && part.length > 1) {
+                                                                                return (
+                                                                                    <Box component="span" key={i} sx={{ color: '#0068ff', fontWeight: 600 }}>{part}</Box>
+                                                                                );
+                                                                            }
+                                                                            return part;
+                                                                        })}
                                                                     </Typography>
                                                                 )}
                                                             </Paper>

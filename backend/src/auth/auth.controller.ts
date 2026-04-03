@@ -1,113 +1,108 @@
 import { Controller, Get, Post, UseGuards, Res, Req, Param, Body } from '@nestjs/common';
 import { AuthService } from './auth.service';
-import { Public, UserInfo } from 'decorators/customize';
 import { Request, Response } from 'express';
-import { LocalAuthGuard } from 'src/auth/passport/local-auth.guard';
-import { Account } from 'src/account/entities/account.entity';
+import { Public, UserInfo } from '../../decorators/customize';
+import { LocalAuthGuard } from './passport/local-auth.guard';
+import { Account } from '../account/entities/account.entity';
 
 @Controller('auth')
 export class AuthController {
-    constructor(private readonly authService: AuthService) { }
+  constructor(private readonly authService: AuthService) {}
 
-    @Public()
-    @UseGuards(LocalAuthGuard)
-    @Post('/login')
-    async login(@Req() req: Request, @Res({ passthrough: true }) response: Response) {
-        return this.authService.login(req.user as Account, response);
+  @Public()
+  @UseGuards(LocalAuthGuard)
+  @Post('/login')
+  async login(@Req() req: Request, @Res({ passthrough: true }) response: Response) {
+    return this.authService.login(req.user as Account, response);
+  }
+
+  @Public()
+  @Post('/signup')
+  async signup(
+    @Body()
+    signupData: {
+      firstName: string;
+      lastName: string;
+      phone: string;
+      email: string;
+      password: string;
+      confirmPassword: string;
+    },
+    @Res({ passthrough: true }) response: Response
+  ) {
+    return this.authService.signup(signupData, response);
+  }
+
+  @Post('/logout')
+  handleLogout(
+    @Body() body: { sessionId?: string },
+    @UserInfo() user: any,
+    @Res({ passthrough: true }) response: Response
+  ) {
+    const sessionId = body?.sessionId || user?._id?.toString();
+    return this.authService.logout(sessionId, response);
+  }
+
+  @Public()
+  @Post('/refresh-token')
+  refreshToken(
+    @Res({ passthrough: true }) response: Response,
+    @Body() body: { sessionId: string }
+  ) {
+    return this.authService.processNewToken(body.sessionId, response);
+  }
+
+  @Get('/profile')
+  getProfile(@UserInfo() user: any) {
+    return user;
+  }
+
+  @Public()
+  @Get('/decode/:type')
+  decodeToken(@Req() request: Request, @Param() { type }: { type: string }) {
+    const token: string = request.cookies['token'] as string;
+    return this.authService.decodeToken(token, type);
+  }
+
+  // ==================== QR LOGIN ====================
+
+  @Public()
+  @Get('/qr/generate')
+  async generateQR() {
+    const uuid = await this.authService.generateQRSession();
+    return { uuid };
+  }
+
+  @Public()
+  @Get('/qr/status/:uuid')
+  async getQRStatus(@Param('uuid') uuid: string) {
+    const status = await this.authService.getQRStatus(uuid);
+    if (!status) {
+      return { status: 'EXPIRED' };
     }
+    return status;
+  }
 
-    @Public()
-    @Post('/signup')
-    async signup(
-        @Body() signupData: {
-            firstName: string;
-            lastName: string;
-            phone: string;
-            email: string;
-            password: string;
-            confirmPassword: string;
-        },
-        @Res({ passthrough: true }) response: Response
-    ) {
-        return this.authService.signup(signupData, response);
-    }
+  // Mobile app gọi API này khi quét QR lần 1
+  @Post('/qr/scan')
+  async scanQR(@Body() body: { uuid: string }, @UserInfo() user: any) {
+    return this.authService.scanQRSession(body.uuid, user._id.toString());
+  }
 
-    @Post('/logout')
-    handleLogout(
-        @Body() body: { sessionId?: string },
-        @UserInfo() user: any,
-        @Res({ passthrough: true }) response: Response,
-    ) {
-        const sessionId = body?.sessionId || user?._id?.toString();
-        return this.authService.logout(sessionId, response);
-    }
+  // Mobile app gọi API này sau khi quét QR lần 2 (secure QR)
+  @Post('/qr/confirm')
+  async confirmQR(
+    @Body() body: { uuid: string },
+    @UserInfo() user: any,
+    @Res({ passthrough: true }) response: Response
+  ) {
+    return this.authService.confirmQRLogin(body.uuid, user._id.toString(), response);
+  }
 
-    @Public()
-    @Post('/refresh-token')
-    refreshToken(
-        @Res({ passthrough: true }) response: Response,
-        @Body() body: { sessionId: string },
-    ) {
-        return this.authService.processNewToken(body.sessionId, response);
-    }
-
-    @Get('/profile')
-    getProfile(@UserInfo() user: any) {
-        return user;
-    }
-
-    @Public()
-    @Get('/decode/:type')
-    decodeToken(@Req() request: Request, @Param() { type }: { type: string }) {
-        const token: string = request.cookies['token'] as string;
-        return this.authService.decodeToken(token, type);
-    }
-
-    // ==================== QR LOGIN ====================
-
-    @Public()
-    @Get('/qr/generate')
-    async generateQR() {
-        const uuid = await this.authService.generateQRSession();
-        return { uuid };
-    }
-
-    @Public()
-    @Get('/qr/status/:uuid')
-    async getQRStatus(@Param('uuid') uuid: string) {
-        const status = await this.authService.getQRStatus(uuid);
-        if (!status) {
-            return { status: 'EXPIRED' };
-        }
-        return status;
-    }
-
-    // Mobile app gọi API này khi quét QR lần 1
-    @Post('/qr/scan')
-    async scanQR(
-        @Body() body: { uuid: string },
-        @UserInfo() user: any,
-    ) {
-        return this.authService.scanQRSession(body.uuid, user._id.toString());
-    }
-
-    // Mobile app gọi API này sau khi quét QR lần 2 (secure QR)
-    @Post('/qr/confirm')
-    async confirmQR(
-        @Body() body: { uuid: string },
-        @UserInfo() user: any,
-        @Res({ passthrough: true }) response: Response,
-    ) {
-        return this.authService.confirmQRLogin(body.uuid, user._id.toString(), response);
-    }
-
-    // Web gọi API này khi QR status = CONFIRMED để lấy token
-    @Public()
-    @Post('/qr/login')
-    async loginByQR(
-        @Body() body: { uuid: string },
-        @Res({ passthrough: true }) response: Response,
-    ) {
-        return this.authService.loginByQR(body.uuid, response);
-    }
+  // Web gọi API này khi QR status = CONFIRMED để lấy token
+  @Public()
+  @Post('/qr/login')
+  async loginByQR(@Body() body: { uuid: string }, @Res({ passthrough: true }) response: Response) {
+    return this.authService.loginByQR(body.uuid, response);
+  }
 }

@@ -9,23 +9,24 @@ import {
   WebSocketServer,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
-import { ChatService } from 'src/chat/chat.service';
-import { CreateMessageDto } from 'src/chat/dto/create-message.dto';
-import { ConversationService } from 'src/conversation/conversation.service';
+
 import { InjectModel } from '@nestjs/mongoose';
-import { Account, AccountDocument } from 'src/account/entities/account.entity';
 import { Model, Types } from 'mongoose';
 import { ReactMessageDto } from './dto/react-message.dto';
 import { EditMessageDto } from './dto/edit-message.dto';
 import { ChangeQuickReactionDto } from './dto/change-quick-reaction';
 import { ChangeThemeDto } from './dto/change-theme.dto';
 import { RecallMessageDto, RecallType } from './dto/recall-message.dto';
-import {
-  UpdateNicknameDto,
-  MuteConversationDto,
-} from 'src/conversation/dto/update-conversation.dto';
 import { MarkReadDto } from './dto/mark-read.dto';
 import { Message, MessageDocument, MessageType } from './entities/message.entity';
+import { ConversationService } from '../conversation/conversation.service';
+import { Account, AccountDocument } from '../account/entities/account.entity';
+import { ChatService } from './chat.service';
+import { CreateMessageDto } from './dto/create-message.dto';
+import {
+  MuteConversationDto,
+  UpdateNicknameDto,
+} from '../conversation/dto/update-conversation.dto';
 
 // Map để lưu userId -> Set<socketId> (support multiple connections per user)
 const userSockets = new Map<string, Set<string>>();
@@ -338,6 +339,48 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
           });
         }
       });
+
+      // Parse mentions from message content and emit mention notifications
+      const mentionRegex = /@\[([^\]:]+):([^\]]+)\]/g;
+      const content = data.content || '';
+      let mentionMatch: RegExpExecArray | null;
+      const mentionedUserIds = new Set<string>();
+
+      while ((mentionMatch = mentionRegex.exec(content)) !== null) {
+        const mentionId = mentionMatch[1];
+        if (mentionId === 'ALL') {
+          // @All — notify all participants except sender
+          activeParticipants.forEach((p: any) => {
+            const pid = p.user._id.toString();
+            if (pid !== userId) mentionedUserIds.add(pid);
+          });
+        } else {
+          if (mentionId !== userId) mentionedUserIds.add(mentionId);
+        }
+      }
+
+      if (mentionedUserIds.size > 0) {
+        const senderProfile = await this.getSenderProfile(userId);
+        const convName = conversation.nickname || senderProfile.name;
+
+        mentionedUserIds.forEach((mentionedId) => {
+          const mentionedSockets = userSockets.get(mentionedId);
+          if (mentionedSockets && mentionedSockets.size > 0) {
+            mentionedSockets.forEach((socketId) => {
+              this.server.to(socketId).emit('mention:new', {
+                conversationId: data.conversationId.toString(),
+                messageId: savedMessage._id.toString(),
+                senderId: userId,
+                senderName: senderProfile.name,
+                senderAvatar: senderProfile.avatar,
+                conversationName: convName,
+                content: content,
+                isGroup: conversation.type === 'GROUP',
+              });
+            });
+          }
+        });
+      }
 
       await this.conversationService.updateLastMessage(
         data.conversationId.toString(),

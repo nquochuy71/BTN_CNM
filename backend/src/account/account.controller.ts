@@ -2,7 +2,7 @@ import { Controller, Get, Post, Body, Patch, Param, Delete, Query, Put } from '@
 import { AccountService } from './account.service';
 import { CreateAccountDto } from './dto/create-account.dto';
 import { UpdateAccountDto } from './dto/update-account.dto';
-import { UserInfo } from 'decorators/customize';
+import { UserInfo } from '../../decorators/customize';
 
 @Controller('account')
 export class AccountController {
@@ -14,8 +14,13 @@ export class AccountController {
   }
 
   @Get()
-  findAll(@UserInfo() user: any, @Query('page') page: number) {
-    return this.accountService.findAll(user, +page);
+  findAll(
+    @UserInfo() user: any,
+    @Query('page') page: number,
+    @Query('search') search?: string,
+    @Query('size') size?: number
+  ) {
+    return this.accountService.findAll(user, +page, search, size ? +size : undefined);
   }
 
   // Get own profile

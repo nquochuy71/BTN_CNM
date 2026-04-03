@@ -1,7 +1,7 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import mongoose, { HydratedDocument } from 'mongoose';
-import { Account } from 'src/account/entities/account.entity';
-import { Post } from 'src/post/entities/post.entity';
+import { Post } from '../../post/entities/post.entity';
+import { Account } from '../../account/entities/account.entity';
 
 export type CommentDocument = HydratedDocument<Comment>;
 

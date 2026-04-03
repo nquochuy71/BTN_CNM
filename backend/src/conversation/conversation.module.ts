@@ -2,9 +2,9 @@ import { Module } from '@nestjs/common';
 import { ConversationService } from './conversation.service';
 import { ConversationController } from './conversation.controller';
 import { MongooseModule } from '@nestjs/mongoose';
-import { Conversation, ConversationSchema } from 'src/conversation/entities/conversation.entity';
-import { Message, MessageSchema } from 'src/chat/entities/message.entity';
-import { Account, AccountSchema } from 'src/account/entities/account.entity';
+import { Conversation, ConversationSchema } from '../conversation/entities/conversation.entity';
+import { Message, MessageSchema } from '../chat/entities/message.entity';
+import { Account, AccountSchema } from '../account/entities/account.entity';
 
 @Module({
   imports: [

@@ -13,8 +13,8 @@ import { RelationshipService } from './relationship.service';
 import { CreateRelationshipDto } from './dto/create-relationship.dto';
 import { UpdateRelationshipDto } from './dto/update-relationship.dto';
 import { BlockUserDto, UnblockUserDto } from './dto/block-user.dto';
-import { RelationshipStatus } from 'src/relationship/entities/relationship.entity';
-import { UserInfo } from 'decorators/customize';
+import { RelationshipStatus } from '../relationship/entities/relationship.entity';
+import { UserInfo } from '../../decorators/customize';
 
 @Controller('relationship')
 export class RelationshipController {

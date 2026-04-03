@@ -4,8 +4,8 @@ import { ReactionService } from './reaction.service';
 import { ReactionController } from './reaction.controller';
 import { ReactionGateway } from './reaction.gateway';
 import { Reaction, ReactionSchema } from './entities/reaction.entity';
-import { Post, PostSchema } from 'src/post/entities/post.entity';
-import { Comment, CommentSchema } from 'src/comment/entities/comment.entity';
+import { Post, PostSchema } from '../post/entities/post.entity';
+import { Comment, CommentSchema } from '../comment/entities/comment.entity';
 
 @Module({
   imports: [
@@ -19,4 +19,4 @@ import { Comment, CommentSchema } from 'src/comment/entities/comment.entity';
   providers: [ReactionService, ReactionGateway],
   exports: [ReactionService],
 })
-export class ReactionModule { }
+export class ReactionModule {}
