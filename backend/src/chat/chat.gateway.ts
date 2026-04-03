@@ -646,7 +646,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       });
 
       return { success: true, ...result };
-    } catch (err) {
+    } catch (err: any) {
       this.logger.error('Failed to mark as read', err);
       return { success: false, error: err.message };
     }
@@ -666,7 +666,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     try {
       const result = await this.chatService.getReadStatus(data.conversationId);
       return { success: true, lastMessage: result };
-    } catch (err) {
+    } catch (err: any) {
       return { success: false, error: err.message };
     }
   }
@@ -716,7 +716,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
         return { success: true, message: updatedMessage };
       }
-    } catch (err) {
+    } catch (err: any) {
       this.logger.error('Failed to recall message', err);
       return { success: false, error: err.message };
     }
@@ -755,7 +755,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
 
       return { success: true };
-    } catch (err) {
+    } catch (err: any) {
       this.logger.error('Failed to change theme', err);
       return { success: false, error: 'Failed to change theme' };
     }
@@ -820,7 +820,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
 
       return { success: true, conversation: updated };
-    } catch (err) {
+    } catch (err: any) {
       return { success: false, error: err.message };
     }
   }
@@ -854,7 +854,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         updatedBy: userId,
       });
       return { success: true, conversation: updated };
-    } catch (err) {
+    } catch (err: any) {
       return { success: false, error: err.message };
     }
   }
@@ -941,7 +941,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       }
 
       return { success: true, conversation: updated };
-    } catch (err) {
+    } catch (err: any) {
       return { success: false, error: err.message };
     }
   }
@@ -996,7 +996,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       }
 
       return { success: true, conversation: updated };
-    } catch (err) {
+    } catch (err: any) {
       return { success: false, error: err.message };
     }
   }
@@ -1030,7 +1030,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       client.leave(`room:${data.conversationId}`);
 
       return { success: true };
-    } catch (err) {
+    } catch (err: any) {
       return { success: false, error: err.message };
     }
   }
@@ -1070,7 +1070,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
       this.server.to(`room:${data.conversationId}`).emit('conversation:admin:updated', updated);
       return { success: true, conversation: updated };
-    } catch (err) {
+    } catch (err: any) {
       return { success: false, error: err.message };
     }
   }
@@ -1113,7 +1113,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
 
       return { success: true, conversation: updated };
-    } catch (err) {
+    } catch (err: any) {
       return { success: false, error: err.message };
     }
   }
@@ -1184,7 +1184,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       });
 
       return { success: true, conversation: updated };
-    } catch (err) {
+    } catch (err: any) {
       return { success: false, error: err.message };
     }
   }
@@ -1225,7 +1225,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       });
 
       return { success: true };
-    } catch (err) {
+    } catch (err: any) {
       return { success: false, error: err.message };
     }
   }
@@ -1276,7 +1276,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       }
 
       return { success: true, conversation: updated };
-    } catch (err) {
+    } catch (err: any) {
       return { success: false, error: err.message };
     }
   }
@@ -1305,7 +1305,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       });
 
       return { success: true };
-    } catch (err) {
+    } catch (err: any) {
       return { success: false, error: err.message };
     }
   }
@@ -1324,7 +1324,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     try {
       const requests = await this.conversationService.getJoinRequests(data.conversationId, userId);
       return { success: true, joinRequests: requests };
-    } catch (err) {
+    } catch (err: any) {
       return { success: false, error: err.message };
     }
   }
@@ -1364,7 +1364,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       });
 
       return { success: true, conversation: updated };
-    } catch (err) {
+    } catch (err: any) {
       this.logger.error('Failed to pin conversation:', err);
       return { success: false, error: err.message };
     }
@@ -1405,7 +1405,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       });
 
       return { success: true, conversation: updated };
-    } catch (err) {
+    } catch (err: any) {
       this.logger.error('Failed to unpin conversation:', err);
       return { success: false, error: err.message };
     }
@@ -1433,7 +1433,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       });
 
       return { success: true };
-    } catch (err) {
+    } catch (err: any) {
       return { success: false, error: err.message };
     }
   }
@@ -1463,7 +1463,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       );
 
       return { success: true, conversation: updated };
-    } catch (err) {
+    } catch (err: any) {
       return { success: false, error: err.message };
     }
   }
@@ -1493,7 +1493,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       );
 
       return { success: true, conversation: updated };
-    } catch (err) {
+    } catch (err: any) {
       return { success: false, error: err.message };
     }
   }
@@ -1573,7 +1573,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       console.log('📤 Emitted message:new to room');
 
       return { success: true, conversation: updatedGroup };
-    } catch (err) {
+    } catch (err: any) {
       this.logger.error('Failed to create group:', err);
       return { success: false, error: err.message };
     }
@@ -1603,7 +1603,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       });
 
       return { success: true, isMuted: result.isMuted };
-    } catch (err) {
+    } catch (err: any) {
       this.logger.error('Failed to toggle mute', err);
       return { success: false, error: err.message };
     }
@@ -2124,7 +2124,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       const deletedMessage = await this.chatService.deleteMessage(data.messageId, userId);
       this.server.to(`room:${data.conversationId}`).emit('message:deleted', deletedMessage);
       return { success: true, message: deletedMessage };
-    } catch (err) {
+    } catch (err: any) {
       this.logger.error('Failed to delete message', err);
       return { success: false, error: err.message };
     }
@@ -2176,7 +2176,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       });
 
       return { success: true, pinnedMessage };
-    } catch (err) {
+    } catch (err: any) {
       this.logger.error('Failed to pin message', err);
       return { success: false, error: err.message };
     }
@@ -2212,7 +2212,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       });
 
       return { success: true };
-    } catch (err) {
+    } catch (err: any) {
       this.logger.error('Failed to unpin message', err);
       return { success: false, error: err.message };
     }
@@ -2239,7 +2239,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       }
 
       return { success: true, pinnedMessage: pinnedData.message };
-    } catch (err) {
+    } catch (err: any) {
       this.logger.error('Failed to get pinned message', err);
       return { success: false, error: err.message };
     }

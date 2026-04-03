@@ -646,6 +646,7 @@ export default function ChatSidebar({
                                         </Box>
                                     </ListItemAvatar>
                                     <ListItemText
+                                        sx={{ minWidth: 0, flex: 1 }}
                                         primary={
                                             <Typography noWrap fontWeight={600} fontSize={15} color="#111827">
                                                 {displayName}
@@ -689,6 +690,7 @@ export default function ChatSidebar({
                                                             case 'SYSTEM': return lastMsg.content || 'Thông báo hệ thống';
                                                             case 'EMOJI': return `${prefix}${lastMsg.content || '👍'}`;
                                                             case 'CHATBOT': return `AI: ${(lastMsg.content || '').substring(0, 50)}`;
+                                                            case 'SHARE_GROUP': return `${prefix}đã chia sẻ link nhóm`;
                                                             default: return `${prefix}${lastMsg.content || ''}`;
                                                         }
                                                     })()}

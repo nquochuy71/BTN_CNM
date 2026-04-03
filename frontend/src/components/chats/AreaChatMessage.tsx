@@ -80,7 +80,6 @@ import Image from "next/image";
 import Lightbox from "yet-another-react-lightbox";
 import "yet-another-react-lightbox/styles.css";
 import dynamic from "next/dynamic";
-import "react-quill-new/dist/quill.snow.css";
 import DOMPurify from "dompurify";
 import CreatePollDialog from "@/components/shared/CreatePollDialog";
 import CreateGroupDialog from "@/components/shared/CreateGroupDialog";
@@ -330,6 +329,7 @@ export enum MessageType {
     CALL = 'CALL',
     POLL = 'POLL',
     EMOJI = 'EMOJI',
+    SHARE_GROUP = 'SHARE_GROUP',
 }
 
 export enum CallStatus {
@@ -1546,28 +1546,6 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                 <GroupAddOutlinedIcon fontSize="small" />
                             </IconButton>
                         )}
-                        {/* Icon Add User vào nhóm - Hiển thị khi là DIRECT hoặc GROUP */}
-                        {/* {selectedConversation.type === "DIRECT" && (
-                            <IconButton
-                                size="small"
-                                onClick={async () => {
-                                    try {
-                                        const friendsResponse = await relationshipService.getFriends();
-                                        setFriendsList(friendsResponse.data || []);
-                                        setSelectedFriends([]);
-                                        setAddMemberDialogOpen(true);
-                                    } catch (error) {
-                                        console.error("Failed to load friends:", error);
-                                    }
-                                }}
-                                sx={{
-                                    color: "#111827",
-                                    "&:hover": { bgcolor: "#f3f4f6" },
-                                }}
-                            >
-                                <PersonAddIcon fontSize="small" />
-                            </IconButton>
-                        )} */}
                         {selectedConversation.type === "GROUP" && (
                             <IconButton
                                 size="small"
@@ -1736,7 +1714,20 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
 
                 {/* Messages Area with Virtuoso */}
                 <Box sx={{ flex: 1, overflow: "hidden", background: chatTheme.background || '#e5e7eb' }}>
-                    {isLoading ? (
+                    {!isActiveMember ? (
+                        <Box sx={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            justifyContent: 'center',
+                            alignItems: 'center',
+                            height: '100%',
+                            gap: 1,
+                        }}>
+                            <Typography variant="body2" color="text.secondary" fontSize={14}>
+                                Bạn không còn là thành viên của nhóm này
+                            </Typography>
+                        </Box>
+                    ) : isLoading ? (
                         <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
                             <CircularProgress />
                         </Box>
