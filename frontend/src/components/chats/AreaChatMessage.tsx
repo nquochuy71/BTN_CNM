@@ -69,7 +69,7 @@ import { useSocket } from "@/contexts/SocketContext";
 import { useQueryClient, InfiniteData } from "@tanstack/react-query";
 import { QUERY_KEYS } from "@/constants/query-keys";
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
-import { chatService, MessagesResponse } from "@/services/chat.service";
+import { MessagesResponse } from "@/services/chat.service";
 import { useOnlineStatusStore, formatLastActiveDetailed } from "@/stores/useOnlineStatusStore";
 import NewChatInfoSidebar from "./NewChatInfoSidebar";
 import { getThemeById } from "@/constants/chatThemes";
@@ -467,7 +467,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
     const [moreMenuAnchor, setMoreMenuAnchor] = useState<HTMLElement | null>(null);
 
     // Track if we jumped to a search result (showing historical messages, not latest)
-    const [isInSearchView, setIsInSearchView] = useState(false);
+
 
     const queryClient = useQueryClient();
     const virtuosoRef = useRef<VirtuosoHandle>(null);
@@ -647,79 +647,46 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
     }, [isLoading, allMessages.length]);
 
     // Handle search result click — scroll to message and highlight
-    // If message is already loaded, scroll directly. Otherwise, reset cache and reload around that message.
-    const handleSearchMessageClick = useCallback(async (messageId: string) => {
+    // If message is already loaded, scroll directly. Otherwise, fetch older pages until found.
+    const pendingScrollRef = useRef<string | null>(null);
+
+    const handleSearchMessageClick = useCallback((messageId: string) => {
         const index = allMessages.findIndex(m => m._id === messageId);
         if (index !== -1) {
             virtuosoRef.current?.scrollToIndex({ index, behavior: 'auto', align: 'center' });
             setHighlightedMessageId(messageId);
             setTimeout(() => setHighlightedMessageId(null), 2500);
         } else {
-            // Message not loaded — fetch messages around the target using cursor pagination
-            try {
-                // Load 30 messages before this messageId (the backend's cursor loads messages older than cursor)
-                const olderPage = await chatService.getMessagesByConversationId(
-                    selectedConversation._id,
-                    30,
-                    messageId
-                );
-
-                // Build combined messages list starting with the older page
-                const combinedMessages = [...olderPage.data];
-
-                // The cursor-based query excludes the cursor message itself, so fetch it
-                try {
-                    const targetMsg = await chatService.getMessageById(messageId);
-                    if (targetMsg.data) {
-                        combinedMessages.push(targetMsg.data);
-                    }
-                } catch { /* ignore */ }
-
-                // Sort by createdAt ascending
-                combinedMessages.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
-
-                // Replace the React Query cache
-                queryClient.setQueryData<InfiniteData<MessagesResponse>>(
-                    [QUERY_KEYS.CHATS, selectedConversation._id],
-                    {
-                        pages: [{
-                            data: combinedMessages,
-                            pagination: {
-                                page: 1,
-                                limit: 30,
-                                total: combinedMessages.length + 100,
-                                hasMore: olderPage.pagination.hasMore,
-                            },
-                        }],
-                        pageParams: [messageId],
-                    }
-                );
-
-                // Mark as search view so "Return to latest" button shows
-                setIsInSearchView(true);
-
-                // Wait for render then scroll to message
-                setTimeout(() => {
-                    const newIndex = combinedMessages.findIndex(m => m._id === messageId);
-                    if (newIndex !== -1) {
-                        virtuosoRef.current?.scrollToIndex({ index: newIndex, behavior: 'auto', align: 'center' });
-                        setHighlightedMessageId(messageId);
-                        setTimeout(() => setHighlightedMessageId(null), 2500);
-                    }
-                }, 200);
-            } catch (error) {
-                console.error("Failed to load messages around search result:", error);
+            // Message not yet in loaded pages — start fetching older pages
+            pendingScrollRef.current = messageId;
+            if (hasPreviousPage && !isFetchingPreviousPage) {
+                fetchPreviousPage();
             }
         }
-    }, [allMessages, selectedConversation._id, queryClient]);
+    }, [allMessages, hasPreviousPage, isFetchingPreviousPage, fetchPreviousPage]);
 
-    // Return to latest messages (exit search view)
-    const handleReturnToLatest = useCallback(() => {
-        setIsInSearchView(false);
-        // Invalidate and refetch to get the latest messages
-        queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.CHATS, selectedConversation._id] });
-        hasScrolledRef.current = false;
-    }, [queryClient, selectedConversation._id]);
+    // Watch for pending scroll target in loaded messages
+    useEffect(() => {
+        const pendingId = pendingScrollRef.current;
+        if (!pendingId) return;
+        const index = allMessages.findIndex(m => m._id === pendingId);
+        if (index !== -1) {
+            // Found the message — scroll to it
+            pendingScrollRef.current = null;
+            setTimeout(() => {
+                virtuosoRef.current?.scrollToIndex({ index, behavior: 'auto', align: 'center' });
+                setHighlightedMessageId(pendingId);
+                setTimeout(() => setHighlightedMessageId(null), 2500);
+            }, 100);
+        } else if (hasPreviousPage && !isFetchingPreviousPage) {
+            // Keep fetching older pages
+            fetchPreviousPage();
+        } else if (!hasPreviousPage) {
+            // No more pages to load — give up
+            pendingScrollRef.current = null;
+            toast.error("Không tìm thấy tin nhắn trong lịch sử");
+        }
+    }, [allMessages, hasPreviousPage, isFetchingPreviousPage, fetchPreviousPage]);
 
     // Reset scroll flag when conversation changes
     useEffect(() => {
@@ -1936,8 +1903,8 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                 data={allMessages}
                                 firstItemIndex={firstItemIndex}
                                 initialTopMostItemIndex={allMessages.length - 1}
-                                followOutput={isInSearchView ? false : "smooth"}
-                                alignToBottom={!isInSearchView}
+                                followOutput="smooth"
+                                alignToBottom
                                 overscan={100}
                                 increaseViewportBy={{ top: 200, bottom: 200 }}
                                 startReached={handleStartReached}
@@ -2351,7 +2318,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                 alignItems: "flex-end",
                                                 px: 2,
                                                 pt: showAvatar ? 0.75 : 0.15,
-                                                pb: message.emotions && message.emotions.length > 0 ? 2.5 : 0.15,
+                                                pb: message.emotions && message.emotions.length > 0 ? 3 : 0.15,
                                                 gap: 1,
                                                 transition: 'background-color 0.3s ease',
                                                 bgcolor: highlightedMessageId === message._id ? 'rgba(0, 104, 255, 0.12)' : 'transparent',
@@ -2483,8 +2450,8 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                     </Box>
                                                                 ))}
                                                             </Box>
-                                                            {message.emotions.length > 1 && (
-                                                                <Typography sx={{ fontSize: 11, color: '#65676b', fontWeight: 500, ml: Object.keys(message.emotions.reduce((acc, e) => { acc[e.emotionType] = true; return acc; }, {} as Record<string, boolean>)).length > 1 ? 2 : 0.5 }}>
+                                                            {message.emotions.length > 0 && (
+                                                                <Typography sx={{ fontSize: 11, color: '#65676b', fontWeight: 500, ml: 0.5 }}>
                                                                     {message.emotions.length}
                                                                 </Typography>
                                                             )}
@@ -3098,38 +3065,6 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                     );
                                 }}
                             />
-                            {/* "Return to latest" floating button when in search view */}
-                            {isInSearchView && (
-                                <Box
-                                    sx={{
-                                        position: 'absolute',
-                                        bottom: 16,
-                                        left: '50%',
-                                        transform: 'translateX(-50%)',
-                                        zIndex: 10,
-                                    }}
-                                >
-                                    <Button
-                                        variant="contained"
-                                        size="small"
-                                        onClick={handleReturnToLatest}
-                                        sx={{
-                                            bgcolor: '#0068ff',
-                                            color: 'white',
-                                            borderRadius: 5,
-                                            px: 2.5,
-                                            py: 0.75,
-                                            textTransform: 'none',
-                                            fontSize: 13,
-                                            fontWeight: 600,
-                                            boxShadow: '0 2px 12px rgba(0,104,255,0.3)',
-                                            '&:hover': { bgcolor: '#0055dd' },
-                                        }}
-                                    >
-                                        ↓ Quay về tin nhắn mới nhất
-                                    </Button>
-                                </Box>
-                            )}
                         </>
                     )}
                 </Box>
@@ -3291,7 +3226,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                     }}
                 >
                     <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', pb: 0, color: '#424242ff' }}>
-                        <Typography fontWeight={600} color="#424242ff">Cảm xúc về tin nhắn</Typography>
+                        <Typography fontWeight={600} color="#424242ff">Biểu cảm</Typography>
                         <IconButton size="small" onClick={handleCloseReactionDetail} sx={{ color: '#424242ff' }}>
                             <CloseIcon fontSize="small" />
                         </IconButton>
@@ -3368,16 +3303,33 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                             >
                                                 <ListItemAvatar>
                                                     <Avatar
-                                                        src={emotion.userId === userId ? undefined : selectedConversation.avatar}
+                                                        src={(() => {
+                                                            if (emotion.userId === userId) return undefined;
+                                                            const participant = selectedConversation.participants?.find(p => p.user._id === emotion.userId);
+                                                            return participant?.user?.avatar;
+                                                        })()}
                                                         sx={{ width: 36, height: 36 }}
-                                                    />
+                                                    >
+                                                        {(() => {
+                                                            if (emotion.userId === userId) return undefined;
+                                                            const participant = selectedConversation.participants?.find(p => p.user._id === emotion.userId);
+                                                            const name = participant ? `${participant.user.firstName || ''} ${participant.user.lastName || ''}`.trim() : '';
+                                                            return name ? name[0].toUpperCase() : 'U';
+                                                        })()}
+                                                    </Avatar>
                                                 </ListItemAvatar>
                                                 <ListItemText
                                                     primary={
                                                         <Typography fontSize={14} fontWeight={500} color="#424242ff">
                                                             {emotion.userId === userId
                                                                 ? 'Bạn'
-                                                                : displayName}
+                                                                : (() => {
+                                                                    const participant = selectedConversation.participants?.find(p => p.user._id === emotion.userId);
+                                                                    if (participant) {
+                                                                        return `${participant.user.firstName || ''} ${participant.user.lastName || ''}`.trim() || participant.user.username || 'User';
+                                                                    }
+                                                                    return 'User';
+                                                                })()}
                                                         </Typography>
                                                     }
                                                     secondary={

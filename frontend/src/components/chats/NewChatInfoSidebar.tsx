@@ -1396,7 +1396,7 @@ export default function NewChatInfoSidebar({
                 )}
               </Box>
               <Collapse in={membersExpanded}>
-                <Box sx={{ px: 1.5, pb: 1.5 }}>
+                <Box sx={{ px: 1.5, pb: 2 }}>
                   {/* Member count — click opens full member list */}
                   <Box
                     onClick={() => setMemberListView(true)}
@@ -1405,7 +1405,7 @@ export default function NewChatInfoSidebar({
                       alignItems: "center",
                       gap: 1.5,
                       px: 1.5,
-                      py: 1,
+                      py: 1.25,
                       borderRadius: 2,
                       cursor: "pointer",
                       "&:hover": { bgcolor: "#f0f2f5" },
@@ -1423,10 +1423,10 @@ export default function NewChatInfoSidebar({
                     sx={{
                       display: "flex",
                       alignItems: "center",
-                      gap: 1,
+                      gap: 1.5,
                       px: 1.5,
-                      py: 1,
-                      mt: 1,
+                      py: 1.25,
+                      mt: 1.5,
                       mx: 0.5,
                       borderRadius: 2,
                       bgcolor: "#f7f8fa",
