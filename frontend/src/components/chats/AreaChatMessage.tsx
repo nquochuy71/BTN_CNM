@@ -69,7 +69,7 @@ import { useSocket } from "@/contexts/SocketContext";
 import { useQueryClient, InfiniteData } from "@tanstack/react-query";
 import { QUERY_KEYS } from "@/constants/query-keys";
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
-import { MessagesResponse } from "@/services/chat.service";
+import { chatService, MessagesResponse } from "@/services/chat.service";
 import { useOnlineStatusStore, formatLastActiveDetailed } from "@/stores/useOnlineStatusStore";
 import NewChatInfoSidebar from "./NewChatInfoSidebar";
 import { getThemeById } from "@/constants/chatThemes";
@@ -568,50 +568,68 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
     }, [isLoading, allMessages.length]);
 
     // Handle search result click — scroll to message and highlight
-    // If message isn't loaded yet, keep fetching older pages until found
-    const pendingScrollRef = useRef<string | null>(null);
-    const pendingScrollAttemptsRef = useRef(0);
-
-    const handleSearchMessageClick = useCallback((messageId: string) => {
+    // If message is already loaded, scroll directly. Otherwise, reset cache and reload around that message.
+    const handleSearchMessageClick = useCallback(async (messageId: string) => {
         const index = allMessages.findIndex(m => m._id === messageId);
         if (index !== -1) {
-            virtuosoRef.current?.scrollToIndex({ index, behavior: 'smooth', align: 'center' });
+            virtuosoRef.current?.scrollToIndex({ index, behavior: 'auto', align: 'center' });
             setHighlightedMessageId(messageId);
             setTimeout(() => setHighlightedMessageId(null), 2500);
         } else {
-            // Message not yet in loaded pages — store as pending and start fetching older pages
-            pendingScrollRef.current = messageId;
-            pendingScrollAttemptsRef.current = 0;
-            if (hasPreviousPage) {
-                fetchPreviousPage();
-            }
-        }
-    }, [allMessages, hasPreviousPage, fetchPreviousPage]);
+            // Message not loaded — fetch messages around the target using cursor pagination
+            try {
+                // Load 30 messages before this messageId (the backend's cursor loads messages older than cursor)
+                const olderPage = await chatService.getMessagesByConversationId(
+                    selectedConversation._id,
+                    30,
+                    messageId
+                );
 
-    // When allMessages changes, check if we have a pending scroll target
-    useEffect(() => {
-        const pendingId = pendingScrollRef.current;
-        if (!pendingId) return;
-        const index = allMessages.findIndex(m => m._id === pendingId);
-        if (index !== -1) {
-            pendingScrollRef.current = null;
-            // Small delay to let Virtuoso render the newly loaded items
-            setTimeout(() => {
-                virtuosoRef.current?.scrollToIndex({ index, behavior: 'smooth', align: 'center' });
-                setHighlightedMessageId(pendingId);
-                setTimeout(() => setHighlightedMessageId(null), 2500);
-            }, 150);
-        } else if (hasPreviousPage && !isFetchingPreviousPage) {
-            pendingScrollAttemptsRef.current += 1;
-            if (pendingScrollAttemptsRef.current < 20) {
-                // Keep loading more pages
-                fetchPreviousPage();
-            } else {
-                // Give up after 20 attempts
-                pendingScrollRef.current = null;
+                // Build combined messages list starting with the older page
+                const combinedMessages = [...olderPage.data];
+
+                // The cursor-based query excludes the cursor message itself, so fetch it
+                try {
+                    const targetMsg = await chatService.getMessageById(messageId);
+                    if (targetMsg.data) {
+                        combinedMessages.push(targetMsg.data);
+                    }
+                } catch { /* ignore */ }
+
+                // Sort by createdAt ascending
+                combinedMessages.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+
+                // Replace the React Query cache
+                queryClient.setQueryData<InfiniteData<MessagesResponse>>(
+                    [QUERY_KEYS.CHATS, selectedConversation._id],
+                    {
+                        pages: [{
+                            data: combinedMessages,
+                            pagination: {
+                                page: 1,
+                                limit: 30,
+                                total: combinedMessages.length + 100,
+                                hasMore: olderPage.pagination.hasMore,
+                            },
+                        }],
+                        pageParams: [messageId],
+                    }
+                );
+
+                // Wait for render then scroll to message
+                setTimeout(() => {
+                    const newIndex = combinedMessages.findIndex(m => m._id === messageId);
+                    if (newIndex !== -1) {
+                        virtuosoRef.current?.scrollToIndex({ index: newIndex, behavior: 'auto', align: 'center' });
+                        setHighlightedMessageId(messageId);
+                        setTimeout(() => setHighlightedMessageId(null), 2500);
+                    }
+                }, 200);
+            } catch (error) {
+                console.error("Failed to load messages around search result:", error);
             }
         }
-    }, [allMessages, hasPreviousPage, isFetchingPreviousPage, fetchPreviousPage]);
+    }, [allMessages, selectedConversation._id, queryClient]);
 
     // Reset scroll flag when conversation changes
     useEffect(() => {
@@ -2232,7 +2250,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                             alignItems: "flex-end",
                                             px: 2,
                                             pt: showAvatar ? 0.75 : 0.15,
-                                            pb: 0.15,
+                                            pb: message.emotions && message.emotions.length > 0 ? 2.5 : 0.15,
                                             gap: 1,
                                             transition: 'background-color 0.3s ease',
                                             bgcolor: highlightedMessageId === message._id ? 'rgba(0, 104, 255, 0.12)' : 'transparent',
@@ -2281,10 +2299,10 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                         )}
                                         <Box
                                             sx={{
-                                                maxWidth: "60%",
+                                                maxWidth: "65%",
                                                 display: "flex",
-                                                flexDirection: "row",
-                                                alignItems: "center",
+                                                flexDirection: "column",
+                                                alignItems: isOwn ? "flex-end" : "flex-start",
                                             }}
                                         >
                                             {/* {isOwn &&
@@ -2309,7 +2327,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                         >
                                             <Typography fontSize={15}>{message.content}</Typography>
                                         </Paper> */}
-                                            <Box sx={{ position: 'relative', display: 'flex', flexDirection: isOwn ? 'row' : 'row-reverse', alignItems: 'center', gap: 0.5 }}>
+                                            <Box sx={{ position: 'relative', display: 'flex', flexDirection: isOwn ? 'row' : 'row-reverse', alignItems: 'flex-start', gap: 0.5, maxWidth: '100%' }}>
                                                 {/* 3-Action box - show on hover */}
                                                 {!message.isRecalled && (
                                                     <Box
@@ -2319,6 +2337,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                             alignItems: 'center',
                                                             gap: 0.25,
                                                             opacity: 0,
+                                                            flexShrink: 0,
                                                             '.MuiBox-root:hover > &': { opacity: 1 },
                                                             transition: 'opacity 0.15s',
                                                         }}
@@ -2347,8 +2366,8 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                         onClick={() => handleOpenReactionDetail(message)}
                                                         sx={{
                                                             position: 'absolute',
-                                                            bottom: 25,
-                                                            [isOwn ? 'left' : 'right']: 75,
+                                                            bottom: -16,
+                                                            [isOwn ? 'right' : 'left']: 8,
                                                             display: 'flex',
                                                             alignItems: 'center',
                                                             bgcolor: 'white',
@@ -2357,6 +2376,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                             py: 0.25,
                                                             boxShadow: '0 1px 3px rgba(0,0,0,0.12)',
                                                             cursor: 'pointer',
+                                                            zIndex: 1,
                                                             '&:hover': { boxShadow: '0 2px 6px rgba(0,0,0,0.2)' },
                                                         }}
                                                     >
@@ -2393,7 +2413,9 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                         display: 'flex',
                                                         flexDirection: 'column',
                                                         alignItems: isOwn ? 'flex-end' : 'flex-start',
-                                                        justifyContent: 'flex-start'
+                                                        justifyContent: 'flex-start',
+                                                        minWidth: 0,
+                                                        maxWidth: '100%',
                                                     }}
                                                 >
                                                     {/* Sender name for GROUP messages (not own message) */}
@@ -2415,7 +2437,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                         );
                                                     })()}
                                                     {/* Reply-to preview */}
-                                                    {message.replyTo && typeof message.replyTo === 'object' && message.replyTo.content !== undefined && (
+                                                    {message.replyTo && typeof message.replyTo === 'object' && (message.replyTo.content !== undefined || message.replyTo.type) && (
                                                         <Box
                                                             sx={{
                                                                 bgcolor: isOwn ? '#d0e4ff' : '#f0f2f5',
@@ -2424,7 +2446,8 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                 py: 0.75,
                                                                 mb: -0.5,
                                                                 borderLeft: '3px solid #0068ff',
-                                                                maxWidth: 300,
+                                                                maxWidth: '100%',
+                                                                width: 'fit-content',
                                                                 cursor: 'pointer',
                                                             }}
                                                         >
@@ -2955,7 +2978,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                     dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(message.content) }}
                                                                 />
                                                             ) : (
-                                                                <Typography fontSize={15} sx={{ lineHeight: 1.45, color: 'inherit' }}>
+                                                                <Typography fontSize={15} sx={{ lineHeight: 1.45, color: 'inherit', overflowWrap: 'break-word' }}>
                                                                     {message.content}
                                                                 </Typography>
                                                             )}

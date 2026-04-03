@@ -602,7 +602,7 @@ export default function NewChatInfoSidebar({
     return (
       <Box
         sx={{
-          width: 320,
+          width: 380,
           height: "100vh",
           bgcolor: "white",
           borderLeft: "1px solid #e4e6eb",
@@ -623,7 +623,7 @@ export default function NewChatInfoSidebar({
     return (
       <Box
         sx={{
-          width: 320,
+          width: 380,
           height: "100vh",
           bgcolor: "white",
           borderLeft: "1px solid #e4e6eb",
@@ -786,7 +786,7 @@ export default function NewChatInfoSidebar({
     return (
       <Box
         sx={{
-          width: 320,
+          width: 380,
           height: "100vh",
           bgcolor: "white",
           borderLeft: "1px solid #e4e6eb",
@@ -945,7 +945,7 @@ export default function NewChatInfoSidebar({
   return (
     <Box
       sx={{
-        width: 320,
+        width: 380,
         height: "100vh",
         bgcolor: "white",
         borderLeft: "1px solid #e4e6eb",
