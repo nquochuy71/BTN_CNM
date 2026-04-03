@@ -1,10 +1,10 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
-import mongoose, { HydratedDocument } from 'mongoose';
+import mongoose, { HydratedDocument, Types } from 'mongoose';
 export type AccountDocument = HydratedDocument<Account>;
 
 @Schema({ timestamps: true })
 export class Account {
-  _id: mongoose.Schema.Types.ObjectId;
+  _id: Types.ObjectId;
   // Thông tin cho profile của người dùng
   @Prop()
   firstName: string;

@@ -5,11 +5,11 @@ import {
   Relationship,
   RelationshipDocument,
   RelationshipStatus,
-} from 'src/relationship/entities/relationship.entity';
+} from '../relationship/entities/relationship.entity';
 import { Model, Types } from 'mongoose';
 import { InjectModel } from '@nestjs/mongoose';
-import { Conversation, ConversationDocument } from 'src/conversation/entities/conversation.entity';
-import { Account, AccountDocument } from 'src/account/entities/account.entity';
+import { Conversation, ConversationDocument } from '../conversation/entities/conversation.entity';
+import { Account, AccountDocument } from '../account/entities/account.entity';
 
 @Injectable()
 export class RelationshipService {

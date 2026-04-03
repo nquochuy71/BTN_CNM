@@ -143,12 +143,14 @@ export default function ShareDialog({
                 ? `${shareTitle}\nBấm vào đây để tham gia nhóm\n${shareLink}`
                 : shareLink;
 
+            const messageType = isGroupLink ? "SHARE_GROUP" : "TEXT";
+
             for (const convId of selected) {
                 socketChat.emit("message", {
                     conversationId: convId,
                     senderId: userId,
                     content,
-                    type: "TEXT",
+                    type: messageType,
                 });
             }
 

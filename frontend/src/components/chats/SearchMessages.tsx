@@ -80,7 +80,6 @@ export default function SearchMessages({
     const [selectedSender, setSelectedSender] = useState<string>("");
     const [selectedDate, setSelectedDate] = useState<string>("");
     const [hasSearched, setHasSearched] = useState(false);
-    const debounceRef = useRef<NodeJS.Timeout | null>(null);
     const inputRef = useRef<HTMLInputElement>(null);
     const [senderAnchor, setSenderAnchor] = useState<HTMLElement | null>(null);
     const [senderSearch, setSenderSearch] = useState("");
@@ -148,22 +147,25 @@ export default function SearchMessages({
 
     const handleQueryChange = (value: string) => {
         setQuery(value);
-        if (debounceRef.current) clearTimeout(debounceRef.current);
-        debounceRef.current = setTimeout(() => {
-            doSearch(value, selectedSender, selectedDate);
-        }, 400);
+    };
+
+    const handleKeyDown = (e: React.KeyboardEvent) => {
+        if (e.key === "Enter") {
+            e.preventDefault();
+            doSearch(query, selectedSender, selectedDate);
+        }
     };
 
     const handleSenderChange = (value: string) => {
         setSelectedSender(value);
-        if (query.trim()) {
+        if (query.trim() && hasSearched) {
             doSearch(query, value, selectedDate);
         }
     };
 
     const handleDateChange = (value: string) => {
         setSelectedDate(value);
-        if (query.trim()) {
+        if (query.trim() && hasSearched) {
             doSearch(query, selectedSender, value);
         }
     };
@@ -180,7 +182,7 @@ export default function SearchMessages({
     return (
         <Box
             sx={{
-                width: 320,
+                width: 380,
                 height: "100vh",
                 bgcolor: "white",
                 borderLeft: "1px solid #e4e6eb",
@@ -220,6 +222,7 @@ export default function SearchMessages({
                     placeholder="Nhập từ khóa để tìm kiếm"
                     value={query}
                     onChange={(e) => handleQueryChange(e.target.value)}
+                    onKeyDown={handleKeyDown}
                     InputProps={{
                         startAdornment: (
                             <InputAdornment position="start">
@@ -458,13 +461,22 @@ export default function SearchMessages({
                             </Typography>
                         </Box>
                         {results.map((msg) => {
+                            // senderId may be populated as object {_id, firstName, lastName, avatar, username} or a plain string
+                            const senderId = typeof msg.senderId === 'object' && msg.senderId !== null
+                                ? (msg.senderId as { _id?: string })._id
+                                : msg.senderId?.toString();
+                            const populatedSender = typeof msg.senderId === 'object' && msg.senderId !== null
+                                ? msg.senderId as { _id?: string; firstName?: string; lastName?: string; avatar?: string; username?: string }
+                                : null;
                             const sender = participants?.find(
-                                (p) => p.user._id === msg.senderId?.toString()
+                                (p) => p.user._id === senderId
                             );
                             const senderName = sender
                                 ? `${sender.user.firstName || ""} ${sender.user.lastName || ""}`.trim() || sender.user.username
-                                : "Unknown";
-                            const senderAvatar = sender?.user.avatar;
+                                : populatedSender
+                                    ? `${populatedSender.firstName || ""} ${populatedSender.lastName || ""}`.trim() || populatedSender.username || "Unknown"
+                                    : "Unknown";
+                            const senderAvatar = sender?.user.avatar || populatedSender?.avatar;
 
                             return (
                                 <Box

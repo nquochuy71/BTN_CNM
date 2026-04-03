@@ -4,7 +4,7 @@ import { CreateMessageDto } from './dto/create-message.dto';
 import { UpdateMessageDto } from './dto/update-message.dto';
 import { UserInfo } from '../../decorators/customize';
 import { ChatGateway } from './chat.gateway';
-import { ConversationService } from 'src/conversation/conversation.service';
+import { ConversationService } from '../conversation/conversation.service';
 
 @Controller('chat')
 export class ChatController {
@@ -74,6 +74,19 @@ export class ChatController {
       page ? parseInt(page) : 1,
       limit ? parseInt(limit) : 15,
       before
+    );
+  }
+
+  @Get('/messages/:id/around/:messageId')
+  getMessagesAround(
+    @Param('id') conversationId: string,
+    @Param('messageId') messageId: string,
+    @Query('limit') limit?: string
+  ) {
+    return this.chatService.getMessagesAround(
+      conversationId,
+      messageId,
+      limit ? parseInt(limit) : 30
     );
   }
 

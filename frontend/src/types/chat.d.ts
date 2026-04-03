@@ -11,7 +11,8 @@ export type MessageType =
   | "STORY_REPLY"
   | "CHATBOT"
   | "CALL"
-  | "POLL";
+  | "POLL"
+  | "SHARE_GROUP";
 
 export type CallStatus = "MISSED" | "CANCELLED" | "REJECTED" | "ENDED";
 

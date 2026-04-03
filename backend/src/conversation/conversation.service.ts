@@ -12,10 +12,10 @@ import {
   MuteConversationDto,
 } from './dto/update-conversation.dto';
 import { Model, Types } from 'mongoose';
-import { Conversation, ConversationDocument } from 'src/conversation/entities/conversation.entity';
+import { Conversation, ConversationDocument } from '../conversation/entities/conversation.entity';
 import { InjectModel } from '@nestjs/mongoose';
-import { Message } from 'src/chat/entities/message.entity';
-import { Account, AccountDocument } from 'src/account/entities/account.entity';
+import { Message } from '../chat/entities/message.entity';
+import { Account, AccountDocument } from '../account/entities/account.entity';
 
 @Injectable()
 export class ConversationService {
@@ -47,6 +47,7 @@ export class ConversationService {
       .populate('participants.user', 'firstName lastName username avatar status lastActive')
       .populate('lastMessage', 'content type createdAt senderId')
       .populate('pinnedMessage')
+      .populate('joinRequests.user', 'firstName lastName username avatar')
       .sort({ lastMessageAt: -1 })
       .exec();
 
@@ -154,6 +155,7 @@ export class ConversationService {
       .find(filter)
       .populate('participants.user', 'firstName lastName username avatar status lastActive')
       .populate('lastMessage', 'content type createdAt senderId')
+      .populate('joinRequests.user', 'firstName lastName username avatar')
       .sort(sortOption)
       .exec();
 

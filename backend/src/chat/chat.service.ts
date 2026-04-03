@@ -7,15 +7,15 @@ import {
 import { CreateMessageDto } from './dto/create-message.dto';
 import { UpdateMessageDto } from './dto/update-message.dto';
 import { InjectModel } from '@nestjs/mongoose';
-import { Conversation, ConversationDocument } from 'src/conversation/entities/conversation.entity';
 import { Model, Types } from 'mongoose';
-import { Message } from 'src/chat/entities/message.entity';
 import { ReactMessageDto } from './dto/react-message.dto';
 import { EditMessageDto } from './dto/edit-message.dto';
 import {
   ConversationReadStatus,
   ConversationReadStatusDocument,
 } from './entities/conversation-read-status.entity';
+import { Conversation, ConversationDocument } from '../conversation/entities/conversation.entity';
+import { Message, MessageType } from './entities/message.entity';
 
 @Injectable()
 export class ChatService {
@@ -51,16 +51,28 @@ export class ChatService {
     if (before) {
       const cursorMessage = await this.messageModel.findById(before);
       if (cursorMessage) {
-        query.createdAt = { $lt: cursorMessage.createdAt };
+        const cursorUpdatedAt =
+          (cursorMessage as unknown as { updatedAt?: Date; createdAt: Date }).updatedAt ||
+          cursorMessage.createdAt;
+        // Paginate based on updatedAt (with createdAt tiebreaker)
+        query.$and = [
+          {
+            $or: [
+              { updatedAt: { $lt: cursorUpdatedAt } },
+              { updatedAt: cursorUpdatedAt, createdAt: { $lt: cursorMessage.createdAt } },
+            ],
+          },
+        ];
       }
     }
 
     const [messages, total] = await Promise.all([
       this.messageModel
         .find(query)
-        .sort({ createdAt: -1 }) // Newest first for pagination
+        .sort({ updatedAt: -1, createdAt: -1 }) // Sort by updatedAt so poll votes move messages down
         .limit(limit)
         .populate('replyTo', 'content type senderId attachments createdAt')
+        .populate('pollData.options.voters', '_id firstName lastName avatar')
         .lean(),
       this.messageModel.countDocuments({
         $or: [{ conversationId: objectId }, { conversationId: conversationId }],
@@ -77,6 +89,77 @@ export class ChatService {
         limit,
         total,
         hasMore: messages.length === limit,
+      },
+    };
+  }
+
+  // Get messages surrounding a target message (for search result navigation)
+  async getMessagesAround(conversationId: string, messageId: string, limit: number = 30) {
+    const convId = new Types.ObjectId(conversationId);
+    const targetMessage = await this.messageModel.findById(messageId).lean();
+    if (!targetMessage) {
+      throw new NotFoundException('Không tìm thấy tin nhắn');
+    }
+
+    const half = Math.floor(limit / 2);
+    const targetDate = (targetMessage as any).updatedAt || targetMessage.createdAt;
+
+    // Get messages before target
+    const beforeMessages = await this.messageModel
+      .find({
+        $or: [{ conversationId: convId }, { conversationId: conversationId }],
+        $and: [
+          {
+            $or: [
+              { updatedAt: { $lt: targetDate } },
+              { updatedAt: targetDate, createdAt: { $lt: targetMessage.createdAt } },
+            ],
+          },
+        ],
+      })
+      .sort({ updatedAt: -1, createdAt: -1 })
+      .limit(half)
+      .populate('replyTo', 'content type senderId attachments createdAt')
+      .populate('pollData.options.voters', '_id firstName lastName avatar')
+      .lean();
+
+    // Get messages after target (including target itself)
+    const afterMessages = await this.messageModel
+      .find({
+        $or: [{ conversationId: convId }, { conversationId: conversationId }],
+        $and: [
+          {
+            $or: [
+              { updatedAt: { $gt: targetDate } },
+              { updatedAt: targetDate, createdAt: { $gte: targetMessage.createdAt } },
+            ],
+          },
+        ],
+      })
+      .sort({ updatedAt: 1, createdAt: 1 })
+      .limit(half + 1) // +1 to include target
+      .populate('replyTo', 'content type senderId attachments createdAt')
+      .populate('pollData.options.voters', '_id firstName lastName avatar')
+      .lean();
+
+    // Combine: before (reversed to chronological) + after
+    const messages = [...beforeMessages.reverse(), ...afterMessages];
+
+    // Check if there are more messages in each direction
+    const total = await this.messageModel.countDocuments({
+      $or: [{ conversationId: convId }, { conversationId: conversationId }],
+    });
+
+    const hasMoreBefore = beforeMessages.length === half;
+    const hasMoreAfter = afterMessages.length === half + 1;
+
+    return {
+      data: messages,
+      targetMessageId: messageId,
+      pagination: {
+        total,
+        hasMoreBefore,
+        hasMoreAfter,
       },
     };
   }
@@ -501,6 +584,7 @@ export class ChatService {
       $or: [{ conversationId: convId }, { conversationId }],
       isDeleted: { $ne: true },
       isRecalled: { $ne: true },
+      type: { $ne: MessageType.SYSTEM },
     };
 
     // Text search using regex (case-insensitive)
