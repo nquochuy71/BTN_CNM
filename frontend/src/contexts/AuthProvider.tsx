@@ -1,84 +1,84 @@
 "use client";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect } from "react";
-import axiosInstance from "@/config/axios";
+import { useEffect, useState } from "react";
 import { CLIENT_PATH } from "@/constants/paths";
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
     const router = useRouter();
     const pathname = usePathname();
-    const { user, setUser, logout, setLoading, setAccessToken, accessToken, sessionId } = useAuthStore();
+    const { setUser, logout, setLoading, setAccessToken, setSessionId } = useAuthStore();
+    const [hydrated, setHydrated] = useState(false);
+
+    // Wait for Zustand persist to finish hydrating from localStorage
+    useEffect(() => {
+        if (useAuthStore.persist.hasHydrated()) {
+            setHydrated(true);
+        }
+        const unsub = useAuthStore.persist.onFinishHydration(() => setHydrated(true));
+        return () => unsub();
+    }, []);
 
     useEffect(() => {
-        const fetchAccount = async () => {
-            if (typeof window === "undefined") return;
-            // Nếu đã có user trong store và có access token thì không fetch lại
-            if (user !== null && accessToken !== null) {
+        if (!hydrated) return;
+
+        const init = async () => {
+            const storeUser = useAuthStore.getState().user;
+            const storeToken = useAuthStore.getState().accessToken;
+
+            // Store already has auth data from localStorage → done
+            if (storeUser && storeToken) {
                 setLoading(false);
+                // If on login page with valid session, redirect to home
+                if (pathname === CLIENT_PATH.LOGIN || pathname === "/auth/signin") {
+                    router.replace(CLIENT_PATH.HOME);
+                }
                 return;
             }
 
-            // Nếu có sessionId nhưng không có accessToken → thử refresh
-            if (sessionId && !accessToken) {
-                setLoading(true);
-                try {
-                    const res = await axiosInstance.post("/auth/refresh-token", { sessionId });
+            // No store data → try refresh via server (httpOnly sessionId cookie)
+            setLoading(true);
+            try {
+                const res = await fetch("/api/auth/refresh", { method: "POST" });
+                if (res.ok) {
+                    const data = await res.json();
+                    setAccessToken(data.access_token);
 
-                    if (res.status === 200 || res.status === 201) {
-                        const data = res.data?.data || res.data;
-
-                        if (data?.access_token) {
-                            setAccessToken(data.access_token);
-
-                            if (data.payload) {
-                                setUser({
-                                    id: data.payload._id,
-                                    username: data.payload.username,
-                                    fullName: data.payload.fullname,
-                                    email: data.payload.email,
-                                    avatar: data.payload.avatar,
-                                    role: data.payload.role,
-                                    gender: data.payload.gender,
-                                });
-                            }
-
-                            if (pathname === CLIENT_PATH.LOGIN) {
-                                router.replace(CLIENT_PATH.HOME);
-                            }
-                        }
+                    if (data.payload) {
+                        setSessionId(data.payload._id);
+                        setUser({
+                            id: data.payload._id,
+                            username: data.payload.username,
+                            fullName: data.payload.fullname,
+                            email: data.payload.email,
+                            avatar: data.payload.avatar,
+                            role: data.payload.role,
+                            gender: data.payload.gender,
+                        });
                     }
-                } catch (error: any) {
-                    if (error.response?.status !== 401) {
-                        console.error("Failed to refresh token:", error);
+                    if (pathname === CLIENT_PATH.LOGIN || pathname === "/auth/signin") {
+                        router.replace(CLIENT_PATH.HOME);
                     }
+                } else {
+                    // Refresh failed → clear store, redirect if on protected page
                     logout();
-                    if (pathname.startsWith("/") && !pathname.startsWith("/auth")) {
+                    if (!pathname.startsWith("/auth") && pathname !== "/") {
                         router.replace(CLIENT_PATH.LOGIN);
                     }
-                } finally {
-                    setLoading(false);
                 }
-                return;
-            }
-
-            // Không có sessionId → chưa đăng nhập
-            if (!sessionId) {
+            } catch {
+                logout();
+                if (!pathname.startsWith("/auth") && pathname !== "/") {
+                    router.replace(CLIENT_PATH.LOGIN);
+                }
+            } finally {
                 setLoading(false);
-                if (pathname.startsWith("/") && !pathname.startsWith("/auth")) {
-                    // Không redirect trang chủ "/" sang login 
-                    if (pathname !== "/") {
-                        router.replace(CLIENT_PATH.LOGIN);
-                    }
-                }
-                return;
             }
-
-            setLoading(false);
         };
 
-        fetchAccount();
-    }, [router, pathname, user, setUser, logout, setLoading, setAccessToken, accessToken, sessionId]);
+        init();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [hydrated]);
 
     return <>{children}</>;
 }

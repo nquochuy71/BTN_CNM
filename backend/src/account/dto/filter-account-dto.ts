@@ -1,6 +1,8 @@
+import { Types } from 'mongoose';
+
 export interface FindAllResponse {
   items: {
-    id: any;
+    id: Types.ObjectId;
     name: string;
     mutualFriends: number;
     avatar: string;

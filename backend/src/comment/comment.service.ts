@@ -1,14 +1,20 @@
-import { Injectable, NotFoundException, BadRequestException, Inject, forwardRef } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  Inject,
+  forwardRef,
+} from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { Comment, CommentDocument } from './entities/comment.entity';
 import { CreateCommentDto } from './dto/create-comment.dto';
 import { UpdateCommentDto } from './dto/update-comment.dto';
-import { Post, PostDocument } from 'src/post/entities/post.entity';
-import { CloudinaryService } from 'src/cloudinary/cloudinary.service';
-import { HashtagService } from 'src/hashtag/hashtag.service';
-import { HashtagEntityType } from 'src/hashtag/entities/hashtag-mapping.entity';
-import { Reaction, ReactionDocument, TypeFactor } from 'src/reaction/entities/reaction.entity';
+import { Post, PostDocument } from '../post/entities/post.entity';
+import { CloudinaryService } from '../cloudinary/cloudinary.service';
+import { HashtagService } from '../hashtag/hashtag.service';
+import { HashtagEntityType } from '../hashtag/entities/hashtag-mapping.entity';
+import { Reaction, ReactionDocument, TypeFactor } from '../reaction/entities/reaction.entity';
 
 @Injectable()
 export class CommentService {
@@ -17,8 +23,8 @@ export class CommentService {
     @InjectModel(Reaction.name) private reactionModel: Model<ReactionDocument>,
     @InjectModel(Post.name) private postModel: Model<PostDocument>,
     private cloudinaryService: CloudinaryService,
-    private hashtagService: HashtagService,
-  ) { }
+    private hashtagService: HashtagService
+  ) {}
 
   async create(createCommentDto: CreateCommentDto, userId: string) {
     const { postId, parentId, ...rest } = createCommentDto;
@@ -57,7 +63,7 @@ export class CommentService {
         createCommentDto.content,
         comment._id.toString(),
         HashtagEntityType.COMMENT,
-        userId,
+        userId
       );
     }
 
@@ -141,11 +147,7 @@ export class CommentService {
     }
 
     const updated = await this.commentModel
-      .findByIdAndUpdate(
-        id,
-        { ...updateCommentDto, isEdited: true },
-        { new: true }
-      )
+      .findByIdAndUpdate(id, { ...updateCommentDto, isEdited: true }, { new: true })
       .populate('userId', 'firstName lastName avatar');
 
     // Update hashtags if content changed
@@ -154,7 +156,7 @@ export class CommentService {
         updateCommentDto.content || '',
         id,
         HashtagEntityType.COMMENT,
-        userId,
+        userId
       );
     }
 
@@ -197,7 +199,7 @@ export class CommentService {
     // Delete all reactions for this comment using unified Reaction model
     await this.reactionModel.deleteMany({
       factorId: new Types.ObjectId(id),
-      typeFactor: TypeFactor.COMMENT
+      typeFactor: TypeFactor.COMMENT,
     });
 
     // Remove hashtag mappings

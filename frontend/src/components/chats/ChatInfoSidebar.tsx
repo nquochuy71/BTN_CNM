@@ -292,9 +292,10 @@ export default function ChatInfoSidebar({
       router.push("/chat");
       router.refresh();
       onClose();
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Failed to delete conversation:", error);
-      alert(error?.response?.data?.message || "Không thể xóa lịch sử trò chuyện. Vui lòng thử lại.");
+      const errMsg = (error as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      alert(errMsg || "Không thể xóa lịch sử trò chuyện. Vui lòng thử lại.");
     }
   };
 
@@ -387,9 +388,10 @@ export default function ChatInfoSidebar({
                           }
                         }
                       );
-                    } catch (error: any) {
+                    } catch (error: unknown) {
                       console.error("Failed to update group avatar:", error);
-                      alert(error?.response?.data?.message || "Không thể đổi hình nhóm. Vui lòng thử lại.");
+                      const errMsg = (error as { response?: { data?: { message?: string } } })?.response?.data?.message;
+                      alert(errMsg || "Không thể đổi hình nhóm. Vui lòng thử lại.");
                     }
                   }}
                 />

@@ -5,11 +5,11 @@ import {
   Relationship,
   RelationshipDocument,
   RelationshipStatus,
-} from 'src/relationship/entities/relationship.entity';
+} from '../relationship/entities/relationship.entity';
 import { Model, Types } from 'mongoose';
 import { InjectModel } from '@nestjs/mongoose';
-import { Conversation, ConversationDocument } from 'src/conversation/entities/conversation.entity';
-import { Account, AccountDocument } from 'src/account/entities/account.entity';
+import { Conversation, ConversationDocument } from '../conversation/entities/conversation.entity';
+import { Account, AccountDocument } from '../account/entities/account.entity';
 
 @Injectable()
 export class RelationshipService {
@@ -128,29 +128,91 @@ export class RelationshipService {
   }
 
   // Lấy danh sách mà người dùng gửi lời mời kết bạn
-  async getSentFriendRequests(userId: string): Promise<any> {
+  async getSentFriendRequests(
+    userId: string,
+    options?: { sort?: string; search?: string }
+  ): Promise<any> {
     const friends = await this.relationshipModel
       .find({ userId: userId, status: RelationshipStatus.PENDING })
       .populate('friendId', '-password -email -createdAt -updatedAt -__v')
       .lean()
       .exec();
-    // Loại bỏ _doc ??
 
-    return friends.map((rel) => ({ ...rel.friendId, time: rel.sendRequestAt }));
+    let results = friends.map((rel) => ({ ...rel.friendId, time: rel.sendRequestAt }));
+
+    if (options?.search) {
+      const searchLower = options.search.toLowerCase();
+      results = results.filter((f: any) => {
+        const name = `${f.firstName || ''} ${f.lastName || ''}`.trim().toLowerCase();
+        return name.includes(searchLower);
+      });
+    }
+
+    if (options?.sort === 'name-asc' || options?.sort === 'asc') {
+      results.sort((a: any, b: any) => {
+        const nameA = `${a.firstName || ''} ${a.lastName || ''}`.trim().toLowerCase();
+        const nameB = `${b.firstName || ''} ${b.lastName || ''}`.trim().toLowerCase();
+        return nameA.localeCompare(nameB, 'vi');
+      });
+    } else if (options?.sort === 'name-desc' || options?.sort === 'desc') {
+      results.sort((a: any, b: any) => {
+        const nameA = `${a.firstName || ''} ${a.lastName || ''}`.trim().toLowerCase();
+        const nameB = `${b.firstName || ''} ${b.lastName || ''}`.trim().toLowerCase();
+        return nameB.localeCompare(nameA, 'vi');
+      });
+    } else if (options?.sort === 'recent') {
+      results.sort((a: any, b: any) => new Date(b.time).getTime() - new Date(a.time).getTime());
+    } else if (options?.sort === 'oldest') {
+      results.sort((a: any, b: any) => new Date(a.time).getTime() - new Date(b.time).getTime());
+    }
+
+    return results;
   }
 
   // Lấy danh sách mà người dùng nhận được lời mời kết bạn
-  async getReceivedFriendRequests(userId: string): Promise<any> {
+  async getReceivedFriendRequests(
+    userId: string,
+    options?: { sort?: string; search?: string }
+  ): Promise<any> {
     const users = await this.relationshipModel
       .find({ friendId: userId, status: RelationshipStatus.PENDING })
       .populate('userId', '-password -email -createdAt -updatedAt -__v')
       .lean()
       .exec();
-    return users.map((rel) => ({ ...rel.userId, time: rel.sendRequestAt }));
+
+    let results = users.map((rel) => ({ ...rel.userId, time: rel.sendRequestAt }));
+
+    if (options?.search) {
+      const searchLower = options.search.toLowerCase();
+      results = results.filter((f: any) => {
+        const name = `${f.firstName || ''} ${f.lastName || ''}`.trim().toLowerCase();
+        return name.includes(searchLower);
+      });
+    }
+
+    if (options?.sort === 'name-asc' || options?.sort === 'asc') {
+      results.sort((a: any, b: any) => {
+        const nameA = `${a.firstName || ''} ${a.lastName || ''}`.trim().toLowerCase();
+        const nameB = `${b.firstName || ''} ${b.lastName || ''}`.trim().toLowerCase();
+        return nameA.localeCompare(nameB, 'vi');
+      });
+    } else if (options?.sort === 'name-desc' || options?.sort === 'desc') {
+      results.sort((a: any, b: any) => {
+        const nameA = `${a.firstName || ''} ${a.lastName || ''}`.trim().toLowerCase();
+        const nameB = `${b.firstName || ''} ${b.lastName || ''}`.trim().toLowerCase();
+        return nameB.localeCompare(nameA, 'vi');
+      });
+    } else if (options?.sort === 'recent') {
+      results.sort((a: any, b: any) => new Date(b.time).getTime() - new Date(a.time).getTime());
+    } else if (options?.sort === 'oldest') {
+      results.sort((a: any, b: any) => new Date(a.time).getTime() - new Date(b.time).getTime());
+    }
+
+    return results;
   }
 
   // Lấy danh sách bạn bè hiện tại của người dùng
-  async getFriendsList(userId: string) {
+  async getFriendsList(userId: string, options?: { sort?: string; search?: string }) {
     const relationships = await this.relationshipModel
       .find({
         $or: [
@@ -164,7 +226,7 @@ export class RelationshipService {
 
     // Lọc trùng để chỉ trả về bạn bè
     // Hide status and lastActive if user has showActivityStatus = false
-    return relationships.map((rel: any) => {
+    let friends = relationships.map((rel: any) => {
       const friend =
         rel.userId._id.toString() === userId
           ? { ...rel.friendId, time: rel.sendRequestAt }
@@ -181,6 +243,32 @@ export class RelationshipService {
 
       return friend;
     });
+
+    // Search filter by name
+    if (options?.search) {
+      const searchLower = options.search.toLowerCase();
+      friends = friends.filter((f: any) => {
+        const name = `${f.firstName || ''} ${f.lastName || ''}`.trim().toLowerCase();
+        return name.includes(searchLower);
+      });
+    }
+
+    // Sort by name
+    if (options?.sort === 'name-asc' || options?.sort === 'asc') {
+      friends.sort((a: any, b: any) => {
+        const nameA = `${a.firstName || ''} ${a.lastName || ''}`.trim().toLowerCase();
+        const nameB = `${b.firstName || ''} ${b.lastName || ''}`.trim().toLowerCase();
+        return nameA.localeCompare(nameB, 'vi');
+      });
+    } else if (options?.sort === 'name-desc' || options?.sort === 'desc') {
+      friends.sort((a: any, b: any) => {
+        const nameA = `${a.firstName || ''} ${a.lastName || ''}`.trim().toLowerCase();
+        const nameB = `${b.firstName || ''} ${b.lastName || ''}`.trim().toLowerCase();
+        return nameB.localeCompare(nameA, 'vi');
+      });
+    }
+
+    return friends;
   }
 
   // Kiểm tra xem 2 người dùng có phải là bạn bè không

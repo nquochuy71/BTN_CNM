@@ -15,6 +15,7 @@ export enum MessageType {
   CHATBOT = 'CHATBOT', // Tin nhắn từ AI chatbot
   CALL = 'CALL', // Cuộc gọi (voice/video call log)
   POLL = 'POLL', // Bình chọn (poll/vote)
+  SHARE_GROUP = 'SHARE_GROUP', // Chia sẻ link nhóm
 }
 
 export enum CallStatus {

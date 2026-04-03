@@ -1,9 +1,9 @@
-import { Controller, Get, Post, Body, Patch, Param, Delete } from '@nestjs/common';
+import { Controller, Get, Post, Body, Patch, Param, Delete, Query } from '@nestjs/common';
 import { ConversationService } from './conversation.service';
 import { CreateConversationDto } from './dto/create-conversation.dto';
 import { UpdateConversationDto } from './dto/update-conversation.dto';
-import { UserInfo } from 'decorators/customize';
-import { Account } from 'src/account/entities/account.entity';
+import { UserInfo } from '../../decorators/customize';
+import { Account } from '../account/entities/account.entity';
 
 @Controller('conversation')
 export class ConversationController {
@@ -35,6 +35,47 @@ export class ConversationController {
       return this.conversationService.findOrCreateAloneConversation(user._id.toString(), body.targetUserId);
     }
     return this.conversationService.findOrCreateAloneConversation(user._id.toString());
+  }
+
+  @Get('groups')
+  findGroups(
+    @UserInfo() user: Account,
+    @Query('sort') sort?: string,
+    @Query('search') search?: string
+  ) {
+    return this.conversationService.findGroupConversations(user._id.toString(), { sort, search });
+  }
+
+  @Get('join/:shortId')
+  async getGroupByInviteLink(@Param('shortId') shortId: string) {
+    const conversation = await this.conversationService.findByShortId(shortId);
+    // Return safe public info only
+    const activeParticipants = (conversation.participants || []).filter(
+      (p: any) => !p.kickedAt && !p.leftAt
+    );
+    return {
+      _id: conversation._id,
+      type: conversation.type,
+      nickname: conversation.nickname,
+      avatar: conversation.avatar,
+      memberCount: activeParticipants.length,
+      requireApproval: conversation.settings?.requireApproval || false,
+      members: activeParticipants.slice(0, 5).map((p: any) => ({
+        _id: p.user._id,
+        firstName: p.user.firstName,
+        lastName: p.user.lastName,
+        avatar: p.user.avatar,
+      })),
+    };
+  }
+
+  @Post('join/:shortId')
+  async joinGroupByInviteLink(
+    @Param('shortId') shortId: string,
+    @Body() body: { description?: string },
+    @UserInfo() user: Account
+  ) {
+    return this.conversationService.joinGroupByLink(shortId, user._id.toString(), body.description);
   }
 
   @Post('alone')

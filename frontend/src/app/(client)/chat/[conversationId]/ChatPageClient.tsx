@@ -1,5 +1,5 @@
 "use client";
-import React, { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { Box } from "@mui/material";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useConversationByUserId } from "@/queries/useConversationQueries";
@@ -8,7 +8,7 @@ import ChatSidebar from "@/components/chats/ChatSidebar";
 import { useSocket } from "@/contexts/SocketContext";
 import { useQueryClient } from "@tanstack/react-query";
 import { QUERY_KEYS } from "@/constants/query-keys";
-import { ConversationResponseData } from "@/types/conversation";
+import { ConversationParticipant, ConversationResponseData, ConversationSettings } from "@/types/conversation";
 import { MessageResponse } from "@/types/chat";
 import { playNotificationSound } from "@/utils/sound";
 import { useWebRTC } from "../../../../../hooks/useWebRTC";
@@ -20,57 +20,18 @@ import LeftNavigationSidebar, { SidebarMode } from "@/components/chats/LeftNavig
 import ContactsSidebar from "@/components/chats/ContactsSidebar";
 import { toast } from "sonner";
 
-interface SelectedConversation {
-  _id: string;
-  fullName: string;
-  avatar: string;
-  status: "online" | "offline";
-  otherId: string;
-  lastActive?: string;
-  quickReaction?: string;
-  nickname?: string;
-  myNickname?: string;
-  isMuted?: boolean;
-  theme?: string;
-  type?: "DIRECT" | "GROUP";
-  participantsCount?: number;
-  creator?: string;
-  groupName?: string;
-  settings?: {
-    allowMembersToAdd?: boolean;
-    onlyAdminCanChat?: boolean;
-  };
-  participants?: Array<{
-    user: {
-      _id: string;
-      avatar?: string;
-      firstName?: string;
-      lastName?: string;
-      username: string;
-    };
-    isAdmin?: boolean;
-    isPinned?: boolean;
-    isMuted?: boolean;
-    nickname?: string;
-    joinedAt?: Date;
-    leftAt?: Date;
-    kickedAt?: Date;
-  }>;
-}
-
 export default function ChatWithIdPage() {
   const user = useAuthStore((state) => state.user);
   const params = useParams();
   const router = useRouter();
   const conversationId = params.conversationId as string;
 
-  const [selectedConversation, setSelectConversation] = useState<SelectedConversation | null>(null);
+  const [selectedConversation, setSelectConversation] = useState<ConversationResponseData | null>(null);
   const [sidebarMode, setSidebarMode] = useState<SidebarMode>("chat");
   const { socketChat, socketCall } = useSocket();
   const queryClient = useQueryClient();
   const [callDialogOpen, setCallDialogOpen] = useState(false);
   const [incomingCallOpen, setIncomingCallOpen] = useState(false);
-  const [callStartTime, setCallStartTime] = useState<number>(0);
   const [groupCallOpen, setGroupCallOpen] = useState(false);
   const [isGroupCallInitiator, setIsGroupCallInitiator] = useState(false);
   const [groupCallType, setGroupCallType] = useState<"video" | "audio">("video");
@@ -102,120 +63,41 @@ export default function ChatWithIdPage() {
     toggleCamera,
   } = useWebRTC();
 
+  // Computed helpers from ConversationResponseData
+  const otherParticipant = useMemo(() =>
+    selectedConversation?.participants.find(p => p.user._id !== user?.id),
+    [selectedConversation?.participants, user?.id]
+  );
+  const displayName = useMemo(() => {
+    if (!selectedConversation) return '';
+    if (selectedConversation.type === 'GROUP') return selectedConversation.nickname || 'Nhóm chat';
+    if (selectedConversation.type === 'ALONE') return 'My Document';
+    const u = otherParticipant?.user;
+    return `${u?.firstName || ''} ${u?.lastName || ''}`.trim() || u?.username || '';
+  }, [selectedConversation, otherParticipant]);
+  const otherId = otherParticipant?.user._id || '';
+  const displayAvatar = useMemo(() => {
+    if (!selectedConversation) return '';
+    if (selectedConversation.type === 'ALONE') return '';
+    if (selectedConversation.type === 'GROUP') return selectedConversation.avatar || '';
+    const u = otherParticipant?.user;
+    return u?.avatar || `https://ui-avatars.com/api/?name=${u?.username?.[0] || 'U'}&background=1877f2&color=fff`;
+  }, [selectedConversation, otherParticipant]);
+
   // Auto-select conversation based on URL param
   useEffect(() => {
     if (!conversationId || !listConversation?.data || isLoadingConversations) return;
-
     const conversation = listConversation.data.find(c => c._id === conversationId);
-    if (conversation) {
-      const isGroup = conversation.type === 'GROUP';
-      const otherParticipant = conversation.participants.find(p => p.user._id !== user?.id);
-      const myParticipant = conversation.participants.find(p => p.user._id === user?.id);
-      const chatUser = otherParticipant?.user;
-
-      if (isGroup) {
-        // GROUP conversation
-        setSelectConversation({
-          _id: conversation._id,
-          fullName: conversation.nickname || 'Nhóm chat',
-          avatar: conversation.avatar || '',
-          status: 'offline',
-          otherId: chatUser?._id || '',
-          quickReaction: conversation.quickReaction,
-          nickname: otherParticipant?.nickname,
-          myNickname: myParticipant?.nickname,
-          isMuted: myParticipant?.isMuted,
-          theme: conversation.theme,
-          type: 'GROUP',
-          participantsCount: conversation.participants.length,
-          creator: conversation.creator,
-          groupName: conversation.nickname || 'Nhóm chat',
-          settings: conversation.settings,
-          participants: conversation.participants.map(p => ({
-            user: {
-              _id: p.user._id,
-              avatar: p.user.avatar,
-              firstName: p.user.firstName,
-              lastName: p.user.lastName,
-              username: p.user.username || '',
-            },
-            isAdmin: p.isAdmin,
-            isPinned: p.isPinned,
-            isMuted: p.isMuted,
-            nickname: p.nickname,
-            joinedAt: p.joinedAt,
-            leftAt: p.leftAt,
-            kickedAt: p.kickedAt,
-          })),
-        });
-      } else if (conversation.type === 'ALONE') {
-        // ALONE conversation (My Document)
-        setSelectConversation({
-          _id: conversation._id,
-          fullName: 'My Document',
-          avatar: '',
-          status: 'offline',
-          otherId: '',
-          quickReaction: conversation.quickReaction,
-          isMuted: myParticipant?.isMuted,
-          theme: conversation.theme,
-          type: 'DIRECT',
-          participants: conversation.participants.map(p => ({
-            user: {
-              _id: p.user._id,
-              avatar: p.user.avatar,
-              firstName: p.user.firstName,
-              lastName: p.user.lastName,
-              username: p.user.username || '',
-            },
-            isAdmin: p.isAdmin,
-            isPinned: p.isPinned,
-            isMuted: p.isMuted,
-            nickname: p.nickname,
-            joinedAt: p.joinedAt,
-            leftAt: p.leftAt,
-            kickedAt: p.kickedAt,
-          })),
-        });
-      } else {
-        // DIRECT conversation  
-        const fullName = `${chatUser?.firstName || ''} ${chatUser?.lastName || ''}`;
-        setSelectConversation({
-          _id: conversation._id,
-          fullName,
-          avatar: chatUser?.avatar || `https://ui-avatars.com/api/?name=${chatUser?.username?.[0] || 'U'}&background=1877f2&color=fff`,
-          status: chatUser?.status === 'ACTIVE' ? 'online' : 'offline',
-          otherId: chatUser?._id || '',
-          lastActive: chatUser?.lastActive,
-          quickReaction: conversation.quickReaction,
-          nickname: otherParticipant?.nickname,
-          myNickname: myParticipant?.nickname,
-          isMuted: myParticipant?.isMuted,
-          theme: conversation.theme,
-          type: 'DIRECT',
-          participants: conversation.participants.map(p => ({
-            user: {
-              _id: p.user._id,
-              avatar: p.user.avatar,
-              firstName: p.user.firstName,
-              lastName: p.user.lastName,
-              username: p.user.username || '',
-            },
-            isAdmin: p.isAdmin,
-            isPinned: p.isPinned,
-            isMuted: p.isMuted,
-            nickname: p.nickname,
-            joinedAt: p.joinedAt,
-            leftAt: p.leftAt,
-            kickedAt: p.kickedAt,
-          })),
-        });
+    const setUpSelectConversation = () => {
+      if (conversation) {
+        setSelectConversation(conversation);
       }
     }
-  }, [conversationId, listConversation, isLoadingConversations, user?.id]);
+    setUpSelectConversation();
+  }, [conversationId, listConversation, isLoadingConversations]);
 
   // Handle conversation selection - update URL
-  const handleSelectConversation = (conversation: SelectedConversation) => {
+  const handleSelectConversation = (conversation: ConversationResponseData) => {
     setSelectConversation(conversation);
     router.push(`/chat/${conversation._id}`);
   };
@@ -297,12 +179,11 @@ export default function ChatWithIdPage() {
 
   const handleEndCall = () => {
     socketCall?.emit("call:end", {
-      targetUserId: selectedConversation?.otherId,
+      targetUserId: otherId,
       conversationId: selectedConversation?._id,
     });
     endCall();
     setCallDialogOpen(false);
-    setCallStartTime(0);
   };
 
   // Socket call events
@@ -328,67 +209,9 @@ export default function ChatWithIdPage() {
       });
 
       if (conversation) {
-        if (conversation.type === 'GROUP') {
-          // Nếu là nhóm
-          setSelectConversation({
-            _id: conversation._id,
-            fullName: conversation.nickname || 'Nhóm chat',
-            avatar: conversation.avatar || "",
-            status: "offline",
-            otherId: data.callerId,
-            type: "GROUP",
-            participantsCount: conversation.participants.length,
-            creator: conversation.creator,
-            groupName: conversation.nickname || 'Nhóm chat',
-            settings: conversation.settings,
-            participants: conversation.participants.map(p => ({
-              user: {
-                _id: p.user._id,
-                avatar: p.user.avatar,
-                firstName: p.user.firstName,
-                lastName: p.user.lastName,
-                username: p.user.username || '',
-              },
-              isAdmin: p.isAdmin,
-              isPinned: p.isPinned,
-              isMuted: p.isMuted,
-              nickname: p.nickname,
-            })),
-          });
-        } else {
-          // Nếu là DIRECT chat
-          const otherParticipant = conversation.participants.find(p => p.user._id !== user?.id);
-          if (otherParticipant) {
-            const otherUser = otherParticipant.user;
-            const otherFullName = `${otherUser.firstName || ''} ${otherUser.lastName || ''}`.trim() || otherUser.username || "";
-            setSelectConversation({
-              _id: conversation._id,
-              fullName: otherFullName,
-              avatar: otherUser.avatar || "",
-              status: otherUser.status === "ACTIVE" ? "online" : "offline",
-              otherId: otherUser._id,
-              type: "DIRECT",
-              participants: conversation.participants.map(p => ({
-                user: {
-                  _id: p.user._id,
-                  avatar: p.user.avatar,
-                  firstName: p.user.firstName,
-                  lastName: p.user.lastName,
-                  username: p.user.username || '',
-                },
-                isAdmin: p.isAdmin,
-                isPinned: p.isPinned,
-                isMuted: p.isMuted,
-                nickname: p.nickname,
-              })),
-            });
-          }
-        }
+        setSelectConversation(conversation);
       }
 
-      if (data.startTime) {
-        setCallStartTime(data.startTime);
-      }
       setIncomingCallOpen(true);
     });
 
@@ -442,7 +265,6 @@ export default function ChatWithIdPage() {
       console.log("Call rejected:", data);
       endCall();
       setCallDialogOpen(false);
-      setCallStartTime(0);
       alert("Cuộc gọi bị từ chối");
     });
 
@@ -451,7 +273,6 @@ export default function ChatWithIdPage() {
       endCall();
       setCallDialogOpen(false);
       setGroupCallOpen(false);
-      setCallStartTime(0);
       // Đóng cả modal incoming call nếu caller hủy trước khi người nhận trả lời
       setIncomingCallOpen(false);
       setIncomingCallData(null);
@@ -462,7 +283,6 @@ export default function ChatWithIdPage() {
       console.log("Group call ended:", data);
       endCall();
       setGroupCallOpen(false);
-      setCallStartTime(0);
       setIncomingCallOpen(false);
       setIncomingCallData(null);
     });
@@ -477,7 +297,7 @@ export default function ChatWithIdPage() {
       socketCall.off("call:ended");
       socketCall.off("group-call:ended");
     };
-  }, [socketCall, localStream, createPeerConnection, addLocalStream, createOffer, createAnswer, setRemoteAnswer, addIceCandidate, endCall, listConversation, user?.id]);
+  }, [socketCall, localStream, createPeerConnection, addLocalStream, createOffer, createAnswer, setRemoteAnswer, addIceCandidate, endCall, listConversation, user?.id, selectedConversation?._id, localStreamRef]);
 
   // Socket chat events for updating sidebar
   useEffect(() => {
@@ -515,7 +335,7 @@ export default function ChatWithIdPage() {
                   type: msg.type,
                   content: msg.content,
                   createdAt: msg.createdAt,
-                  senderId: typeof msg.senderId === 'object' ? (msg.senderId as any)._id : msg.senderId,
+                  senderId: typeof msg.senderId === 'object' ? msg.senderId._id : msg.senderId,
                 },
                 lastMessageAt: msg.createdAt,
                 unreadCount: newUnreadCount,
@@ -575,13 +395,9 @@ export default function ChatWithIdPage() {
     };
 
     // Handle group name updated
-    const handleGroupNameUpdated = (data: { conversation: any; name: string }) => {
+    const handleGroupNameUpdated = (data: { conversation: ConversationResponseData; name: string }) => {
       if (selectedConversation && data.conversation?._id === selectedConversation._id) {
-        setSelectConversation((prev: any) => prev ? {
-          ...prev,
-          fullName: data.name,
-          groupName: data.name,
-        } : prev);
+        setSelectConversation(prev => prev ? { ...prev, nickname: data.name } : prev);
       }
       // Update sidebar cache
       queryClient.setQueryData<{ data: ConversationResponseData[] }>(
@@ -600,12 +416,12 @@ export default function ChatWithIdPage() {
     };
 
     // Handle group avatar updated
-    const handleGroupAvatarUpdated = (data: { conversation: any; updatedBy: string }) => {
+    const handleGroupAvatarUpdated = (data: { conversation: ConversationResponseData; updatedBy: string }) => {
       const eventConvId = String(data.conversation?._id);
       const currentConvId = selectedConversation?._id;
 
       if (selectedConversation && eventConvId === currentConvId) {
-        setSelectConversation((prev: any) => prev ? {
+        setSelectConversation(prev => prev ? {
           ...prev,
           avatar: data.conversation.avatar || prev.avatar,
         } : prev);
@@ -637,11 +453,11 @@ export default function ChatWithIdPage() {
 
       // Update selectedConversation immediately if it matches
       if (selectedConversation && data.conversationId === selectedConversation._id) {
-        setSelectConversation((prev: any) => {
+        setSelectConversation(prev => {
           if (!prev) return prev;
           return {
             ...prev,
-            participants: prev.participants?.map((p: any) =>
+            participants: prev.participants.map(p =>
               p.user._id === currentUserId ? { ...p, isPinned: data.isPinned } : p
             ),
           };
@@ -672,56 +488,35 @@ export default function ChatWithIdPage() {
       );
     };
 
-    // Helper: map populated participants from backend to frontend format
-    const mapParticipants = (participants: any[]) => participants?.map((p: any) => ({
-      user: {
-        _id: p.user?._id || p.user,
-        avatar: p.user?.avatar,
-        firstName: p.user?.firstName,
-        lastName: p.user?.lastName,
-        username: p.user?.username || '',
-      },
-      isAdmin: p.isAdmin,
-      isPinned: p.isPinned,
-      isMuted: p.isMuted,
-      nickname: p.nickname,
-      joinedAt: p.joinedAt,
-      leftAt: p.leftAt,
-      kickedAt: p.kickedAt,
-    })) || [];
-
     // Handle member added
-    const handleMemberAdded = async (data: { conversation: any; newUserId: string }) => {
+    const handleMemberAdded = async (data: { conversation: ConversationResponseData; newUserId: string }) => {
       await refetchConversations();
       if (selectedConversation && data.conversation?._id === selectedConversation._id) {
-        setSelectConversation((prev: any) => prev ? {
+        setSelectConversation(prev => prev ? {
           ...prev,
-          participantsCount: data.conversation.participants?.filter((p: any) => !p.kickedAt && !p.leftAt).length || prev.participantsCount,
-          participants: mapParticipants(data.conversation.participants),
+          participants: data.conversation.participants,
         } : prev);
       }
     };
 
     // Handle member removed
-    const handleMemberRemoved = async (data: { conversation: any; removedUserId: string; removedByUserId: string }) => {
+    const handleMemberRemoved = async (data: { conversation: ConversationResponseData; removedUserId: string; removedByUserId: string }) => {
       await refetchConversations();
       if (selectedConversation && data.conversation?._id === selectedConversation._id) {
-        setSelectConversation((prev: any) => prev ? {
+        setSelectConversation(prev => prev ? {
           ...prev,
-          participantsCount: data.conversation.participants?.filter((p: any) => !p.kickedAt && !p.leftAt).length || Math.max(0, (prev.participantsCount || 0) - 1),
-          participants: mapParticipants(data.conversation.participants),
+          participants: data.conversation.participants,
         } : prev);
       }
     };
 
     // Handle member left
-    const handleMemberLeft = async (data: { conversation: any; leftUserId: string }) => {
+    const handleMemberLeft = async (data: { conversation: ConversationResponseData; leftUserId: string }) => {
       await refetchConversations();
       if (selectedConversation && data.conversation?._id === selectedConversation._id) {
-        setSelectConversation((prev: any) => prev ? {
+        setSelectConversation(prev => prev ? {
           ...prev,
-          participantsCount: data.conversation.participants?.filter((p: any) => !p.kickedAt && !p.leftAt).length || Math.max(0, (prev.participantsCount || 0) - 1),
-          participants: mapParticipants(data.conversation.participants),
+          participants: data.conversation.participants,
         } : prev);
       }
     };
@@ -737,22 +532,21 @@ export default function ChatWithIdPage() {
     };
 
     // Handle admin/deputy role updated
-    const handleAdminUpdated = (data: any) => {
-      // data is the raw conversation document
+    const handleAdminUpdated = (data: { conversation: ConversationResponseData; participants: ConversationParticipant[], _id: string }) => {
       const convId = String(data?._id);
       refetchConversations();
       if (selectedConversation && convId === selectedConversation._id) {
-        setSelectConversation((prev: any) => prev ? {
+        setSelectConversation(prev => prev ? {
           ...prev,
-          participants: mapParticipants(data.participants),
+          participants: data.participants,
         } : prev);
       }
     };
 
     // Handle group settings updated
-    const handleSettingsUpdated = (data: { conversation: any; settings: any }) => {
+    const handleSettingsUpdated = (data: { conversation: ConversationResponseData; settings: ConversationSettings }) => {
       if (selectedConversation && data.conversation?._id === selectedConversation._id) {
-        setSelectConversation((prev: any) => prev ? {
+        setSelectConversation(prev => prev ? {
           ...prev,
           settings: { ...prev.settings, ...data.settings },
         } : prev);
@@ -839,10 +633,7 @@ export default function ChatWithIdPage() {
           <AreaChatMessages
             selectedConversation={selectedConversation}
             userId={user?.id || ""}
-            userFullName={user?.fullName || ""}
-            userAvatar={user?.avatar || ""}
-            onVideoCall={() => initiateCall(selectedConversation.otherId || "", 'video')}
-            onConversationUpdate={setSelectConversation}
+            onVideoCall={() => initiateCall(otherId, 'video')}
           />
         ) : (
           <Box
@@ -889,8 +680,8 @@ export default function ChatWithIdPage() {
           localStream={localStream}
           remoteStream={remoteStream}
           connectionState={connectionState}
-          calleeName={selectedConversation?.fullName || ""}
-          calleeAvatar={selectedConversation?.avatar || ""}
+          calleeName={displayName}
+          calleeAvatar={displayAvatar}
           onEndCall={handleEndCall}
           onToggleMic={toggleMic}
           onToggleCamera={toggleCamera}
@@ -915,7 +706,7 @@ export default function ChatWithIdPage() {
               username: p.user.username,
               avatar: p.user.avatar,
             }))}
-            groupName={selectedConversation.groupName || selectedConversation.fullName || "Nhóm"}
+            groupName={selectedConversation.nickname || displayName || "Nhóm"}
             groupAvatar={selectedConversation.avatar}
             callType={groupCallType}
           />

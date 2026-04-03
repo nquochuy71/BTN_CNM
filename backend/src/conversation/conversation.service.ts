@@ -12,10 +12,10 @@ import {
   MuteConversationDto,
 } from './dto/update-conversation.dto';
 import { Model, Types } from 'mongoose';
-import { Conversation, ConversationDocument } from 'src/conversation/entities/conversation.entity';
+import { Conversation, ConversationDocument } from '../conversation/entities/conversation.entity';
 import { InjectModel } from '@nestjs/mongoose';
-import { Message } from 'src/chat/entities/message.entity';
-import { Account, AccountDocument } from 'src/account/entities/account.entity';
+import { Message } from '../chat/entities/message.entity';
+import { Account, AccountDocument } from '../account/entities/account.entity';
 
 @Injectable()
 export class ConversationService {
@@ -42,6 +42,7 @@ export class ConversationService {
       .populate('participants.user', 'firstName lastName username avatar status lastActive')
       .populate('lastMessage', 'content type createdAt senderId')
       .populate('pinnedMessage')
+      .populate('joinRequests.user', 'firstName lastName username avatar')
       .sort({ lastMessageAt: -1 })
       .exec();
 
@@ -132,6 +133,53 @@ export class ConversationService {
     });
 
     return result;
+  }
+
+  async findGroupConversations(userId: string, options?: { sort?: string; search?: string }) {
+    const filter: any = {
+      type: 'GROUP',
+      participants: {
+        $elemMatch: {
+          user: userId,
+          deletedAt: { $exists: false },
+        },
+      },
+    };
+
+    let sortOption: any = { lastMessageAt: -1 };
+    if (options?.sort) {
+      switch (options.sort) {
+        case 'name-asc':
+          sortOption = { name: 1 };
+          break;
+        case 'name-desc':
+          sortOption = { name: -1 };
+          break;
+        case 'recent':
+          sortOption = { lastMessageAt: -1 };
+          break;
+        case 'oldest':
+          sortOption = { lastMessageAt: 1 };
+          break;
+      }
+    }
+
+    let conversations: Conversation[] = await this.conversationModel
+      .find(filter)
+      .populate('participants.user', 'firstName lastName username avatar status lastActive')
+      .populate('lastMessage', 'content type createdAt senderId')
+      .populate('joinRequests.user', 'firstName lastName username avatar')
+      .sort(sortOption)
+      .exec();
+
+    if (options?.search) {
+      const searchLower = options.search.toLowerCase();
+      conversations = conversations.filter((conv) =>
+        conv.nickname?.toLowerCase().includes(searchLower)
+      );
+    }
+
+    return conversations;
   }
 
   async updateLastMessage(id: string, lastMessageId: string) {
@@ -580,6 +628,53 @@ export class ConversationService {
     }
 
     return { ...updated.toObject(), changedSettings };
+  }
+
+  // Tìm conversation bằng shortId (8 ký tự cuối của _id)
+  async findByShortId(shortId: string): Promise<any> {
+    const conversations = await this.conversationModel
+      .find({ type: 'GROUP' })
+      .populate('participants.user', 'firstName lastName username avatar')
+      .lean()
+      .exec();
+
+    const match = conversations.find((c) => c._id.toString().slice(-8) === shortId);
+
+    if (!match) {
+      throw new NotFoundException('Không tìm thấy nhóm');
+    }
+
+    return match;
+  }
+
+  // Tham gia nhóm qua link mời
+  async joinGroupByLink(shortId: string, userId: string, description?: string) {
+    const conversation = await this.findByShortId(shortId);
+    const conversationId = conversation._id.toString();
+
+    // Kiểm tra đã là thành viên chưa
+    const existingMember = conversation.participants.find(
+      (p: any) => p.user._id?.toString() === userId && !p.kickedAt && !p.leftAt
+    );
+    if (existingMember) {
+      throw new BadRequestException('Bạn đã là thành viên của nhóm');
+    }
+
+    // Nếu cần duyệt → tạo yêu cầu
+    if (conversation.settings?.requireApproval) {
+      return {
+        requireApproval: true,
+        result: await this.requestJoinGroup(
+          conversationId,
+          userId,
+          description || 'Tham gia qua link nhóm'
+        ),
+      };
+    }
+
+    // Thêm trực tiếp
+    const updated = await this.addMember(conversationId, userId, userId);
+    return { requireApproval: false, result: updated };
   }
 
   // Gửi yêu cầu tham gia nhóm

@@ -3,10 +3,10 @@ import { MongooseModule } from '@nestjs/mongoose';
 import { PostService } from './post.service';
 import { PostController } from './post.controller';
 import { Post, PostSchema } from './entities/post.entity';
-import { HashtagModule } from 'src/hashtag/hashtag.module';
-import { CloudinaryModule } from 'src/cloudinary/cloudinary.module';
-import { ReactionModule } from 'src/reaction/reaction.module';
-import { Reaction, ReactionSchema } from 'src/reaction/entities/reaction.entity';
+import { HashtagModule } from '../hashtag/hashtag.module';
+import { CloudinaryModule } from '../cloudinary/cloudinary.module';
+import { ReactionModule } from '../reaction/reaction.module';
+import { Reaction, ReactionSchema } from '../reaction/entities/reaction.entity';
 import { ConfigModule } from '@nestjs/config';
 
 @Module({

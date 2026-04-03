@@ -9,9 +9,9 @@ import {
   WebSocketServer,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
-import { CreateRelationshipDto } from 'src/relationship/dto/create-relationship.dto';
-import { BlockUserDto, UnblockUserDto } from 'src/relationship/dto/block-user.dto';
-import { RelationshipService } from 'src/relationship/relationship.service';
+import { CreateRelationshipDto } from '../relationship/dto/create-relationship.dto';
+import { BlockUserDto, UnblockUserDto } from '../relationship/dto/block-user.dto';
+import { RelationshipService } from '../relationship/relationship.service';
 
 // Map để lưu userId -> Set<socketId> (support multiple connections per user)
 const userSockets = new Map<string, Set<string>>();
@@ -128,7 +128,7 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
       this.logger.log(`🟢 [DEBUG] Events emitted to rooms: ${data.userId} and ${data.friendId}`);
 
       return { success: true };
-    } catch (err) {
+    } catch (err: any) {
       this.logger.error(`🔴 [DEBUG] Failed to send friend request: ${err.message}`, err.stack);
       return { success: false, error: err.message || 'Failed to send friend request' };
     }
@@ -181,7 +181,7 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
       this.server.to(data.friendId.toString()).emit('friend:friends', friendsForFriendId);
 
       return { success: true };
-    } catch (err) {
+    } catch (err: any) {
       this.logger.error('Failed to cancel friend request', err);
       return { success: false, error: err.message || 'Failed to cancel friend request' };
     }
@@ -230,7 +230,7 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
       this.server.to(data.friendId.toString()).emit('friend:friends', friendsForFriendId);
 
       return { success: true };
-    } catch (err) {
+    } catch (err: any) {
       this.logger.error('Failed to accept friend request', err);
       return { success: false, error: err.message || 'Failed to accept friend request' };
     }
@@ -277,9 +277,9 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
       }
 
       return { success: true, blockType };
-    } catch (err) {
+    } catch (err: any) {
       this.logger.error('Failed to block user', err);
-      return { success: false, error: err.message };
+      return { success: false, error: err.message || 'Failed to block user' };
     }
   }
 
@@ -305,7 +305,7 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
       });
 
       return { success: true };
-    } catch (err) {
+    } catch (err: any) {
       this.logger.error('Failed to unblock user', err);
       return { success: false, error: err.message };
     }

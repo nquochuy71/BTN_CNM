@@ -17,17 +17,20 @@ import PollIcon from "@mui/icons-material/Poll";
 import AccessTimeIcon from "@mui/icons-material/AccessTime";
 import { useSocket } from "@/contexts/SocketContext";
 import { toast } from "sonner";
+import { MessageResponse } from "@/types/chat";
 
 interface CreatePollDialogProps {
     open: boolean;
     onClose: () => void;
     conversationId: string;
+    onCreated?: (message: MessageResponse) => void;
 }
 
 export default function CreatePollDialog({
     open,
     onClose,
     conversationId,
+    onCreated,
 }: CreatePollDialogProps) {
     const { socketChat } = useSocket();
     const [question, setQuestion] = useState("");
@@ -95,7 +98,7 @@ export default function CreatePollDialog({
 
         setIsCreating(true);
         try {
-            const result = await new Promise<{ success: boolean; error?: string }>(
+            const result = await new Promise<{ success: boolean; error?: string; message?: MessageResponse }>(
                 (resolve) => {
                     socketChat.emit(
                         "poll:create",
@@ -106,7 +109,7 @@ export default function CreatePollDialog({
                             allowMultiple,
                             closedAt,
                         },
-                        (response: { success: boolean; error?: string }) =>
+                        (response: { success: boolean; error?: string; message?: MessageResponse }) =>
                             resolve(response)
                     );
                 }
@@ -114,6 +117,9 @@ export default function CreatePollDialog({
 
             if (result.success) {
                 toast.success("Đã tạo bình chọn");
+                if (result.message && onCreated) {
+                    onCreated(result.message);
+                }
                 handleClose();
             } else {
                 toast.error(result.error || "Không thể tạo bình chọn");

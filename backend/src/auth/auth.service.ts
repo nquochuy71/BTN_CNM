@@ -2,10 +2,11 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { Response } from 'express';
-import { AccountService } from 'src/account/account.service';
-import { Account } from 'src/account/entities/account.entity';
-import { RedisService, QRSessionData } from 'src/redis/redis.service';
+
 import { v4 as uuidv4 } from 'uuid';
+import { AccountService } from '../account/account.service';
+import { QRSessionData, RedisService } from '../redis/redis.service';
+import { Account } from '../account/entities/account.entity';
 
 const bcrypt = require('bcrypt');
 const ms = require('ms');
@@ -154,7 +155,7 @@ export class AuthService {
       const access_token = this.createAccessToken(payload);
       this.logger.log(`🔄 [REFRESH] ✅ New access_token issued for user=${payload.username}`);
       return { access_token, payload: { ...payload } };
-    } catch (err) {
+    } catch (err: any) {
       this.logger.error(
         `🔄 [REFRESH] ❌ Failed for sessionId=${sessionId}: ${err?.message || err}`
       );

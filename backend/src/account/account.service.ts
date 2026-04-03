@@ -1,13 +1,13 @@
 import { BadRequestException, UnauthorizedException, Injectable } from '@nestjs/common';
 import { CreateAccountDto } from './dto/create-account.dto';
 import { UpdateAccountDto } from './dto/update-account.dto';
-import { Account, AccountDocument, AccountSchema } from 'src/account/entities/account.entity';
+import { Account, AccountDocument, AccountSchema } from '../account/entities/account.entity';
 import { Model, Types } from 'mongoose';
 import { InjectModel } from '@nestjs/mongoose';
 
 import * as bcrypt from 'bcrypt';
-import { Relationship } from 'src/relationship/entities/relationship.entity';
-import { FindAllResponse } from 'src/account/dto/filter-account-dto';
+import { Relationship } from '../relationship/entities/relationship.entity';
+import { FindAllResponse } from '../account/dto/filter-account-dto';
 
 @Injectable()
 export class AccountService {
@@ -43,7 +43,9 @@ export class AccountService {
 
     // Check unique username (nếu có)
     if (createAccountDto.username) {
-      const usernameExist = await this.accountModel.findOne({ username: createAccountDto.username });
+      const usernameExist = await this.accountModel.findOne({
+        username: createAccountDto.username,
+      });
       if (usernameExist) {
         throw new BadRequestException('Username này đã tồn tại trong hệ thống');
       }
@@ -61,8 +63,8 @@ export class AccountService {
   }
 
   // Get all accounts to test add friends
-  async findAll(user, currentPage: number = 1): Promise<FindAllResponse> {
-    const limit = 5;
+  async findAll(user, currentPage: number = 1, search?: string, size?: number): Promise<any> {
+    const limit = size || 20;
     const skip = limit * (currentPage - 1);
 
     const me = new Types.ObjectId(user._id);
@@ -104,34 +106,48 @@ export class AccountService {
 
     const excludedIdsArray = Array.from(excludedUserIds).map((id) => new Types.ObjectId(id));
 
+    // Build query filter
+    const filter: Record<string, unknown> = {
+      _id: { $nin: excludedIdsArray },
+      isDeleted: false,
+      isActive: true,
+    };
+
+    // Add search filter (search by phone, name, username)
+    if (search && search.trim()) {
+      const keyword = search.trim();
+      const searchRegex = new RegExp(keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.$or = [
+        { phone: searchRegex },
+        { firstName: searchRegex },
+        { lastName: searchRegex },
+        { username: searchRegex },
+      ];
+    }
+
     const [items, totalItems] = await Promise.all([
       this.accountModel
-        .find({
-          _id: { $nin: excludedIdsArray },
-          isDeleted: false,
-          isActive: true,
-        })
-        .select('_id firstName lastName avatar')
+        .find(filter)
+        .select('_id firstName lastName username avatar phone')
         .skip(skip)
         .limit(limit)
         .lean(),
 
-      this.accountModel.countDocuments({
-        _id: { $nin: excludedIdsArray },
-        isDeleted: false,
-        isActive: true,
-      }),
+      this.accountModel.countDocuments(filter),
     ]);
 
     const totalPages = Math.ceil(totalItems / limit);
 
     return {
       items: items.map((item) => ({
+        _id: item._id,
         id: item._id,
-        name: item.firstName + ' ' + item.lastName,
-        mutualFriends: 0,
+        firstName: item.firstName,
+        lastName: item.lastName,
+        username: (item as any).username,
         avatar: item.avatar,
-        time: '1 ngày',
+        phone: (item as any).phone,
+        name: (item.firstName || '') + ' ' + (item.lastName || ''),
       })),
       totalItems,
       totalPages,
@@ -139,7 +155,7 @@ export class AccountService {
     };
   }
 
-    async searchByKeyword(keyword: string, limit: number = 20): Promise<any[]> {
+  async searchByKeyword(keyword: string, limit: number = 20): Promise<any[]> {
     const searchRegex = new RegExp(keyword, 'i');
     const items = await this.accountModel
       .find({
@@ -148,7 +164,7 @@ export class AccountService {
           { lastName: searchRegex },
           { username: searchRegex },
           { email: searchRegex },
-          { phone: searchRegex }
+          { phone: searchRegex },
         ],
         isDeleted: false,
         isActive: true,

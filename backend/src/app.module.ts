@@ -7,12 +7,7 @@ import { MongooseModule } from '@nestjs/mongoose';
 import { Connection } from 'mongoose';
 // import { JwtStrategy } from 'src/auth/jwt.strategy';
 import { APP_GUARD } from '@nestjs/core';
-import { JwtAuthGuard } from 'src/auth/jwt-auth.guard';
-import { JwtStrategy } from 'src/auth/jwt.strategy';
-import { AuthModule } from 'src/auth/auth.module';
 import { JwtModule } from '@nestjs/jwt';
-import { LocalStrategy } from 'src/auth/passport/local.strategy';
-import { GoogleStrategy } from 'src/auth/passport/google.strategy';
 import { RelationshipModule } from './relationship/relationship.module';
 import { ConversationModule } from './conversation/conversation.module';
 import { ChatModule } from './chat/chat.module';
@@ -22,8 +17,13 @@ import { CommentModule } from './comment/comment.module';
 import { ReactionModule } from './reaction/reaction.module';
 import { HashtagModule } from './hashtag/hashtag.module';
 import { CallModule } from './call/call.module';
-import { StoryModule } from 'src/story/story.module';
 import { RedisModule } from './redis/redis.module';
+import { AuthModule } from './auth/auth.module';
+import { StoryModule } from './story/story.module';
+import { JwtAuthGuard } from './auth/jwt-auth.guard';
+import { JwtStrategy } from './auth/jwt.strategy';
+import { LocalStrategy } from './auth/passport/local.strategy';
+import { GoogleStrategy } from './auth/passport/google.strategy';
 const mongooseAutoPopulate = require('mongoose-autopopulate');
 @Module({
   imports: [

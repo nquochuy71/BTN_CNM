@@ -4,7 +4,7 @@ import { CreateMessageDto } from './dto/create-message.dto';
 import { UpdateMessageDto } from './dto/update-message.dto';
 import { UserInfo } from '../../decorators/customize';
 import { ChatGateway } from './chat.gateway';
-import { ConversationService } from 'src/conversation/conversation.service';
+import { ConversationService } from '../conversation/conversation.service';
 
 @Controller('chat')
 export class ChatController {
@@ -78,16 +78,37 @@ export class ChatController {
     );
   }
 
+  @Get('/messages/:id/around/:messageId')
+  getMessagesAround(
+    @Param('id') conversationId: string,
+    @Param('messageId') messageId: string,
+    @Query('limit') limit?: string
+  ) {
+    return this.chatService.getMessagesAround(
+      conversationId,
+      messageId,
+      limit ? parseInt(limit) : 30
+    );
+  }
+
   @Get('/messages/:id/media')
   findMediaMessages(
     @Param('id') conversationId: string,
     @Query('page') page?: string,
-    @Query('limit') limit?: string
+    @Query('limit') limit?: string,
+    @Query('senderId') senderId?: string,
+    @Query('startDate') startDate?: string,
+    @Query('endDate') endDate?: string
   ) {
     return this.chatService.findMediaMessages(
       conversationId,
       page ? parseInt(page) : 1,
-      limit ? parseInt(limit) : 20
+      limit ? parseInt(limit) : 20,
+      {
+        senderId,
+        startDate: startDate ? new Date(startDate) : undefined,
+        endDate: endDate ? new Date(endDate) : undefined,
+      }
     );
   }
 
@@ -95,12 +116,43 @@ export class ChatController {
   findFileMessages(
     @Param('id') conversationId: string,
     @Query('page') page?: string,
-    @Query('limit') limit?: string
+    @Query('limit') limit?: string,
+    @Query('senderId') senderId?: string,
+    @Query('startDate') startDate?: string,
+    @Query('endDate') endDate?: string,
+    @Query('search') search?: string
   ) {
     return this.chatService.findFileMessages(
       conversationId,
       page ? parseInt(page) : 1,
-      limit ? parseInt(limit) : 20
+      limit ? parseInt(limit) : 20,
+      {
+        senderId,
+        startDate: startDate ? new Date(startDate) : undefined,
+        endDate: endDate ? new Date(endDate) : undefined,
+        search,
+      }
+    );
+  }
+
+  @Get('/messages/:id/links')
+  findLinkMessages(
+    @Param('id') conversationId: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Query('senderId') senderId?: string,
+    @Query('startDate') startDate?: string,
+    @Query('endDate') endDate?: string
+  ) {
+    return this.chatService.findLinkMessages(
+      conversationId,
+      page ? parseInt(page) : 1,
+      limit ? parseInt(limit) : 20,
+      {
+        senderId,
+        startDate: startDate ? new Date(startDate) : undefined,
+        endDate: endDate ? new Date(endDate) : undefined,
+      }
     );
   }
 

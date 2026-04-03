@@ -1,6 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import mongoose, { HydratedDocument } from 'mongoose';
-import { Account } from 'src/account/entities/account.entity';
+import { Account } from '../../account/entities/account.entity';
 export type ConversationDocument = HydratedDocument<Conversation>;
 
 @Schema({ timestamps: true })
@@ -97,17 +97,35 @@ export class Conversation {
       allowMembersToAdd: { type: Boolean, default: true }, // Cho phép thành viên thêm người mới
       onlyAdminCanChat: { type: Boolean, default: false }, // Chỉ admin mới được nhắn tin
       requireApproval: { type: Boolean, default: false }, // Yêu cầu duyệt trước khi tham gia nhóm
+      allowMembersToChangeName: { type: Boolean, default: true }, // Cho phép thành viên thay đổi tên & ảnh nhóm
+      allowMembersToPin: { type: Boolean, default: true }, // Cho phép ghim tin nhắn, ghi chú, bình chọn
+      allowMembersToCreateNote: { type: Boolean, default: true }, // Cho phép tạo mới ghi chú, nhắc hẹn
+      allowMembersToCreatePoll: { type: Boolean, default: true }, // Cho phép tạo mới bình chọn
+      markAdminMessages: { type: Boolean, default: false }, // Đánh dấu tin nhắn từ trưởng/phó nhóm
+      allowNewMembersToReadHistory: { type: Boolean, default: true }, // Cho phép thành viên mới đọc tin nhắn gần nhất
     },
     default: {
       allowMembersToAdd: true,
       onlyAdminCanChat: false,
       requireApproval: false,
+      allowMembersToChangeName: true,
+      allowMembersToPin: true,
+      allowMembersToCreateNote: true,
+      allowMembersToCreatePoll: true,
+      markAdminMessages: false,
+      allowNewMembersToReadHistory: true,
     },
   })
   settings: {
     allowMembersToAdd: boolean;
     onlyAdminCanChat: boolean;
     requireApproval: boolean;
+    allowMembersToChangeName: boolean;
+    allowMembersToPin: boolean;
+    allowMembersToCreateNote: boolean;
+    allowMembersToCreatePoll: boolean;
+    markAdminMessages: boolean;
+    allowNewMembersToReadHistory: boolean;
   };
 
   // Danh sách yêu cầu tham gia nhóm (chờ duyệt)

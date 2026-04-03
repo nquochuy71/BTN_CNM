@@ -1,7 +1,7 @@
 import { Controller, Get, Post, Delete, Patch, Body, Param, UseGuards, Req } from '@nestjs/common';
 import { StoryService } from './story.service';
 import { CreateStoryDto, ReactToStoryDto, UpdateStoryDto } from './dto/story.dto';
-import { JwtAuthGuard } from 'src/auth/jwt-auth.guard';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 
 @Controller('story')
 @UseGuards(JwtAuthGuard)

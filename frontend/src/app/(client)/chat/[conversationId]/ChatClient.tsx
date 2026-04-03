@@ -1,5 +1,5 @@
 "use client";
-import React, { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { Box } from "@mui/material";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useConversationByUserId } from "@/queries/useConversationQueries";
@@ -16,32 +16,17 @@ import IncomingCallModal from "@/components/call/IncomingCallModal";
 import VideoCallDialog from "@/components/call/VideoCallDialog";
 import { useParams, useRouter } from "next/navigation";
 
-interface SelectedConversation {
-    _id: string;
-    fullName: string;
-    avatar: string;
-    status: "online" | "offline";
-    otherId: string;
-    lastActive?: string;
-    quickReaction?: string;
-    nickname?: string;
-    myNickname?: string;
-    isMuted?: boolean;
-    theme?: string;
-}
-
 export default function ChatClient() {
     const user = useAuthStore((state) => state.user);
     const params = useParams();
     const router = useRouter();
     const conversationId = params.conversationId as string;
 
-    const [selectedConversation, setSelectConversation] = useState<SelectedConversation | null>(null);
+    const [selectedConversation, setSelectConversation] = useState<ConversationResponseData | null>(null);
     const { socketChat, socketCall } = useSocket();
     const queryClient = useQueryClient();
     const [callDialogOpen, setCallDialogOpen] = useState(false);
     const [incomingCallOpen, setIncomingCallOpen] = useState(false);
-    const [callStartTime, setCallStartTime] = useState<number>(0);
     const [incomingCallData, setIncomingCallData] = useState<{
         callerId: string;
         callerName: string;
@@ -50,6 +35,27 @@ export default function ChatClient() {
         startTime?: number;
     } | null>(null);
     const { data: listConversation, isLoading: isLoadingConversations } = useConversationByUserId(user?.id || "");
+
+    // Computed helpers
+    const otherParticipant = useMemo(() =>
+        selectedConversation?.participants.find(p => p.user._id !== user?.id),
+        [selectedConversation?.participants, user?.id]
+    );
+    const displayName = useMemo(() => {
+        if (!selectedConversation) return '';
+        if (selectedConversation.type === 'GROUP') return selectedConversation.nickname || 'Nhóm chat';
+        if (selectedConversation.type === 'ALONE') return 'My Document';
+        const u = otherParticipant?.user;
+        return `${u?.firstName || ''} ${u?.lastName || ''}`.trim() || u?.username || '';
+    }, [selectedConversation, otherParticipant]);
+    const otherId = otherParticipant?.user._id || '';
+    const displayAvatar = useMemo(() => {
+        if (!selectedConversation) return '';
+        if (selectedConversation.type === 'ALONE') return '';
+        if (selectedConversation.type === 'GROUP') return selectedConversation.avatar || '';
+        const u = otherParticipant?.user;
+        return u?.avatar || `https://ui-avatars.com/api/?name=${u?.username?.[0] || 'U'}&background=1877f2&color=fff`;
+    }, [selectedConversation, otherParticipant]);
 
     // WebRTC hook
     const {
@@ -72,32 +78,17 @@ export default function ChatClient() {
     // Auto-select conversation based on URL param
     useEffect(() => {
         if (!conversationId || !listConversation?.data || isLoadingConversations) return;
-
         const conversation = listConversation.data.find(c => c._id === conversationId);
-        if (conversation) {
-            const otherParticipant = conversation.participants.find(p => p.user._id !== user?.id);
-            const myParticipant = conversation.participants.find(p => p.user._id === user?.id);
-            const chatUser = otherParticipant?.user;
-            const fullName = `${chatUser?.firstName || ''} ${chatUser?.lastName || ''}`;
-
-            setSelectConversation({
-                _id: conversation._id,
-                fullName,
-                avatar: chatUser?.avatar || `https://ui-avatars.com/api/?name=${chatUser?.username?.[0] || 'U'}&background=1877f2&color=fff`,
-                status: chatUser?.status === 'ACTIVE' ? 'online' : 'offline',
-                otherId: chatUser?._id || '',
-                lastActive: chatUser?.lastActive,
-                quickReaction: conversation.quickReaction,
-                nickname: otherParticipant?.nickname,
-                myNickname: myParticipant?.nickname,
-                isMuted: myParticipant?.isMuted,
-                theme: conversation.theme,
-            });
+        const setUpSelectConversation = () => {
+            if (conversation) {
+                setSelectConversation(conversation);
+            }
         }
-    }, [conversationId, listConversation, isLoadingConversations, user?.id]);
+        setUpSelectConversation();
+    }, [conversationId, listConversation, isLoadingConversations]);
 
     // Handle conversation selection - update URL
-    const handleSelectConversation = (conversation: SelectedConversation) => {
+    const handleSelectConversation = (conversation: ConversationResponseData) => {
         setSelectConversation(conversation);
         router.push(`/chat/${conversation._id}`);
     };
@@ -150,12 +141,11 @@ export default function ChatClient() {
 
     const handleEndCall = () => {
         socketCall?.emit("call:end", {
-            targetUserId: selectedConversation?.otherId,
+            targetUserId: otherId,
             conversationId: selectedConversation?._id,
         });
         endCall();
         setCallDialogOpen(false);
-        setCallStartTime(0);
     };
 
     // Socket call events
@@ -180,23 +170,9 @@ export default function ChatClient() {
             });
 
             if (conversation) {
-                const otherParticipant = conversation.participants.find(p => p.user._id !== user?.id);
-                if (otherParticipant) {
-                    const otherUser = otherParticipant.user;
-                    const otherFullName = `${otherUser.firstName || ''} ${otherUser.lastName || ''}`.trim() || otherUser.username || "";
-                    setSelectConversation({
-                        _id: conversation._id,
-                        fullName: otherFullName,
-                        avatar: otherUser.avatar || "",
-                        status: otherUser.status === "ACTIVE" ? "online" : "offline",
-                        otherId: otherUser._id,
-                    });
-                }
+                setSelectConversation(conversation);
             }
 
-            if (data.startTime) {
-                setCallStartTime(data.startTime);
-            }
             setIncomingCallOpen(true);
         });
 
@@ -250,7 +226,6 @@ export default function ChatClient() {
             console.log("Call rejected:", data);
             endCall();
             setCallDialogOpen(false);
-            setCallStartTime(0);
             alert("Cuộc gọi bị từ chối");
         });
 
@@ -258,7 +233,6 @@ export default function ChatClient() {
             console.log("Call ended:", data);
             endCall();
             setCallDialogOpen(false);
-            setCallStartTime(0);
         });
 
         return () => {
@@ -270,7 +244,7 @@ export default function ChatClient() {
             socketCall.off("call:rejected");
             socketCall.off("call:ended");
         };
-    }, [socketCall, localStream, createPeerConnection, addLocalStream, createOffer, createAnswer, setRemoteAnswer, addIceCandidate, endCall, listConversation, user?.id]);
+    }, [socketCall, localStream, createPeerConnection, addLocalStream, createOffer, createAnswer, setRemoteAnswer, addIceCandidate, endCall, listConversation, user?.id, localStreamRef]);
 
     // Socket chat events for updating sidebar
     useEffect(() => {
@@ -308,7 +282,7 @@ export default function ChatClient() {
                                     type: msg.type,
                                     content: msg.content,
                                     createdAt: msg.createdAt,
-                                    senderId: typeof msg.senderId === 'object' ? (msg.senderId as any)._id : msg.senderId,
+                                    senderId: typeof msg.senderId === 'object' ? msg.senderId._id : msg.senderId,
                                 },
                                 lastMessageAt: msg.createdAt,
                                 unreadCount: newUnreadCount,
@@ -404,10 +378,7 @@ export default function ChatClient() {
                 <AreaChatMessages
                     selectedConversation={selectedConversation}
                     userId={user?.id || ""}
-                    userFullName={user?.fullName || ""}
-                    userAvatar={user?.avatar || ""}
-                    onVideoCall={() => initiateCall(selectedConversation.otherId, 'video')}
-                    onVoiceCall={() => initiateCall(selectedConversation.otherId, 'audio')}
+                    onVideoCall={() => initiateCall(otherId, 'video')}
                 />
             ) : (
                 <Box
@@ -454,8 +425,8 @@ export default function ChatClient() {
                 localStream={localStream}
                 remoteStream={remoteStream}
                 connectionState={connectionState}
-                calleeName={selectedConversation?.fullName || ""}
-                calleeAvatar={selectedConversation?.avatar || ""}
+                calleeName={displayName}
+                calleeAvatar={displayAvatar}
                 onEndCall={handleEndCall}
                 onToggleMic={toggleMic}
                 onToggleCamera={toggleCamera}

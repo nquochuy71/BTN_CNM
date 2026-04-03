@@ -10,9 +10,14 @@ import {
     Select,
     MenuItem,
     InputAdornment,
+    Popover,
+    Chip,
 } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import SearchIcon from "@mui/icons-material/Search";
+import PersonOutlineIcon from "@mui/icons-material/PersonOutline";
+import CalendarTodayIcon from "@mui/icons-material/CalendarToday";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import { chatService } from "@/services/chat.service";
 import { MessageResponse } from "@/types/chat";
 
@@ -75,8 +80,9 @@ export default function SearchMessages({
     const [selectedSender, setSelectedSender] = useState<string>("");
     const [selectedDate, setSelectedDate] = useState<string>("");
     const [hasSearched, setHasSearched] = useState(false);
-    const debounceRef = useRef<NodeJS.Timeout | null>(null);
     const inputRef = useRef<HTMLInputElement>(null);
+    const [senderAnchor, setSenderAnchor] = useState<HTMLElement | null>(null);
+    const [senderSearch, setSenderSearch] = useState("");
 
     useEffect(() => {
         if (isOpen && inputRef.current) {
@@ -141,22 +147,25 @@ export default function SearchMessages({
 
     const handleQueryChange = (value: string) => {
         setQuery(value);
-        if (debounceRef.current) clearTimeout(debounceRef.current);
-        debounceRef.current = setTimeout(() => {
-            doSearch(value, selectedSender, selectedDate);
-        }, 400);
+    };
+
+    const handleKeyDown = (e: React.KeyboardEvent) => {
+        if (e.key === "Enter") {
+            e.preventDefault();
+            doSearch(query, selectedSender, selectedDate);
+        }
     };
 
     const handleSenderChange = (value: string) => {
         setSelectedSender(value);
-        if (query.trim()) {
+        if (query.trim() && hasSearched) {
             doSearch(query, value, selectedDate);
         }
     };
 
     const handleDateChange = (value: string) => {
         setSelectedDate(value);
-        if (query.trim()) {
+        if (query.trim() && hasSearched) {
             doSearch(query, selectedSender, value);
         }
     };
@@ -173,7 +182,7 @@ export default function SearchMessages({
     return (
         <Box
             sx={{
-                width: 320,
+                width: 380,
                 height: "100vh",
                 bgcolor: "white",
                 borderLeft: "1px solid #e4e6eb",
@@ -213,6 +222,7 @@ export default function SearchMessages({
                     placeholder="Nhập từ khóa để tìm kiếm"
                     value={query}
                     onChange={(e) => handleQueryChange(e.target.value)}
+                    onKeyDown={handleKeyDown}
                     InputProps={{
                         startAdornment: (
                             <InputAdornment position="start">
@@ -248,57 +258,137 @@ export default function SearchMessages({
                 />
             </Box>
 
-            {/* Filters */}
+            {/* Filters — Zalo style */}
             <Box sx={{ px: 2, pb: 1.5, display: "flex", gap: 1, alignItems: "center" }}>
                 <Typography fontSize={12} color="#65676b" sx={{ flexShrink: 0 }}>
                     Lọc theo:
                 </Typography>
-                <Select
+
+                {/* Sender filter — Popover with search */}
+                <Chip
+                    icon={<PersonOutlineIcon sx={{ fontSize: 14 }} />}
+                    label={selectedSender
+                        ? (() => {
+                            const p = participants?.find(pp => pp.user._id === selectedSender);
+                            return p ? `${p.user.firstName || ""} ${p.user.lastName || ""}`.trim() || p.user.username : "Người gửi";
+                        })()
+                        : "Người gửi"}
+                    deleteIcon={<ExpandMoreIcon sx={{ fontSize: 16 }} />}
+                    onDelete={(e: React.SyntheticEvent) => setSenderAnchor(e.currentTarget as HTMLElement)}
+                    onClick={(e) => setSenderAnchor(e.currentTarget)}
+                    variant={selectedSender ? "filled" : "outlined"}
                     size="small"
-                    value={selectedSender}
-                    onChange={(e) => handleSenderChange(e.target.value)}
-                    displayEmpty
                     sx={{
-                        fontSize: 12,
                         height: 28,
+                        fontSize: 12,
                         borderRadius: 3,
-                        bgcolor: "#f0f2f5",
-                        "& .MuiOutlinedInput-notchedOutline": { border: "none" },
-                        "& .MuiSelect-select": { py: 0.5, px: 1 },
+                        bgcolor: selectedSender ? "#e7f3ff" : "#f0f2f5",
+                        borderColor: selectedSender ? "#1877f2" : "transparent",
+                        color: selectedSender ? "#1877f2" : "#050505",
+                        "& .MuiChip-icon": { color: selectedSender ? "#1877f2" : "#65676b" },
                     }}
+                />
+                <Popover
+                    open={Boolean(senderAnchor)}
+                    anchorEl={senderAnchor}
+                    onClose={() => { setSenderAnchor(null); setSenderSearch(""); }}
+                    anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
+                    transformOrigin={{ vertical: "top", horizontal: "left" }}
+                    PaperProps={{ sx: { borderRadius: 2, width: 220, mt: 0.5, boxShadow: "0 4px 16px rgba(0,0,0,0.12)" } }}
                 >
-                    <MenuItem value="">
-                        <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-                            <Typography fontSize={12}>Người gửi</Typography>
-                        </Box>
-                    </MenuItem>
-                    {participants?.map((p) => (
-                        <MenuItem key={p.user._id} value={p.user._id}>
-                            <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-                                <Avatar src={p.user.avatar} sx={{ width: 16, height: 16 }} />
-                                <Typography fontSize={12}>
-                                    {`${p.user.firstName || ""} ${p.user.lastName || ""}`.trim() || p.user.username || "User"}
-                                </Typography>
+                    <Box sx={{ p: 1.5 }}>
+                        <TextField
+                            size="small"
+                            fullWidth
+                            placeholder="Tìm kiếm"
+                            value={senderSearch}
+                            onChange={(e) => setSenderSearch(e.target.value)}
+                            autoFocus
+                            InputProps={{
+                                startAdornment: (
+                                    <InputAdornment position="start">
+                                        <SearchIcon sx={{ fontSize: 16, color: "#65676b" }} />
+                                    </InputAdornment>
+                                ),
+                            }}
+                            sx={{
+                                mb: 1,
+                                "& .MuiOutlinedInput-root": {
+                                    borderRadius: 2,
+                                    bgcolor: "#f0f2f5",
+                                    height: 32,
+                                    "& fieldset": { border: "none" },
+                                    "&.Mui-focused fieldset": { border: "1px solid #0068ff" },
+                                },
+                                "& .MuiInputBase-input": { fontSize: 13, py: 0.5 },
+                            }}
+                        />
+                        {/* All option */}
+                        {!senderSearch && (
+                            <Box
+                                onClick={() => { handleSenderChange(""); setSenderAnchor(null); setSenderSearch(""); }}
+                                sx={{
+                                    display: "flex", alignItems: "center", gap: 1, px: 1, py: 0.75, borderRadius: 1,
+                                    cursor: "pointer", "&:hover": { bgcolor: "#f0f2f5" },
+                                    bgcolor: !selectedSender ? "#e7f3ff" : "transparent",
+                                }}
+                            >
+                                <Typography fontSize={13} color={!selectedSender ? "#1877f2" : "#050505"}>Tất cả</Typography>
                             </Box>
-                        </MenuItem>
-                    ))}
-                </Select>
+                        )}
+                        {participants
+                            ?.filter(p => {
+                                if (!senderSearch) return true;
+                                const name = `${p.user.firstName || ""} ${p.user.lastName || ""}`.trim().toLowerCase();
+                                return name.includes(senderSearch.toLowerCase()) || (p.user.username || "").toLowerCase().includes(senderSearch.toLowerCase());
+                            })
+                            .map(p => {
+                                const name = `${p.user.firstName || ""} ${p.user.lastName || ""}`.trim() || p.user.username || "User";
+                                return (
+                                    <Box
+                                        key={p.user._id}
+                                        onClick={() => { handleSenderChange(p.user._id); setSenderAnchor(null); setSenderSearch(""); }}
+                                        sx={{
+                                            display: "flex", alignItems: "center", gap: 1, px: 1, py: 0.75, borderRadius: 1,
+                                            cursor: "pointer", "&:hover": { bgcolor: "#f0f2f5" },
+                                            bgcolor: selectedSender === p.user._id ? "#e7f3ff" : "transparent",
+                                        }}
+                                    >
+                                        <Avatar src={p.user.avatar} sx={{ width: 28, height: 28 }} />
+                                        <Typography fontSize={13} color={selectedSender === p.user._id ? "#1877f2" : "#050505"}>
+                                            {name}
+                                        </Typography>
+                                    </Box>
+                                );
+                            })}
+                    </Box>
+                </Popover>
+
+                {/* Date filter */}
                 <Select
                     size="small"
                     value={selectedDate}
                     onChange={(e) => handleDateChange(e.target.value)}
                     displayEmpty
+                    renderValue={(v) => (
+                        <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                            <CalendarTodayIcon sx={{ fontSize: 14, color: v ? "#1877f2" : "#65676b" }} />
+                            <Typography fontSize={12} color={v ? "#1877f2" : "#050505"}>
+                                {v === "today" ? "Hôm nay" : v === "week" ? "7 ngày" : v === "month" ? "30 ngày" : "Ngày gửi"}
+                            </Typography>
+                        </Box>
+                    )}
                     sx={{
                         fontSize: 12,
                         height: 28,
                         borderRadius: 3,
-                        bgcolor: "#f0f2f5",
-                        "& .MuiOutlinedInput-notchedOutline": { border: "none" },
+                        bgcolor: selectedDate ? "#e7f3ff" : "#f0f2f5",
+                        "& .MuiOutlinedInput-notchedOutline": { border: selectedDate ? "1px solid #1877f2" : "none" },
                         "& .MuiSelect-select": { py: 0.5, px: 1 },
                     }}
                 >
                     <MenuItem value="">
-                        <Typography fontSize={12}>Ngày gửi</Typography>
+                        <Typography fontSize={12}>Tất cả</Typography>
                     </MenuItem>
                     <MenuItem value="today">
                         <Typography fontSize={12}>Hôm nay</Typography>
@@ -371,13 +461,22 @@ export default function SearchMessages({
                             </Typography>
                         </Box>
                         {results.map((msg) => {
+                            // senderId may be populated as object {_id, firstName, lastName, avatar, username} or a plain string
+                            const senderId = typeof msg.senderId === 'object' && msg.senderId !== null
+                                ? (msg.senderId as { _id?: string })._id
+                                : msg.senderId?.toString();
+                            const populatedSender = typeof msg.senderId === 'object' && msg.senderId !== null
+                                ? msg.senderId as { _id?: string; firstName?: string; lastName?: string; avatar?: string; username?: string }
+                                : null;
                             const sender = participants?.find(
-                                (p) => p.user._id === msg.senderId?.toString()
+                                (p) => p.user._id === senderId
                             );
                             const senderName = sender
                                 ? `${sender.user.firstName || ""} ${sender.user.lastName || ""}`.trim() || sender.user.username
-                                : "Unknown";
-                            const senderAvatar = sender?.user.avatar;
+                                : populatedSender
+                                    ? `${populatedSender.firstName || ""} ${populatedSender.lastName || ""}`.trim() || populatedSender.username || "Unknown"
+                                    : "Unknown";
+                            const senderAvatar = sender?.user.avatar || populatedSender?.avatar;
 
                             return (
                                 <Box

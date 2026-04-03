@@ -3,7 +3,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { Story, StoryDocument, StoryPrivacy } from './entities/story.entity';
 import { CreateStoryDto, UpdateStoryDto } from './dto/story.dto';
-import { Relationship, RelationshipDocument } from 'src/relationship/entities/relationship.entity';
+import { Relationship, RelationshipDocument } from '../relationship/entities/relationship.entity';
 
 @Injectable()
 export class StoryService {

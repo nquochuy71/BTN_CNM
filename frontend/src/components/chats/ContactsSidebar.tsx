@@ -1,5 +1,5 @@
 "use client";
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import {
     Box,
     Typography,
@@ -27,7 +27,8 @@ import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
 import SwapVertIcon from "@mui/icons-material/SwapVert";
 import FilterListIcon from "@mui/icons-material/FilterList";
 import { useAuthStore } from "@/stores/useAuthStore";
-import { useDisplayListFriends } from "@/queries/useRelationshipQueries";
+import { useDisplayListFriends, useReceivedRequestFriends } from "@/queries/useRelationshipQueries";
+import { useGetGroupConversations } from "@/queries/useConversationQueries";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSocket } from "@/contexts/SocketContext";
 import { FriendType } from "@/types/account";
@@ -69,12 +70,50 @@ export default function ContactsSidebar({
     const [groupSortAnchor, setGroupSortAnchor] = useState<HTMLElement | null>(null);
     const [groupSearchQuery, setGroupSearchQuery] = useState("");
 
+    // Debounced search for backend
+    const [debouncedSearch, setDebouncedSearch] = useState("");
+    const searchTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+    const handleSearchChange = useCallback((value: string) => {
+        setSearchQuery(value);
+        if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+        searchTimerRef.current = setTimeout(() => setDebouncedSearch(value), 300);
+    }, []);
+
+    // Debounced group search
+    const [debouncedGroupSearch, setDebouncedGroupSearch] = useState("");
+    const groupSearchTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+    const handleGroupSearchChange = useCallback((value: string) => {
+        setGroupSearchQuery(value);
+        if (groupSearchTimerRef.current) clearTimeout(groupSearchTimerRef.current);
+        groupSearchTimerRef.current = setTimeout(() => setDebouncedGroupSearch(value), 300);
+    }, []);
+
+    // Debounced friend request search
+    const [requestSearchQuery, setRequestSearchQuery] = useState("");
+    const [debouncedRequestSearch, setDebouncedRequestSearch] = useState("");
+    const [requestSortOrder, setRequestSortOrder] = useState<"recent" | "oldest" | "name-asc" | "name-desc">("recent");
+    const [requestSortAnchor, setRequestSortAnchor] = useState<HTMLElement | null>(null);
+    const requestSearchTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+    const handleRequestSearchChange = useCallback((value: string) => {
+        setRequestSearchQuery(value);
+        if (requestSearchTimerRef.current) clearTimeout(requestSearchTimerRef.current);
+        requestSearchTimerRef.current = setTimeout(() => setDebouncedRequestSearch(value), 300);
+    }, []);
+
     // Dialog states
     const [createGroupOpen, setCreateGroupOpen] = useState(false);
     const [addFriendOpen, setAddFriendOpen] = useState(false);
 
     const { data: listFriends, isLoading: isLoadingListFriends } =
-        useDisplayListFriends(user?.id || "");
+        useDisplayListFriends(user?.id || "", { sort: sortOrder, search: debouncedSearch || undefined });
+
+    const { data: groupConversationsData, isLoading: isLoadingGroups } =
+        useGetGroupConversations({ sort: groupSortOrder, search: debouncedGroupSearch || undefined });
+
+    const { data: receivedRequests, isLoading: isLoadingRequests } =
+        useReceivedRequestFriends(user?.id || "", { sort: requestSortOrder, search: debouncedRequestSearch || undefined });
+
+    const groupConversations = groupConversationsData?.data || [];
 
     useEffect(() => {
         if (!socketRelationship) return;
@@ -90,37 +129,7 @@ export default function ContactsSidebar({
         };
     }, [socketRelationship, user, queryClient]);
 
-    const groupConversations = useMemo(() => {
-        if (!conversations) return [];
-        let groups = conversations.filter((conv) => conv.type === "GROUP");
-
-        // Search filter
-        if (groupSearchQuery) {
-            const q = groupSearchQuery.toLowerCase();
-            groups = groups.filter((g) =>
-                (g.nickname || "").toLowerCase().includes(q)
-            );
-        }
-
-        // Sort
-        groups.sort((a, b) => {
-            const nameA = (a.nickname || "").toLowerCase();
-            const nameB = (b.nickname || "").toLowerCase();
-            switch (groupSortOrder) {
-                case "name-asc":
-                    return nameA.localeCompare(nameB, "vi");
-                case "name-desc":
-                    return nameB.localeCompare(nameA, "vi");
-                case "oldest":
-                    return new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime();
-                case "recent":
-                default:
-                    return new Date(b.updatedAt || b.createdAt || 0).getTime() - new Date(a.updatedAt || a.createdAt || 0).getTime();
-            }
-        });
-
-        return groups;
-    }, [conversations, groupSearchQuery, groupSortOrder]);
+    // groupConversations now comes from backend via useGetGroupConversations
 
     const groupsWithPendingRequests = useMemo(() => {
         if (!conversations) return [];
@@ -149,27 +158,13 @@ export default function ContactsSidebar({
     const sortedFriendsWithHeaders = useMemo(() => {
         if (!listFriends?.data) return [];
         const friends = [...listFriends.data];
-        const lowerSearch = searchQuery.toLowerCase();
 
-        const filtered = lowerSearch
-            ? friends.filter((f) => {
-                const name = `${f.firstName || ""} ${f.lastName || ""}`.trim().toLowerCase();
-                return name.includes(lowerSearch);
-            })
-            : friends;
-
-        filtered.sort((a, b) => {
-            const nameA = `${a.firstName || ""} ${a.lastName || ""}`.trim().toLowerCase();
-            const nameB = `${b.firstName || ""} ${b.lastName || ""}`.trim().toLowerCase();
-            const cmp = nameA.localeCompare(nameB, "vi");
-            return sortOrder === "asc" ? cmp : -cmp;
-        });
-
+        // Data is already sorted/filtered by backend, just group by first letter
         const result: Array<
             { type: "header"; letter: string } | { type: "friend"; data: FriendType }
         > = [];
         let lastLetter = "";
-        filtered.forEach((friend) => {
+        friends.forEach((friend) => {
             const name = `${friend.firstName || ""} ${friend.lastName || ""}`.trim();
             const firstChar = name.charAt(0).toUpperCase();
             if (firstChar !== lastLetter) {
@@ -179,7 +174,7 @@ export default function ContactsSidebar({
             result.push({ type: "friend", data: friend });
         });
         return result;
-    }, [listFriends, searchQuery, sortOrder]);
+    }, [listFriends]);
 
     const handleApproveJoinRequest = (conversationId: string, requestUserId: string) => {
         if (!socketChat) return;
@@ -346,7 +341,7 @@ export default function ContactsSidebar({
                                     placeholder="Tìm bạn"
                                     size="small"
                                     value={searchQuery}
-                                    onChange={(e) => setSearchQuery(e.target.value)}
+                                    onChange={(e) => handleSearchChange(e.target.value)}
                                     InputProps={{
                                         startAdornment: (
                                             <InputAdornment position="start">
@@ -516,7 +511,7 @@ export default function ContactsSidebar({
                                     placeholder="Tìm kiếm..."
                                     size="small"
                                     value={groupSearchQuery}
-                                    onChange={(e) => setGroupSearchQuery(e.target.value)}
+                                    onChange={(e) => handleGroupSearchChange(e.target.value)}
                                     InputProps={{
                                         startAdornment: (
                                             <InputAdornment position="start">
@@ -606,7 +601,7 @@ export default function ContactsSidebar({
                                 </Menu>
                             </Box>
 
-                            {isLoadingConversations ? (
+                            {isLoadingGroups ? (
                                 <Box sx={{ display: "flex", justifyContent: "center", py: 4 }}>
                                     <CircularProgress size={28} />
                                 </Box>
@@ -654,9 +649,155 @@ export default function ContactsSidebar({
 
                     {/* Tab 2: Friend requests */}
                     {tabValue === 2 && (
-                        <Typography fontSize={14} color="#65676b" sx={{ py: 4, textAlign: "center" }}>
-                            Không có lời mời kết bạn nào
-                        </Typography>
+                        <>
+                            <Typography fontSize={14} fontWeight={600} color="#081c36" sx={{ mb: 2 }}>
+                                Lời mời kết bạn ({receivedRequests?.data?.length || 0})
+                            </Typography>
+                            <Box sx={{ display: "flex", gap: 2, mb: 2.5, alignItems: "center" }}>
+                                <TextField
+                                    placeholder="Tìm kiếm..."
+                                    size="small"
+                                    value={requestSearchQuery}
+                                    onChange={(e) => handleRequestSearchChange(e.target.value)}
+                                    InputProps={{
+                                        startAdornment: (
+                                            <InputAdornment position="start">
+                                                <SearchIcon sx={{ color: "#9ca3af", fontSize: 18 }} />
+                                            </InputAdornment>
+                                        ),
+                                        sx: {
+                                            borderRadius: 2,
+                                            bgcolor: "#f0f2f5",
+                                            fontSize: 13,
+                                            "& .MuiOutlinedInput-notchedOutline": { border: "none" },
+                                        },
+                                    }}
+                                    inputProps={{ sx: { py: 0.85 } }}
+                                    sx={{ flex: 1 }}
+                                />
+                                <Box
+                                    onClick={(e) => setRequestSortAnchor(e.currentTarget)}
+                                    sx={{
+                                        display: "flex",
+                                        alignItems: "center",
+                                        gap: 0.5,
+                                        color: "#555e6d",
+                                        cursor: "pointer",
+                                        border: "1px solid #e4e6eb",
+                                        borderRadius: 2,
+                                        px: 1.5,
+                                        py: 0.75,
+                                        "&:hover": { borderColor: "#0068ff", color: "#0068ff" },
+                                        transition: "all 0.15s",
+                                        flexShrink: 0,
+                                    }}
+                                >
+                                    <SwapVertIcon sx={{ fontSize: 18 }} />
+                                    <Typography fontSize={13} fontWeight={500} noWrap>
+                                        {requestSortOrder === "name-asc" ? "Tên (A-Z)"
+                                            : requestSortOrder === "name-desc" ? "Tên (Z-A)"
+                                                : requestSortOrder === "oldest" ? "Cũ nhất"
+                                                    : "Mới nhất"}
+                                    </Typography>
+                                    <KeyboardArrowDownIcon sx={{ fontSize: 16 }} />
+                                </Box>
+                                <Menu
+                                    anchorEl={requestSortAnchor}
+                                    open={Boolean(requestSortAnchor)}
+                                    onClose={() => setRequestSortAnchor(null)}
+                                    PaperProps={{ sx: { borderRadius: 2, boxShadow: "0 4px 16px rgba(0,0,0,0.1)", minWidth: 200 } }}
+                                >
+                                    {([
+                                        { value: "recent", label: "Mới nhất" },
+                                        { value: "oldest", label: "Cũ nhất" },
+                                        { value: "name-asc", label: "Tên (A-Z)" },
+                                        { value: "name-desc", label: "Tên (Z-A)" },
+                                    ] as const).map((opt) => (
+                                        <MenuItem
+                                            key={opt.value}
+                                            selected={requestSortOrder === opt.value}
+                                            onClick={() => { setRequestSortOrder(opt.value); setRequestSortAnchor(null); }}
+                                            sx={{ fontSize: 14, py: 1.25 }}
+                                        >
+                                            {requestSortOrder === opt.value && <Typography color="#0068ff" sx={{ mr: 1 }}>✓</Typography>}
+                                            {opt.label}
+                                        </MenuItem>
+                                    ))}
+                                </Menu>
+                            </Box>
+
+                            {isLoadingRequests ? (
+                                <Box sx={{ display: "flex", justifyContent: "center", py: 4 }}>
+                                    <CircularProgress size={28} />
+                                </Box>
+                            ) : receivedRequests?.data && receivedRequests.data.length > 0 ? (
+                                receivedRequests.data.map((request) => {
+                                    const fullName = `${request.firstName || ""} ${request.lastName || ""}`.trim();
+                                    return (
+                                        <Box
+                                            key={request._id}
+                                            sx={{
+                                                display: "flex",
+                                                alignItems: "center",
+                                                gap: 2,
+                                                py: 1.25,
+                                                px: 1,
+                                                borderRadius: 2,
+                                                "&:hover": { bgcolor: "#f0f2f5" },
+                                            }}
+                                        >
+                                            <Avatar src={request.avatar} sx={{ width: 48, height: 48 }} />
+                                            <Box sx={{ flex: 1, minWidth: 0 }}>
+                                                <Typography fontSize={15} fontWeight={500} color="#081c36" noWrap>
+                                                    {fullName}
+                                                </Typography>
+                                                {request.time && (
+                                                    <Typography fontSize={12} color="#65676b">
+                                                        {new Date(request.time).toLocaleDateString("vi-VN")}
+                                                    </Typography>
+                                                )}
+                                            </Box>
+                                            <Button
+                                                size="small"
+                                                variant="contained"
+                                                onClick={() => {
+                                                    if (!socketRelationship || !user) return;
+                                                    socketRelationship.emit("relationship:accept", {
+                                                        userId: user.id,
+                                                        friendId: request._id,
+                                                    });
+                                                    queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.RECEIVED_REQUEST_FRIENDS] });
+                                                    queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.FRIENDS] });
+                                                }}
+                                                sx={{ textTransform: "none", fontSize: 13, fontWeight: 600, borderRadius: 1.5, px: 2, boxShadow: "none" }}
+                                            >
+                                                Đồng ý
+                                            </Button>
+                                            <Button
+                                                size="small"
+                                                variant="outlined"
+                                                color="inherit"
+                                                onClick={() => {
+                                                    if (!socketRelationship || !user) return;
+                                                    socketRelationship.emit("relationship:reject", {
+                                                        userId: user.id,
+                                                        friendId: request._id,
+                                                    });
+                                                    queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.RECEIVED_REQUEST_FRIENDS] });
+                                                }}
+                                                sx={{ textTransform: "none", fontSize: 13, fontWeight: 600, borderRadius: 1.5, px: 2, borderColor: "#ccc" }}
+                                            >
+                                                Từ chối
+                                            </Button>
+                                        </Box>
+                                    );
+                                })
+                            ) : (
+                                <Typography fontSize={14} color="#65676b" sx={{ py: 4, textAlign: "center" }}>
+                                    Không có lời mời kết bạn nào
+                                </Typography>
+                            )}
+                        </>
                     )}
 
                     {/* Tab 3: Group join approvals */}
@@ -704,9 +845,16 @@ export default function ContactsSidebar({
                                                         src={typeof reqUser === "object" ? reqUser.avatar : undefined}
                                                         sx={{ width: 40, height: 40 }}
                                                     />
-                                                    <Typography flex={1} fontSize={14} fontWeight={500} color="#081c36" noWrap>
-                                                        {fullName}
-                                                    </Typography>
+                                                    <Box flex={1} sx={{ minWidth: 0 }}>
+                                                        <Typography fontSize={14} fontWeight={500} color="#081c36" noWrap>
+                                                            {fullName}
+                                                        </Typography>
+                                                        {req.description && (
+                                                            <Typography fontSize={12} color="#65676b" sx={{ mt: 0.25, overflow: 'hidden', textOverflow: 'ellipsis', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>
+                                                                {req.description}
+                                                            </Typography>
+                                                        )}
+                                                    </Box>
                                                     <Button
                                                         size="small"
                                                         variant="contained"
