@@ -60,7 +60,7 @@ import DescriptionIcon from "@mui/icons-material/Description";
 import ImageIcon from "@mui/icons-material/Image";
 import InsertDriveFileIcon from "@mui/icons-material/InsertDriveFile";
 import { useChatByConversationId } from "@/queries/useChatQueries";
-import { useGetAllConversations } from "@/queries/useConversationQueries";
+
 import data from '@emoji-mart/data';
 import Picker from '@emoji-mart/react';
 import { MessageResponse, SendMessagePayload } from "@/types/chat";
@@ -346,12 +346,11 @@ export enum CallStatus {
 }
 
 // Small helper component to render join group URL messages as Zalo-style cards
-function JoinGroupCard({ link, shortId, allConversationsData }: { link: string; shortId: string; allConversationsData: { _id?: string }[] | undefined }) {
-    const isAlreadyMember = allConversationsData?.some(c => c._id?.slice(-8) === shortId || c._id?.endsWith(shortId)) ?? false;
+function JoinGroupCard({ link }: { link: string }) {
     return (
         <Paper
-            onClick={() => { if (!isAlreadyMember) window.open(link, '_blank', 'noopener'); }}
-            sx={{ width: 300, borderRadius: 3, overflow: 'hidden', cursor: isAlreadyMember ? 'default' : 'pointer', boxShadow: '0 2px 12px rgba(0,0,0,0.14)', '&:hover': !isAlreadyMember ? { boxShadow: '0 4px 20px rgba(0,0,0,0.2)' } : {}, transition: 'box-shadow 0.2s' }}
+            onClick={() => window.open(link, '_blank', 'noopener')}
+            sx={{ width: 300, borderRadius: 3, overflow: 'hidden', cursor: 'pointer', boxShadow: '0 2px 12px rgba(0,0,0,0.14)', '&:hover': { boxShadow: '0 4px 20px rgba(0,0,0,0.2)' }, transition: 'box-shadow 0.2s' }}
         >
             <Box sx={{ background: 'linear-gradient(135deg, #0068ff 0%, #00c6ff 100%)', display: 'flex', alignItems: 'center', gap: 2, px: 2.5, py: 2.5 }}>
                 <Box sx={{ width: 56, height: 56, borderRadius: '50%', bgcolor: 'rgba(255,255,255,0.25)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
@@ -362,12 +361,8 @@ function JoinGroupCard({ link, shortId, allConversationsData }: { link: string; 
                     <Typography fontSize={13} color="rgba(255,255,255,0.85)" sx={{ mt: 0.5 }}>Bấm vào đây để tham gia nhóm</Typography>
                 </Box>
             </Box>
-            <Box sx={{ bgcolor: isAlreadyMember ? '#f0fdf4' : '#f0f4ff', px: 2, py: 1.5, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.75 }}>
-                {isAlreadyMember ? (
-                    <><CheckCircleIcon sx={{ fontSize: 16, color: '#16a34a' }} /><Typography fontSize={14} fontWeight={600} color="#16a34a">Bạn đã là thành viên</Typography></>
-                ) : (
-                    <Typography fontSize={14} fontWeight={600} color="#0068ff">Tham gia nhóm</Typography>
-                )}
+            <Box sx={{ bgcolor: '#f0f4ff', px: 2, py: 1.5, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <Typography fontSize={14} fontWeight={600} color="#0068ff">Tham gia nhóm</Typography>
             </Box>
         </Paper>
     );
@@ -493,15 +488,6 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         isFetchingPreviousPage,
         isLoading
     } = useChatByConversationId(selectedConversation._id);
-
-    // Get user's all conversations to detect if already a member of a linked group
-    const { data: allConversationsData } = useGetAllConversations();
-    // allConversationsData is APIResponse<ConversationResponseData[]> — the array lives at .data
-    const allConversationsList = Array.isArray(allConversationsData)
-        ? allConversationsData
-        : Array.isArray(allConversationsData?.data)
-            ? allConversationsData.data
-            : undefined;
 
     const [newMessage, setNewMessage] = useState("");
     const [richTextMode, setRichTextMode] = useState(false);
@@ -2826,20 +2812,16 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                             const inviteText = lines[1] || 'Bấm vào đây để tham gia nhóm';
                                                             const link = lines[2] || '';
                                                             // Extract shortId from link and check if user is already a member
-                                                            const shortId = link.match(/\/join\/([^/?#]+)/)?.[1];
-                                                            const isAlreadyMember = shortId
-                                                                ? allConversationsList?.some(c => c._id?.slice(-8) === shortId || c._id?.endsWith(shortId))
-                                                                : false;
                                                             return (
                                                                 <Paper
-                                                                    onClick={() => { if (link && !isAlreadyMember) window.open(link, '_blank', 'noopener'); }}
+                                                                    onClick={() => { if (link) window.open(link, '_blank', 'noopener'); }}
                                                                     sx={{
                                                                         width: 300,
                                                                         borderRadius: 3,
                                                                         overflow: 'hidden',
-                                                                        cursor: link && !isAlreadyMember ? 'pointer' : 'default',
+                                                                        cursor: link ? 'pointer' : 'default',
                                                                         boxShadow: '0 2px 12px rgba(0,0,0,0.14)',
-                                                                        '&:hover': link && !isAlreadyMember ? { boxShadow: '0 4px 20px rgba(0,0,0,0.2)' } : {},
+                                                                        '&:hover': link ? { boxShadow: '0 4px 20px rgba(0,0,0,0.2)' } : {},
                                                                         transition: 'box-shadow 0.2s',
                                                                     }}
                                                                 >
@@ -2890,27 +2872,17 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                     {/* Footer */}
                                                                     <Box
                                                                         sx={{
-                                                                            bgcolor: isAlreadyMember ? '#f0fdf4' : '#f0f4ff',
+                                                                            bgcolor: '#f0f4ff',
                                                                             px: 2,
                                                                             py: 1.5,
                                                                             display: 'flex',
                                                                             alignItems: 'center',
                                                                             justifyContent: 'center',
-                                                                            gap: 0.75,
                                                                         }}
                                                                     >
-                                                                        {isAlreadyMember ? (
-                                                                            <>
-                                                                                <CheckCircleIcon sx={{ fontSize: 16, color: '#16a34a' }} />
-                                                                                <Typography fontSize={14} fontWeight={600} color="#16a34a">
-                                                                                    Bạn đã là thành viên
-                                                                                </Typography>
-                                                                            </>
-                                                                        ) : (
-                                                                            <Typography fontSize={14} fontWeight={600} color="#0068ff">
-                                                                                Tham gia nhóm
-                                                                            </Typography>
-                                                                        )}
+                                                                        <Typography fontSize={14} fontWeight={600} color="#0068ff">
+                                                                            Tham gia nhóm
+                                                                        </Typography>
                                                                     </Box>
                                                                 </Paper>
                                                             );
@@ -2919,8 +2891,6 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                         // Join URL text message - render as join group card
                                                         <JoinGroupCard
                                                             link={message.content.trim()}
-                                                            shortId={message.content.trim().match(/\/join\/([^/\s?#]+)/)![1]}
-                                                            allConversationsData={allConversationsList}
                                                         />
                                                     ) : (
                                                         // Normal message with bubble - giống Zalo
