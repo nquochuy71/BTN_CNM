@@ -81,12 +81,6 @@ export class ChatService {
       }
     }
 
-    // Apply soft delete filter (only return messages newer than deletedAt)
-    if (userDeletedAt) {
-      query.createdAt = query.createdAt || {};
-      query.createdAt.$gt = userDeletedAt;
-    }
-
     const [messages, total] = await Promise.all([
       this.messageModel
         .find(query)
