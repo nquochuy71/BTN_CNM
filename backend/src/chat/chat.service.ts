@@ -39,7 +39,8 @@ export class ChatService {
     conversationId: string,
     page: number = 1,
     limit: number = 15,
-    before?: string // cursor: load messages before this messageId
+    before?: string, // cursor: load messages before this messageId
+    userId?: string
   ) {
     // Use $or to match both ObjectId and string conversationId (handles legacy data)
     const objectId = new Types.ObjectId(conversationId);
@@ -47,7 +48,21 @@ export class ChatService {
       $or: [{ conversationId: objectId }, { conversationId: conversationId }],
     };
 
-    // If cursor provided, get messages before that message
+    // Get the deletedAt timestamp for this user in the conversation
+    let userDeletedAt: Date | null = null;
+    if (userId) {
+      const conversation = await this.conversationModel.findById(conversationId);
+      if (conversation) {
+        const participant = conversation.participants.find(
+          (p: any) => p.user && p.user._id.toString() === userId
+        );
+        if (participant && participant.deletedAt) {
+          userDeletedAt = participant.deletedAt;
+        }
+      }
+    }
+
+    // Apply cursor limit if provided
     if (before) {
       const cursorMessage = await this.messageModel.findById(before);
       if (cursorMessage) {
@@ -66,6 +81,12 @@ export class ChatService {
       }
     }
 
+    // Apply soft delete filter (only return messages newer than deletedAt)
+    if (userDeletedAt) {
+      query.createdAt = query.createdAt || {};
+      (query.createdAt as Record<string, Date>).$gt = userDeletedAt;
+    }
+
     const [messages, total] = await Promise.all([
       this.messageModel
         .find(query)
@@ -74,9 +95,7 @@ export class ChatService {
         .populate('replyTo', 'content type senderId attachments createdAt')
         .populate('pollData.options.voters', '_id firstName lastName avatar')
         .lean(),
-      this.messageModel.countDocuments({
-        $or: [{ conversationId: objectId }, { conversationId: conversationId }],
-      }),
+      this.messageModel.countDocuments(query), // Also count with query filter
     ]);
 
     // Reverse to show oldest first in UI

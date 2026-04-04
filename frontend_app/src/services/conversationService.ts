@@ -1,5 +1,5 @@
-import { BaseService } from './baseService';
 import axiosClient from '../api/axiosClient';
+import { BaseService } from './baseService';
 
 class ConversationService extends BaseService<any> {
     constructor() {
@@ -33,6 +33,16 @@ class ConversationService extends BaseService<any> {
             return conversations.find(c => c._id === id);
         }
         return conversations; 
+    }
+
+    /**
+     * Lấy hoặc tạo đoạn chat 1-1 với 1 user
+     */
+    async getOrCreateAloneConversation(userId: string) {
+        const response = await axiosClient.post(`${this.endpoint}/alone`, {
+            targetUserId: userId
+        });
+        return response.data?.data || response.data;
     }
 
     /**

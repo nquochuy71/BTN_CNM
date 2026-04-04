@@ -1,26 +1,23 @@
+import { SearchHeader } from '@/src/components/common/SearchHeader';
 import { relationshipService } from '@/src/services/relationshipService';
 import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Dimensions,
   FlatList,
-  Platform,
   StatusBar,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   useColorScheme,
   View
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { SearchHeader } from '@/src/components/common/SearchHeader';
 
 import { ContactItem } from '@/src/components/contact/ContacItem';
 import { Colors } from '@/src/constants/colors';
+import { chatDB } from '@/src/db/database';
 import { Contact } from '@/src/types/contact';
 
 const { width } = Dimensions.get('window');
@@ -41,14 +38,34 @@ export default function ContactsScreen() {
   const fetchFriends = async () => {
     try {
       setLoading(true);
-      const data = await relationshipService.getFriends();
+      const [data, localConvs] = await Promise.all([
+        relationshipService.getFriends(),
+        chatDB.getConversations().catch(() => []) // Fallback in case SQLite is empty
+      ]);
+
       if (Array.isArray(data)) {
-        const formattedContacts: Contact[] = data.map((friend: any) => ({
-          id: friend._id,
-          name: `${friend.lastName || ''} ${friend.firstName || ''}`.trim() || friend.username || 'Unknown',
-          avatar: friend.avatar || `https://ui-avatars.com/api/?name=${friend.username}&background=random`,
-          isOnline: friend.isActive || false,
-        }));
+        const formattedContacts: Contact[] = data.map((friend: any) => {
+          // Lấy nickname (nếu có) từ Cached SQLite Conversations
+          let activeNickname = undefined;
+          if (localConvs && localConvs.length > 0) {
+            const conv = localConvs.find((c: any) =>
+              c.isGroup === false && c.participants?.some((p: any) => String(p.user?._id) === String(friend._id))
+            );
+            if (conv) {
+              const p = conv.participants.find((p: any) => String(p.user?._id) === String(friend._id));
+              activeNickname = p?.nickname;
+            }
+          }
+
+          const originalName = `${friend.lastName || ''} ${friend.firstName || ''}`.trim() || friend.username || 'Unknown';
+          
+          return {
+            id: friend._id,
+            name: activeNickname || originalName, // Ưu tiên hiển thị Nickname trong danh bạ
+            avatar: friend.avatar || `https://ui-avatars.com/api/?name=${friend.username}&background=random`,
+            isOnline: friend.isActive || false,
+          };
+        });
         setContacts(formattedContacts);
       }
     } catch (error) {
@@ -71,7 +88,15 @@ export default function ContactsScreen() {
     <ContactItem
       item={item}
       isDark={isDark}
-      onPress={() => router.push(`/(tabs)/profile/${item.id}`)}
+      onPress={() => router.push({
+        pathname: '/(tabs)/messages/[conversationId]',
+        params: {
+          conversationId: item.id, // This will trigger findOrCreateAlone in message screen or fallback logic
+          name: item.name,
+          avatar: item.avatar,
+          isNewFromContact: 'true'
+        }
+      } as any)}
     />
   ), [isDark]);
 

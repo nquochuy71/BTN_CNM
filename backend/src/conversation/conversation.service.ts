@@ -37,12 +37,7 @@ export class ConversationService {
   async findConversationByUserId(userId: string) {
     const conversations = await this.conversationModel
       .find({
-        participants: {
-          $elemMatch: {
-            user: userId,
-            deletedAt: { $exists: false },
-          },
-        },
+        'participants.user': new Types.ObjectId(userId)
       })
       .populate('participants.user', 'firstName lastName username avatar status lastActive')
       .populate('lastMessage', 'content type createdAt senderId')
@@ -51,12 +46,30 @@ export class ConversationService {
       .sort({ lastMessageAt: -1 })
       .exec();
 
-    if (conversations.length === 0) {
+    // BỘ LỌC ẨN HỘI THOẠI SAU KHI XÓA
+    const validConversations = conversations.filter((conv) => {
+      const participant = conv.participants.find((p) => {
+        const pUserId = p.user && (p.user as any)._id ? (p.user as any)._id.toString() : null;
+        return pUserId === userId;
+      });
+
+      if (!participant) return false;
+
+      if (participant.deletedAt) {
+        // Tình huống: Người dùng xóa lúc T1. Nếu `lastMessageAt` <= T1 thì hội thoại đang trống với họ.
+        if (!conv.lastMessageAt || new Date(conv.lastMessageAt) <= new Date(participant.deletedAt)) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    if (validConversations.length === 0) {
       return [];
     }
 
-    // Batch query: tính unread count cho tất cả conversations trong 1 aggregation (tránh N+1)
-    const conversationData = conversations.map((conv) => {
+    // Batch query: tính unread count cho tất cả conversations trong 1 aggregation
+    const conversationData = validConversations.map((conv) => {
       const participant = conv.participants.find((p) => {
         const pUserId = p.user && (p.user as any)._id ? (p.user as any)._id.toString() : null;
         return pUserId === userId;
@@ -106,7 +119,7 @@ export class ConversationService {
       unreadMap.set(item._id.toString(), item.count);
     }
 
-    const result = conversations.map((conv) => {
+    const result = validConversations.map((conv) => {
       const conversationObj = conv.toObject();
       return {
         ...conversationObj,
@@ -958,8 +971,47 @@ export class ConversationService {
     return this.findById(saved._id.toString());
   }
 
-  // Tạo hoặc tìm conversation cá nhân (My Documents) - mỗi user chỉ có 1
-  async findOrCreateAloneConversation(userId: string): Promise<any> {
+  // Tạo hoặc tìm conversation cá nhân (My Documents) hoặc 1-1
+  async findOrCreateAloneConversation(userId: string, targetUserId?: string): Promise<any> {
+    if (targetUserId && targetUserId !== userId) {
+      // Find 1-1 conversation (DIRECT) between the two users
+      const existing = await this.conversationModel.findOne({
+        type: 'DIRECT',
+        'participants.user': { $all: [new Types.ObjectId(userId), new Types.ObjectId(targetUserId)] },
+        participants: { $size: 2 }
+      });
+
+      if (existing) {
+        return this.findById(existing._id.toString());
+      }
+
+      // Create new DIRECT conversation
+      const participants = [
+        {
+          user: new Types.ObjectId(userId),
+          joinedAt: new Date(),
+          isAdmin: false,
+        },
+        {
+          user: new Types.ObjectId(targetUserId),
+          joinedAt: new Date(),
+          isAdmin: false,
+        },
+      ];
+
+      const newConv = new this.conversationModel({
+        type: 'DIRECT',
+        participants,
+        unreadCount: {
+          [userId]: 0,
+          [targetUserId]: 0,
+        },
+      });
+
+      const saved = await newConv.save();
+      return this.findById(saved._id.toString());
+    }
+
     // Tìm conversation ALONE đã tồn tại
     const existing = await this.conversationModel.findOne({
       type: 'ALONE',
