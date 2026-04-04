@@ -9,14 +9,14 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-    ActivityIndicator,
-    FlatList,
-    Image,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    useColorScheme,
-    View,
+  ActivityIndicator,
+  FlatList,
+  Image,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  useColorScheme,
+  View,
 } from 'react-native';
 
 interface Participant {
@@ -33,6 +33,7 @@ interface Participant {
 interface Conversation {
   _id: string;
   name?: string;
+  type?: string;
   avatar?: string;
   lastMessage?: {
     content: string;
@@ -98,6 +99,10 @@ export default function MessagesScreen() {
       // 4. MERGE WITH SMART LOGIC (before caching to DB)
       console.log('[MessageList] Merging with current state');
       const mergedConversations = apiConversations.map((apiConversation: any) => {
+        // Ensure isGroup is always defined correctly based on type
+        apiConversation.isGroup = apiConversation.type === 'GROUP';
+        apiConversation.name = apiConversation.name || apiConversation.nickname || 'Nhóm mới';
+
         const prevConversation = cachedConversations.find(c => c._id === apiConversation._id);
         
         // Check cache - nếu server đã confirm unreadCount = 0 nhưng API còn trả về data cũ
@@ -121,12 +126,12 @@ export default function MessagesScreen() {
         
         return apiConversation;
       });
-      
+
       // 3. CACHE MERGED DATA TO DATABASE (after applying cache logic)
       console.log('[MessageList] Caching merged data to database...');
       try {
           await chatDB.cacheConversations(mergedConversations);
-          
+
           const validIds = new Set(mergedConversations.map((c: any) => c._id));
           for (const cc of cachedConversations) {
             if (!validIds.has(cc._id)) {
@@ -231,6 +236,8 @@ export default function MessagesScreen() {
           conversationService.getById(msg.conversationId).then(res => {
             const newConv = res?.data ? res.data : res;
             if (newConv) {
+              newConv.isGroup = newConv.type === 'GROUP';
+              newConv.name = newConv.name || newConv.nickname || 'Nhóm mới';
               setConversations(curr => {
                 // Kiểm tra lại lần nữa để phòng duplicate
                 if (curr.some(c => c._id === newConv._id)) return curr;
@@ -342,7 +349,7 @@ export default function MessagesScreen() {
       list = list.filter(c => {
         const otherParticipant = c.participants.find(p => p.user._id !== user?._id);
         const nickname = otherParticipant?.nickname;
-        const name = c.isGroup ? c.name : (nickname || `${otherParticipant?.user.firstName} ${otherParticipant?.user.lastName}`);
+        const name = c.isGroup ? (c.name || (c as any).nickname || 'Nhóm mới') : (nickname || `${otherParticipant?.user.firstName} ${otherParticipant?.user.lastName}`);
         return name?.toLowerCase().includes(searchLower);
       });
     }
@@ -354,15 +361,26 @@ export default function MessagesScreen() {
     const otherUser = otherParticipantParams?.user;
     const activeNickname = otherParticipantParams?.nickname;
 
-    const displayName = item.isGroup ? item.name : (activeNickname || `${otherUser?.firstName} ${otherUser?.lastName}`);
-    const displayAvatar = item.isGroup ? item.avatar : otherUser?.avatar;
-    const isOnline = otherUser?.status === 'ACTIVE';
+    const displayName = item.isGroup ? (item.name || (item as any).nickname || 'Nhóm mới') : (activeNickname || `${otherUser?.firstName} ${otherUser?.lastName}`);
+    const displayAvatar = item.isGroup 
+      ? (item.avatar || 'https://ui-avatars.com/api/?name=Group&background=random')
+      : (otherUser?.avatar || 'https://api.dicebear.com/7.x/avataaars/svg?seed=default');
+    const isOnline = !item.isGroup && otherUser?.status === 'ACTIVE';
 
     const isMe = item.lastMessage?.senderId === user?._id;
     let lastMessageContentRaw = item.lastMessage?.content || 'Bắt đầu cuộc trò chuyện';
     let lastMessageContentDisplay = parseSystemMessage(lastMessageContentRaw, item.participants || [], user?._id);
     let isSystemNicknameMsg = lastMessageContentRaw !== lastMessageContentDisplay;
-    
+
+    // Xử lý hiển thị tên người gửi trong Group
+    let groupSenderPrefix = '';
+    if (item.isGroup && !isMe && !isSystemNicknameMsg && item.lastMessage?.senderId) {
+      const sender = item.participants.find(p => p.user._id === item.lastMessage?.senderId);
+      if (sender) {
+        groupSenderPrefix = `${sender.nickname || sender.user?.firstName || 'Ai đó'}: `;
+      }
+    }
+
     // Extract unreadCount - backend sends object with user IDs as keys
     const unreadCountValue = typeof item.unreadCount === 'object' && item.unreadCount !== null
       ? (item.unreadCount as any)[user?._id || ''] || 0
@@ -388,10 +406,10 @@ export default function MessagesScreen() {
         } as any)}
       >
         <View style={styles.avatarContainer}>
-          <Image 
-            source={{ uri: displayAvatar || 'https://api.dicebear.com/7.x/avataaars/svg?seed=default' }} 
-            style={styles.avatar} 
-          />
+            <Image
+              source={{ uri: displayAvatar }}
+              style={styles.avatar}
+            />
           {isOnline && <View style={styles.onlineBadge} />}
           {unreadCountValue > 0 && (
             <View style={styles.unreadBadge}>
@@ -429,7 +447,7 @@ export default function MessagesScreen() {
               ]} 
               numberOfLines={1}
             >
-              {isMe && !isSystemNicknameMsg ? `Bạn: ${lastMessageContentDisplay}` : lastMessageContentDisplay}
+              {isSystemNicknameMsg ? lastMessageContentDisplay : (isMe ? `Bạn: ${lastMessageContentDisplay}` : `${groupSenderPrefix}${lastMessageContentDisplay}`)}
             </Text>
         </View>
       </TouchableOpacity>

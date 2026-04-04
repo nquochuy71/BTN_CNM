@@ -1,5 +1,6 @@
 import { SearchHeader } from '@/src/components/common/SearchHeader';
 import { relationshipService } from '@/src/services/relationshipService';
+import { conversationService } from '@/src/services/conversationService';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -32,23 +33,23 @@ export default function ContactsScreen() {
 
   const [searchText, setSearchText] = useState('');
   const [contacts, setContacts] = useState<Contact[]>([]);
+  const [groups, setGroups] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'friends' | 'groups'>('friends');
 
   const fetchFriends = async () => {
     try {
       setLoading(true);
-      const [data, localConvs] = await Promise.all([
+      const [data, apiConvs] = await Promise.all([
         relationshipService.getFriends(),
-        chatDB.getConversations().catch(() => []) // Fallback in case SQLite is empty
+        conversationService.getMyConversations().catch(() => []) 
       ]);
 
       if (Array.isArray(data)) {
         const formattedContacts: Contact[] = data.map((friend: any) => {
-          // Lấy nickname (nếu có) từ Cached SQLite Conversations
           let activeNickname = undefined;
-          if (localConvs && localConvs.length > 0) {
-            const conv = localConvs.find((c: any) =>
+          if (apiConvs && apiConvs.length > 0) {
+            const conv = apiConvs.find((c: any) =>
               c.isGroup === false && c.participants?.some((p: any) => String(p.user?._id) === String(friend._id))
             );
             if (conv) {
@@ -61,12 +62,16 @@ export default function ContactsScreen() {
           
           return {
             id: friend._id,
-            name: activeNickname || originalName, // Ưu tiên hiển thị Nickname trong danh bạ
+            name: activeNickname || originalName, 
             avatar: friend.avatar || `https://ui-avatars.com/api/?name=${friend.username}&background=random`,
             isOnline: friend.isActive || false,
           };
         });
         setContacts(formattedContacts);
+        
+        if (apiConvs && Array.isArray(apiConvs)) {
+          setGroups(apiConvs.filter((c: any) => c.isGroup === true));
+        }
       }
     } catch (error) {
       console.error('Failed to fetch contacts:', error);
@@ -136,8 +141,74 @@ export default function ContactsScreen() {
   const renderContent = () => {
     if (activeTab === 'groups') {
       return (
-        <View style={styles.emptyContainer}>
-          <Text style={{ color: isDark ? '#999' : '#666' }}>Chức năng nhóm đang phát triển</Text>
+        <View style={{ flex: 1, backgroundColor: isDark ? '#000' : '#f5f5f5' }}>
+          <TouchableOpacity 
+            style={[styles.createGroupBtn, { backgroundColor: isDark ? '#1a1a1a' : '#fff' }]}
+            onPress={() => router.push('/(tabs)/messages/create-group' as any)}
+            activeOpacity={0.7}
+          >
+            <View style={styles.createGroupIconContainer}>
+              <Ionicons name="people" size={22} color="#0084ff" />
+              <View style={styles.createGroupPlus}>
+                <Ionicons name="add" size={12} color="#fff" />
+              </View>
+            </View>
+            <Text style={[styles.createGroupText, { color: isDark ? '#fff' : '#000' }]}>
+              Tạo nhóm mới
+            </Text>
+          </TouchableOpacity>
+
+          <View style={[styles.groupsHeader, { backgroundColor: isDark ? '#000' : '#f5f5f5' }]}>
+            <Text style={{ fontWeight: '600', color: isDark ? '#999' : '#333', fontSize: 14 }}>
+              Nhóm đang tham gia ({groups.length})
+            </Text>
+            <TouchableOpacity style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <Ionicons name="swap-vertical" size={16} color={isDark ? '#999' : '#666'} />
+              <Text style={{ color: isDark ? '#999' : '#666', fontSize: 14, marginLeft: 4 }}>Sắp xếp</Text>
+            </TouchableOpacity>
+          </View>
+
+          <FlatList
+            data={groups}
+            keyExtractor={(item) => item._id}
+            contentContainerStyle={{ paddingBottom: 20 }}
+            refreshing={loading}
+            onRefresh={fetchFriends}
+            renderItem={({ item }) => (
+              <TouchableOpacity 
+                style={[styles.groupItem, { backgroundColor: isDark ? '#1a1a1a' : '#fff' }]}
+                onPress={() => router.push({
+                  pathname: `/(tabs)/messages/${item._id}`,
+                  params: {
+                    name: item.name || 'Nhóm mới',
+                    avatar: item.avatar || 'https://ui-avatars.com/api/?name=Group&background=random'
+                  }
+                } as any)}
+              >
+                <View style={styles.groupAvatarContainer}>
+                  <View style={styles.groupAvatarMock}>
+                    <Ionicons name="people" size={24} color="#666" />
+                  </View>
+                  <View style={styles.groupBadge}>
+                    <Text style={styles.groupBadgeText}>{item.participants?.length || 0}</Text>
+                  </View>
+                </View>
+                <View style={styles.groupInfo}>
+                  <Text style={[styles.groupName, { color: isDark ? '#fff' : '#000' }]} numberOfLines={1}>
+                    {item.name || 'Nhóm'}
+                  </Text>
+                  <Text style={{ color: isDark ? '#999' : '#666', fontSize: 13, marginTop: 2 }} numberOfLines={1}>
+                    {item.participants?.length || 0} thành viên
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            )}
+            ListEmptyComponent={
+              <Text style={{ textAlign: 'center', marginTop: 20, color: '#666' }}>
+                Bạn chưa tham gia nhóm nào.
+              </Text>
+            }
+          />
         </View>
       );
     }
@@ -304,5 +375,90 @@ const styles = StyleSheet.create({
   filterTextInactive: {
     fontSize: 16,
     color: '#666'
-  }
+    },
+    // Styles for Groups tab
+    createGroupBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: 14,
+      paddingHorizontal: 16,
+      marginBottom: 8,
+    },
+    createGroupIconContainer: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      backgroundColor: '#e6f2ff',
+      justifyContent: 'center',
+      alignItems: 'center',
+      marginRight: 16,
+      position: 'relative'
+    },
+    createGroupPlus: {
+      position: 'absolute',
+      bottom: -2,
+      right: -2,
+      backgroundColor: '#0084ff',
+      borderRadius: 10,
+      width: 16,
+      height: 16,
+      justifyContent: 'center',
+      alignItems: 'center',
+      borderWidth: 2,
+      borderColor: '#fff'
+    },
+    createGroupText: {
+      fontSize: 16,
+      fontWeight: '500',
+    },
+    groupsHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+    },
+    groupItem: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: 12,
+      paddingHorizontal: 16,
+      borderBottomWidth: 1,
+      borderBottomColor: '#f0f0f0'
+    },
+    groupAvatarContainer: {
+      position: 'relative',
+      marginRight: 16,
+    },
+    groupAvatarMock: {
+      width: 48,
+      height: 48,
+      borderRadius: 24,
+      backgroundColor: '#f0f0f0',
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    groupBadge: {
+      position: 'absolute',
+      bottom: -2,
+      right: -4,
+      backgroundColor: '#eee',
+      paddingHorizontal: 4,
+      paddingVertical: 2,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: '#fff'
+    },
+    groupBadgeText: {
+      fontSize: 10,
+      color: '#666',
+      fontWeight: '600'
+    },
+    groupInfo: {
+      flex: 1,
+    },
+    groupName: {
+      fontSize: 16,
+      fontWeight: '500',
+    }
 });

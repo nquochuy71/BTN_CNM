@@ -140,12 +140,12 @@ export class ChatDatabase {
               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
               [
                 conv._id,
-                conv.name || null,
+                conv.name || conv.nickname || null,
                 conv.avatar || null,
                 conv.type,
                 JSON.stringify(conv.lastMessage || {}),
                 conv.lastMessageAt ? new Date(conv.lastMessageAt).getTime() : null,
-                conv.isGroup ? 1 : 0,
+                (conv.isGroup || conv.type === 'GROUP') ? 1 : 0,
                 JSON.stringify(conv.participants || []),
                 JSON.stringify(conv.unreadCount || {}),
                 conv.isBlocked ? 1 : 0,
@@ -375,7 +375,7 @@ export class ChatDatabase {
       async () => {
         await this.db!.runAsync(
           `UPDATE conversations SET unreadCount = ?, updatedAt = ? WHERE _id = ?`,
-          [JSON.stringify(unreadCount), new Date().getTime(), conversationId]
+          [(unreadCount !== undefined ? JSON.stringify(unreadCount) : '{}'), new Date().getTime(), conversationId]
         );
       },
       'high' // high priority - unread state quan trọng
