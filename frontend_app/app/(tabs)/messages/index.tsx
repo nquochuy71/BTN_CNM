@@ -224,6 +224,24 @@ export default function MessagesScreen() {
           updated.splice(index, 1);
           return [conversation, ...updated];
         }
+        
+        // NẾU INDEX === -1 (ĐOẠN CHAT MỚI HOẶC VỪA NHẮN LẠI SAU KHI XÓA)
+        console.log('[MessageList] Đoạn chat mới chưa có mặt trong List, đang fetch bổ sung từ API...');
+        setTimeout(() => {
+          conversationService.getById(msg.conversationId).then(res => {
+            const newConv = res?.data ? res.data : res;
+            if (newConv) {
+              setConversations(curr => {
+                // Kiểm tra lại lần nữa để phòng duplicate
+                if (curr.some(c => c._id === newConv._id)) return curr;
+                return [newConv, ...curr];
+              });
+            }
+          }).catch(err => {
+            console.error('[MessageList] Lỗi fetch bổ sung đoạn chat mới:', err);
+          });
+        }, 0);
+
         return prev;
       });
     };

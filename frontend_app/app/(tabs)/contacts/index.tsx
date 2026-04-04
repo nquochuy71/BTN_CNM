@@ -17,6 +17,7 @@ import {
 
 import { ContactItem } from '@/src/components/contact/ContacItem';
 import { Colors } from '@/src/constants/colors';
+import { chatDB } from '@/src/db/database';
 import { Contact } from '@/src/types/contact';
 
 const { width } = Dimensions.get('window');
@@ -37,14 +38,34 @@ export default function ContactsScreen() {
   const fetchFriends = async () => {
     try {
       setLoading(true);
-      const data = await relationshipService.getFriends();
+      const [data, localConvs] = await Promise.all([
+        relationshipService.getFriends(),
+        chatDB.getConversations().catch(() => []) // Fallback in case SQLite is empty
+      ]);
+
       if (Array.isArray(data)) {
-        const formattedContacts: Contact[] = data.map((friend: any) => ({
-          id: friend._id,
-          name: `${friend.lastName || ''} ${friend.firstName || ''}`.trim() || friend.username || 'Unknown',
-          avatar: friend.avatar || `https://ui-avatars.com/api/?name=${friend.username}&background=random`,
-          isOnline: friend.isActive || false,
-        }));
+        const formattedContacts: Contact[] = data.map((friend: any) => {
+          // Lấy nickname (nếu có) từ Cached SQLite Conversations
+          let activeNickname = undefined;
+          if (localConvs && localConvs.length > 0) {
+            const conv = localConvs.find((c: any) =>
+              c.isGroup === false && c.participants?.some((p: any) => String(p.user?._id) === String(friend._id))
+            );
+            if (conv) {
+              const p = conv.participants.find((p: any) => String(p.user?._id) === String(friend._id));
+              activeNickname = p?.nickname;
+            }
+          }
+
+          const originalName = `${friend.lastName || ''} ${friend.firstName || ''}`.trim() || friend.username || 'Unknown';
+          
+          return {
+            id: friend._id,
+            name: activeNickname || originalName, // Ưu tiên hiển thị Nickname trong danh bạ
+            avatar: friend.avatar || `https://ui-avatars.com/api/?name=${friend.username}&background=random`,
+            isOnline: friend.isActive || false,
+          };
+        });
         setContacts(formattedContacts);
       }
     } catch (error) {
