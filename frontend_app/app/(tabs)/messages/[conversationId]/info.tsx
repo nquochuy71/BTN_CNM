@@ -67,13 +67,19 @@ export default function ChatInfoScreen() {
     }
   }, [conversationId]);
 
-  const otherParticipant = conversation?.participants?.find((p: any) => p.user._id !== user?._id);
-  const activeNickname = otherParticipant?.nickname;
-  const targetUserId = otherParticipant?.user?._id;
+  const otherParticipantParams = conversation?.participants?.find((p: any) => p.user._id !== user?._id);
+  const otherParticipant = otherParticipantParams?.user;
+  const activeNickname = otherParticipantParams?.nickname;
+  const targetUserId = otherParticipant?._id;
+  const isGroupConversation = Boolean(conversation?.isGroup || conversation?.type === 'GROUP');
+  const memberCount = conversation?.participants?.length || 1;
+  const groupCode = String(conversationId || '').slice(-8) || 'uajpwk203';
+  const groupLink = `https://zalo.me/g/${groupCode}`;
 
-  // Ưu tiên dùng activeNickname (từ API mới nhất), nếu chưa load xong API thì dùng cái `name` truyền từ router sang (nghĩa là đã bao gồm cả nickname sẵn). KHÔNG hardcode.
-  const defaultName = activeNickname || name || (otherParticipant?.user ? `${otherParticipant.user.firstName} ${otherParticipant.user.lastName}` : 'Đang tải...');
-  const defaultAvatar = avatar || otherParticipant?.user?.avatar || 'https://api.dicebear.com/7.x/avataaars/svg?seed=default';
+  const defaultName = isGroupConversation
+    ? (conversation?.name || conversation?.nickname || name || 'Nhóm mới')
+    : (activeNickname || name || (otherParticipant ? `${otherParticipant.firstName} ${otherParticipant.lastName}` : 'Đang tải...'));
+  const defaultAvatar = avatar || (isGroupConversation ? conversation?.avatar || 'https://ui-avatars.com/api/?name=Group&background=random' : otherParticipant?.avatar) || 'https://api.dicebear.com/7.x/avataaars/svg?seed=default';
 
   const handleChangeNickname = () => {
     if (!targetUserId) {
@@ -132,7 +138,8 @@ export default function ChatInfoScreen() {
     onPress?: () => void, 
     isDanger: boolean = false, 
     rightElement?: React.ReactNode,
-    subLabel?: string
+    subLabel?: string,
+    showChevron: boolean = true
   ) => (
     <TouchableOpacity 
       style={[styles.optionItem, { backgroundColor: sectionBg, borderBottomColor: separatorColor }]} 
@@ -146,7 +153,7 @@ export default function ChatInfoScreen() {
         {subLabel && <Text style={[styles.optionSubLabel, { color: subTextColor }]}>{subLabel}</Text>}
       </View>
       {rightElement ? rightElement : (
-        !isDanger && <Ionicons name="chevron-forward" size={20} color={subTextColor} />
+        showChevron && !isDanger && <Ionicons name="chevron-forward" size={20} color={subTextColor} />
       )}
     </TouchableOpacity>
   );
@@ -165,9 +172,24 @@ export default function ChatInfoScreen() {
       <ScrollView showsVerticalScrollIndicator={false}>
         {/* Profile Section */}
         <View style={[styles.profileSection, { backgroundColor: sectionBg }]}>
-          <Image source={{ uri: defaultAvatar }} style={styles.profileImage} />
-          <Text style={[styles.profileName, { color: textColor }]}>{defaultName}</Text>
-          
+          <View style={styles.profileAvatarWrapper}>
+            <Image source={{ uri: defaultAvatar }} style={styles.profileImage} />
+            {isGroupConversation && (
+              <TouchableOpacity style={[styles.avatarActionButton, { backgroundColor: sectionBg }]}>
+                <Ionicons name="camera-outline" size={18} color={textColor} />
+              </TouchableOpacity>
+            )}
+          </View>
+
+          <View style={styles.profileNameRow}>
+            <Text style={[styles.profileName, { color: textColor }]}>{defaultName}</Text>
+            {isGroupConversation && (
+              <TouchableOpacity style={[styles.nameEditButton, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
+                <Ionicons name="create-outline" size={17} color={textColor} />
+              </TouchableOpacity>
+            )}
+          </View>
+
           {/* Quick Actions */}
           <View style={styles.quickActionsContainer}>
             <TouchableOpacity style={styles.quickActionItem}>
@@ -176,12 +198,14 @@ export default function ChatInfoScreen() {
               </View>
               <Text style={[styles.quickActionText, { color: textColor }]}>Tìm{'\n'}tin nhắn</Text>
             </TouchableOpacity>
-            
+
             <TouchableOpacity style={styles.quickActionItem}>
               <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
-                <Ionicons name="person-outline" size={22} color={textColor} />
+                <Ionicons name={isGroupConversation ? 'person-add-outline' : 'person-outline'} size={22} color={textColor} />
               </View>
-              <Text style={[styles.quickActionText, { color: textColor }]}>Trang{'\n'}cá nhân</Text>
+              <Text style={[styles.quickActionText, { color: textColor }]}>
+                {isGroupConversation ? 'Thêm' : 'Trang'}{'\n'}{isGroupConversation ? 'thành viên' : 'cá nhân'}
+              </Text>
             </TouchableOpacity>
 
             <TouchableOpacity style={styles.quickActionItem}>
@@ -200,74 +224,140 @@ export default function ChatInfoScreen() {
           </View>
         </View>
 
-        <View style={styles.sectionSpacing} />
+        {isGroupConversation ? (
+          <>
+            <View style={styles.sectionSpacing} />
 
-        {/* Section 1: Naming & Diary */}
-        <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
-          {renderOption('pencil-outline', 'Đổi tên gợi nhớ', () => {
-             setNicknameInput(activeNickname || '');
-             setNicknameModalVisible(true);
-          })}
-          {renderOption('time-outline', 'Nhật ký chung', () => {})}
-        </View>
-
-        <View style={styles.sectionSpacing} />
-
-        {/* Section 2: Media & Files */}
-        <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
-          <TouchableOpacity style={[styles.optionItem, { borderBottomWidth: 0, justifyContent: 'space-between' }]} onPress={() => {}}>
-            <View style={{flexDirection: 'row', alignItems: 'center'}}>
-              <Ionicons name="image-outline" size={24} color={isDark ? '#aaa' : '#666'} style={styles.optionIcon} />
-              <Text style={[styles.optionLabel, { color: textColor }]}>Ảnh, file, link</Text>
+            <View style={[styles.groupDescriptionRow, { backgroundColor: sectionBg, borderColor: separatorColor }]}>
+              <Ionicons name="information-circle-outline" size={28} color={subTextColor} style={styles.groupDescriptionIcon} />
+              <Text style={[styles.groupDescriptionText, { color: subTextColor }]}>Thêm mô tả nhóm</Text>
             </View>
-            <Ionicons name="chevron-forward" size={20} color={subTextColor} />
-          </TouchableOpacity>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.mediaPreviewContainer}>
-            {[1, 2, 3, 4].map((item) => (
-              <View key={item} style={[styles.mediaPlaceholder, { backgroundColor: isDark ? '#333' : '#e0e0e0' }]}>
-                <Ionicons name="image" size={24} color={isDark ? '#666' : '#aaa'} />
-              </View>
-            ))}
-            <TouchableOpacity style={[styles.mediaMoreButton, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
-              <Ionicons name="arrow-forward" size={24} color="#0084ff" />
-            </TouchableOpacity>
-          </ScrollView>
-        </View>
 
-        <View style={styles.sectionSpacing} />
+            <View style={styles.sectionSpacing} />
 
-        {/* Section 3: Groups */}
-        <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
-          {renderOption('people-outline', `Tạo nhóm với ${defaultName}`, () => {})}
-          {renderOption('person-add-outline', `Thêm ${defaultName} vào nhóm`, () => {})}
-        </View>
+            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
+              <TouchableOpacity style={[styles.optionItem, { borderBottomWidth: 0, justifyContent: 'space-between' }]} onPress={() => {}}>
+                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                  <Ionicons name="folder-open-outline" size={24} color={isDark ? '#aaa' : '#666'} style={styles.optionIcon} />
+                  <Text style={[styles.optionLabel, { color: textColor }]}>Ảnh, file, link</Text>
+                </View>
+              </TouchableOpacity>
 
-        <View style={styles.sectionSpacing} />
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.mediaPreviewContainer}>
+                <View style={[styles.mediaPlaceholder, { backgroundColor: '#243345' }]} />
+                <View style={[styles.mediaPlaceholder, { backgroundColor: '#6f7f97' }]} />
+                <TouchableOpacity style={[styles.mediaMoreButton, { backgroundColor: '#d8ebfb' }]}>
+                  <Ionicons name="arrow-forward" size={26} color="#1c99e6" />
+                </TouchableOpacity>
+              </ScrollView>
+            </View>
 
-        {/* Section 4: Settings & Preferences */}
-        <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
-          {renderOption('albums-outline', 'Mục hiển thị', () => {}, false, undefined, 'Ưu tiên')}
-          {renderOption('pin-outline', 'Ghim trò chuyện', undefined, false, 
-            <Switch value={isPinned} onValueChange={setIsPinned} />
-          )}
-          {renderOption('eye-off-outline', 'Ẩn trò chuyện', undefined, false, 
-            <Switch value={isHidden} onValueChange={setIsHidden} />
-          )}
-          {renderOption('call-outline', 'Báo cuộc gọi đến', undefined, false, 
-            <Switch value={isCallNotifEnabled} onValueChange={setIsCallNotifEnabled} />
-          )}
-          {renderOption('settings-outline', 'Cài đặt cá nhân', () => {})}
-        </View>
+            <View style={styles.sectionSpacing} />
 
-        <View style={styles.sectionSpacing} />
+            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
+              {renderOption('calendar-outline', 'Lịch nhóm', () => {})}
+              {renderOption('attach-outline', 'Tin nhắn đã ghim', () => {})}
+              {renderOption('stats-chart-outline', 'Bình chọn', () => {})}
+            </View>
 
-        {/* Section 5: Danger Zone */}
-        <View style={[styles.sectionBlock, { backgroundColor: sectionBg, marginBottom: 40 }]}>
-          {renderOption('warning-outline', 'Báo xấu', () => {})}
-          {renderOption('ban-outline', 'Quản lý chặn', () => {})}
-          {renderOption('pie-chart-outline', 'Dung lượng trò chuyện', () => {})}
-          {renderOption('trash-outline', 'Xóa lịch sử trò chuyện', handleDeleteConversation, true)}
-        </View>
+            <View style={styles.sectionSpacing} />
+
+            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
+              {renderOption('settings-outline', 'Cài đặt nhóm', () => {
+                if (conversationId) {
+                  router.push(`/(tabs)/messages/${conversationId}/group-settings` as any);
+                }
+              })}
+              {renderOption('people-outline', `Xem thành viên (${memberCount})`, () => {})}
+              {renderOption('person-add-outline', 'Duyệt thành viên', () => {})}
+              {renderOption('link-outline', 'Link nhóm', () => {}, false, undefined, groupLink, false)}
+              {renderOption('albums-outline', 'Mục hiển thị', () => {}, false, undefined, 'Ưu tiên')}
+              {renderOption('eye-off-outline', 'Ẩn trò chuyện', undefined, false, <Switch value={isHidden} onValueChange={setIsHidden} />)}
+              {renderOption('timer-outline', 'Tin nhắn tự xóa', () => {}, false, undefined, 'Không tự xóa')}
+              {renderOption('person-circle-outline', 'Cài đặt cá nhân', () => {})}
+            </View>
+
+            <View style={styles.sectionSpacing} />
+
+            <View style={[styles.sectionBlock, { backgroundColor: sectionBg, marginBottom: 40 }]}>
+              {renderOption('warning-outline', 'Báo xấu', () => {})}
+              {renderOption('pie-chart-outline', 'Dung lượng trò chuyện', () => {})}
+              {renderOption('trash-outline', 'Xóa lịch sử trò chuyện', handleDeleteConversation, true)}
+              {renderOption('log-out-outline', 'Rời nhóm', () => {}, true)}
+            </View>
+          </>
+        ) : (
+          <>
+            <View style={styles.sectionSpacing} />
+
+            {/* Section 1: Naming & Diary */}
+            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
+              {renderOption('pencil-outline', 'Đổi tên gợi nhớ', () => {
+                 setNicknameInput(activeNickname || '');
+                 setNicknameModalVisible(true);
+              })}
+              {renderOption('time-outline', 'Nhật ký chung', () => {})}
+            </View>
+
+            <View style={styles.sectionSpacing} />
+
+            {/* Section 2: Media & Files */}
+            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
+              <TouchableOpacity style={[styles.optionItem, { borderBottomWidth: 0, justifyContent: 'space-between' }]} onPress={() => {}}>
+                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                  <Ionicons name="image-outline" size={24} color={isDark ? '#aaa' : '#666'} style={styles.optionIcon} />
+                  <Text style={[styles.optionLabel, { color: textColor }]}>Ảnh, file, link</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={20} color={subTextColor} />
+              </TouchableOpacity>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.mediaPreviewContainer}>
+                {[1, 2, 3, 4].map((item) => (
+                  <View key={item} style={[styles.mediaPlaceholder, { backgroundColor: isDark ? '#333' : '#e0e0e0' }]}>
+                    <Ionicons name="image" size={24} color={isDark ? '#666' : '#aaa'} />
+                  </View>
+                ))}
+                <TouchableOpacity style={[styles.mediaMoreButton, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
+                  <Ionicons name="arrow-forward" size={24} color="#0084ff" />
+                </TouchableOpacity>
+              </ScrollView>
+            </View>
+
+            <View style={styles.sectionSpacing} />
+
+            {/* Section 3: Groups */}
+            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
+              {renderOption('people-outline', `Tạo nhóm với ${defaultName}`, () => {})}
+              {renderOption('person-add-outline', `Thêm ${defaultName} vào nhóm`, () => {})}
+            </View>
+
+            <View style={styles.sectionSpacing} />
+
+            {/* Section 4: Settings & Preferences */}
+            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
+              {renderOption('albums-outline', 'Mục hiển thị', () => {}, false, undefined, 'Ưu tiên')}
+              {renderOption('pin-outline', 'Ghim trò chuyện', undefined, false,
+                <Switch value={isPinned} onValueChange={setIsPinned} />
+              )}
+              {renderOption('eye-off-outline', 'Ẩn trò chuyện', undefined, false,
+                <Switch value={isHidden} onValueChange={setIsHidden} />
+              )}
+              {renderOption('call-outline', 'Báo cuộc gọi đến', undefined, false,
+                <Switch value={isCallNotifEnabled} onValueChange={setIsCallNotifEnabled} />
+              )}
+              {renderOption('settings-outline', 'Cài đặt cá nhân', () => {})}
+            </View>
+
+            <View style={styles.sectionSpacing} />
+
+            {/* Section 5: Danger Zone */}
+            <View style={[styles.sectionBlock, { backgroundColor: sectionBg, marginBottom: 40 }]}>
+              {renderOption('warning-outline', 'Báo xấu', () => {})}
+              {renderOption('ban-outline', 'Quản lý chặn', () => {})}
+              {renderOption('pie-chart-outline', 'Dung lượng trò chuyện', () => {})}
+              {renderOption('trash-outline', 'Xóa lịch sử trò chuyện', handleDeleteConversation, true)}
+            </View>
+          </>
+        )}
       </ScrollView>
 
       {/* Nickname Modal */}
@@ -324,16 +414,41 @@ const styles = StyleSheet.create({
     paddingTop: 24,
     paddingBottom: 20,
   },
+  profileAvatarWrapper: {
+    position: 'relative',
+    marginBottom: 12,
+  },
   profileImage: {
     width: 90,
     height: 90,
     borderRadius: 45,
-    marginBottom: 12,
+  },
+  avatarActionButton: {
+    position: 'absolute',
+    right: -2,
+    bottom: -2,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  profileNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 20,
   },
   profileName: {
     fontSize: 20,
     fontWeight: '700',
-    marginBottom: 20,
+  },
+  nameEditButton: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 10,
   },
   quickActionsContainer: {
     flexDirection: 'row',
@@ -363,6 +478,21 @@ const styles = StyleSheet.create({
   },
   sectionBlock: {
     paddingVertical: 0,
+  },
+  groupDescriptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 16,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  groupDescriptionIcon: {
+    marginRight: 12,
+  },
+  groupDescriptionText: {
+    fontSize: 18,
+    fontWeight: '500',
   },
   optionItem: {
     flexDirection: 'row',

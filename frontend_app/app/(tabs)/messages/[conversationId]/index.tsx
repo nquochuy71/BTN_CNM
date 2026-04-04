@@ -75,10 +75,13 @@ export default function ChatDetailScreen() {
   const flatListRef = useRef<FlatList>(null);
 
   // Derived header data with Instant UI support
-  const otherParticipant = conversation?.participants?.find((p: any) => p.user._id !== user?._id)?.user;
-  const displayName = initialName || (conversation?.isGroup ? conversation.name : (otherParticipant ? `${otherParticipant.firstName} ${otherParticipant.lastName}` : ''));
-  const displayStatus = conversation ? (otherParticipant?.status === 'ACTIVE' ? 'Đang hoạt động' : 'Ngoại tuyến') : (initialStatus === 'ACTIVE' ? 'Đang hoạt động' : 'Ngoại tuyến');
-  const displayAvatar = initialAvatar || (conversation?.isGroup ? conversation.avatar : otherParticipant?.avatar);
+  const otherParticipantParams = conversation?.participants?.find((p: any) => p.user._id !== user?._id);
+  const otherParticipant = otherParticipantParams?.user;
+  const activeNickname = otherParticipantParams?.nickname;
+
+  const displayName = initialName || (conversation?.isGroup ? conversation.name : (activeNickname || (otherParticipant ? `${otherParticipant.firstName} ${otherParticipant.lastName}` : '')));
+  const displayStatus = conversation?.isGroup ? `${conversation.participants?.length || 0} thành viên` : (conversation ? (otherParticipant?.status === 'ACTIVE' ? 'Đang hoạt động' : 'Ngoại tuyến') : (initialStatus === 'ACTIVE' ? 'Đang hoạt động' : 'Ngoại tuyến'));
+  const displayAvatar = initialAvatar || (conversation?.isGroup ? conversation.avatar || 'https://ui-avatars.com/api/?name=Group&background=random' : otherParticipant?.avatar);
   const isOnline = conversation ? otherParticipant?.status === 'ACTIVE' : initialStatus === 'ACTIVE';
   const targetUserId = otherParticipant?._id;
 
