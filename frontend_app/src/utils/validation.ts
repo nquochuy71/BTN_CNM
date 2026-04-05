@@ -2,7 +2,8 @@
  * Signup form validation errors
  */
 export interface SignUpFormErrors {
-  username?: string;
+  phone?: string;
+  email?: string;
   password?: string;
   confirmPassword?: string;
   firstName?: string;
@@ -14,7 +15,8 @@ export interface SignUpFormErrors {
  * Returns object with error messages for each field (empty if no errors)
  */
 export function validateSignUpForm(data: {
-  username: string;
+  phone: string;
+  email: string;
   password: string;
   confirmPassword: string;
   firstName: string;
@@ -22,17 +24,18 @@ export function validateSignUpForm(data: {
 }): SignUpFormErrors {
   const errors: SignUpFormErrors = {};
 
-  // Validate username
-  if (!data.username) {
-    errors.username = 'Vui lòng nhập tên đăng nhập';
-  } else if (data.username.length < 3) {
-    errors.username = 'Tên đăng nhập phải có ít nhất 3 ký tự';
-  } else if (data.username.length > 20) {
-    errors.username = 'Tên đăng nhập tối đa 20 ký tự';
-  } else if (/\s/.test(data.username)) {
-    errors.username = 'Tên đăng nhập không được chứa khoảng trắng';
-  } else if (!/^[a-zA-Z0-9_]+$/.test(data.username)) {
-    errors.username = 'Chỉ dùng chữ cái, số và dấu gạch dưới';
+  const normalizedPhone = (data.phone || '').replace(/\s+/g, '');
+  if (!normalizedPhone) {
+    errors.phone = 'Vui lòng nhập số điện thoại';
+  } else if (!/^\d{9,11}$/.test(normalizedPhone)) {
+    errors.phone = 'Số điện thoại không hợp lệ';
+  }
+
+  const emailTrimmed = (data.email || '').trim();
+  if (!emailTrimmed) {
+    errors.email = 'Vui lòng nhập email';
+  } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTrimmed)) {
+    errors.email = 'Email không hợp lệ';
   }
 
   // Validate password
@@ -79,18 +82,18 @@ export function isSignUpFormValid(errors: SignUpFormErrors): boolean {
  * Validate login form data
  */
 export interface LoginFormErrors {
-  username?: string;
+  phone?: string;
   password?: string;
 }
 
 export function validateLoginForm(data: {
-  username: string;
+  phone: string;
   password: string;
 }): LoginFormErrors {
   const errors: LoginFormErrors = {};
 
-  if (!data.username?.trim()) {
-    errors.username = 'Vui lòng nhập tên đăng nhập';
+  if (!data.phone?.trim()) {
+    errors.phone = 'Vui lòng nhập số điện thoại';
   }
 
   if (!data.password?.trim()) {

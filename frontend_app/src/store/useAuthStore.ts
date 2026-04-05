@@ -13,10 +13,10 @@ interface AuthState {
     isLoading: boolean;
     error: string | null;
 
-    login: (username: string, password: string) => Promise<void>;
+    login: (phone: string, password: string) => Promise<void>;
     signup: (data: SignUpRequest) => Promise<void>;
     setAuth: (data: LoginResponse) => Promise<void>;
-    setTokens: (access_token: string, refresh_token: string) => Promise<void>;
+    setTokens: (access_token: string, sessionId: string) => Promise<void>;
     logout: () => Promise<void>;
     loadUser: () => Promise<void>;
     clearError: () => void;
