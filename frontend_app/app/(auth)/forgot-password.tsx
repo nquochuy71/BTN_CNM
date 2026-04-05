@@ -3,106 +3,138 @@ import {
   View,
   Text,
   StyleSheet,
-  SafeAreaView,
+  Alert,
   TouchableOpacity,
   TextInput,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { useColorScheme } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import authService from '../../src/services/authService';
 
 export default function ForgotPasswordScreen() {
   const router = useRouter();
-  const colorScheme = useColorScheme();
-  const isDark = colorScheme === 'dark';
   const [email, setEmail] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const validateEmail = (value: string) => {
+    const trimmed = value.trim();
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
+  };
 
   const handleSubmit = async () => {
-    if (!email) {
-      alert('Vui lòng nhập email');
+    const normalizedEmail = email.trim();
+
+    if (!normalizedEmail) {
+      setError('Vui lòng nhập email');
+      return;
+    }
+
+    if (!validateEmail(normalizedEmail)) {
+      setError('Email không hợp lệ');
       return;
     }
 
     setIsLoading(true);
+    setError('');
+
     try {
-      // API call to request password reset
-      await new Promise(resolve => setTimeout(resolve, 1500));
-      alert('Vui lòng kiểm tra email của bạn để đặt lại mật khẩu');
-      router.back();
+      await authService.sendForgotPasswordOtp(normalizedEmail);
+      Alert.alert('Đã gửi OTP', 'Vui lòng kiểm tra email để lấy mã OTP.');
+
+      router.push({
+        pathname: '/(auth)/verify-otp',
+        params: {
+          mode: 'forgot-password',
+          email: normalizedEmail,
+        },
+      });
+    } catch (e: any) {
+      setError(
+        e?.response?.data?.message ||
+          e?.message ||
+          'Không thể gửi OTP. Vui lòng thử lại sau.'
+      );
     } finally {
       setIsLoading(false);
     }
   };
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#000' : '#fff' }]}>
-      {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()}>
-          <Ionicons name="chevron-back" size={28} color="#0084ff" />
-        </TouchableOpacity>
-        <Text style={[styles.headerTitle, { color: isDark ? '#fff' : '#000' }]}>
-          Quên mật khẩu
-        </Text>
-        <View style={{ width: 28 }} />
-      </View>
+    <SafeAreaView style={styles.container}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={styles.flex}
+      >
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => router.back()}>
+            <Ionicons name="chevron-back" size={28} color="#0084ff" />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>Quên mật khẩu</Text>
+          <View style={styles.placeholder} />
+        </View>
 
-      {/* Content */}
-      <View style={styles.content}>
-        <Ionicons
-          name="lock-open"
-          size={60}
-          color="#0084ff"
-          style={{ alignSelf: 'center', marginBottom: 24 }}
-        />
+        <View style={styles.content}>
+          <Ionicons
+            name="lock-open"
+            size={60}
+            color="#0084ff"
+            style={styles.heroIcon}
+          />
 
-        <Text style={[styles.title, { color: isDark ? '#fff' : '#000' }]}>
-          Đặt lại mật khẩu
-        </Text>
+          <Text style={styles.title}>Đặt lại mật khẩu</Text>
 
-        <Text style={[styles.description, { color: isDark ? '#ccc' : '#666' }]}>
-          Nhập email của bạn và chúng tôi sẽ gửi một liên kết để đặt lại mật khẩu
-        </Text>
-
-        {/* Email Input */}
-        <TextInput
-          style={[
-            styles.input,
-            { backgroundColor: isDark ? '#1a1a1a' : '#f5f5f5', color: isDark ? '#fff' : '#000' },
-          ]}
-          placeholder="Email"
-          placeholderTextColor={isDark ? '#666' : '#999'}
-          value={email}
-          onChangeText={setEmail}
-          keyboardType="email-address"
-          editable={!isLoading}
-        />
-
-        {/* Submit Button */}
-        <TouchableOpacity
-          style={[styles.button, { opacity: isLoading ? 0.6 : 1 }]}
-          onPress={handleSubmit}
-          disabled={isLoading}
-        >
-          <Text style={styles.buttonText}>
-            {isLoading ? 'Đang gửi...' : 'Gửi liên kết'}
+          <Text style={styles.description}>
+            Nhập email tài khoản để nhận OTP đặt lại mật khẩu
           </Text>
-        </TouchableOpacity>
 
-        {/* Back to Login */}
-        <TouchableOpacity onPress={() => router.back()}>
-          <Text style={[styles.linkText, { color: '#0084ff' }]}>
-            ← Quay lại đăng nhập
-          </Text>
-        </TouchableOpacity>
-      </View>
+          <TextInput
+            style={styles.input}
+            placeholder="Email"
+            placeholderTextColor="#999"
+            value={email}
+            onChangeText={(text) => {
+              setEmail(text);
+              if (error) {
+                setError('');
+              }
+            }}
+            keyboardType="email-address"
+            autoCapitalize="none"
+            autoCorrect={false}
+            editable={!isLoading}
+          />
+
+          {!!error && <Text style={styles.errorText}>{error}</Text>}
+
+          <TouchableOpacity
+            style={[styles.button, isLoading && styles.buttonDisabled]}
+            onPress={handleSubmit}
+            disabled={isLoading}
+          >
+            <Text style={styles.buttonText}>
+              {isLoading ? 'Đang gửi OTP...' : 'Gửi OTP'}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity onPress={() => router.back()}>
+            <Text style={styles.linkText}>Quay lại đăng nhập</Text>
+          </TouchableOpacity>
+        </View>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
+    flex: 1,
+    backgroundColor: '#fff',
+  },
+  flex: {
     flex: 1,
   },
   header: {
@@ -112,26 +144,36 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 12,
   },
+  placeholder: {
+    width: 28,
+  },
   headerTitle: {
     fontSize: 18,
     fontWeight: '600',
+    color: '#000',
   },
   content: {
     flex: 1,
     paddingHorizontal: 24,
     justifyContent: 'center',
   },
+  heroIcon: {
+    alignSelf: 'center',
+    marginBottom: 24,
+  },
   title: {
     fontSize: 24,
     fontWeight: '700',
     marginBottom: 12,
     textAlign: 'center',
+    color: '#000',
   },
   description: {
     fontSize: 14,
     marginBottom: 24,
     textAlign: 'center',
     lineHeight: 20,
+    color: '#666',
   },
   input: {
     borderRadius: 8,
@@ -139,6 +181,14 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     marginBottom: 16,
     fontSize: 14,
+    backgroundColor: '#f5f5f5',
+    color: '#000',
+  },
+  errorText: {
+    color: '#E53935',
+    textAlign: 'center',
+    marginBottom: 12,
+    fontSize: 13,
   },
   button: {
     backgroundColor: '#0084ff',
@@ -146,6 +196,9 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     alignItems: 'center',
     marginBottom: 16,
+  },
+  buttonDisabled: {
+    opacity: 0.6,
   },
   buttonText: {
     color: '#fff',
@@ -156,5 +209,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     textAlign: 'center',
     fontWeight: '500',
+    color: '#0084ff',
   },
 });

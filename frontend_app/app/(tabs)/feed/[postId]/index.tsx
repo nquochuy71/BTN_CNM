@@ -968,7 +968,7 @@ export default function PostDetailScreen() {
 
     router.push({
       pathname: '/(tabs)/profile/[userId]',
-      params: { userId },
+      params: { userId, from: 'feed' },
     } as any);
   };
 

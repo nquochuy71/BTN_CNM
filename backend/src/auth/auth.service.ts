@@ -7,9 +7,11 @@ import { v4 as uuidv4 } from 'uuid';
 import { AccountService } from '../account/account.service';
 import { QRSessionData, RedisService } from '../redis/redis.service';
 import { Account } from '../account/entities/account.entity';
+import { MailService } from '../mail/mail.service';
 
 const bcrypt = require('bcrypt');
 const ms = require('ms');
+const EMAIL_OTP_TTL_SECONDS = 10 * 60;
 
 @Injectable()
 export class AuthService {
@@ -18,8 +20,27 @@ export class AuthService {
     private accountService: AccountService,
     private jwtService: JwtService,
     private configService: ConfigService,
-    private redisService: RedisService
+    private redisService: RedisService,
+    private mailService: MailService
   ) {}
+
+  private normalizeEmail(email: string): string {
+    return (email || '').trim().toLowerCase();
+  }
+
+  private generateOtp(length = 6): string {
+    const min = 10 ** (length - 1);
+    const max = 10 ** length - 1;
+    return String(Math.floor(Math.random() * (max - min + 1)) + min);
+  }
+
+  private getVerifyEmailOtpKey(email: string): string {
+    return `verify-email:${this.normalizeEmail(email)}`;
+  }
+
+  private getForgotPasswordOtpKey(email: string): string {
+    return `forgot-password:${this.normalizeEmail(email)}`;
+  }
 
   // Verify account bằng phone hoặc username
   async verifyAccount(phoneOrUsername: string, passPlainText: string): Promise<any | null> {
@@ -106,6 +127,15 @@ export class AuthService {
         username: signupData.username || signupData.phone,
         password: signupData.password,
       });
+
+      try {
+        await this.sendVerifyEmailOtp(signupData.email);
+      } catch (mailError: any) {
+        this.logger.warn(
+          `Failed to send signup verification OTP to ${signupData.email}: ${mailError?.message || mailError}`
+        );
+      }
+
       return this.login(newAccount, response);
     } catch (error: any) {
       // MongoDB duplicate key error
@@ -192,6 +222,157 @@ export class AuthService {
     }
     response.clearCookie('refresh_token');
     return { message: 'Đăng xuất thành công' };
+  }
+
+  async sendVerifyEmailOtp(email: string) {
+    const normalizedEmail = this.normalizeEmail(email);
+    if (!normalizedEmail) {
+      throw new BadRequestException('Email không hợp lệ');
+    }
+
+    const account = (await this.accountService.findByEmail(normalizedEmail)) as Account;
+    if (!account) {
+      throw new BadRequestException('Tài khoản không tồn tại');
+    }
+
+    const otp = this.generateOtp();
+    await this.redisService.setOtp(this.getVerifyEmailOtpKey(normalizedEmail), otp, EMAIL_OTP_TTL_SECONDS);
+
+    await this.mailService.sendOtpEmail({
+      toEmail: normalizedEmail,
+      toName: `${account.firstName || ''} ${account.lastName || ''}`.trim() || account.username,
+      otp,
+      purpose: 'verify-email',
+    });
+
+    return {
+      success: true,
+      message: 'Đã gửi mã OTP xác thực email',
+      ttlSeconds: EMAIL_OTP_TTL_SECONDS,
+    };
+  }
+
+  async verifyEmailOtp(email: string, otp: string) {
+    const normalizedEmail = this.normalizeEmail(email);
+    const normalizedOtp = (otp || '').trim();
+
+    if (!normalizedEmail || !normalizedOtp) {
+      throw new BadRequestException('Email hoặc OTP không hợp lệ');
+    }
+
+    const account = (await this.accountService.findByEmail(normalizedEmail)) as Account;
+    if (!account) {
+      throw new BadRequestException('Tài khoản không tồn tại');
+    }
+
+    const cachedOtp = await this.redisService.getOtp(this.getVerifyEmailOtpKey(normalizedEmail));
+    if (!cachedOtp || cachedOtp !== normalizedOtp) {
+      throw new BadRequestException('OTP không hợp lệ hoặc đã hết hạn');
+    }
+
+    await this.accountService.setEmailVerified(account._id.toString());
+    await this.redisService.deleteOtp(this.getVerifyEmailOtpKey(normalizedEmail));
+
+    return {
+      success: true,
+      message: 'Xác thực email thành công',
+    };
+  }
+
+  async sendForgotPasswordOtp(email: string) {
+    const normalizedEmail = this.normalizeEmail(email);
+    if (!normalizedEmail) {
+      throw new BadRequestException('Email không hợp lệ');
+    }
+
+    const account = (await this.accountService.findByEmail(normalizedEmail)) as Account;
+    if (!account) {
+      return {
+        success: true,
+        message: 'Nếu email tồn tại, hệ thống đã gửi OTP đặt lại mật khẩu',
+      };
+    }
+
+    const otp = this.generateOtp();
+    await this.redisService.setOtp(
+      this.getForgotPasswordOtpKey(normalizedEmail),
+      otp,
+      EMAIL_OTP_TTL_SECONDS
+    );
+
+    await this.mailService.sendOtpEmail({
+      toEmail: normalizedEmail,
+      toName: `${account.firstName || ''} ${account.lastName || ''}`.trim() || account.username,
+      otp,
+      purpose: 'forgot-password',
+    });
+
+    return {
+      success: true,
+      message: 'Nếu email tồn tại, hệ thống đã gửi OTP đặt lại mật khẩu',
+      ttlSeconds: EMAIL_OTP_TTL_SECONDS,
+    };
+  }
+
+  async verifyForgotPasswordOtp(email: string, otp: string) {
+    const normalizedEmail = this.normalizeEmail(email);
+    const normalizedOtp = (otp || '').trim();
+
+    if (!normalizedEmail || !normalizedOtp) {
+      throw new BadRequestException('Email hoặc OTP không hợp lệ');
+    }
+
+    const cachedOtp = await this.redisService.getOtp(this.getForgotPasswordOtpKey(normalizedEmail));
+    if (!cachedOtp || cachedOtp !== normalizedOtp) {
+      throw new BadRequestException('OTP không hợp lệ hoặc đã hết hạn');
+    }
+
+    return {
+      success: true,
+      message: 'OTP hợp lệ',
+    };
+  }
+
+  async resetPasswordWithOtp(
+    email: string,
+    otp: string,
+    newPassword: string,
+    confirmPassword: string
+  ) {
+    const normalizedEmail = this.normalizeEmail(email);
+    const normalizedOtp = (otp || '').trim();
+
+    if (!normalizedEmail || !normalizedOtp) {
+      throw new BadRequestException('Email hoặc OTP không hợp lệ');
+    }
+
+    if (!newPassword || newPassword.length < 6) {
+      throw new BadRequestException('Mật khẩu mới phải có ít nhất 6 ký tự');
+    }
+
+    if (newPassword !== confirmPassword) {
+      throw new BadRequestException('Mật khẩu nhập lại không khớp');
+    }
+
+    const account = (await this.accountService.findByEmail(normalizedEmail)) as Account;
+    if (!account) {
+      throw new BadRequestException('Tài khoản không tồn tại');
+    }
+
+    const cachedOtp = await this.redisService.getOtp(this.getForgotPasswordOtpKey(normalizedEmail));
+    if (!cachedOtp || cachedOtp !== normalizedOtp) {
+      throw new BadRequestException('OTP không hợp lệ hoặc đã hết hạn');
+    }
+
+    await this.accountService.updatePasswordByUserId(account._id.toString(), newPassword);
+    await this.redisService.deleteOtp(this.getForgotPasswordOtpKey(normalizedEmail));
+
+    await this.redisService.deleteSession(account._id.toString());
+
+    return {
+      success: true,
+      message: 'Đặt lại mật khẩu thành công',
+    };
   }
 
   // ==================== QR LOGIN ====================

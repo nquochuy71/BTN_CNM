@@ -15,6 +15,7 @@ import {
 import { useRouter } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { postService } from '@/src/services/postService';
@@ -25,8 +26,46 @@ const ITEMS_PER_PAGE = 10;
 
 type ProfileTab = 'posts' | 'saved' | 'interactions';
 
-const DEFAULT_AVATAR =
-  'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=400&h=400&fit=crop';
+const NATURE_COVER_IMAGES = [
+  'https://images.unsplash.com/photo-1501785888041-af3ef285b470?w=1200&h=600&fit=crop',
+  'https://images.unsplash.com/photo-1470770903676-69b98201ea1c?w=1200&h=600&fit=crop',
+  'https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?w=1200&h=600&fit=crop',
+  'https://images.unsplash.com/photo-1447752875215-b2761acb3c5d?w=1200&h=600&fit=crop',
+  'https://images.unsplash.com/photo-1500530855697-b586d89ba3ee?w=1200&h=600&fit=crop',
+  'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=1200&h=600&fit=crop',
+];
+
+const AVATAR_PLACEHOLDER_PATTERNS = [
+  /ui-avatars\.com/i,
+  /api\.dicebear\.com/i,
+  /images\.unsplash\.com\/photo-1535713875002-d1d0cf377fde/i,
+  /images\.unsplash\.com\/photo-1527980965255-d3b416303d12/i,
+  /images\.unsplash\.com\/photo-1545996124-0501ebae84d0/i,
+];
+
+const resolveAvatarUrl = (value: unknown) => {
+  if (typeof value !== 'string') {
+    return '';
+  }
+
+  const normalized = value.trim();
+  if (!normalized || normalized === 'null' || normalized === 'undefined') {
+    return '';
+  }
+
+  const isPlaceholder = AVATAR_PLACEHOLDER_PATTERNS.some((pattern) => pattern.test(normalized));
+  return isPlaceholder ? '' : normalized;
+};
+
+const pickNatureCover = (seedValue: unknown) => {
+  const seed = String(seedValue || 'nature-default');
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash << 5) - hash + seed.charCodeAt(i);
+    hash |= 0;
+  }
+  return NATURE_COVER_IMAGES[Math.abs(hash) % NATURE_COVER_IMAGES.length];
+};
 
 const getStatNumber = (...values: unknown[]) => {
   for (const value of values) {
@@ -36,6 +75,23 @@ const getStatNumber = (...values: unknown[]) => {
   }
 
   return 0;
+};
+
+const getInitialsFromName = (fullName?: string) => {
+  const tokens = (fullName || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+
+  if (tokens.length >= 2) {
+    return `${tokens[0][0]}${tokens[tokens.length - 1][0]}`.toUpperCase();
+  }
+
+  if (tokens.length === 1) {
+    return tokens[0].slice(0, 2).toUpperCase();
+  }
+
+  return 'U';
 };
 
 export default function ProfileScreen() {
@@ -56,6 +112,7 @@ export default function ProfileScreen() {
   const [error, setError] = useState<string | null>(null);
   const [activePostId, setActivePostId] = useState<string | null>(null);
   const [isAvatarLoadFailed, setIsAvatarLoadFailed] = useState(false);
+  const [isCoverLoadFailed, setIsCoverLoadFailed] = useState(false);
 
   const isFetchingRef = useRef(false);
   const viewabilityConfigRef = useRef({ itemVisiblePercentThreshold: 70 });
@@ -77,7 +134,19 @@ export default function ProfileScreen() {
 
   const username = user?.username ? `@${user.username}` : '@unknown';
   const bio = (user as any)?.bio;
-  const avatar = user?.avatar || DEFAULT_AVATAR;
+  const avatar = resolveAvatarUrl(user?.avatar);
+  const hasAvatar = !!avatar;
+  const fallbackCover = useMemo(
+    () => pickNatureCover(user?._id || user?.username || displayName),
+    [displayName, user?._id, user?.username]
+  );
+  const cover = useMemo(() => {
+    const coverSource = (user as any)?.background || (user as any)?.cover || (user as any)?.banner;
+    if (typeof coverSource === 'string' && coverSource.trim()) {
+      return coverSource;
+    }
+    return fallbackCover;
+  }, [fallbackCover, user]);
   const profileInitials = useMemo(() => {
     const first = user?.firstName?.trim() || '';
     const last = user?.lastName?.trim() || '';
@@ -86,9 +155,8 @@ export default function ProfileScreen() {
       return initials;
     }
 
-    const fallback = user?.username?.trim() || user?.fullname?.trim() || 'U';
-    return fallback.slice(0, 2).toUpperCase();
-  }, [user?.firstName, user?.fullname, user?.lastName, user?.username]);
+    return getInitialsFromName(user?.fullname);
+  }, [user?.firstName, user?.fullname, user?.lastName]);
 
   const followersCount = getStatNumber(
     (user as any)?.followersCount,
@@ -183,6 +251,10 @@ export default function ProfileScreen() {
     setIsAvatarLoadFailed(false);
   }, [avatar]);
 
+  React.useEffect(() => {
+    setIsCoverLoadFailed(false);
+  }, [cover]);
+
   const handleRefresh = useCallback(() => {
     void loadPosts(1, 'refresh');
   }, [loadPosts]);
@@ -249,9 +321,17 @@ export default function ProfileScreen() {
   };
 
   const renderHeader = () => {
+    const resolvedCover = isCoverLoadFailed ? fallbackCover : cover;
+
     return (
       <View style={styles.profileHeaderWrap}>
-        {!isAvatarLoadFailed ? (
+        <Image
+          source={{ uri: resolvedCover }}
+          style={styles.coverImage}
+          onError={() => setIsCoverLoadFailed(true)}
+        />
+
+        {hasAvatar && !isAvatarLoadFailed ? (
           <Image
             source={{ uri: avatar }}
             style={styles.avatar}
@@ -368,6 +448,7 @@ export default function ProfileScreen() {
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#0a0f16' : '#f4f7fb' }]}>
+      <StatusBar style={isDark ? 'light' : 'dark'} backgroundColor={isDark ? '#0a0f16' : '#f4f7fb'} />
       <FlatList
         data={posts}
         keyExtractor={(item, index) => `${item._id}-${index}`}
@@ -429,12 +510,21 @@ const styles = StyleSheet.create({
     paddingTop: 8,
     paddingBottom: 8,
   },
+  coverImage: {
+    width: '100%',
+    height: 170,
+    borderRadius: 16,
+    marginBottom: 0,
+  },
   avatar: {
     width: 106,
     height: 106,
     borderRadius: 53,
     alignSelf: 'center',
+    marginTop: -38,
     marginBottom: 12,
+    borderWidth: 4,
+    borderColor: '#ffffff',
   },
   avatarFallback: {
     alignItems: 'center',

@@ -194,6 +194,33 @@ export class AccountService {
       .select('-accessToken -resetPasswordToken -resetPasswordExpires');
   }
 
+  async findByEmail(email: string) {
+    return await this.accountModel
+      .findOne({ email: email })
+      .select('-accessToken -resetPasswordToken -resetPasswordExpires');
+  }
+
+  async setEmailVerified(userId: string) {
+    return await this.accountModel.findByIdAndUpdate(
+      userId,
+      { emailVerified: true },
+      { new: true }
+    );
+  }
+
+  async updatePasswordByUserId(userId: string, newPassword: string) {
+    const hashedPassword = await bcrypt.hash(newPassword, 10);
+    return await this.accountModel.findByIdAndUpdate(
+      userId,
+      {
+        password: hashedPassword,
+        resetPasswordToken: null,
+        resetPasswordExpires: null,
+      },
+      { new: true }
+    );
+  }
+
   // Get profile by ID (for viewing other users)
   async getProfile(id: string) {
     const account = await this.accountModel
