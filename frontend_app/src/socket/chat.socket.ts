@@ -164,8 +164,36 @@ class ChatSocket {
     this.socket?.emit('conversation:changeNickname', data, callback);
   }
 
+  addMember(conversationId: string, newUserId: string, callback?: (res: any) => void) {
+    this.socket?.emit('conversation:member:add', { conversationId, newUserId }, callback);
+  }
+
+  updateGroupSettings(
+    conversationId: string,
+    settings: { allowMembersToAdd?: boolean; onlyAdminCanChat?: boolean; requireApproval?: boolean },
+    callback?: (res: any) => void
+  ) {
+    this.socket?.emit('conversation:settings', { conversationId, settings }, callback);
+  }
+
+  getJoinRequests(conversationId: string, callback?: (res: any) => void) {
+    this.socket?.emit('group:getJoinRequests', { conversationId }, callback);
+  }
+
+  approveJoinRequest(conversationId: string, requestUserId: string, callback?: (res: any) => void) {
+    this.socket?.emit('group:approveJoin', { conversationId, requestUserId }, callback);
+  }
+
+  rejectJoinRequest(conversationId: string, requestUserId: string, callback?: (res: any) => void) {
+    this.socket?.emit('group:rejectJoin', { conversationId, requestUserId }, callback);
+  }
+
   deleteConversation(conversationId: string, callback?: (res: any) => void) {
     this.socket?.emit('conversation:delete', { conversationId }, callback);
+  }
+
+  leaveGroup(conversationId: string, callback?: (res: any) => void) {
+    this.socket?.emit('conversation:leave', { conversationId }, callback);
   }
 
   onConversationDeleted(callback: (data: { conversationId: string }) => void) {

@@ -1,7 +1,12 @@
+import { conversationService } from '@/src/services/conversationService';
+import { chatSocket } from '@/src/socket/chat.socket';
+import { useAuthStore } from '@/src/store/useAuthStore';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
-import React, { useState } from 'react';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+    ActivityIndicator,
+    Alert,
     ScrollView,
     StyleSheet,
     Switch,
@@ -14,11 +19,105 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 export default function GroupSettingsScreen() {
   const router = useRouter();
+  const { conversationId } = useLocalSearchParams<any>();
+  const { user } = useAuthStore();
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
 
+  const [loading, setLoading] = useState(true);
+  const [conversation, setConversation] = useState<any>(null);
   const [highlightAdminMessages, setHighlightAdminMessages] = useState(true);
   const [showRecentMessagesForNewMembers, setShowRecentMessagesForNewMembers] = useState(true);
+  const [approvalEnabled, setApprovalEnabled] = useState(false);
+  const approvalRequestSeqRef = useRef(0);
+
+  const currentUserId = String(user?._id || '');
+  const creatorId = String(conversation?.creator?._id || conversation?.creator || '');
+  const me = conversation?.participants?.find(
+    (p: any) => String(p?.user?._id || p?.user || '') === currentUserId
+  );
+  const isCreator = Boolean(currentUserId && creatorId && currentUserId === creatorId);
+  const isDeputy = Boolean(me?.isAdmin) && !isCreator;
+  const canManageApproval = Boolean(conversation && (isCreator || isDeputy));
+  const requireApproval = Boolean(conversation?.settings?.requireApproval);
+  const joinRequestCount = Array.isArray(conversation?.joinRequests) ? conversation.joinRequests.length : 0;
+
+  useEffect(() => {
+    setApprovalEnabled(requireApproval);
+  }, [requireApproval, conversation?._id]);
+
+  const fetchConversation = async () => {
+    if (!conversationId) return;
+
+    try {
+      setLoading(true);
+      const res = await conversationService.getById(String(conversationId));
+      const actual = res?.data ? res.data : res;
+      setConversation(actual || null);
+    } catch (error: any) {
+      Alert.alert('Lỗi', error?.message || 'Không thể tải cài đặt nhóm.');
+      setConversation(null);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchConversation();
+  }, [conversationId]);
+
+  const handleToggleRequireApproval = (nextValue: boolean) => {
+    if (!conversationId) return;
+
+    if (!canManageApproval) {
+      Alert.alert('Không có quyền', 'Chỉ trưởng nhóm hoặc phó nhóm mới có thể đổi cài đặt duyệt thành viên.');
+      return;
+    }
+
+    const previousValue = approvalEnabled;
+    setApprovalEnabled(nextValue);
+
+    const requestSeq = ++approvalRequestSeqRef.current;
+    chatSocket.updateGroupSettings(String(conversationId), { requireApproval: nextValue }, (res: any) => {
+      if (requestSeq !== approvalRequestSeqRef.current) {
+        return;
+      }
+
+      if (!res || res.success === false) {
+        setApprovalEnabled(previousValue);
+        Alert.alert('Lỗi', res?.error || 'Cập nhật cài đặt thất bại.');
+        return;
+      }
+
+      setConversation((prev: any) => ({
+        ...(prev || {}),
+        ...(res?.conversation || {}),
+        settings: {
+          ...(prev?.settings || {}),
+          ...(res?.conversation?.settings || {}),
+          requireApproval: nextValue,
+        },
+      }));
+
+      setApprovalEnabled(nextValue);
+    });
+  };
+
+  const openMemberRequests = () => {
+    if (!conversationId) return;
+
+    if (!approvalEnabled) {
+      Alert.alert('Duyệt thành viên', 'Nhóm đang tắt duyệt thành viên, không có danh sách chờ duyệt.');
+      return;
+    }
+
+    if (!canManageApproval) {
+      Alert.alert('Không có quyền', 'Chỉ trưởng nhóm hoặc phó nhóm mới có thể duyệt thành viên.');
+      return;
+    }
+
+    router.push(`/(tabs)/messages/${conversationId}/member-requests` as any);
+  };
 
   const bgColor = isDark ? '#000' : '#f4f5f7';
   const sectionBg = isDark ? '#1a1a1a' : '#fff';
@@ -31,11 +130,13 @@ export default function GroupSettingsScreen() {
     subLabel?: string,
     rightElement?: React.ReactNode,
     isDanger: boolean = false,
+    onPress?: () => void,
   ) => (
     <TouchableOpacity
       activeOpacity={0.75}
       style={[styles.row, { backgroundColor: sectionBg, borderBottomColor: borderColor }]}
-      disabled={!rightElement}
+      disabled={!rightElement && !onPress}
+      onPress={onPress}
     >
       <View style={styles.rowTextWrap}>
         <Text style={[styles.rowLabel, { color: isDanger ? '#f05f5f' : textColor }]}>{label}</Text>
@@ -56,44 +157,71 @@ export default function GroupSettingsScreen() {
       </View>
 
       <ScrollView showsVerticalScrollIndicator={false}>
-        <View style={styles.sectionTitleWrap}>
-          <Text style={styles.sectionTitle}>Thiết lập tin nhắn</Text>
-        </View>
-        <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
-          {renderRow(
-            'Làm nổi tin nhắn từ trưởng và phó nhóm',
-            undefined,
-            <Switch value={highlightAdminMessages} onValueChange={setHighlightAdminMessages} />,
-          )}
-          {renderRow(
-            'Thành viên mới xem được tin gửi gần đây',
-            undefined,
-            <Switch value={showRecentMessagesForNewMembers} onValueChange={setShowRecentMessagesForNewMembers} />,
-          )}
-        </View>
+        {loading ? (
+          <View style={styles.loadingWrap}>
+            <ActivityIndicator size="large" color="#0084ff" />
+          </View>
+        ) : (
+          <>
+            <View style={styles.sectionTitleWrap}>
+              <Text style={styles.sectionTitle}>Thiết lập tin nhắn</Text>
+            </View>
+            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
+              {renderRow(
+                'Làm nổi tin nhắn từ trưởng và phó nhóm',
+                undefined,
+                <Switch value={highlightAdminMessages} onValueChange={setHighlightAdminMessages} />,
+              )}
+              {renderRow(
+                'Thành viên mới xem được tin gửi gần đây',
+                undefined,
+                <Switch value={showRecentMessagesForNewMembers} onValueChange={setShowRecentMessagesForNewMembers} />,
+              )}
+              {canManageApproval
+                ? renderRow(
+                    'Duyệt thành viên trước khi vào nhóm',
+                    undefined,
+                    <Switch
+                      value={approvalEnabled}
+                      onValueChange={handleToggleRequireApproval}
+                      disabled={!canManageApproval}
+                    />,
+                  )
+                : null}
+            </View>
 
-        <View style={styles.sectionTitleWrap}>
-          <Text style={styles.sectionTitle}>Thành viên</Text>
-        </View>
-        <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
-          {renderRow('Quản lý thành viên')}
-          {renderRow('Duyệt thành viên', 'Đã tắt')}
-        </View>
+            <View style={styles.sectionTitleWrap}>
+              <Text style={styles.sectionTitle}>Thành viên</Text>
+            </View>
+            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
+              {renderRow('Quản lý thành viên')}
+              {canManageApproval
+                ? renderRow(
+                    'Duyệt thành viên',
+                    approvalEnabled ? `Đang bật${joinRequestCount > 0 ? ` (${joinRequestCount} chờ duyệt)` : ''}` : 'Đã tắt',
+                    undefined,
+                    false,
+                    openMemberRequests
+                  )
+                : null}
+            </View>
 
-        <View style={styles.sectionTitleWrap}>
-          <Text style={styles.sectionTitle}>Quyền của thành viên</Text>
-        </View>
-        <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
-          {renderRow('Quyền sửa thông tin nhóm', 'Tất cả mọi người')}
-          {renderRow('Quyền tạo ghi chú, nhắc hẹn', 'Tất cả mọi người')}
-          {renderRow('Quyền tạo bình chọn', 'Tất cả mọi người')}
-          {renderRow('Quyền ghim tin nhắn', 'Tất cả mọi người')}
-          {renderRow('Quyền gửi tin nhắn', 'Tất cả mọi người')}
-        </View>
+            <View style={styles.sectionTitleWrap}>
+              <Text style={styles.sectionTitle}>Quyền của thành viên</Text>
+            </View>
+            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
+              {renderRow('Quyền sửa thông tin nhóm', 'Tất cả mọi người')}
+              {renderRow('Quyền tạo ghi chú, nhắc hẹn', 'Tất cả mọi người')}
+              {renderRow('Quyền tạo bình chọn', 'Tất cả mọi người')}
+              {renderRow('Quyền ghim tin nhắn', 'Tất cả mọi người')}
+              {renderRow('Quyền gửi tin nhắn', 'Tất cả mọi người')}
+            </View>
 
-        <View style={[styles.sectionBlock, { backgroundColor: sectionBg, marginTop: 8, marginBottom: 40 }]}>
-          {renderRow('Giải tán nhóm', undefined, undefined, true)}
-        </View>
+            <View style={[styles.sectionBlock, { backgroundColor: sectionBg, marginTop: 8, marginBottom: 40 }]}>
+              {renderRow('Giải tán nhóm', undefined, undefined, true)}
+            </View>
+          </>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
@@ -131,6 +259,11 @@ const styles = StyleSheet.create({
   },
   sectionBlock: {
     paddingVertical: 0,
+  },
+  loadingWrap: {
+    paddingTop: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   row: {
     flexDirection: 'row',

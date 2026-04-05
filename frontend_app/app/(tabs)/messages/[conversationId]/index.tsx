@@ -2,16 +2,17 @@ import { conversationService } from '@/src/services/conversationService';
 import { messageService } from '@/src/services/messageService';
 import { callSocket } from '@/src/socket/call.socket';
 import { chatSocket } from '@/src/socket/chat.socket';
-import { emitLocalConversationRead, onNewMessage } from '@/src/socket/message-emitter';
+import { emitConversationDeleted, emitLocalConversationRead, onNewMessage } from '@/src/socket/message-emitter';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { parseSystemMessage } from '@/src/utils/messageParser';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
     FlatList,
+    Image,
     KeyboardAvoidingView,
     Platform,
     StyleSheet,
@@ -61,6 +62,9 @@ export default function ChatDetailScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<any>();
   const isNewFromContact = params.isNewFromContact === 'true';
+  const initialIsGroup = Array.isArray(params.isGroup) ? params.isGroup[0] === 'true' : params.isGroup === 'true';
+  const initialMemberCount = Number(Array.isArray(params.memberCount) ? params.memberCount[0] : params.memberCount) || 0;
+  const initialGroupAvatarsRaw = Array.isArray(params.groupAvatars) ? params.groupAvatars[0] : params.groupAvatars;
   const { name: initialName, avatar: initialAvatar, status: initialStatus } = params;
   
   const { user } = useAuthStore();
@@ -73,17 +77,83 @@ export default function ChatDetailScreen() {
   const [isTyping, setIsTyping] = useState(false);
   const [conversationId, setConversationId] = useState(params.conversationId);
   const flatListRef = useRef<FlatList>(null);
+  const handledBlockedAccessRef = useRef(false);
 
   // Derived header data with Instant UI support
   const otherParticipantParams = conversation?.participants?.find((p: any) => p.user._id !== user?._id);
   const otherParticipant = otherParticipantParams?.user;
   const activeNickname = otherParticipantParams?.nickname;
+  const isGroupConversation = Boolean(conversation?.isGroup || conversation?.type === 'GROUP' || initialIsGroup);
+  const activeGroupParticipants = (conversation?.participants || []).filter((p: any) => !p?.leftAt && !p?.kickedAt);
+  const initialGroupAvatarUris = useMemo(() => {
+    if (!initialGroupAvatarsRaw) return [];
+    try {
+      const parsed = JSON.parse(String(initialGroupAvatarsRaw));
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter((uri: unknown): uri is string => typeof uri === 'string' && uri.trim().length > 0);
+    } catch {
+      return [];
+    }
+  }, [initialGroupAvatarsRaw]);
 
-  const displayName = initialName || (conversation?.isGroup ? conversation.name : (activeNickname || (otherParticipant ? `${otherParticipant.firstName} ${otherParticipant.lastName}` : '')));
-  const displayStatus = conversation?.isGroup ? `${conversation.participants?.length || 0} thành viên` : (conversation ? (otherParticipant?.status === 'ACTIVE' ? 'Đang hoạt động' : 'Ngoại tuyến') : (initialStatus === 'ACTIVE' ? 'Đang hoạt động' : 'Ngoại tuyến'));
-  const displayAvatar = initialAvatar || (conversation?.isGroup ? conversation.avatar || 'https://ui-avatars.com/api/?name=Group&background=random' : otherParticipant?.avatar);
-  const isOnline = conversation ? otherParticipant?.status === 'ACTIVE' : initialStatus === 'ACTIVE';
+  const groupAvatarUrisForInfo = useMemo(() => {
+    if (activeGroupParticipants.length > 0) {
+      return activeGroupParticipants
+        .map((p: any, index: number) => p?.user?.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(p?.user?.firstName || `U${index + 1}`)}&background=random`)
+        .filter(Boolean)
+        .slice(0, 3);
+    }
+
+    return initialGroupAvatarUris.slice(0, 3);
+  }, [activeGroupParticipants, initialGroupAvatarUris]);
+
+  const liveGroupMemberCount = activeGroupParticipants.length || (conversation?.participants?.length || 0);
+  const displayGroupMemberCount = liveGroupMemberCount || initialMemberCount;
+
+  const displayName = initialName || (isGroupConversation ? conversation?.name : (activeNickname || (otherParticipant ? `${otherParticipant.firstName} ${otherParticipant.lastName}` : '')));
+  const displayStatus = isGroupConversation
+    ? `${displayGroupMemberCount} thành viên`
+    : (conversation ? (otherParticipant?.status === 'ACTIVE' ? 'Đang hoạt động' : 'Ngoại tuyến') : (initialStatus === 'ACTIVE' ? 'Đang hoạt động' : 'Ngoại tuyến'));
+  const displayAvatar = initialAvatar || (isGroupConversation ? conversation?.avatar || 'https://ui-avatars.com/api/?name=Group&background=random' : otherParticipant?.avatar);
+  const isOnline = isGroupConversation ? false : (conversation ? otherParticipant?.status === 'ACTIVE' : initialStatus === 'ACTIVE');
   const targetUserId = otherParticipant?._id;
+
+  useEffect(() => {
+    if (!isGroupConversation || !displayAvatar) return;
+    Image.prefetch(String(displayAvatar)).catch(() => undefined);
+  }, [displayAvatar, isGroupConversation]);
+
+  const isCurrentUserActiveMember = useCallback((conversationData: any) => {
+    if (!conversationData) return false;
+    const isGroup = Boolean(conversationData?.isGroup || conversationData?.type === 'GROUP');
+    if (!isGroup) return true;
+
+    const me = conversationData?.participants?.find(
+      (p: any) => String(p?.user?._id || p?.user || '') === String(user?._id || '')
+    );
+
+    if (!me) return false;
+    return !me.leftAt && !me.kickedAt;
+  }, [user?._id]);
+
+  const handleBlockedGroupAccess = useCallback((blockedConversationId?: string) => {
+    if (handledBlockedAccessRef.current) return;
+    handledBlockedAccessRef.current = true;
+
+    if (blockedConversationId) {
+      emitConversationDeleted({ conversationId: String(blockedConversationId) });
+    }
+
+    Alert.alert('Không thể truy cập', 'Bạn đã rời nhóm hoặc không còn là thành viên của nhóm này.', [
+      {
+        text: 'OK',
+        onPress: () => {
+          router.dismissAll();
+          router.replace('/(tabs)/messages');
+        },
+      },
+    ]);
+  }, [router]);
 
   const startCall = (callType: 'video' | 'audio') => {
     if (!conversationId) {
@@ -141,6 +211,11 @@ export default function ChatDetailScreen() {
         const res = await conversationService.getOrCreateAloneConversation(targetUserId);
         
         if (res && res._id) {
+          if (!isCurrentUserActiveMember(res)) {
+            handleBlockedGroupAccess(res._id);
+            return null;
+          }
+
           setConversationId(res._id);
           setConversation(res);
           return res;
@@ -149,13 +224,19 @@ export default function ChatDetailScreen() {
         const info = await conversationService.getById(conversationId);
         // Backend returns structure with data or direct object depending on workaround
         const actualInfo = info?.data ? info.data : info;
+
+        if (actualInfo && !isCurrentUserActiveMember(actualInfo)) {
+          handleBlockedGroupAccess(actualInfo._id || conversationId);
+          return null;
+        }
+
         setConversation(actualInfo);
         return actualInfo;
       }
     } catch (error) {
       console.error('Failed to fetch conversation info:', error);
     }
-  }, [conversationId, isNewFromContact, params.conversationId]);
+  }, [conversationId, isNewFromContact, params.conversationId, isCurrentUserActiveMember, handleBlockedGroupAccess]);
 
   useEffect(() => {
     fetchConversationInfo().then((info) => {
@@ -330,7 +411,28 @@ export default function ChatDetailScreen() {
         <TouchableOpacity style={styles.headerButton} onPress={() => startCall('video')}>
           <Ionicons name="videocam" size={20} color="#0084ff" />
         </TouchableOpacity>
-          <TouchableOpacity style={styles.headerButton} onPress={() => router.push(`/(tabs)/messages/${conversationId}/info?name=${encodeURIComponent(displayName || '')}&avatar=${encodeURIComponent(displayAvatar || '')}`)}>
+          <TouchableOpacity
+            style={styles.headerButton}
+            onPress={() => {
+                const infoAvatar = isGroupConversation
+                  ? (conversation?.avatar || (typeof initialAvatar === 'string' ? initialAvatar : '') || '')
+                  : (displayAvatar || '');
+
+                if (infoAvatar) {
+                  Image.prefetch(infoAvatar).catch(() => undefined);
+                }
+
+                router.push({
+                  pathname: `/(tabs)/messages/${conversationId}/info`,
+                  params: {
+                    name: displayName || '',
+                    avatar: infoAvatar,
+                    isGroup: isGroupConversation ? 'true' : 'false',
+                    groupAvatars: isGroupConversation ? JSON.stringify(groupAvatarUrisForInfo) : undefined,
+                  },
+                } as any);
+            }}
+          >
           <Ionicons name="information-circle" size={22} color="#0084ff" />
         </TouchableOpacity>
       </View>

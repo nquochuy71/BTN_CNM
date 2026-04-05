@@ -209,7 +209,7 @@ export default function TabsLayout() {
       // socketCore.disconnect();
       // reactionSocket.disconnect();
     };
-  }, [isAuthenticated, user]);
+  }, [isAuthenticated, user?._id]);
 
   useEffect(() => {
     const handleIncomingCall = (data: {

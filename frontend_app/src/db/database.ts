@@ -19,22 +19,43 @@ import { dbWriteQueue } from './databaseQueue';
 
 export class ChatDatabase {
   private db: SQLiteDatabase | null = null;
+  private isInitialized = false;
+  private initializePromise: Promise<void> | null = null;
 
   async initialize() {
-    try {
-      this.db = await openDatabaseAsync('chat_app.db');
-      await this.createTables();
-      console.log('[DB] Database initialized successfully');
-    } catch (error) {
-      console.error('[DB] Failed to initialize database:', error);
-      throw error;
+    if (this.isInitialized && this.db) {
+      return;
     }
+
+    if (this.initializePromise) {
+      await this.initializePromise;
+      return;
+    }
+
+    this.initializePromise = (async () => {
+      try {
+        const db = await openDatabaseAsync('chat_app.db');
+        await this.createTables(db);
+
+        // Only expose db after schema is fully ready.
+        this.db = db;
+        this.isInitialized = true;
+        console.log('[DB] Database initialized successfully');
+      } catch (error) {
+        this.db = null;
+        this.isInitialized = false;
+        console.error('[DB] Failed to initialize database:', error);
+        throw error;
+      } finally {
+        this.initializePromise = null;
+      }
+    })();
+
+    await this.initializePromise;
   }
 
-  private async createTables() {
-    if (!this.db) throw new Error('Database not initialized');
-
-    await this.db.execAsync(`
+  private async createTables(db: SQLiteDatabase) {
+    await db.execAsync(`
       -- Conversations table
       CREATE TABLE IF NOT EXISTS conversations (
         _id TEXT PRIMARY KEY,
@@ -120,6 +141,56 @@ export class ChatDatabase {
     console.log('[DB] Tables created successfully');
   }
 
+  private parseTimestampValue(value: any): number {
+    if (value === null || value === undefined) return 0;
+
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        const ts = this.parseTimestampValue(item);
+        if (ts > 0) return ts;
+      }
+      return 0;
+    }
+
+    if (value instanceof Date) {
+      return value.getTime();
+    }
+
+    if (typeof value === 'number') {
+      return Number.isFinite(value) ? value : 0;
+    }
+
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      const numeric = Number(trimmed);
+
+      if (!Number.isNaN(numeric) && Number.isFinite(numeric) && /^\d+$/.test(trimmed)) {
+        return numeric;
+      }
+
+      const parsed = Date.parse(trimmed);
+      return Number.isNaN(parsed) ? 0 : parsed;
+    }
+
+    if (typeof value === 'object' && value && '$date' in value) {
+      return this.parseTimestampValue((value as any).$date);
+    }
+
+    return 0;
+  }
+
+  private getConversationActivityTimestamp(conv: any): number {
+    const candidates = [
+      conv?.lastMessage?.createdAt,
+      conv?.lastMessageAt,
+      conv?.updatedAt,
+      conv?.createdAt,
+    ];
+
+    const best = Math.max(...candidates.map((value) => this.parseTimestampValue(value)), 0);
+    return best || Date.now();
+  }
+
   // ============= CONVERSATIONS =============
 
   async cacheConversations(conversations: any[]) {
@@ -133,6 +204,8 @@ export class ChatDatabase {
         // ✅ Transaction dùng withTransactionAsync (trong queue)
         await this.db!.withTransactionAsync(async () => {
           for (const conv of conversations) {
+            const conversationActivityTimestamp = this.getConversationActivityTimestamp(conv);
+
             // INSERT OR REPLACE conversations
             await this.db!.runAsync(
               `INSERT OR REPLACE INTO conversations 
@@ -144,7 +217,7 @@ export class ChatDatabase {
                 conv.avatar || null,
                 conv.type,
                 JSON.stringify(conv.lastMessage || {}),
-                conv.lastMessageAt ? new Date(conv.lastMessageAt).getTime() : null,
+                this.parseTimestampValue(conv?.lastMessage?.createdAt) || this.parseTimestampValue(conv.lastMessageAt) || null,
                 (conv.isGroup || conv.type === 'GROUP') ? 1 : 0,
                 JSON.stringify(conv.participants || []),
                 JSON.stringify(conv.unreadCount || {}),
@@ -152,7 +225,7 @@ export class ChatDatabase {
                 conv.isDeleted ? 1 : 0,
                 JSON.stringify(conv.settings || {}),
                 conv.quickReaction || null,
-                new Date().getTime()
+                conversationActivityTimestamp
               ]
             );
 
@@ -200,22 +273,24 @@ export class ChatDatabase {
     if (!this.db) throw new Error('Database not initialized');
 
     try {
-      const result = await this.db.getFirstAsync(
+      const result = await this.db.getFirstAsync<any>(
         `SELECT * FROM conversations WHERE _id = ?`,
         [conversationId]
       );
 
       if (!result) return null;
 
+      const row = result as any;
+
       return {
-        ...result,
-        lastMessage: result.lastMessage ? JSON.parse(result.lastMessage) : {},
-        participants: result.participants ? JSON.parse(result.participants) : [],
-        unreadCount: result.unreadCount ? JSON.parse(result.unreadCount) : {},
-        settings: result.settings ? JSON.parse(result.settings) : {},
-        isGroup: !!result.isGroup,
-        isBlocked: !!result.isBlocked,
-        isDeleted: !!result.isDeleted
+        ...row,
+        lastMessage: row.lastMessage ? JSON.parse(row.lastMessage) : {},
+        participants: row.participants ? JSON.parse(row.participants) : [],
+        unreadCount: row.unreadCount ? JSON.parse(row.unreadCount) : {},
+        settings: row.settings ? JSON.parse(row.settings) : {},
+        isGroup: !!row.isGroup,
+        isBlocked: !!row.isBlocked,
+        isDeleted: !!row.isDeleted
       };
     } catch (error) {
       console.error('[DB] Failed to get conversation:', error);

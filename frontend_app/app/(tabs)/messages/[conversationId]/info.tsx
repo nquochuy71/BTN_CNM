@@ -1,9 +1,10 @@
 import { conversationService } from '@/src/services/conversationService';
 import { chatSocket } from '@/src/socket/chat.socket';
+import { emitConversationDeleted } from '@/src/socket/message-emitter';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -22,7 +23,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 export default function ChatInfoScreen() {
   const router = useRouter();
-  const { conversationId, name, avatar } = useLocalSearchParams<any>();
+  const { conversationId, name, avatar, isGroup, groupAvatars } = useLocalSearchParams<any>();
+  const routeAvatar = Array.isArray(avatar) ? avatar[0] : avatar;
+  const routeGroupAvatarsRaw = Array.isArray(groupAvatars) ? groupAvatars[0] : groupAvatars;
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
   const { user } = useAuthStore();
@@ -36,11 +39,33 @@ export default function ChatInfoScreen() {
   const [isPinned, setIsPinned] = useState(false);
   const [isHidden, setIsHidden] = useState(false);
   const [isCallNotifEnabled, setIsCallNotifEnabled] = useState(true);
+  const [isLeavingGroup, setIsLeavingGroup] = useState(false);
+  const [isGroupAvatarLoaded, setIsGroupAvatarLoaded] = useState(Boolean(routeAvatar));
 
   useEffect(() => {
     if (conversationId) {
       conversationService.getById(conversationId).then(info => {
         const actualInfo = info?.data ? info.data : info;
+
+        const myParticipant = actualInfo?.participants?.find(
+          (p: any) => String(p?.user?._id || p?.user || '') === String(user?._id || '')
+        );
+        const isGroup = Boolean(actualInfo?.isGroup || actualInfo?.type === 'GROUP');
+
+        if (isGroup && myParticipant && (myParticipant.leftAt || myParticipant.kickedAt)) {
+          emitConversationDeleted({ conversationId: String(conversationId) });
+          Alert.alert('Không thể truy cập', 'Bạn đã rời nhóm hoặc không còn là thành viên của nhóm này.', [
+            {
+              text: 'OK',
+              onPress: () => {
+                router.dismissAll();
+                router.replace('/(tabs)/messages');
+              },
+            },
+          ]);
+          return;
+        }
+
         setConversation(actualInfo);
       }).catch(err => console.error(err));
       
@@ -65,21 +90,81 @@ export default function ChatInfoScreen() {
          chatSocket.offConversationNicknameUpdated(handleNicknameUpdate);
       };
     }
-  }, [conversationId]);
+  }, [conversationId, router, user?._id]);
 
   const otherParticipantParams = conversation?.participants?.find((p: any) => p.user._id !== user?._id);
   const otherParticipant = otherParticipantParams?.user;
   const activeNickname = otherParticipantParams?.nickname;
   const targetUserId = otherParticipant?._id;
-  const isGroupConversation = Boolean(conversation?.isGroup || conversation?.type === 'GROUP');
+  const routeSaysGroup = String(isGroup || '').toLowerCase() === 'true';
+  const isGroupConversation = Boolean(routeSaysGroup || conversation?.isGroup || conversation?.type === 'GROUP');
+  const currentUserId = String(user?._id || '');
+  const creatorId = String(conversation?.creator?._id || conversation?.creator || '');
+  const currentParticipant = conversation?.participants?.find(
+    (p: any) => String(p?.user?._id || p?.user || '') === currentUserId
+  );
+  const isCreator = Boolean(currentUserId && creatorId && currentUserId === creatorId);
+  const isDeputy = Boolean(currentParticipant?.isAdmin) && !isCreator;
+  const canManageGroupSettings = isGroupConversation && (isCreator || isDeputy);
   const memberCount = conversation?.participants?.length || 1;
+  const activeGroupParticipants = (conversation?.participants || []).filter(
+    (p: any) => !p?.leftAt && !p?.kickedAt
+  );
+  const routeGroupAvatarUris = useMemo(() => {
+    if (!routeGroupAvatarsRaw) return [];
+
+    try {
+      const parsed = JSON.parse(String(routeGroupAvatarsRaw));
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter((uri: unknown): uri is string => typeof uri === 'string' && uri.trim().length > 0);
+    } catch {
+      return [];
+    }
+  }, [routeGroupAvatarsRaw]);
+
+  const liveGroupAvatarUris = activeGroupParticipants
+    .map((p: any, index: number) => p?.user?.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(p?.user?.firstName || `U${index + 1}`)}&background=random`)
+    .filter(Boolean);
+  const groupAvatarUris = liveGroupAvatarUris.length > 0 ? liveGroupAvatarUris : routeGroupAvatarUris;
+  const groupMemberTotal = activeGroupParticipants.length || memberCount;
   const groupCode = String(conversationId || '').slice(-8) || 'uajpwk203';
   const groupLink = `https://zalo.me/g/${groupCode}`;
 
   const defaultName = isGroupConversation
     ? (conversation?.name || conversation?.nickname || name || 'Nhóm mới')
     : (activeNickname || name || (otherParticipant ? `${otherParticipant.firstName} ${otherParticipant.lastName}` : 'Đang tải...'));
-  const defaultAvatar = avatar || (isGroupConversation ? conversation?.avatar || 'https://ui-avatars.com/api/?name=Group&background=random' : otherParticipant?.avatar) || 'https://api.dicebear.com/7.x/avataaars/svg?seed=default';
+  const groupAvatar = conversation?.avatar || routeAvatar || '';
+  const defaultAvatar = isGroupConversation
+    ? groupAvatar
+    : (routeAvatar || otherParticipant?.avatar || 'https://api.dicebear.com/7.x/avataaars/svg?seed=default');
+
+  useEffect(() => {
+    if (!isGroupConversation || !defaultAvatar) {
+      setIsGroupAvatarLoaded(true);
+      return;
+    }
+
+    const avatarUri = String(defaultAvatar);
+    let cancelled = false;
+
+    if (routeAvatar && avatarUri === String(routeAvatar)) {
+      setIsGroupAvatarLoaded(true);
+    } else {
+      setIsGroupAvatarLoaded(false);
+    }
+
+    Image.prefetch(avatarUri)
+      .then(() => {
+        if (!cancelled) {
+          setIsGroupAvatarLoaded(true);
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isGroupConversation, defaultAvatar, routeAvatar]);
 
   const handleChangeNickname = () => {
     if (!targetUserId) {
@@ -125,6 +210,45 @@ export default function ChatInfoScreen() {
     );
   };
 
+  const handleLeaveGroup = () => {
+    if (!conversationId) return;
+
+    if (isCreator) {
+      Alert.alert(
+        'Không thể rời nhóm',
+        'Bạn đang là trưởng nhóm. Vui lòng chuyển quyền trưởng nhóm cho một thành viên khác trước khi rời nhóm.'
+      );
+      return;
+    }
+
+    Alert.alert(
+      'Rời nhóm',
+      'Bạn có chắc chắn muốn rời nhóm này không?',
+      [
+        { text: 'Hủy', style: 'cancel' },
+        {
+          text: 'Rời nhóm',
+          style: 'destructive',
+          onPress: () => {
+            setIsLeavingGroup(true);
+            chatSocket.leaveGroup(String(conversationId), (res: any) => {
+              setIsLeavingGroup(false);
+
+              if (res && !res.success) {
+                Alert.alert('Lỗi', res.error || 'Rời nhóm thất bại.');
+                return;
+              }
+
+              emitConversationDeleted({ conversationId: String(conversationId) });
+              router.dismissAll();
+              router.replace('/(tabs)/messages');
+            });
+          },
+        },
+      ]
+    );
+  };
+
   // Colors
   const bgColor = isDark ? '#000' : '#f4f5f7';
   const sectionBg = isDark ? '#1a1a1a' : '#fff';
@@ -158,6 +282,59 @@ export default function ChatInfoScreen() {
     </TouchableOpacity>
   );
 
+  const renderGroupAvatarPlaceholder = () => {
+    const showCountBadge = groupMemberTotal > 4;
+    const avatarsToShow = groupAvatarUris.slice(0, showCountBadge ? 3 : Math.min(3, groupAvatarUris.length));
+    const positions = [
+      { left: 4, top: 14 },
+      { left: 46, top: 14 },
+      { left: 25, top: 46 },
+    ];
+
+    if (avatarsToShow.length === 0) {
+      return (
+        <View style={styles.groupAvatarFallbackLarge}>
+          <Ionicons name="people-outline" size={36} color={isDark ? '#777' : '#999'} />
+        </View>
+      );
+    }
+
+    return (
+      <View style={styles.groupCompositeAvatarLarge}>
+        {avatarsToShow.map((uri: string, index: number) => (
+          <Image
+            key={`${uri}-${index}`}
+            source={{ uri }}
+            style={[styles.groupCompositeAvatarItemLarge, positions[index] || positions[0]]}
+          />
+        ))}
+        {showCountBadge && (
+          <View style={styles.groupCompositeCountLarge}>
+            <Text style={styles.groupCompositeCountTextLarge}>{groupMemberTotal}</Text>
+          </View>
+        )}
+      </View>
+    );
+  };
+
+  const renderGroupProfileAvatar = () => {
+    if (!defaultAvatar) {
+      return renderGroupAvatarPlaceholder();
+    }
+
+    return (
+      <View style={styles.groupAvatarImageWrap}>
+        {!isGroupAvatarLoaded ? renderGroupAvatarPlaceholder() : null}
+        <Image
+          source={{ uri: defaultAvatar }}
+          style={styles.profileImage}
+          onLoadEnd={() => setIsGroupAvatarLoaded(true)}
+          onError={() => setIsGroupAvatarLoaded(false)}
+        />
+      </View>
+    );
+  };
+
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: bgColor }]} edges={['top', 'bottom']}>
       {/* Header */}
@@ -173,7 +350,7 @@ export default function ChatInfoScreen() {
         {/* Profile Section */}
         <View style={[styles.profileSection, { backgroundColor: sectionBg }]}>
           <View style={styles.profileAvatarWrapper}>
-            <Image source={{ uri: defaultAvatar }} style={styles.profileImage} />
+            {isGroupConversation ? renderGroupProfileAvatar() : <Image source={{ uri: defaultAvatar }} style={styles.profileImage} />}
             {isGroupConversation && (
               <TouchableOpacity style={[styles.avatarActionButton, { backgroundColor: sectionBg }]}>
                 <Ionicons name="camera-outline" size={18} color={textColor} />
@@ -199,7 +376,15 @@ export default function ChatInfoScreen() {
               <Text style={[styles.quickActionText, { color: textColor }]}>Tìm{'\n'}tin nhắn</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity style={styles.quickActionItem}>
+            <TouchableOpacity
+              style={styles.quickActionItem}
+              onPress={isGroupConversation
+                ? () => {
+                    if (!conversationId) return;
+                    router.push(`/(tabs)/messages/${conversationId}/add-member` as any);
+                  }
+                : undefined}
+            >
               <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
                 <Ionicons name={isGroupConversation ? 'person-add-outline' : 'person-outline'} size={22} color={textColor} />
               </View>
@@ -263,13 +448,14 @@ export default function ChatInfoScreen() {
             <View style={styles.sectionSpacing} />
 
             <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
-              {renderOption('settings-outline', 'Cài đặt nhóm', () => {
-                if (conversationId) {
-                  router.push(`/(tabs)/messages/${conversationId}/group-settings` as any);
-                }
-              })}
+              {canManageGroupSettings
+                ? renderOption('settings-outline', 'Cài đặt nhóm', () => {
+                    if (conversationId) {
+                      router.push(`/(tabs)/messages/${conversationId}/group-settings` as any);
+                    }
+                  })
+                : null}
               {renderOption('people-outline', `Xem thành viên (${memberCount})`, () => {})}
-              {renderOption('person-add-outline', 'Duyệt thành viên', () => {})}
               {renderOption('link-outline', 'Link nhóm', () => {}, false, undefined, groupLink, false)}
               {renderOption('albums-outline', 'Mục hiển thị', () => {}, false, undefined, 'Ưu tiên')}
               {renderOption('eye-off-outline', 'Ẩn trò chuyện', undefined, false, <Switch value={isHidden} onValueChange={setIsHidden} />)}
@@ -283,7 +469,15 @@ export default function ChatInfoScreen() {
               {renderOption('warning-outline', 'Báo xấu', () => {})}
               {renderOption('pie-chart-outline', 'Dung lượng trò chuyện', () => {})}
               {renderOption('trash-outline', 'Xóa lịch sử trò chuyện', handleDeleteConversation, true)}
-              {renderOption('log-out-outline', 'Rời nhóm', () => {}, true)}
+              {renderOption(
+                'log-out-outline',
+                'Rời nhóm',
+                isLeavingGroup ? undefined : handleLeaveGroup,
+                true,
+                isLeavingGroup ? <ActivityIndicator size="small" color="#ff3b30" /> : undefined,
+                undefined,
+                !isLeavingGroup
+              )}
             </View>
           </>
         ) : (
@@ -418,10 +612,58 @@ const styles = StyleSheet.create({
     position: 'relative',
     marginBottom: 12,
   },
+  groupAvatarImageWrap: {
+    width: 90,
+    height: 90,
+    borderRadius: 45,
+    overflow: 'hidden',
+  },
   profileImage: {
     width: 90,
     height: 90,
     borderRadius: 45,
+  },
+  groupAvatarFallbackLarge: {
+    width: 90,
+    height: 90,
+    borderRadius: 45,
+    backgroundColor: 'transparent',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  groupCompositeAvatarLarge: {
+    width: 90,
+    height: 90,
+    borderRadius: 45,
+    position: 'relative',
+    backgroundColor: 'transparent',
+  },
+  groupCompositeAvatarItemLarge: {
+    position: 'absolute',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 2,
+    borderColor: '#fff',
+    backgroundColor: 'transparent',
+  },
+  groupCompositeCountLarge: {
+    position: 'absolute',
+    right: 4,
+    bottom: 4,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: '#8f99a6',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: '#fff',
+  },
+  groupCompositeCountTextLarge: {
+    color: '#fff',
+    fontSize: 11,
+    fontWeight: '700',
   },
   avatarActionButton: {
     position: 'absolute',
