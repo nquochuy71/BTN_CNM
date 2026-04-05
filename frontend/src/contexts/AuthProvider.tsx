@@ -30,7 +30,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             if (storeUser && storeToken) {
                 setLoading(false);
                 // If on login page with valid session, redirect to home
-                if (pathname === CLIENT_PATH.LOGIN || pathname === "/auth/signin") {
+                if (pathname === CLIENT_PATH.LOGIN || pathname === "/auth/register") {
                     router.replace(CLIENT_PATH.HOME);
                 }
                 return;
@@ -56,7 +56,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                             gender: data.payload.gender,
                         });
                     }
-                    if (pathname === CLIENT_PATH.LOGIN || pathname === "/auth/signin") {
+                    if (pathname === CLIENT_PATH.LOGIN || pathname === "/auth/register") {
                         router.replace(CLIENT_PATH.HOME);
                     }
                 } else {

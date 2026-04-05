@@ -100,6 +100,15 @@ class AccountService {
     );
     return response.data.data;
   }
+
+  // Search users by keyword (phone, username, etc.)
+  async searchUsers(query: string, limit: number = 20): Promise<import("@/types/account").SearchUserType[]> {
+    const response = await axios.get<APIResponse<import("@/types/account").SearchUserType[]>>(
+      `/${PREFIX}/search`,
+      { params: { q: query, limit } }
+    );
+    return response.data.data;
+  }
 }
 
 export const accountService = new AccountService();

@@ -77,6 +77,62 @@ class AuthService {
     );
     return response.data;
   }
+
+  // ==================== VERIFY EMAIL ====================
+
+  async sendVerifyEmailOtp(email: string) {
+    const response = await axios.post("/auth/verify-email/send-otp", { email });
+    return response.data;
+  }
+
+  async verifyEmailOtp(email: string, otp: string) {
+    const response = await axios.post("/auth/verify-email/confirm", { email, otp });
+    return response.data;
+  }
+
+  // ==================== CHANGE PASSWORD (MFA) ====================
+
+  async changePasswordVerifyOld(oldPassword: string) {
+    const response = await axios.post("/auth/change-password/verify-old", { oldPassword });
+    return response.data;
+  }
+
+  async changePasswordVerifyOtp(otp: string) {
+    const response = await axios.post("/auth/change-password/verify-otp", { otp });
+    return response.data;
+  }
+
+  async changePasswordReset(resetToken: string, newPassword: string, confirmPassword: string) {
+    const response = await axios.post("/auth/change-password/reset", {
+      resetToken,
+      newPassword,
+      confirmPassword,
+    });
+    return response.data;
+  }
+
+  // ==================== FORGOT PASSWORD ====================
+
+  async forgotPasswordSendOtp(email: string) {
+    const response = await axios.post("/auth/forgot-password/send-otp", { email });
+    return response.data;
+  }
+
+  async forgotPasswordVerifyOtp(email: string, otp: string) {
+    const response = await axios.post("/auth/forgot-password/verify-otp", { email, otp });
+    return response.data;
+  }
+
+  async forgotPasswordReset(email: string, otp: string, newPassword: string, confirmPassword: string) {
+    const response = await axios.post("/auth/forgot-password/reset", {
+      email,
+      otp,
+      newPassword,
+      confirmPassword,
+    });
+    return response.data;
+  }
 }
 
 export const authService = new AuthService();
+

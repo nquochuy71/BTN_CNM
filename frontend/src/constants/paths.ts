@@ -27,8 +27,10 @@ export const CLIENT_PATH = {
 
   // Auth
   LOGIN: "/auth/login",
-  REGISTER: "/auth/signin",
+  REGISTER: "/auth/register",
   FORGOT_PASSWORD: "/auth/forgot-password",
+  CHANGE_PASSWORD: "/auth/change-password",
+  VERIFY_EMAIL: "/auth/verify-email",
   RESET_PASSWORD: "/auth/reset-password",
 
   // Main

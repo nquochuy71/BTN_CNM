@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   Box,
@@ -50,17 +50,14 @@ export default function LoginPage() {
         setQrUuid(res.data.uuid);
         setQrStatus("PENDING");
       } else {
-        console.error("No UUID in response", res);
         setQrStatus("ERROR");
       }
-    } catch (err) {
-      console.error("Failed to generate QR", err);
+    } catch {
       setQrStatus("ERROR");
     }
   }, []);
 
   const handleLoginSuccess = useCallback(async (data: LoginResponseData) => {
-    // Save cookies via Next.js API route (sessionId is httpOnly)
     await fetch("/api/auth/session", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -78,11 +75,18 @@ export default function LoginPage() {
       gender: data.payload?.gender,
       email: data.payload?.email,
       avatar: data.payload?.avatar,
+      emailVerified: data.payload?.emailVerified ?? false,
     };
 
     setAccessToken(data.access_token);
     setSessionId(data.sessionId);
     setUser(userData);
+
+    if (!data.payload?.emailVerified) {
+      toast.info("Vui lòng xác thực email để tiếp tục sử dụng.");
+      router.push(CLIENT_PATH.VERIFY_EMAIL);
+      return;
+    }
 
     toast.success(`Xin chào ${data.payload?.fullname}! Đăng nhập thành công!`);
     router.push(CLIENT_PATH.HOME);
@@ -90,7 +94,6 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (activeTab !== 0 || !qrUuid || (qrStatus !== "PENDING" && qrStatus !== "SCANNED")) return;
-
     pollingRef.current = setInterval(async () => {
       try {
         const res = await authService.getQRStatus(qrUuid);
@@ -98,9 +101,7 @@ export default function LoginPage() {
           clearInterval(pollingRef.current!);
           setQrStatus("CONFIRMED");
           const loginRes = await authService.loginByQR(qrUuid);
-          if (loginRes.data) {
-            handleLoginSuccess(loginRes.data);
-          }
+          if (loginRes.data) handleLoginSuccess(loginRes.data);
         } else if (res.data?.status === "SCANNED" && res.data?.secureUuid) {
           clearInterval(pollingRef.current!);
           setQrUuid(res.data.secureUuid);
@@ -110,299 +111,198 @@ export default function LoginPage() {
           clearInterval(pollingRef.current!);
           setQrStatus("EXPIRED");
         }
-      } catch {
-        // ignore polling errors
-      }
+      } catch { /* ignore */ }
     }, 2000);
-
-    return () => {
-      if (pollingRef.current) clearInterval(pollingRef.current);
-    };
+    return () => { if (pollingRef.current) clearInterval(pollingRef.current); };
   }, [activeTab, qrUuid, qrStatus, handleLoginSuccess]);
 
   useEffect(() => {
-    if (activeTab === 0) {
-      generateQR();
-    }
-    return () => {
-      if (pollingRef.current) clearInterval(pollingRef.current);
-    };
+    if (activeTab === 0) generateQR();
+    return () => { if (pollingRef.current) clearInterval(pollingRef.current); };
   }, [activeTab, generateQR]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-
-    if (!identifier || !password) {
-      toast.error("Vui lòng nhập đầy đủ thông tin");
-      return;
-    }
-
+    if (!identifier || !password) { toast.error("Vui lòng nhập đầy đủ thông tin"); return; }
     setLoading(true);
     try {
       const response = await authService.login({ phone: identifier, password });
-      if (response.data) {
-        handleLoginSuccess(response.data);
-      }
-    } catch {
-      toast.error("Đăng nhập thất bại. Vui lòng kiểm tra lại thông tin.");
-    } finally {
-      setLoading(false);
+      if (response.data) handleLoginSuccess(response.data);
+    } catch { toast.error("Đăng nhập thất bại. Vui lòng kiểm tra lại thông tin."); }
+    finally { setLoading(false); }
+  };
+
+  /* ─── clean inputs ─── */
+  const inputSx = {
+    "& .MuiOutlinedInput-root": {
+      bgcolor: "#f9fafb",
+      borderRadius: "10px",
+      transition: "all 0.2s ease-in-out",
+      "& fieldset": { borderColor: "#d1d5db" },
+      "&:hover fieldset": { borderColor: "#9ca3af" },
+      "&.Mui-focused fieldset": { borderColor: "#0068FF", borderWidth: "1.5px" },
+      "&.Mui-focused": { bgcolor: "#ffffff", boxShadow: "0 0 0 4px rgba(0,104,255,0.08)" }
+    },
+    "& .MuiInputBase-input": {
+      py: 1.5,
+      fontSize: "15px",
+      color: "#111827",
+      fontWeight: 500,
+      "&::placeholder": { color: "#6b7280", opacity: 1 }
     }
   };
 
-  const inputSx = {
-    "& .MuiOutlinedInput-root": {
-      borderRadius: "10px",
-      bgcolor: "#f5f7fa",
-      "& fieldset": { borderColor: "transparent" },
-      "&:hover fieldset": { borderColor: "#c8d6e5" },
-      "&.Mui-focused fieldset": { borderColor: "#0068FF", borderWidth: "1.5px" },
-      "&.Mui-focused": { bgcolor: "#fff" },
-    },
-    "& .MuiInputBase-input": {
-      py: 1.5, px: 1.75, fontSize: "14px",
-      "&::placeholder": { color: "#9ca3af", opacity: 1 },
-    },
-  };
-
   return (
-    <Box
-      sx={{
-        minHeight: "100vh",
-        background: "linear-gradient(160deg, #e8f0fe 0%, #f0f4f8 40%, #e2e8f0 100%)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: 2,
-      }}
-    >
-      <Box
-        sx={{
-          width: "100%",
-          maxWidth: 420,
-          background: "white",
-          borderRadius: "16px",
-          boxShadow: "0 4px 24px rgba(0,0,0,0.08)",
-          overflow: "hidden",
-        }}
-      >
-        {/* Header */}
-        <Box
-          sx={{
-            background: "linear-gradient(135deg, #0068FF 0%, #0052cc 100%)",
-            py: 3.5,
-            px: 4,
-            textAlign: "center",
-          }}
-        >
-          <Typography
-            sx={{
-              fontSize: "38px",
-              fontWeight: 800,
-              color: "white",
-              fontFamily: "'Helvetica Neue', Arial, sans-serif",
-              letterSpacing: "-1px",
-            }}
-          >
-            Zalo
+    <Box sx={{ width: "100%", flex: 1, display: "flex", flexDirection: "column" }}>
+      {/* Container to restrict max width and center horizontally properly inside flex container */}
+      <Box sx={{ width: "100%", maxWidth: 450, mx: "auto", flex: 1, display: "flex", flexDirection: "column" }}>
+        
+        {/* Header Tab Layout */}
+        <Box sx={{ px: 4, pt: 5, pb: 2, textAlign: "center" }}>
+          <Typography sx={{ fontSize: 24, fontWeight: 700, mb: 1, color: "#111827" }}>
+            Đăng nhập Zalo
           </Typography>
-          <Typography sx={{ fontSize: "14px", color: "rgba(255,255,255,0.9)", mt: 0.5, fontWeight: 500 }}>
-            Đăng nhập tài khoản Zalo
-          </Typography>
-          <Typography sx={{ fontSize: "12px", color: "rgba(255,255,255,0.6)", mt: 0.3 }}>
-            để kết nối với ứng dụng Zalo Web
+          <Typography sx={{ fontSize: 14, color: "#6b7280" }}>
+            Kết nối với bạn bè và người thân
           </Typography>
         </Box>
 
-        {/* Tabs */}
         <Tabs
           value={activeTab}
           onChange={(_, val) => setActiveTab(val)}
           variant="fullWidth"
           sx={{
-            borderBottom: "1px solid #f0f0f0",
+            mx: 4,
+            borderBottom: "1px solid #e5e7eb",
             "& .MuiTab-root": {
-              textTransform: "none",
-              fontSize: "13px",
-              fontWeight: 600,
-              color: "#9ca3af",
-              py: 1.5,
-              "&.Mui-selected": { color: "#0068FF" },
+              textTransform: "none", fontSize: 14, fontWeight: 600,
+              color: "#6b7280", transition: "all 0.2s"
             },
-            "& .MuiTabs-indicator": {
-              backgroundColor: "#0068FF",
-              height: 2.5,
-              borderRadius: "2px 2px 0 0",
-            },
+            "& .Mui-selected": { color: "#0068ff" },
+            "& .MuiTabs-indicator": { backgroundColor: "#0068ff", height: 2, borderRadius: "2px 2px 0 0" }
           }}
         >
-          <Tab icon={<QrCode2 sx={{ fontSize: 18 }} />} iconPosition="start" label="VỚI MÃ QR" />
-          <Tab icon={<PhoneAndroid sx={{ fontSize: 18 }} />} iconPosition="start" label="VỚI TÀI KHOẢN" />
+          <Tab icon={<QrCode2 sx={{ fontSize: 20 }} />} iconPosition="start" label="Với mã QR" />
+          <Tab icon={<PhoneAndroid sx={{ fontSize: 20 }} />} iconPosition="start" label="Với mật khẩu" />
         </Tabs>
 
-        {/* Tab Content */}
-        <Box sx={{ p: 4, minHeight: 300 }}>
+        {/* Tab content area */}
+        <Box sx={{ flex: 1, px: 4, py: 4 }}>
           {activeTab === 0 && (
-            <Stack spacing={2.5} alignItems="center">
-              <Box
-                sx={{
-                  width: 200,
-                  height: 200,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  border: "2px solid #e5e7eb",
-                  borderRadius: "16px",
-                  position: "relative",
-                  overflow: "hidden",
-                  bgcolor: "#fafbfc",
-                }}
-              >
-                {qrStatus === "LOADING" && <CircularProgress size={30} sx={{ color: "#0068FF" }} />}
+            <Stack spacing={3} alignItems="center">
+              <Box sx={{
+                width: 220, height: 220,
+                display: "flex", alignItems: "center", justifyContent: "center",
+                border: "1px solid #e5e7eb", borderRadius: "16px",
+                position: "relative", bgcolor: "#fff",
+                boxShadow: "0 4px 20px rgba(0,0,0,0.04)"
+              }}>
+                {qrStatus === "LOADING" && <CircularProgress size={30} sx={{ color: "#0068ff" }} />}
                 {qrStatus === "PENDING" && qrUuid && (
-                  <QRCodeSVG
-                    value={`zalo-qr-login:${qrUuid}`}
-                    size={180}
-                    level="M"
-                    includeMargin={false}
-                  />
+                  <QRCodeSVG value={`zalo-qr-login:${qrUuid}`} size={190} level="M" />
                 )}
                 {qrStatus === "SCANNED" && qrUuid && (
-                  <QRCodeSVG
-                    value={`zalo-qr-secure:${qrUuid}`}
-                    size={180}
-                    level="M"
-                    includeMargin={false}
-                  />
+                  <QRCodeSVG value={`zalo-qr-secure:${qrUuid}`} size={190} level="M" opacity={0.3} />
                 )}
                 {qrStatus === "EXPIRED" && (
-                  <Stack alignItems="center" spacing={1}>
-                    <Typography sx={{ fontSize: "13px", color: "#9ca3af" }}>Mã QR đã hết hạn</Typography>
-                    <Button size="small" variant="outlined" onClick={generateQR} sx={{ borderRadius: 2, textTransform: "none", fontSize: 12 }}>
-                      Tạo lại
+                  <Stack alignItems="center" spacing={1.5}>
+                    <Typography sx={{ fontSize: 13, color: "#6b7280" }}>Mã QR hết hạn</Typography>
+                    <Button variant="outlined" size="small" onClick={generateQR} sx={{ textTransform: "none", borderRadius: 8 }}>
+                      Tạo mã mới
                     </Button>
                   </Stack>
                 )}
                 {qrStatus === "CONFIRMED" && (
-                  <Stack alignItems="center" spacing={1}>
-                    <CircularProgress size={24} sx={{ color: "#0068FF" }} />
-                    <Typography sx={{ fontSize: "13px", color: "#0068FF" }}>Đang đăng nhập...</Typography>
+                  <Stack alignItems="center" spacing={1.5}>
+                    <CircularProgress size={24} sx={{ color: "#0068ff" }} />
+                    <Typography sx={{ fontSize: 13, color: "#0068ff", fontWeight: 500 }}>Đang đăng nhập...</Typography>
                   </Stack>
                 )}
                 {qrStatus === "ERROR" && (
-                  <Stack alignItems="center" spacing={1}>
-                    <Typography sx={{ fontSize: "13px", color: "#ef4444" }}>Lỗi kết nối</Typography>
-                    <Button size="small" variant="outlined" color="error" onClick={generateQR} sx={{ borderRadius: 2, textTransform: "none", fontSize: 12 }}>
+                  <Stack alignItems="center" spacing={1.5}>
+                    <Typography sx={{ fontSize: 13, color: "#ef4444" }}>Lỗi kết nối</Typography>
+                    <Button variant="outlined" color="error" size="small" onClick={generateQR} sx={{ textTransform: "none", borderRadius: 8 }}>
                       Thử lại
                     </Button>
                   </Stack>
                 )}
               </Box>
 
-              <Typography sx={{ fontSize: "14px", fontWeight: 600, color: "#1e293b", textAlign: "center" }}>
-                Quét mã để đăng nhập
-              </Typography>
-              <Stack spacing={0.5} sx={{ textAlign: "center" }}>
-                <Typography sx={{ fontSize: "13px", color: "#64748b" }}>
-                  1. Mở ứng dụng <b>Zalo</b> trên điện thoại
+              <Stack alignItems="center" spacing={1}>
+                <Typography sx={{ fontSize: 15, fontWeight: 600, color: "#111827" }}>
+                  Sử dụng ứng dụng Zalo để quét mã QR
                 </Typography>
-                <Typography sx={{ fontSize: "13px", color: "#64748b" }}>
-                  2. Chọn <b>Quét QR</b> và quét mã ở trên
-                </Typography>
-                <Typography sx={{ fontSize: "13px", color: "#64748b" }}>
-                  3. Xác nhận đăng nhập trên điện thoại
+                <Typography sx={{ fontSize: 13, color: "#6b7280", textAlign: "center" }}>
+                  Mở ứng dụng Zalo trên điện thoại của bạn<br />Chọn biểu tượng Quét QR
                 </Typography>
               </Stack>
             </Stack>
           )}
 
           {activeTab === 1 && (
-            <form onSubmit={handleLogin}>
+            <form onSubmit={handleLogin} style={{ width: "100%" }}>
               <Stack spacing={2.5}>
                 <TextField
-                  placeholder="Số điện thoại hoặc username"
+                  placeholder="Số điện thoại"
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
-                  fullWidth
-                  variant="outlined"
-                  size="small"
-                  disabled={loading}
+                  fullWidth variant="outlined" disabled={loading}
                   sx={inputSx}
                 />
-
                 <TextField
                   type={showPassword ? "text" : "password"}
                   placeholder="Mật khẩu"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  fullWidth
-                  variant="outlined"
-                  size="small"
-                  disabled={loading}
+                  fullWidth variant="outlined" disabled={loading}
                   InputProps={{
                     endAdornment: (
                       <InputAdornment position="end">
-                        <IconButton
-                          onClick={() => setShowPassword(!showPassword)}
-                          edge="end"
-                          size="small"
-                          sx={{ color: "#9ca3af" }}
-                        >
-                          {showPassword ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}
+                        <IconButton onClick={() => setShowPassword(!showPassword)} edge="end" size="small">
+                          {showPassword ? <VisibilityOff sx={{ fontSize: 20 }} /> : <Visibility sx={{ fontSize: 20 }} />}
                         </IconButton>
                       </InputAdornment>
                     ),
                   }}
                   sx={inputSx}
                 />
-
-                <Button
-                  type="submit"
-                  variant="contained"
-                  fullWidth
-                  disabled={loading || !identifier || !password}
-                  sx={{
-                    py: 1.4,
-                    fontSize: "14px",
-                    fontWeight: 600,
-                    textTransform: "none",
-                    borderRadius: "10px",
-                    bgcolor: "#0068FF",
-                    boxShadow: "none",
-                    "&:hover": { bgcolor: "#0052cc", boxShadow: "0 2px 8px rgba(0,104,255,0.3)" },
-                    "&:disabled": { bgcolor: "#e2e8f0", color: "#94a3b8" },
-                  }}
-                >
-                  {loading ? <CircularProgress size={20} sx={{ color: "white" }} /> : "Đăng nhập"}
-                </Button>
-
-                <Box sx={{ textAlign: "center" }}>
-                  <Link href={CLIENT_PATH.FORGOT_PASSWORD || "#"} style={{ color: "#0068FF", textDecoration: "none", fontSize: "13px" }}>
-                    Quên mật khẩu?
+                
+                <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
+                  <Link href={CLIENT_PATH.FORGOT_PASSWORD} style={{ textDecoration: "none" }}>
+                    <Typography sx={{ fontSize: 14, color: "#0068ff", fontWeight: 500 }}>
+                      Quên mật khẩu?
+                    </Typography>
                   </Link>
                 </Box>
+
+                <Button
+                  type="submit" variant="contained" fullWidth
+                  disabled={loading || !identifier || !password}
+                  sx={{
+                    py: 1.5, fontSize: 15, fontWeight: 600, textTransform: "none", borderRadius: "10px",
+                    bgcolor: "#0068ff",
+                    boxShadow: "0 4px 12px rgba(0,104,255,0.2)",
+                    "&:hover": { bgcolor: "#0052cc", boxShadow: "0 6px 16px rgba(0,104,255,0.3)" },
+                    "&:disabled": { bgcolor: "#e2e8f0", color: "#64748b" }
+                  }}
+                >
+                  {loading ? <CircularProgress size={24} sx={{ color: "white" }} /> : "Đăng nhập với Mật khẩu"}
+                </Button>
               </Stack>
             </form>
           )}
         </Box>
-
-        {/* Footer */}
-        <Box
-          sx={{
-            borderTop: "1px solid #f0f0f0",
-            py: 2.5,
-            px: 4,
-            textAlign: "center",
-            background: "#fafbfc",
-          }}
-        >
-          <Typography sx={{ fontSize: "13px", color: "#475569" }}>
+        
+        {/* Footer Area - Always at the bottom of the form container */}
+        <Box sx={{ mt: "auto", py: 3, borderTop: "1px solid #f3f4f6", textAlign: "center", bgcolor: "#f9fafb" }}>
+          <Typography sx={{ fontSize: 14, color: "#6b7280" }}>
             Chưa có tài khoản?{" "}
-            <Link href={CLIENT_PATH.REGISTER} style={{ color: "#0068FF", textDecoration: "none", fontWeight: 600 }}>
+            <Link href={CLIENT_PATH.REGISTER} style={{ color: "#0068ff", textDecoration: "none", fontWeight: 600 }}>
               Đăng ký ngay
             </Link>
           </Typography>
         </Box>
+
       </Box>
     </Box>
   );

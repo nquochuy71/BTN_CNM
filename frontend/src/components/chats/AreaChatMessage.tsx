@@ -25,6 +25,9 @@ import {
 } from "@mui/material";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import AccessTimeIcon from "@mui/icons-material/AccessTime";
+import DoneAllIcon from "@mui/icons-material/DoneAll";
+import DoneIcon from "@mui/icons-material/Done";
+import ScheduleIcon from "@mui/icons-material/Schedule";
 import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutline";
 import EditIcon from "@mui/icons-material/Edit";
 import DeleteIcon from "@mui/icons-material/Delete";
@@ -356,7 +359,7 @@ function JoinGroupCard({ link }: { link: string }) {
                 <Box sx={{ width: 56, height: 56, borderRadius: '50%', bgcolor: 'rgba(255,255,255,0.25)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                     <GroupsIcon sx={{ color: 'white', fontSize: 32 }} />
                 </Box>
-                <Box sx={{ minWidth: 0 }}>
+                <Box sx={{ minWidth: 2 }}>
                     <Typography fontSize={16} fontWeight={700} color="white" sx={{ wordBreak: 'break-word', lineHeight: 1.3 }}>Nhóm</Typography>
                     <Typography fontSize={13} color="rgba(255,255,255,0.85)" sx={{ mt: 0.5 }}>Bấm vào đây để tham gia nhóm</Typography>
                 </Box>
@@ -489,6 +492,9 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         fetchPreviousPage,
         hasPreviousPage,
         isFetchingPreviousPage,
+        fetchNextPage,
+        hasNextPage,
+        isFetchingNextPage,
         isLoading
     } = useChatByConversationId(selectedConversation._id);
 
@@ -649,14 +655,28 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         return messages;
     }, [pages]);
 
-    // Calculate firstItemIndex based on total older messages
+    // Find the absolute last message sent by the current user to display their read/delivered status
+    const lastOwnMessageId = useMemo(() => {
+        if (!allMessages || allMessages.length === 0) return null;
+        for (let i = allMessages.length - 1; i >= 0; i--) {
+            const m = allMessages[i];
+            const sId = typeof m.senderId === 'object' ? (m.senderId as any)?._id : m.senderId;
+            if (sId?.toString() === userId) return m._id;
+        }
+        return null;
+    }, [allMessages, userId]);    // Calculate firstItemIndex for Virtuoso's prepended items support
+    // When pages are prepended (older messages), firstItemIndex decreases
     const firstItemIndex = useMemo(() => {
-        if (!pages || pages.length <= 1) return 10000;
-        const totalOlderMessages = pages
-            .slice(0, -1)
+        if (!chatData?.pageParams || chatData.pageParams.length <= 1) return 10000;
+        // Find the index of the initial page (pageParam === undefined)
+        const initialPageIdx = chatData.pageParams.findIndex(p => p === undefined);
+        if (initialPageIdx <= 0) return 10000;
+        // Count messages in all prepended pages (before initial page)
+        const totalPrepended = chatData.pages
+            .slice(0, initialPageIdx)
             .reduce((sum, page) => sum + page.data.length, 0);
-        return 10000 - totalOlderMessages;
-    }, [pages]);
+        return 10000 - totalPrepended;
+    }, [chatData?.pages, chatData?.pageParams]);
 
     // Scroll to bottom after initial data loads (ensures poll and latest messages are visible)
     const hasScrolledRef = useRef(false);
@@ -700,6 +720,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
             }
 
             // Replace the query data with centered messages
+            // Include hasMoreAfter so bi-directional pagination works
             const aroundPage: MessagesResponse = {
                 data: result.data,
                 pagination: {
@@ -707,6 +728,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                     limit: result.data.length,
                     total: result.pagination.total,
                     hasMore: result.pagination.hasMoreBefore,
+                    hasMoreAfter: result.pagination.hasMoreAfter,
                 },
             };
 
@@ -714,7 +736,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                 [QUERY_KEYS.CHATS, selectedConversation._id],
                 {
                     pages: [aroundPage],
-                    pageParams: [result.data[0]?._id],
+                    pageParams: [undefined], // initial page param
                 }
             );
 
@@ -1014,15 +1036,14 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
             // Only add if message belongs to this conversation
             if (msg.conversationId?.toString() !== selectedConversation._id) return;
 
-            // Mark conversation as read immediately when receiving new message in active conversation
-            socketChat.emit("conversation:markRead", { conversationId: selectedConversation._id });
-
             queryClient.setQueryData<InfiniteData<MessagesResponse>>(
                 [QUERY_KEYS.CHATS, selectedConversation._id],
                 (oldData) => {
                     if (!oldData) {
+                        // Mark conversation as read since user is actively viewing the empty/fresh chat
+                        socketChat.emit("conversation:markRead", { conversationId: selectedConversation._id });
                         return {
-                            pages: [{ data: [msg], pagination: { page: 1, limit: 15, total: 1, hasMore: false } }],
+                            pages: [{ data: [msg], pagination: { page: 1, limit: 15, total: 1, hasMore: false, hasMoreAfter: false } }],
                             pageParams: [undefined],
                         };
                     }
@@ -1032,6 +1053,17 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                         page.data.some(m => m._id === msg._id)
                     );
                     if (messageExists) return oldData;
+
+                    const lastPage = oldData.pages[oldData.pages.length - 1];
+                    // If we are currently deep in history (hasMoreAfter is true),
+                    // appending a real-time message will break the forward pagination cursor.
+                    // We simply ignore it here. It will be loaded when the user scrubs to bottom.
+                    if (lastPage.pagination && lastPage.pagination.hasMoreAfter) {
+                        return oldData;
+                    }
+
+                    // Mark conversation as read because user is viewing the latest messages
+                    socketChat.emit("conversation:markRead", { conversationId: selectedConversation._id });
 
                     // If this is our own message, remove matching optimistic (temp_*) message
                     const isSelf = msg.senderId?.toString() === userId;
@@ -1211,6 +1243,66 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         };
         socketChat.on("mention:new", handleMentionNotification);
 
+        // Handle message read status updated (someone read our messages)
+        const handleReadStatusUpdated = (data: {
+            conversationId: string;
+            readByUserId: string;
+            lastReadMessageId?: string;
+        }) => {
+            if (data.conversationId !== selectedConversation._id) return;
+            // Update all own messages from SENT/DELIVERED → READ
+            queryClient.setQueryData<InfiniteData<MessagesResponse>>(
+                [QUERY_KEYS.CHATS, selectedConversation._id],
+                (oldData) => {
+                    if (!oldData) return oldData;
+                    return {
+                        ...oldData,
+                        pages: oldData.pages.map((page) => ({
+                            ...page,
+                            data: page.data.map((msg) => {
+                                const sId = typeof msg.senderId === 'object' ? (msg.senderId as any)?._id : msg.senderId;
+                                if (sId?.toString() === userId && ((msg as any).status === 'SENT' || (msg as any).status === 'DELIVERED')) {
+                                    return { ...msg, status: 'READ' } as any;
+                                }
+                                return msg;
+                            }),
+                        })),
+                    };
+                }
+            );
+        };
+        socketChat.on("message:read:updated", handleReadStatusUpdated);
+
+        // Handle individual message status update (DELIVERED/READ)
+        const handleMessageStatusUpdated = (data: {
+            messageId: string;
+            conversationId: string;
+            status: string;
+        }) => {
+            if (data.conversationId !== selectedConversation._id) return;
+            queryClient.setQueryData<InfiniteData<MessagesResponse>>(
+                [QUERY_KEYS.CHATS, selectedConversation._id],
+                (oldData) => {
+                    if (!oldData) return oldData;
+                    return {
+                        ...oldData,
+                        pages: oldData.pages.map((page) => ({
+                            ...page,
+                            data: page.data.map((msg) =>
+                                msg._id === data.messageId
+                                    ? { ...msg, status: data.status } as any
+                                    : msg
+                            ),
+                        })),
+                    };
+                }
+            );
+        };
+        socketChat.on("message:status:updated", handleMessageStatusUpdated);
+
+        // Mark messages as read when opening conversation
+        chatService.markAsRead(selectedConversation._id).catch(() => { /* silent */ });
+
         return () => {
             socketChat.off("message:new", handleNewMessage);
             socketChat.off("message:reacted", handleMessageReacted);
@@ -1224,15 +1316,24 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
             socketChat.off("message:unpinned", handleMessageUnpinned);
             socketChat.off("poll:updated", handlePollUpdated);
             socketChat.off("mention:new", handleMentionNotification);
+            socketChat.off("message:read:updated", handleReadStatusUpdated);
+            socketChat.off("message:status:updated", handleMessageStatusUpdated);
         };
     }, [socketChat, selectedConversation._id, queryClient, handleMessageReacted, handleMessageEdited, userId]);
 
-    // Load more messages when scrolling to top
+    // Load more messages when scrolling to top (older messages)
     const handleStartReached = useCallback(() => {
         if (hasPreviousPage && !isFetchingPreviousPage) {
             fetchPreviousPage();
         }
     }, [hasPreviousPage, isFetchingPreviousPage, fetchPreviousPage]);
+
+    // Load more messages when scrolling to bottom (newer messages - after search jump)
+    const handleEndReached = useCallback(() => {
+        if (hasNextPage && !isFetchingNextPage) {
+            fetchNextPage();
+        }
+    }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
 
     const handleSendMessage = () => {
         // Check if only admin can chat is enabled for groups
@@ -1246,7 +1347,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
             }
         }
 
-        const addOptimisticMessage = (content: string) => {
+        const addOptimisticMessage = (content: string, replyToMsg?: MessageResponse | null) => {
             const tempMsg: MessageResponse = {
                 _id: `temp_${Date.now()}`,
                 conversationId: selectedConversation._id,
@@ -1254,6 +1355,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                 type: 'TEXT',
                 content,
                 createdAt: new Date(),
+                ...(replyToMsg ? { replyTo: replyToMsg } : {}),
             };
             queryClient.setQueryData<InfiniteData<MessagesResponse>>(
                 [QUERY_KEYS.CHATS, selectedConversation._id],
@@ -1290,7 +1392,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                     content: richTextContent,
                     replyTo: currentReplyMsg?._id,
                 };
-                addOptimisticMessage(richTextContent);
+                addOptimisticMessage(richTextContent, currentReplyMsg);
                 socketChat.emit("message", payload);
                 setRichTextContent("");
                 setReplyMsg(null);
@@ -1308,7 +1410,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                 content: encodedContent,
                 replyTo: currentReplyMsg?._id,
             };
-            addOptimisticMessage(encodedContent);
+            addOptimisticMessage(encodedContent, currentReplyMsg);
             socketChat.emit("message", payload);
             setNewMessage("");
             setReplyMsg(null);
@@ -1665,6 +1767,23 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         return null;
     };
 
+    // Footer component showing loading when fetching newer messages (after search jump)
+    const Footer = () => {
+        if (isFetchingNextPage) {
+            return (
+                <Box sx={{ display: 'flex', justifyContent: 'center', py: 2 }}>
+                    <CircularProgress size={24} />
+                </Box>
+            );
+        }
+        return null;
+    };
+
+    // Return to latest messages (reset to normal pagination)
+    const handleReturnToLatest = useCallback(() => {
+        queryClient.resetQueries({ queryKey: [QUERY_KEYS.CHATS, selectedConversation._id] });
+    }, [queryClient, selectedConversation._id]);
+
 
     return (
         <Box sx={{ display: "flex", height: "100vh", flex: 1 }}>
@@ -1930,7 +2049,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                 sx: {
                                     borderRadius: 2,
                                     boxShadow: '0 2px 12px rgba(0,0,0,0.15)',
-                                    minWidth: 120,
+                                    minWidth: 220,
                                 }
                             }}
                         >
@@ -1976,13 +2095,15 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                 data={allMessages}
                                 firstItemIndex={firstItemIndex}
                                 initialTopMostItemIndex={allMessages.length - 1}
-                                followOutput="smooth"
-                                alignToBottom
+                                followOutput={hasNextPage ? false : "smooth"}
+                                alignToBottom={!hasNextPage}
                                 overscan={100}
                                 increaseViewportBy={{ top: 200, bottom: 200 }}
                                 startReached={handleStartReached}
+                                endReached={handleEndReached}
                                 components={{
                                     Header,
+                                    Footer,
                                 }}
                                 itemContent={(index, message) => {
                                     const actualIndex = index - firstItemIndex;
@@ -2153,7 +2274,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                 <Box
                                                     sx={{
                                                         maxWidth: 380,
-                                                        minWidth: 300,
+                                                        minWidth: 200,
                                                         bgcolor: "white",
                                                         borderRadius: 3,
                                                         border: "1px solid #e4e6eb",
@@ -2389,12 +2510,14 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                 display: "flex",
                                                 justifyContent: isOwn ? "flex-end" : "flex-start",
                                                 alignItems: "flex-end",
+                                                mx: highlightedMessageId === message._id ? 2 : 0,
+                                                my: highlightedMessageId === message._id ? 1 : 0,
                                                 px: 2,
-                                                pt: showAvatar ? 0.75 : 0.15,
-                                                pb: message.emotions && message.emotions.length > 0 ? 3 : 0.15,
+                                                pt: (showAvatar ? 0.75 : 0.15) + (highlightedMessageId === message._id ? 1 : 0),
+                                                pb: (message.emotions && message.emotions.length > 0 ? 3 : 0.15) + (highlightedMessageId === message._id ? 1 : 0),
                                                 gap: 1,
-                                                transition: 'background-color 0.3s ease',
-                                                bgcolor: highlightedMessageId === message._id ? 'rgba(0, 104, 255, 0.12)' : 'transparent',
+                                                transition: 'all 0.3s ease',
+                                                bgcolor: highlightedMessageId === message._id ? 'rgba(0, 104, 255, 0.15)' : 'transparent',
                                                 borderRadius: 2,
                                             }}
                                         >
@@ -2446,7 +2569,14 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                     alignItems: isOwn ? "flex-end" : "flex-start",
                                                 }}
                                             >
-                                                <Box sx={{ position: 'relative', display: 'flex', flexDirection: isOwn ? 'row' : 'row-reverse', alignItems: 'flex-start', gap: 0.5, maxWidth: '100%' }}>
+                                                <Box sx={{
+                                                    position: 'relative',
+                                                    display: 'flex',
+                                                    flexDirection: isOwn ? 'row' : 'row-reverse',
+                                                    alignItems: 'center',
+                                                    gap: 0.5,
+                                                    maxWidth: '100%',
+                                                }}>
                                                     {/* 3-Action box - show on hover */}
                                                     {!message.isRecalled && (
                                                         <Box
@@ -2480,66 +2610,18 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                             </IconButton>
                                                         </Box>
                                                     )}
-                                                    {message.emotions && message.emotions.length > 0 && (
-                                                        <Box
-                                                            onClick={() => handleOpenReactionDetail(message)}
-                                                            sx={{
-                                                                position: 'absolute',
-                                                                bottom: -16,
-                                                                [isOwn ? 'right' : 'left']: 8,
-                                                                display: 'flex',
-                                                                alignItems: 'center',
-                                                                bgcolor: 'white',
-                                                                borderRadius: 3,
-                                                                px: 0.5,
-                                                                py: 0.25,
-                                                                boxShadow: '0 1px 3px rgba(0,0,0,0.12)',
-                                                                cursor: 'pointer',
-                                                                zIndex: 1,
-                                                                '&:hover': { boxShadow: '0 2px 6px rgba(0,0,0,0.2)' },
-                                                            }}
-                                                        >
-                                                            {/* Stacked emoji icons */}
-                                                            <Box sx={{ display: 'flex', position: 'relative', height: 18 }}>
-                                                                {Object.keys(
-                                                                    message.emotions.reduce((acc, e) => {
-                                                                        acc[e.emotionType] = true;
-                                                                        return acc;
-                                                                    }, {} as Record<string, boolean>)
-                                                                ).slice(0, 3).map((type, index) => (
-                                                                    <Box
-                                                                        key={type}
-                                                                        sx={{
-                                                                            position: index === 0 ? 'relative' : 'absolute',
-                                                                            left: index === 0 ? 0 : index * 10,
-                                                                            fontSize: 14,
-                                                                            zIndex: 3 - index,
-                                                                            bgcolor: 'white',
-                                                                            borderRadius: '50%',
-                                                                            lineHeight: 1,
-                                                                        }}
-                                                                    >
-                                                                        {EMOJI_MAP[type as EmotionType] || type}
-                                                                    </Box>
-                                                                ))}
-                                                            </Box>
-                                                            {message.emotions.length > 0 && (
-                                                                <Typography sx={{ fontSize: 11, color: '#65676b', fontWeight: 500, ml: 0.5 }}>
-                                                                    {message.emotions.length}
-                                                                </Typography>
-                                                            )}
 
-                                                        </Box>
-                                                    )}
                                                     {/* Message content */}
                                                     <Box
                                                         sx={{
+                                                            position: 'relative',
                                                             display: 'flex',
                                                             flexDirection: 'column',
                                                             alignItems: isOwn ? 'flex-end' : 'flex-start',
                                                             justifyContent: 'flex-start',
-                                                            minWidth: 0,
+                                                            minWidth: 2,
                                                             maxWidth: '100%',
+                                                            pb: (message.emotions && message.emotions.length > 0) ? '10px' : 0,
                                                         }}
                                                     >
                                                         {/* Sender name for GROUP messages (not own message) */}
@@ -2560,43 +2642,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                 </Typography>
                                                             );
                                                         })()}
-                                                        {/* Reply-to preview */}
-                                                        {message.replyTo && typeof message.replyTo === 'object' && (message.replyTo.content !== undefined || message.replyTo.type) && (
-                                                            <Box
-                                                                sx={{
-                                                                    bgcolor: isOwn ? 'rgba(0,104,255,0.08)' : '#f0f2f5',
-                                                                    borderRadius: '12px 12px 4px 4px',
-                                                                    px: 1.5,
-                                                                    py: 0.75,
-                                                                    mb: -0.25,
-                                                                    borderLeft: '3px solid #0068ff',
-                                                                    maxWidth: '100%',
-                                                                    width: 'fit-content',
-                                                                    minWidth: 120,
-                                                                    cursor: 'pointer',
-                                                                }}
-                                                            >
-                                                                <Typography fontSize={11} color="#0068ff" fontWeight={600} noWrap>
-                                                                    {(() => {
-                                                                        const reply = message.replyTo;
-                                                                        const replySenderId = typeof reply.senderId === 'object' ? reply.senderId?._id : reply.senderId;
-                                                                        if (replySenderId?.toString() === userId) return 'Chính mình';
-                                                                        const sender = selectedConversation.participants?.find(p => p.user._id === replySenderId?.toString());
-                                                                        return sender ? `${sender.user.firstName || ''} ${sender.user.lastName || ''}`.trim() || sender.user.username : 'Ai đó';
-                                                                    })()}
-                                                                </Typography>
-                                                                <Typography fontSize={11} color="#65676b" noWrap>
-                                                                    {(() => {
-                                                                        const reply = message.replyTo;
-                                                                        if (reply.type === 'IMAGE') return '📷 Hình ảnh';
-                                                                        if (reply.type === 'VIDEO') return '🎬 Video';
-                                                                        if (reply.type === 'FILE') return '📎 File';
-                                                                        if (reply.type === 'POLL') return '📊 Bình chọn';
-                                                                        return (reply.content || '').replace(/<[^>]*>/g, '').slice(0, 60);
-                                                                    })()}
-                                                                </Typography>
-                                                            </Box>
-                                                        )}
+                                                        {/* Reply-to preview moved inside the message Paper for unified design */}
                                                         {message.type === 'EMOJI' ? (
                                                             // EMOJI type - display emoji only, no bubble
                                                             <Box
@@ -2887,7 +2933,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                             </Box>
 
                                                                             {/* File Info */}
-                                                                            <Box sx={{ flex: 1, minWidth: 0 }}>
+                                                                            <Box sx={{ flex: 1, minWidth: 2 }}>
                                                                                 <Typography
                                                                                     fontSize={14}
                                                                                     fontWeight={600}
@@ -2998,7 +3044,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                             >
                                                                                 <GroupsIcon sx={{ color: 'white', fontSize: 32 }} />
                                                                             </Box>
-                                                                            <Box sx={{ minWidth: 0 }}>
+                                                                            <Box sx={{ minWidth: 2 }}>
                                                                                 <Typography
                                                                                     fontSize={16}
                                                                                     fontWeight={700}
@@ -3071,6 +3117,69 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                     maxWidth: "100%",
                                                                 }}
                                                             >
+                                                                {/* Reply-to preview inside message bubble */}
+                                                                {message.replyTo && typeof message.replyTo === 'object' && (message.replyTo.content !== undefined || message.replyTo.type) && (
+                                                                    <Box
+                                                                        sx={{
+                                                                            bgcolor: "rgba(0, 0, 0, 0.05)",
+                                                                            borderRadius: '8px',
+                                                                            mb: 0.75,
+                                                                            cursor: 'pointer',
+                                                                            position: 'relative',
+                                                                            overflow: 'hidden',
+                                                                            display: 'flex',
+                                                                            flexDirection: 'row',
+                                                                            alignItems: 'stretch',
+                                                                            '&:hover': { bgcolor: "rgba(0, 0, 0, 0.08)" }
+                                                                        }}
+                                                                        onClick={(e) => {
+                                                                            e.stopPropagation();
+                                                                            const replyId = typeof message.replyTo === 'object' ? (message.replyTo as any)._id : null;
+                                                                            if (replyId) {
+                                                                                handleSearchMessageClick(replyId);
+                                                                            }
+                                                                        }}
+                                                                    >
+                                                                        {/* Blue left accent bar */}
+                                                                        <Box sx={{
+                                                                            width: 2,
+                                                                            minWidth: 2,
+                                                                            flexShrink: 0,
+                                                                            bgcolor: '#0068ff',
+                                                                        }} />
+                                                                        <Box sx={{ flex: 1, minWidth: 0, pl: 1, pr: 1.5, py: 0.75 }}>
+                                                                            <Typography
+                                                                                fontSize={12}
+                                                                                fontWeight={700}
+                                                                                noWrap
+                                                                                sx={{ color: '#0068ff', lineHeight: 1.3 }}
+                                                                            >
+                                                                                Trả lời {(() => {
+                                                                                    const reply = message.replyTo;
+                                                                                    const replySenderId = typeof reply.senderId === 'object' ? reply.senderId?._id : reply.senderId;
+                                                                                    if (replySenderId?.toString() === userId) return 'chính mình';
+                                                                                    const sender = selectedConversation.participants?.find(p => p.user._id === replySenderId?.toString());
+                                                                                    return sender ? `${sender.user.firstName || ''} ${sender.user.lastName || ''}`.trim() || sender.user.username : 'Ai đó';
+                                                                                })()}
+                                                                            </Typography>
+                                                                            <Typography
+                                                                                fontSize={13}
+                                                                                noWrap
+                                                                                sx={{ color: 'inherit', opacity: 0.8, lineHeight: 1.4, mt: 0.25, maxWidth: 240 }}
+                                                                            >
+                                                                                {(() => {
+                                                                                    const reply = message.replyTo;
+                                                                                    if (reply.type === 'IMAGE') return '📷 Hình ảnh';
+                                                                                    if (reply.type === 'VIDEO') return '🎬 Video';
+                                                                                    if (reply.type === 'FILE') return '📎 File';
+                                                                                    if (reply.type === 'POLL') return '📊 Bình chọn';
+                                                                                    return (reply.content || '').replace(/<[^>]*>/g, '').slice(0, 80);
+                                                                                })()}
+                                                                            </Typography>
+                                                                        </Box>
+                                                                    </Box>
+                                                                )}
+
                                                                 {message.content.includes('<') && message.content.includes('>') ? (
                                                                     <Box
                                                                         sx={{
@@ -3125,29 +3234,133 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                 )}
                                                             </Paper>
                                                         )}
-                                                        <Typography
-                                                            variant="caption"
-                                                            sx={{
-                                                                color: '#7589a3',
-                                                                fontSize: 11,
-                                                                display: 'block',
-                                                                textAlign: isOwn ? 'right' : 'left',
-                                                                width: "100%",
-                                                                mt: 0.5,
-                                                                px: 0.5,
-                                                            }}
-                                                        >
-                                                            {formatTime(message.createdAt)}
-                                                            {message.isEdited && ' · Đã chỉnh sửa'}
-                                                        </Typography>
+                                                        {/* Reaction emoji badge - Zalo style overlay */}
+                                                        {message.emotions && message.emotions.length > 0 && (
+                                                            <Box
+                                                                onClick={() => handleOpenReactionDetail(message)}
+                                                                sx={{
+                                                                    position: 'absolute',
+                                                                    bottom: 0,
+                                                                    [isOwn ? 'right' : 'left']: 8,
+                                                                    display: 'flex',
+                                                                    alignItems: 'center',
+                                                                    bgcolor: 'white',
+                                                                    borderRadius: 10,
+                                                                    px: 0.5,
+                                                                    py: 0.25,
+                                                                    boxShadow: '0 1px 4px rgba(0,0,0,0.12)',
+                                                                    cursor: 'pointer',
+                                                                    zIndex: 2,
+                                                                    transition: 'box-shadow 0.15s',
+                                                                    '&:hover': { boxShadow: '0 2px 8px rgba(0,0,0,0.18)' },
+                                                                }}
+                                                            >
+                                                                <Box sx={{ display: 'flex', gap: '1px' }}>
+                                                                    {Object.keys(
+                                                                        message.emotions.reduce((acc, e) => {
+                                                                            acc[e.emotionType] = true;
+                                                                            return acc;
+                                                                        }, {} as Record<string, boolean>)
+                                                                    ).slice(0, 3).map((type) => (
+                                                                        <Box
+                                                                            key={type}
+                                                                            sx={{
+                                                                                fontSize: 13,
+                                                                                lineHeight: 1,
+                                                                            }}
+                                                                        >
+                                                                            {EMOJI_MAP[type as EmotionType] || type}
+                                                                        </Box>
+                                                                    ))}
+                                                                </Box>
+                                                                {message.emotions.length > 1 && (
+                                                                    <Typography sx={{ fontSize: 11, color: '#65676b', fontWeight: 500, ml: 0.25 }}>
+                                                                        {message.emotions.length}
+                                                                    </Typography>
+                                                                )}
+                                                            </Box>
+                                                        )}
                                                     </Box>
-
                                                 </Box>
+
+                                                <Box
+                                                    sx={{
+                                                        display: 'flex',
+                                                        alignItems: 'center',
+                                                        justifyContent: isOwn ? 'flex-end' : 'flex-start',
+                                                        gap: 0.5,
+                                                        width: '100%',
+                                                        mt: 0.5,
+                                                        px: 0.5,
+                                                    }}
+                                                >
+                                                    <Typography
+                                                        variant="caption"
+                                                        sx={{
+                                                            color: '#7589a3',
+                                                            fontSize: 11,
+                                                            lineHeight: 1,
+                                                        }}
+                                                    >
+                                                        {formatTime(message.createdAt)}
+                                                        {message.isEdited && ' · Đã chỉnh sửa'}
+                                                    </Typography>
+                                                    {isOwn && message._id === lastOwnMessageId && (
+                                                        (() => {
+                                                            const status = (message as any).status || 'SENT';
+                                                            if (status === 'READ') {
+                                                                return <DoneAllIcon sx={{ fontSize: 14, color: '#0068ff' }} />;
+                                                            } else if (status === 'DELIVERED') {
+                                                                return <DoneAllIcon sx={{ fontSize: 14, color: '#7589a3' }} />;
+                                                            } else if (status === 'SENT') {
+                                                                return <DoneIcon sx={{ fontSize: 14, color: '#7589a3' }} />;
+                                                            } else {
+                                                                return <ScheduleIcon sx={{ fontSize: 12, color: '#aaa' }} />;
+                                                            }
+                                                        })()
+                                                    )}
+                                                </Box>
+
                                             </Box>
                                         </Box>
                                     );
                                 }}
                             />
+                            {/* Return to latest messages button (shown after search jump) */}
+                            {hasNextPage && (
+                                <Box
+                                    sx={{
+                                        position: 'absolute',
+                                        bottom: 16,
+                                        left: '50%',
+                                        transform: 'translateX(-50%)',
+                                        zIndex: 10,
+                                    }}
+                                >
+                                    <Button
+                                        variant="contained"
+                                        size="small"
+                                        onClick={handleReturnToLatest}
+                                        sx={{
+                                            bgcolor: '#0068ff',
+                                            color: 'white',
+                                            borderRadius: 20,
+                                            textTransform: 'none',
+                                            fontSize: 13,
+                                            fontWeight: 600,
+                                            px: 2.5,
+                                            py: 0.75,
+                                            boxShadow: '0 2px 12px rgba(0,104,255,0.3)',
+                                            '&:hover': {
+                                                bgcolor: '#0054cc',
+                                                boxShadow: '0 4px 16px rgba(0,104,255,0.4)',
+                                            },
+                                        }}
+                                    >
+                                        ↓ Quay lại tin nhắn mới nhất
+                                    </Button>
+                                </Box>
+                            )}
                         </>
                     )}
                 </Box>
@@ -3482,21 +3695,28 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                             </Box>
                         )}
 
-                        {/* Reply preview bar */}
+                        {/* Reply preview bar - Zalo style */}
                         {replyMsg && !editingMessageId && (
                             <Box sx={{
                                 display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'space-between',
-                                bgcolor: '#f0f2f5',
-                                borderRadius: 2,
-                                px: 2,
-                                py: 1,
+                                alignItems: 'stretch',
+                                bgcolor: '#eaedf0',
+                                borderRadius: '8px',
                                 mb: 1,
-                                borderLeft: '3px solid #0068ff',
+                                overflow: 'hidden',
+                                width: 'fit-content',
+                                minWidth: 200,
+                                maxWidth: '100%',
                             }}>
-                                <Box sx={{ flex: 1, minWidth: 0 }}>
-                                    <Typography fontSize={12} color="#0068ff" fontWeight={600}>
+                                {/* Blue left accent bar */}
+                                <Box sx={{
+                                    width: 2,
+                                    minWidth: 2,
+                                    flexShrink: 0,
+                                    bgcolor: '#0068ff',
+                                }} />
+                                <Box sx={{ flex: 1, minWidth: 2, pl: 1, pr: 1.5, py: 0.75 }}>
+                                    <Typography fontSize={12} color="#0068ff" fontWeight={700} lineHeight={1.3}>
                                         Trả lời {(() => {
                                             const senderId = typeof replyMsg.senderId === 'object' ? replyMsg.senderId._id : replyMsg.senderId;
                                             if (senderId === userId) return 'chính mình';
@@ -3504,11 +3724,11 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                             return sender ? `${sender.user.firstName || ''} ${sender.user.lastName || ''}`.trim() || sender.user.username : '';
                                         })()}
                                     </Typography>
-                                    <Typography fontSize={12} color="#65676b" noWrap>
+                                    <Typography fontSize={13} color="#65676b" noWrap lineHeight={1.4} sx={{ mt: 0.25 }}>
                                         {replyMsg.type === 'IMAGE' ? '📷 Hình ảnh' : replyMsg.type === 'VIDEO' ? '🎬 Video' : replyMsg.type === 'FILE' ? '📎 File' : replyMsg.type === 'POLL' ? '📊 Bình chọn' : (replyMsg.content?.replace(/<[^>]*>/g, '').slice(0, 80) || '')}
                                     </Typography>
                                 </Box>
-                                <IconButton size="small" onClick={handleCancelReply}>
+                                <IconButton size="small" onClick={handleCancelReply} sx={{ alignSelf: 'center', mr: 0.5 }}>
                                     <CloseIcon sx={{ fontSize: 16, color: '#5b6b7a' }} />
                                 </IconButton>
                             </Box>
@@ -4064,7 +4284,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                 PaperProps={{
                     sx: {
                         borderRadius: 3,
-                        minWidth: 400,
+                        minWidth: 200,
                     }
                 }}
             >
@@ -4106,7 +4326,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                 PaperProps={{
                     sx: {
                         borderRadius: 3,
-                        minWidth: 400,
+                        minWidth: 200,
                     }
                 }}
             >

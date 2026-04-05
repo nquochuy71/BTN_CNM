@@ -101,7 +101,39 @@ export class AuthController {
     return this.authService.decodeToken(token, type);
   }
 
-  // ==================== QR LOGIN ====================
+  // ==================== CHANGE PASSWORD (MFA) ====================
+
+  // Step 1: Xác thực mật khẩu cũ → gửi OTP qua email
+  @Post('/change-password/verify-old')
+  async changePasswordVerifyOld(
+    @Body() body: { oldPassword: string },
+    @UserInfo() user: any
+  ) {
+    return this.authService.changePasswordVerifyOld(user._id.toString(), body.oldPassword);
+  }
+
+  // Step 2: Xác thực OTP → trả về resetToken tạm thời
+  @Post('/change-password/verify-otp')
+  async changePasswordVerifyOtp(
+    @Body() body: { otp: string },
+    @UserInfo() user: any
+  ) {
+    return this.authService.changePasswordVerifyOtp(user._id.toString(), body.otp);
+  }
+
+  // Step 3: Đặt mật khẩu mới (cần resetToken)
+  @Post('/change-password/reset')
+  async changePasswordReset(
+    @Body() body: { resetToken: string; newPassword: string; confirmPassword: string },
+    @UserInfo() user: any
+  ) {
+    return this.authService.changePasswordExecute(
+      user._id.toString(),
+      body.resetToken,
+      body.newPassword,
+      body.confirmPassword
+    );
+  }
 
   @Public()
   @Get('/qr/generate')

@@ -15,5 +15,6 @@ export interface LoginResponseData {
     avatar?: string;
     email?: string;
     phone?: string;
+    emailVerified?: boolean;
   };
 }

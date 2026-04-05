@@ -1,5 +1,7 @@
 "use client";
 import React, { useState } from "react";
+import { useRouter } from "next/navigation";
+import { CLIENT_PATH } from "@/constants/paths";
 import {
     Dialog,
     DialogContent,
@@ -24,6 +26,7 @@ import PaletteIcon from "@mui/icons-material/Palette";
 import NotificationsIcon from "@mui/icons-material/Notifications";
 import ChatIcon from "@mui/icons-material/Chat";
 import TuneIcon from "@mui/icons-material/Tune";
+import VpnKeyIcon from "@mui/icons-material/VpnKey";
 
 type SettingsTab =
     | "general"
@@ -50,6 +53,7 @@ interface SettingsDialogProps {
 }
 
 export default function SettingsDialog({ open, onClose }: SettingsDialogProps) {
+    const router = useRouter();
     const [activeTab, setActiveTab] = useState<SettingsTab>("general");
 
     // Local settings state (frontend only, no backend yet)
@@ -134,6 +138,27 @@ export default function SettingsDialog({ open, onClose }: SettingsDialogProps) {
                             <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                                 <Typography fontSize={14}>Hiển thị trạng thái &quot;Đã xem&quot;</Typography>
                                 <Switch size="small" defaultChecked />
+                            </Box>
+                        </Box>
+
+                        <Divider sx={{ my: 3 }} />
+
+                        <Typography fontSize={16} fontWeight={600} color="#050505" mb={2}>
+                            Bảo mật tài khoản
+                        </Typography>
+                        <Box sx={{ bgcolor: "#f5f6f8", borderRadius: 2, p: 2 }}>
+                            <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                                <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+                                    <VpnKeyIcon sx={{ fontSize: 20, color: "#65676b" }} />
+                                    <Box>
+                                        <Typography fontSize={14}>Đổi mật khẩu</Typography>
+                                        <Typography fontSize={12} color="#65676b">Xác thực 2 bước qua Email OTP</Typography>
+                                    </Box>
+                                </Box>
+                                <IconButton size="small" onClick={() => { onClose(); router.push(CLIENT_PATH.CHANGE_PASSWORD); }}
+                                    sx={{ bgcolor: "#e7f3ff", "&:hover": { bgcolor: "#dbeafe" } }}>
+                                    <VpnKeyIcon sx={{ fontSize: 18, color: "#1877f2" }} />
+                                </IconButton>
                             </Box>
                         </Box>
                     </Box>

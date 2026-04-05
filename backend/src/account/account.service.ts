@@ -118,7 +118,7 @@ export class AccountService {
       const keyword = search.trim();
       const searchRegex = new RegExp(keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
       filter.$or = [
-        { phone: searchRegex },
+        { phone: keyword },
         { firstName: searchRegex },
         { lastName: searchRegex },
         { username: searchRegex },
@@ -164,12 +164,12 @@ export class AccountService {
           { lastName: searchRegex },
           { username: searchRegex },
           { email: searchRegex },
-          { phone: searchRegex },
+          { phone: keyword },
         ],
         isDeleted: false,
         isActive: true,
       })
-      .select('_id firstName lastName username avatar isActive')
+      .select('_id firstName lastName username avatar isActive phone')
       .limit(limit)
       .lean();
 

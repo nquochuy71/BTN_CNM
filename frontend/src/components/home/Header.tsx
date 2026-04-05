@@ -27,6 +27,7 @@ import { useRouter } from 'next/navigation';
 import AvatarMenu from '../AvatarMenu';
 import ChatPopup from '@/components/chats/ChatPopup';
 import NotificationPopup from '@/components/NotificationPopup';
+import HeaderSearchBox from '@/components/home/HeaderSearchBox';
 import { usePathname } from 'next/navigation';
 import { useSocket } from '@/contexts/SocketContext';
 import { useQueryClient } from '@tanstack/react-query';
@@ -363,36 +364,7 @@ export default function Header() {
                             </Link>
                         )}
 
-                        <Link href={CLIENT_PATH.SEARCH} style={{ textDecoration: 'none' }}>
-                            <Box
-                                sx={{
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: { xs: 'center', sm: 'flex-start' },
-                                    bgcolor: searchBg,
-                                    borderRadius: '50px',
-                                    px: { xs: 0, sm: 2 },
-                                    height: 40,
-                                    width: { xs: 40, sm: 'auto' },
-                                    minWidth: { sm: 240 },
-                                    cursor: 'pointer',
-                                    '&:hover': { bgcolor: searchHoverBg },
-                                    transition: 'all 0.2s'
-                                }}
-                            >
-                                <SearchIcon sx={{ color: 'text.secondary', mr: { xs: 0, sm: 1 } }} />
-                                <Typography
-                                    sx={{
-                                        color: 'text.secondary',
-                                        fontSize: 14,
-                                        display: { xs: 'none', sm: 'block' },
-                                        whiteSpace: 'nowrap'
-                                    }}
-                                >
-                                    Tìm kiếm trên Zalo
-                                </Typography>
-                            </Box>
-                        </Link>
+                        <HeaderSearchBox />
                     </Box>
 
                     {/* Center Section - Navigation */}

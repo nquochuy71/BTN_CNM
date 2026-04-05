@@ -125,6 +125,12 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
       this.server.to(data.friendId.toString()).emit('friend:sent', sentForFriendId);
       this.server.to(data.friendId.toString()).emit('friend:received', receivedForFriendId);
 
+      const latestSenderInfo = receivedForFriendId.find((u: any) => u._id.toString() === data.userId.toString()) || null;
+      this.server.to(data.friendId.toString()).emit('friend:new_request', {
+        message: `${latestSenderInfo ? (latestSenderInfo.firstName + ' ' + latestSenderInfo.lastName) : 'Ai đó'} đã gửi cho bạn một lời mời kết bạn`,
+        sender: latestSenderInfo
+      });
+
       this.logger.log(`🟢 [DEBUG] Events emitted to rooms: ${data.userId} and ${data.friendId}`);
 
       return { success: true };
@@ -228,6 +234,12 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
       this.server.to(data.friendId.toString()).emit('friend:sent', sentForFriendId);
       this.server.to(data.friendId.toString()).emit('friend:received', receivedForFriendId);
       this.server.to(data.friendId.toString()).emit('friend:friends', friendsForFriendId);
+
+      const latestSenderInfo = friendsForFriendId.find((u: any) => u._id.toString() === data.userId.toString()) || null;
+      this.server.to(data.friendId.toString()).emit('friend:request_accepted', {
+        message: `${latestSenderInfo ? (latestSenderInfo.firstName + ' ' + latestSenderInfo.lastName) : 'Ai đó'} đã chấp nhận lời mời kết bạn của bạn`,
+        sender: latestSenderInfo
+      });
 
       return { success: true };
     } catch (err: any) {
