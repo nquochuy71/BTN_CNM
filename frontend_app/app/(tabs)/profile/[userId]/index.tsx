@@ -45,6 +45,28 @@ const NATURE_COVER_IMAGES = [
   'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=1200&h=600&fit=crop',
 ];
 
+const AVATAR_PLACEHOLDER_PATTERNS = [
+  /ui-avatars\.com/i,
+  /api\.dicebear\.com/i,
+  /images\.unsplash\.com\/photo-1535713875002-d1d0cf377fde/i,
+  /images\.unsplash\.com\/photo-1527980965255-d3b416303d12/i,
+  /images\.unsplash\.com\/photo-1545996124-0501ebae84d0/i,
+];
+
+const resolveAvatarUrl = (value: unknown) => {
+  if (typeof value !== 'string') {
+    return '';
+  }
+
+  const normalized = value.trim();
+  if (!normalized || normalized === 'null' || normalized === 'undefined') {
+    return '';
+  }
+
+  const isPlaceholder = AVATAR_PLACEHOLDER_PATTERNS.some((pattern) => pattern.test(normalized));
+  return isPlaceholder ? '' : normalized;
+};
+
 const pickNatureCover = (seedValue: unknown) => {
   const seed = String(seedValue || 'nature-default');
   let hash = 0;
@@ -72,6 +94,23 @@ const getStatNumber = (...values: unknown[]) => {
   }
 
   return 0;
+};
+
+const getInitialsFromName = (fullName?: string) => {
+  const tokens = (fullName || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+
+  if (tokens.length >= 2) {
+    return `${tokens[0][0]}${tokens[tokens.length - 1][0]}`.toUpperCase();
+  }
+
+  if (tokens.length === 1) {
+    return tokens[0].slice(0, 2).toUpperCase();
+  }
+
+  return 'U';
 };
 
 export default function OtherProfileScreen() {
@@ -137,10 +176,7 @@ export default function OtherProfileScreen() {
 
   const username = profileUser?.username ? `@${profileUser.username}` : '@unknown';
   const bio = profileUser?.bio;
-  const avatar =
-    typeof profileUser?.avatar === 'string' && profileUser.avatar.trim()
-      ? profileUser.avatar.trim()
-      : '';
+  const avatar = resolveAvatarUrl(profileUser?.avatar);
   const hasAvatar = !!avatar;
   const fallbackCover = useMemo(
     () => pickNatureCover(profileUser?._id || targetUserId || profileUser?.username || displayName),
@@ -162,9 +198,8 @@ export default function OtherProfileScreen() {
       return initials;
     }
 
-    const fallback = profileUser?.username?.trim() || profileUser?.fullname?.trim() || 'U';
-    return fallback.slice(0, 2).toUpperCase();
-  }, [profileUser?.firstName, profileUser?.fullname, profileUser?.lastName, profileUser?.username]);
+    return getInitialsFromName(profileUser?.fullname);
+  }, [profileUser?.firstName, profileUser?.fullname, profileUser?.lastName]);
 
   const followersCount = getStatNumber(
     profileUser?.followersCount,
