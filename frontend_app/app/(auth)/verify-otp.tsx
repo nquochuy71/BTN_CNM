@@ -1,9 +1,9 @@
-import React, { useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
-  SafeAreaView,
+  Alert,
   TouchableOpacity,
   TextInput,
   KeyboardAvoidingView,
@@ -11,114 +11,302 @@ import {
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { useColorScheme } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import authService from '../../src/services/authService';
+
+type OtpMode = 'verify-email' | 'forgot-password';
 
 export default function VerifyOTPScreen() {
   const router = useRouter();
-  const { email } = useLocalSearchParams();
-  const colorScheme = useColorScheme();
-  const isDark = colorScheme === 'dark';
+  const params = useLocalSearchParams();
+  const emailParam = Array.isArray(params.email) ? params.email[0] : params.email;
+  const modeParam = Array.isArray(params.mode) ? params.mode[0] : params.mode;
+
+  const email = (emailParam || '').trim();
+  const mode: OtpMode = modeParam === 'forgot-password' ? 'forgot-password' : 'verify-email';
+
   const [otp, setOtp] = useState(['', '', '', '', '', '']);
   const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [isOtpVerified, setIsOtpVerified] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const otpRefs = useRef<(TextInput | null)[]>([]);
+
+  const isForgotMode = mode === 'forgot-password';
+  const otpCode = useMemo(() => otp.join(''), [otp]);
 
   const handleOtpChange = (index: number, value: string) => {
+    const sanitized = value.replace(/\D/g, '').slice(-1);
     const newOtp = [...otp];
-    newOtp[index] = value.slice(-1);
+    newOtp[index] = sanitized;
     setOtp(newOtp);
+    if (error) {
+      setError('');
+    }
 
-    // Auto focus next input
-    if (value && index < 5) {
-      // Focus next input (handled by auto-advance in real implementation)
+    if (sanitized && index < otpRefs.current.length - 1) {
+      otpRefs.current[index + 1]?.focus();
     }
   };
 
-  const handleVerify = async () => {
-    const otpCode = otp.join('');
-    if (otpCode.length !== 6) {
-      alert('Vui lòng nhập đủ 6 chữ số');
+  const handleOtpBackspace = (index: number) => {
+    if (index > 0 && !otp[index]) {
+      otpRefs.current[index - 1]?.focus();
+    }
+  };
+
+  const handleResend = async () => {
+    if (!email) {
+      setError('Thiếu email để gửi lại OTP. Vui lòng quay lại bước trước.');
       return;
     }
 
     setIsLoading(true);
+    setError('');
+
     try {
-      // API call to verify OTP
-      await new Promise(resolve => setTimeout(resolve, 1500));
-      router.push('/(auth)/login');
+      if (isForgotMode) {
+        await authService.sendForgotPasswordOtp(email);
+      } else {
+        await authService.sendVerifyEmailOtp(email);
+      }
+
+      Alert.alert('Đã gửi lại OTP', 'Vui lòng kiểm tra hộp thư của bạn.');
+    } catch (e: any) {
+      setError(
+        e?.response?.data?.message ||
+          e?.message ||
+          'Không thể gửi lại OTP. Vui lòng thử lại.'
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleVerifyOtp = async () => {
+    if (!email) {
+      setError('Thiếu email xác thực. Vui lòng quay lại bước trước.');
+      return;
+    }
+
+    if (otpCode.length !== 6) {
+      setError('Vui lòng nhập đủ 6 chữ số OTP');
+      return;
+    }
+
+    setIsLoading(true);
+    setError('');
+
+    try {
+      if (isForgotMode) {
+        await authService.verifyForgotPasswordOtp(email, otpCode);
+        setIsOtpVerified(true);
+        Alert.alert('OTP hợp lệ', 'Bây giờ bạn có thể đặt mật khẩu mới.');
+        return;
+      }
+
+      await authService.verifyEmailOtp(email, otpCode);
+      Alert.alert('Xác thực thành công', 'Email đã được xác thực. Bạn có thể đăng nhập ngay.');
+      router.replace('/(auth)/login');
+    } catch (e: any) {
+      setError(
+        e?.response?.data?.message ||
+          e?.message ||
+          'Xác thực OTP thất bại. Vui lòng thử lại.'
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleResetPassword = async () => {
+    if (!email) {
+      setError('Thiếu email để đặt lại mật khẩu.');
+      return;
+    }
+
+    if (otpCode.length !== 6) {
+      setError('OTP không hợp lệ, vui lòng nhập lại.');
+      return;
+    }
+
+    if (!newPassword || newPassword.length < 6) {
+      setError('Mật khẩu mới cần tối thiểu 6 ký tự.');
+      return;
+    }
+
+    if (newPassword !== confirmPassword) {
+      setError('Xác nhận mật khẩu không khớp.');
+      return;
+    }
+
+    setIsLoading(true);
+    setError('');
+
+    try {
+      await authService.resetPasswordWithOtp(email, otpCode, newPassword, confirmPassword);
+      Alert.alert('Đổi mật khẩu thành công', 'Vui lòng đăng nhập lại bằng mật khẩu mới.');
+      router.replace('/(auth)/login');
+    } catch (e: any) {
+      setError(
+        e?.response?.data?.message ||
+          e?.message ||
+          'Không thể đặt lại mật khẩu. Vui lòng thử lại.'
+      );
     } finally {
       setIsLoading(false);
     }
   };
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#000' : '#fff' }]}>
+    <SafeAreaView style={styles.container}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        style={{ flex: 1 }}
+        style={styles.flex}
       >
-        {/* Header */}
         <View style={styles.header}>
           <TouchableOpacity onPress={() => router.back()}>
             <Ionicons name="chevron-back" size={28} color="#0084ff" />
           </TouchableOpacity>
-          <Text style={[styles.headerTitle, { color: isDark ? '#fff' : '#000' }]}>
-            Xác thực OTP
+          <Text style={styles.headerTitle}>
+            {isForgotMode ? 'Quên mật khẩu' : 'Xác thực email'}
           </Text>
-          <View style={{ width: 28 }} />
+          <View style={styles.placeholder} />
         </View>
 
-        {/* Content */}
         <View style={styles.content}>
           <Ionicons
             name="shield-checkmark"
             size={60}
             color="#0084ff"
-            style={{ alignSelf: 'center', marginBottom: 24 }}
+            style={styles.heroIcon}
           />
 
-          <Text style={[styles.title, { color: isDark ? '#fff' : '#000' }]}>
+          <Text style={styles.title}>
             Nhập mã xác thực
           </Text>
 
-          <Text style={[styles.description, { color: isDark ? '#ccc' : '#666' }]}>
+          <Text style={styles.description}>
             Chúng tôi đã gửi mã xác thực 6 chữ số tới {email}
           </Text>
 
-          {/* OTP Inputs */}
           <View style={styles.otpContainer}>
             {otp.map((digit, index) => (
               <TextInput
                 key={index}
-                style={[
-                  styles.otpInput,
-                  {
-                    backgroundColor: isDark ? '#1a1a1a' : '#f5f5f5',
-                    color: isDark ? '#fff' : '#000',
-                    borderColor: digit ? '#0084ff' : isDark ? '#333' : '#e5e5e5',
-                  },
-                ]}
+                ref={(ref) => {
+                  otpRefs.current[index] = ref;
+                }}
+                style={[styles.otpInput, digit ? styles.otpInputFilled : undefined]}
                 maxLength={1}
                 keyboardType="number-pad"
                 value={digit}
                 onChangeText={(value) => handleOtpChange(index, value)}
+                onKeyPress={({ nativeEvent }) => {
+                  if (nativeEvent.key === 'Backspace') {
+                    handleOtpBackspace(index);
+                  }
+                }}
                 editable={!isLoading}
               />
             ))}
           </View>
 
-          {/* Verify Button */}
-          <TouchableOpacity
-            style={[styles.button, { opacity: isLoading ? 0.6 : 1 }]}
-            onPress={handleVerify}
-            disabled={isLoading}
-          >
-            <Text style={styles.buttonText}>
-              {isLoading ? 'Đang xác thực...' : 'Xác thực'}
-            </Text>
-          </TouchableOpacity>
+          {!!error && <Text style={styles.errorText}>{error}</Text>}
 
-          {/* Resend Code */}
-          <TouchableOpacity>
-            <Text style={[styles.linkText, { color: '#0084ff' }]}>
+          {!isForgotMode && (
+            <TouchableOpacity
+              style={[styles.button, isLoading && styles.buttonDisabled]}
+              onPress={handleVerifyOtp}
+              disabled={isLoading}
+            >
+              <Text style={styles.buttonText}>
+                {isLoading ? 'Đang xác thực...' : 'Xác thực email'}
+              </Text>
+            </TouchableOpacity>
+          )}
+
+          {isForgotMode && !isOtpVerified && (
+            <TouchableOpacity
+              style={[styles.button, isLoading && styles.buttonDisabled]}
+              onPress={handleVerifyOtp}
+              disabled={isLoading}
+            >
+              <Text style={styles.buttonText}>
+                {isLoading ? 'Đang kiểm tra...' : 'Xác thực OTP'}
+              </Text>
+            </TouchableOpacity>
+          )}
+
+          {isForgotMode && isOtpVerified && (
+            <View style={styles.resetSection}>
+              <Text style={styles.resetTitle}>Đặt mật khẩu mới</Text>
+
+              <View style={styles.passwordInputContainer}>
+                <TextInput
+                  style={styles.passwordInput}
+                  placeholder="Mật khẩu mới (tối thiểu 6 ký tự)"
+                  placeholderTextColor="#999"
+                  secureTextEntry={!showNewPassword}
+                  value={newPassword}
+                  onChangeText={(text) => {
+                    setNewPassword(text);
+                    if (error) {
+                      setError('');
+                    }
+                  }}
+                  editable={!isLoading}
+                />
+                <TouchableOpacity onPress={() => setShowNewPassword((prev) => !prev)}>
+                  <Ionicons
+                    name={showNewPassword ? 'eye-off-outline' : 'eye-outline'}
+                    size={20}
+                    color="#666"
+                  />
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.passwordInputContainer}>
+                <TextInput
+                  style={styles.passwordInput}
+                  placeholder="Xác nhận mật khẩu mới"
+                  placeholderTextColor="#999"
+                  secureTextEntry={!showConfirmPassword}
+                  value={confirmPassword}
+                  onChangeText={(text) => {
+                    setConfirmPassword(text);
+                    if (error) {
+                      setError('');
+                    }
+                  }}
+                  editable={!isLoading}
+                />
+                <TouchableOpacity onPress={() => setShowConfirmPassword((prev) => !prev)}>
+                  <Ionicons
+                    name={showConfirmPassword ? 'eye-off-outline' : 'eye-outline'}
+                    size={20}
+                    color="#666"
+                  />
+                </TouchableOpacity>
+              </View>
+
+              <TouchableOpacity
+                style={[styles.button, isLoading && styles.buttonDisabled]}
+                onPress={handleResetPassword}
+                disabled={isLoading}
+              >
+                <Text style={styles.buttonText}>
+                  {isLoading ? 'Đang cập nhật...' : 'Đặt lại mật khẩu'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
+          <TouchableOpacity onPress={handleResend} disabled={isLoading}>
+            <Text style={styles.linkText}>
               Không nhận được mã? Gửi lại
             </Text>
           </TouchableOpacity>
@@ -131,6 +319,10 @@ export default function VerifyOTPScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    backgroundColor: '#fff',
+  },
+  flex: {
+    flex: 1,
   },
   header: {
     flexDirection: 'row',
@@ -139,31 +331,41 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 12,
   },
+  placeholder: {
+    width: 28,
+  },
   headerTitle: {
     fontSize: 18,
     fontWeight: '600',
+    color: '#000',
   },
   content: {
     flex: 1,
     paddingHorizontal: 24,
     justifyContent: 'center',
   },
+  heroIcon: {
+    alignSelf: 'center',
+    marginBottom: 24,
+  },
   title: {
     fontSize: 24,
     fontWeight: '700',
     marginBottom: 12,
     textAlign: 'center',
+    color: '#000',
   },
   description: {
     fontSize: 14,
     marginBottom: 32,
     textAlign: 'center',
     lineHeight: 20,
+    color: '#666',
   },
   otpContainer: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginBottom: 24,
+    marginBottom: 12,
   },
   otpInput: {
     width: '14%',
@@ -173,6 +375,18 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: '600',
     borderWidth: 2,
+    borderColor: '#e5e5e5',
+    backgroundColor: '#f5f5f5',
+    color: '#000',
+  },
+  otpInputFilled: {
+    borderColor: '#0084ff',
+  },
+  errorText: {
+    marginBottom: 12,
+    textAlign: 'center',
+    color: '#E53935',
+    fontSize: 13,
   },
   button: {
     backgroundColor: '#0084ff',
@@ -181,14 +395,41 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 16,
   },
+  buttonDisabled: {
+    opacity: 0.6,
+  },
   buttonText: {
     color: '#fff',
     fontSize: 16,
     fontWeight: '600',
   },
+  resetSection: {
+    marginTop: 8,
+  },
+  resetTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    marginBottom: 12,
+    color: '#111',
+    textAlign: 'center',
+  },
+  passwordInputContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 8,
+    backgroundColor: '#f5f5f5',
+    paddingHorizontal: 12,
+    marginBottom: 12,
+  },
+  passwordInput: {
+    flex: 1,
+    height: 48,
+    color: '#000',
+  },
   linkText: {
     fontSize: 14,
     textAlign: 'center',
     fontWeight: '500',
+    color: '#0084ff',
   },
 });
