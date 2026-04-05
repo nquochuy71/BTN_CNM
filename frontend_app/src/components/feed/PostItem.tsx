@@ -626,7 +626,13 @@ export const PostItem = React.memo(({
     if (post.userId._id === currentUser?._id) {
       router.push('/(tabs)/profile' as any);
     } else {
-      router.push(`/(tabs)/profile/${post.userId._id}` as any);
+      router.push({
+        pathname: '/(tabs)/profile/[userId]',
+        params: {
+          userId: post.userId._id,
+          from: 'feed',
+        },
+      } as any);
     }
   };
 
