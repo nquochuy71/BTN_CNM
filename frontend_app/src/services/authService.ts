@@ -7,11 +7,8 @@ class AuthService extends BaseService<any> {
         super('/auth');
     }
 
-    async login(phoneOrPayload: string | { phone: string; password: string }, passwordArg?: string): Promise<LoginResponse> {
+    async login(phone: string, password: string): Promise<LoginResponse> {
         try {
-            const phone = typeof phoneOrPayload === 'string' ? phoneOrPayload : phoneOrPayload.phone;
-            const password = typeof phoneOrPayload === 'string' ? (passwordArg || '') : phoneOrPayload.password;
-
             const response = await axiosClient.post(`${this.endpoint}/login`, {
                 phone,
                 password,

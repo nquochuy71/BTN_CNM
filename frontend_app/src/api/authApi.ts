@@ -2,14 +2,12 @@ import axiosClient from './axiosClient';
 import { LoginResponse, SignupResponse } from '../types/auth';
 
 export const authApi = {
-    login: async (username: string, password: string): Promise<LoginResponse> => {
-        const response = await axiosClient.post('/auth/login', { username, password });
-        return response.data.data;
+    login: async (phone: string, password: string): Promise<LoginResponse> => {
+        return axiosClient.post('/auth/login', { phone, password });
     },
 
-    signup: async (data: { username: string; password: string; firstName: string; lastName: string }): Promise<SignupResponse> => {
-        const response = await axiosClient.post('/auth/signup', data);
-        return response.data.data;
+    signup: async (data: { firstName: string; lastName: string; phone: string; email: string; password: string; confirmPassword: string }): Promise<SignupResponse> => {
+        return axiosClient.post('/auth/signup', data);
     },
 
     logout: async (): Promise<void> => {
@@ -17,7 +15,6 @@ export const authApi = {
     },
 
     getProfile: async (): Promise<any> => {
-        const response = await axiosClient.get('/auth/profile');
-        return response.data;
+        return axiosClient.get('/auth/profile');
     }
 };

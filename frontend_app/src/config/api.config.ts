@@ -7,7 +7,7 @@ import { Platform } from 'react-native';
 
 // ============ CONFIGURATION ============
 // Đọc IP và Port từ biến môi trường (.env), mặc định fallback
-const DEVICE_IP = process.env.EXPO_PUBLIC_DEVICE_IP || '192.168.1.179';
+const DEVICE_IP = process.env.EXPO_PUBLIC_DEVICE_IP || '192.168.2.37';
 const API_PORT = process.env.EXPO_PUBLIC_API_PORT || 8080;
 const DEV_SERVER = process.env.EXPO_PUBLIC_API_URL || `http://${DEVICE_IP}:${API_PORT}`;
 
