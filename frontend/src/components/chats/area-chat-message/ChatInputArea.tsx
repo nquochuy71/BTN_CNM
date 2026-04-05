@@ -544,32 +544,20 @@ export function ChatInputArea(props: ChatInputAreaProps) {
 
                     {/* Emoji Picker Content */}
                     {emojiPickerTab === 'EMOJI' && (
-                        <Box sx={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', bgcolor: '#f0f2f5' }}>
+                        <Box sx={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', bgcolor: '#ffffff' }}>
                             <Box
                                 sx={{
                                     flex: 1,
-                                    overflow: 'auto',
-                                    p: 1.5,
-                                    '& .emoji-mart': {
-                                        bgcolor: 'transparent',
-                                        border: 'none',
-                                    },
-                                    '& .emoji-mart-scroll': {
-                                        maxHeight: '380px',
-                                    },
-                                    '& .emoji-mart-category-label': {
-                                        fontSize: '13px',
-                                        fontWeight: 600,
-                                        color: '#111827',
-                                        padding: '8px 0',
-                                        bgcolor: 'transparent',
-                                    },
-                                    '& .emoji-mart-emoji': {
-                                        padding: '6px',
-                                        borderRadius: '8px',
-                                        '&:hover': {
-                                            bgcolor: '#e4e6eb',
-                                        },
+                                    overflow: 'hidden',
+                                    display: 'flex',
+                                    alignItems: 'stretch',
+                                    '& em-emoji-picker': {
+                                        width: '100%',
+                                        height: '100%',
+                                        '--border-radius': '0px',
+                                        '--rgb-background': '255, 255, 255',
+                                        '--font-family': 'Inter, sans-serif',
+                                        '--color-border': 'transparent',
                                     },
                                 }}
                             >
@@ -587,11 +575,12 @@ export function ChatInputArea(props: ChatInputAreaProps) {
                                     previewPosition="none"
                                     skinTonePosition="none"
                                     perLine={8}
-                                    emojiSize={36}
-                                    emojiButtonSize={44}
+                                    emojiSize={30}
+                                    emojiButtonSize={38}
                                     maxFrequentRows={0}
                                     navPosition="bottom"
                                     searchPosition="none"
+                                    style={{ width: '100%', height: '100%', border: 'none' }}
                                     set="native"
                                 />
                             </Box>
