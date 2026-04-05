@@ -47,6 +47,21 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     await this.client.del(`session:${sessionId}`);
   }
 
+  /** Lưu OTP theo key nghiệp vụ */
+  async setOtp(key: string, otp: string, ttlSeconds: number): Promise<void> {
+    await this.client.set(`otp:${key}`, otp, 'EX', ttlSeconds);
+  }
+
+  /** Lấy OTP theo key nghiệp vụ */
+  async getOtp(key: string): Promise<string | null> {
+    return this.client.get(`otp:${key}`);
+  }
+
+  /** Xóa OTP theo key nghiệp vụ */
+  async deleteOtp(key: string): Promise<void> {
+    await this.client.del(`otp:${key}`);
+  }
+
   // ==================== QR LOGIN ====================
 
   /** Tạo QR session: key = "qr:{uuid}" → value = JSON { status, userId? } */

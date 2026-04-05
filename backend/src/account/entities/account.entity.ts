@@ -15,6 +15,9 @@ export class Account {
   @Prop({ unique: true, sparse: true })
   email: string;
 
+  @Prop({ default: false })
+  emailVerified: boolean;
+
   @Prop({ unique: true, sparse: true })
   phone: string;
 

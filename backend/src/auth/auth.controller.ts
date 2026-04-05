@@ -33,6 +33,43 @@ export class AuthController {
     return this.authService.signup(signupData, response);
   }
 
+  @Public()
+  @Post('/verify-email/send-otp')
+  async sendVerifyEmailOtp(@Body() body: { email: string }) {
+    return this.authService.sendVerifyEmailOtp(body.email);
+  }
+
+  @Public()
+  @Post('/verify-email/confirm')
+  async verifyEmailOtp(@Body() body: { email: string; otp: string }) {
+    return this.authService.verifyEmailOtp(body.email, body.otp);
+  }
+
+  @Public()
+  @Post('/forgot-password/send-otp')
+  async sendForgotPasswordOtp(@Body() body: { email: string }) {
+    return this.authService.sendForgotPasswordOtp(body.email);
+  }
+
+  @Public()
+  @Post('/forgot-password/verify-otp')
+  async verifyForgotPasswordOtp(@Body() body: { email: string; otp: string }) {
+    return this.authService.verifyForgotPasswordOtp(body.email, body.otp);
+  }
+
+  @Public()
+  @Post('/forgot-password/reset')
+  async resetPasswordWithOtp(
+    @Body() body: { email: string; otp: string; newPassword: string; confirmPassword: string }
+  ) {
+    return this.authService.resetPasswordWithOtp(
+      body.email,
+      body.otp,
+      body.newPassword,
+      body.confirmPassword
+    );
+  }
+
   @Post('/logout')
   handleLogout(
     @Body() body: { sessionId?: string },
