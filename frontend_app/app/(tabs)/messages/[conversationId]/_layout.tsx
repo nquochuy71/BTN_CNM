@@ -11,6 +11,8 @@ export default function ConversationLayout() {
       <Stack.Screen name="index" />
       <Stack.Screen name="info" />
       <Stack.Screen name="group-settings" />
+      <Stack.Screen name="add-member" />
+      <Stack.Screen name="member-requests" />
     </Stack>
   );
 }

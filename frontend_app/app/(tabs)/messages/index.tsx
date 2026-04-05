@@ -9,18 +9,20 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
-  FlatList,
-  Image,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  useColorScheme,
-  View,
+    ActivityIndicator,
+    FlatList,
+    Image,
+    StyleSheet,
+    Text,
+    TouchableOpacity,
+    useColorScheme,
+    View,
 } from 'react-native';
 
 interface Participant {
   nickname?: string;
+  leftAt?: string | Date | null;
+  kickedAt?: string | Date | null;
   user: {
     _id: string;
     firstName: string;
@@ -59,6 +61,92 @@ export default function MessagesScreen() {
   // to prevent message:new from resetting unreadCount back
   const readConversationsRef = useRef<Set<string>>(new Set());
 
+  const toTimestamp = (value: any): number => {
+    if (value === null || value === undefined) return 0;
+
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        const ts = toTimestamp(item);
+        if (ts > 0) return ts;
+      }
+      return 0;
+    }
+
+    if (value instanceof Date) {
+      return value.getTime();
+    }
+
+    if (typeof value === 'number') {
+      return Number.isFinite(value) ? value : 0;
+    }
+
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      const numeric = Number(trimmed);
+
+      if (!Number.isNaN(numeric) && Number.isFinite(numeric) && /^\d+$/.test(trimmed)) {
+        return numeric;
+      }
+
+      const parsed = Date.parse(trimmed);
+      return Number.isNaN(parsed) ? 0 : parsed;
+    }
+
+    if (typeof value === 'object' && value && '$date' in value) {
+      return toTimestamp((value as any).$date);
+    }
+
+    return 0;
+  };
+
+  const getConversationActivityTimestamp = (conversation: any): number => {
+    const candidates = [
+      conversation?.lastMessage?.createdAt,
+      conversation?.lastMessageAt,
+      conversation?.updatedAt,
+      conversation?.createdAt,
+    ];
+
+    return Math.max(...candidates.map(toTimestamp), 0);
+  };
+
+  const dedupeAndSortConversations = (list: any[]): any[] => {
+    const byId = new Map<string, any>();
+
+    for (const conversation of list) {
+      const id = String(conversation?._id || '');
+      if (!id) continue;
+
+      const existing = byId.get(id);
+      if (!existing) {
+        byId.set(id, conversation);
+        continue;
+      }
+
+      const currentTs = getConversationActivityTimestamp(conversation);
+      const existingTs = getConversationActivityTimestamp(existing);
+
+      if (currentTs >= existingTs) {
+        byId.set(id, conversation);
+      }
+    }
+
+    return Array.from(byId.values()).sort((a, b) => {
+      const timeDiff = getConversationActivityTimestamp(b) - getConversationActivityTimestamp(a);
+      if (timeDiff !== 0) return timeDiff;
+      return String(b?._id || '').localeCompare(String(a?._id || ''));
+    });
+  };
+
+  const isConversationActiveForCurrentUser = (conversation: any) => {
+    const participant = conversation?.participants?.find(
+      (p: any) => String(p?.user?._id || p?.user || '') === String(user?._id || '')
+    );
+
+    if (!participant) return true;
+    return !participant.leftAt && !participant.kickedAt;
+  };
+
   const fetchConversations = async () => {
     console.log('[MessageList] fetchConversations called');
     
@@ -87,23 +175,30 @@ export default function MessagesScreen() {
         }
       }
       
-      if (cachedConversations.length > 0) {
-        console.log('[MessageList] Displaying', cachedConversations.length, 'cached conversations');
-        setConversations(cachedConversations);
+      const activeCachedConversations = dedupeAndSortConversations(
+        cachedConversations.filter(isConversationActiveForCurrentUser)
+      );
+
+      if (activeCachedConversations.length > 0) {
+        console.log('[MessageList] Displaying', activeCachedConversations.length, 'cached conversations');
+        setConversations(activeCachedConversations);
       }
       
       // 2. FETCH FROM API (in background)
       console.log('[MessageList] Fetching fresh data from API...');
       const apiConversations = await conversationService.getMyConversations();
+      const activeApiConversations = dedupeAndSortConversations(
+        (Array.isArray(apiConversations) ? apiConversations : []).filter(isConversationActiveForCurrentUser)
+      );
       
       // 4. MERGE WITH SMART LOGIC (before caching to DB)
       console.log('[MessageList] Merging with current state');
-      const mergedConversations = apiConversations.map((apiConversation: any) => {
+      const mergedConversations = activeApiConversations.map((apiConversation: any) => {
         // Ensure isGroup is always defined correctly based on type
         apiConversation.isGroup = apiConversation.type === 'GROUP';
         apiConversation.name = apiConversation.name || apiConversation.nickname || 'Nhóm mới';
 
-        const prevConversation = cachedConversations.find(c => c._id === apiConversation._id);
+        const prevConversation = activeCachedConversations.find(c => c._id === apiConversation._id);
         
         // Check cache - nếu server đã confirm unreadCount = 0 nhưng API còn trả về data cũ
         if (unreadCountCache.shouldUseCacheSync(apiConversation._id, apiConversation.unreadCount, user?._id)) {
@@ -127,12 +222,14 @@ export default function MessagesScreen() {
         return apiConversation;
       });
 
+      const preparedMergedConversations = dedupeAndSortConversations(mergedConversations);
+
       // 3. CACHE MERGED DATA TO DATABASE (after applying cache logic)
       console.log('[MessageList] Caching merged data to database...');
       try {
-          await chatDB.cacheConversations(mergedConversations);
+          await chatDB.cacheConversations(preparedMergedConversations);
 
-          const validIds = new Set(mergedConversations.map((c: any) => c._id));
+          const validIds = new Set(preparedMergedConversations.map((c: any) => c._id));
           for (const cc of cachedConversations) {
             if (!validIds.has(cc._id)) {
                await chatDB.deleteConversation(cc._id).catch(() => {});
@@ -148,7 +245,7 @@ export default function MessagesScreen() {
       
       // 5. UPDATE STATE WITH MERGED DATA
       console.log('[MessageList] Updating state with merged data');
-      setConversations(mergedConversations);
+      setConversations(preparedMergedConversations);
     } catch (error) {
       console.error('[MessageList] Failed to fetch conversations:', error);
       // If API fails but cache exists, that's ok (offline scenario)
@@ -182,8 +279,7 @@ export default function MessagesScreen() {
         console.log('[MessageList] Found conversation index:', index);
         
         if (index !== -1) {
-          const updated = [...prev];
-          const conversation = { ...updated[index] };
+          const conversation = { ...prev[index] };
           
           conversation.lastMessage = {
             content: msg.content || '',
@@ -226,8 +322,8 @@ export default function MessagesScreen() {
           console.log('[MessageList] Current unreadCount after:', conversation.unreadCount);
           console.log('[MessageList] Updated conversation:', conversation);
           
-          updated.splice(index, 1);
-          return [conversation, ...updated];
+          const remaining = prev.filter(c => c._id !== msg.conversationId);
+          return [conversation, ...remaining];
         }
         
         // NẾU INDEX === -1 (ĐOẠN CHAT MỚI HOẶC VỪA NHẮN LẠI SAU KHI XÓA)
@@ -235,14 +331,16 @@ export default function MessagesScreen() {
         setTimeout(() => {
           conversationService.getById(msg.conversationId).then(res => {
             const newConv = res?.data ? res.data : res;
-            if (newConv) {
+            if (newConv && isConversationActiveForCurrentUser(newConv)) {
               newConv.isGroup = newConv.type === 'GROUP';
               newConv.name = newConv.name || newConv.nickname || 'Nhóm mới';
               setConversations(curr => {
                 // Kiểm tra lại lần nữa để phòng duplicate
                 if (curr.some(c => c._id === newConv._id)) return curr;
-                return [newConv, ...curr];
+                return dedupeAndSortConversations([newConv, ...curr]);
               });
+            } else if (newConv?._id) {
+              chatDB.deleteConversation(newConv._id).catch(() => {});
             }
           }).catch(err => {
             console.error('[MessageList] Lỗi fetch bổ sung đoạn chat mới:', err);
@@ -335,7 +433,7 @@ export default function MessagesScreen() {
   }, []);
 
   const filteredConversations = useMemo(() => {
-    let list = conversations;
+    let list = conversations.filter(isConversationActiveForCurrentUser);
     if (selectedTab === 'unread') {
       list = list.filter(c => {
          const uc = typeof c.unreadCount === 'object' && c.unreadCount !== null
@@ -360,10 +458,16 @@ export default function MessagesScreen() {
     const otherParticipantParams = item.participants.find(p => p.user._id !== user?._id);
     const otherUser = otherParticipantParams?.user;
     const activeNickname = otherParticipantParams?.nickname;
+    const activeGroupParticipants = (item.participants || []).filter((p: any) => !p?.leftAt && !p?.kickedAt);
+    const groupMemberTotal = activeGroupParticipants.length || (item.participants || []).length;
+    const groupAvatarUris = activeGroupParticipants
+      .map((p: any, index: number) => p?.user?.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(p?.user?.firstName || `U${index + 1}`)}&background=random`)
+      .filter(Boolean);
+    const hasGroupAvatar = Boolean(item.isGroup && item.avatar && String(item.avatar).trim());
 
     const displayName = item.isGroup ? (item.name || (item as any).nickname || 'Nhóm mới') : (activeNickname || `${otherUser?.firstName} ${otherUser?.lastName}`);
     const displayAvatar = item.isGroup 
-      ? (item.avatar || 'https://ui-avatars.com/api/?name=Group&background=random')
+      ? (hasGroupAvatar ? item.avatar : undefined)
       : (otherUser?.avatar || 'https://api.dicebear.com/7.x/avataaars/svg?seed=default');
     const isOnline = !item.isGroup && otherUser?.status === 'ACTIVE';
 
@@ -400,16 +504,39 @@ export default function MessagesScreen() {
           pathname: `/(tabs)/messages/${item._id}`,
           params: {
             name: displayName,
-            avatar: displayAvatar,
-            status: isOnline ? 'ACTIVE' : 'OFFLINE'
+            avatar: item.isGroup ? (item.avatar || '') : displayAvatar,
+            status: isOnline ? 'ACTIVE' : 'OFFLINE',
+            isGroup: item.isGroup ? 'true' : 'false',
+            memberCount: item.isGroup ? String(groupMemberTotal) : undefined,
+            groupAvatars: item.isGroup ? JSON.stringify(groupAvatarUris.slice(0, 3)) : undefined,
           }
         } as any)}
       >
         <View style={styles.avatarContainer}>
+          {item.isGroup && !hasGroupAvatar ? (
+            <View style={styles.groupCompositeAvatar}>
+              {groupAvatarUris.slice(0, 3).map((uri, index) => (
+                <Image
+                  key={`${uri}-${index}`}
+                  source={{ uri }}
+                  style={[
+                    styles.groupCompositeAvatarItem,
+                    index === 0 ? { left: 0, top: 6 } : index === 1 ? { left: 20, top: 6 } : { left: 10, top: 24 },
+                  ]}
+                />
+              ))}
+              {groupMemberTotal > 4 && (
+                <View style={styles.groupCompositeCountBadge}>
+                  <Text style={styles.groupCompositeCountText}>{groupMemberTotal}</Text>
+                </View>
+              )}
+            </View>
+          ) : (
             <Image
-              source={{ uri: displayAvatar }}
+              source={{ uri: displayAvatar || 'https://api.dicebear.com/7.x/avataaars/svg?seed=default' }}
               style={styles.avatar}
             />
+          )}
           {isOnline && <View style={styles.onlineBadge} />}
           {unreadCountValue > 0 && (
             <View style={styles.unreadBadge}>
@@ -537,6 +664,40 @@ const styles = StyleSheet.create({
   conversationItem: { flexDirection: 'row', paddingHorizontal: 12, paddingVertical: 12 },
   avatarContainer: { position: 'relative', marginRight: 12 },
   avatar: { width: 56, height: 56, borderRadius: 28 },
+  groupCompositeAvatar: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    position: 'relative',
+    backgroundColor: 'transparent',
+  },
+  groupCompositeAvatarItem: {
+    position: 'absolute',
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    borderWidth: 1.5,
+    borderColor: '#fff',
+    backgroundColor: 'transparent',
+  },
+  groupCompositeCountBadge: {
+    position: 'absolute',
+    right: -2,
+    bottom: -2,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#8f99a6',
+    borderWidth: 1.5,
+    borderColor: '#fff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  groupCompositeCountText: {
+    color: '#fff',
+    fontSize: 10,
+    fontWeight: '700',
+  },
   onlineBadge: {
     position: 'absolute',
     right: 2,
