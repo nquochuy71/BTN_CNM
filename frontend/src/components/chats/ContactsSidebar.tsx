@@ -17,9 +17,10 @@ import {
     Menu,
     MenuItem,
 } from "@mui/material";
-import { RiContactsLine, RiGroupLine, RiUserAddLine, RiTeamLine } from "react-icons/ri";
-import { IoPersonAddOutline } from "react-icons/io5";
-import { HiOutlineUserGroup } from "react-icons/hi2";
+import ContactsOutlinedIcon from "@mui/icons-material/ContactsOutlined";
+import GroupsOutlinedIcon from "@mui/icons-material/GroupsOutlined";
+import PersonAddOutlinedIcon from "@mui/icons-material/PersonAddOutlined";
+import GroupAddOutlinedIcon from "@mui/icons-material/GroupAddOutlined";
 import SearchIcon from "@mui/icons-material/Search";
 import MoreHorizIcon from "@mui/icons-material/MoreHoriz";
 import GroupsIcon from "@mui/icons-material/Groups";
@@ -40,10 +41,10 @@ import CreateGroupDialog from "@/components/shared/CreateGroupDialog";
 import AddFriendDialog from "@/components/shared/AddFriendDialog";
 
 const menuItems = [
-    { id: 0, label: "Danh sách bạn bè", icon: <RiContactsLine size={20} /> },
-    { id: 1, label: "Danh sách nhóm và cộng đồng", icon: <RiGroupLine size={20} /> },
-    { id: 2, label: "Lời mời kết bạn", icon: <RiUserAddLine size={20} /> },
-    { id: 3, label: "Lời mời vào nhóm và cộng đồng", icon: <RiTeamLine size={20} /> },
+    { id: 0, label: "Danh sách bạn bè", icon: <ContactsOutlinedIcon sx={{ fontSize: 20 }} /> },
+    { id: 1, label: "Danh sách nhóm và cộng đồng", icon: <GroupsOutlinedIcon sx={{ fontSize: 20 }} /> },
+    { id: 2, label: "Lời mời kết bạn", icon: <PersonAddOutlinedIcon sx={{ fontSize: 20 }} /> },
+    { id: 3, label: "Lời mời vào nhóm và cộng đồng", icon: <GroupAddOutlinedIcon sx={{ fontSize: 20 }} /> },
 ];
 
 interface ContactsSidebarProps {
@@ -239,10 +240,10 @@ export default function ContactsSidebar({
                         />
                     </Box>
                     <IconButton size="small" onClick={() => setAddFriendOpen(true)} sx={{ color: "#555e6d", "&:hover": { bgcolor: "#e5efff", color: "#0068ff" } }}>
-                        <IoPersonAddOutline size={20} />
+                        <PersonAddOutlinedIcon sx={{ fontSize: 20 }} />
                     </IconButton>
                     <IconButton size="small" onClick={() => setCreateGroupOpen(true)} sx={{ color: "#555e6d", "&:hover": { bgcolor: "#e5efff", color: "#0068ff" } }}>
-                        <HiOutlineUserGroup size={20} />
+                        <GroupAddOutlinedIcon sx={{ fontSize: 20 }} />
                     </IconButton>
                 </Box>
 

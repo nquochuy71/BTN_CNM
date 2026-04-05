@@ -27,6 +27,25 @@ body {
   font-family: 'Inter', sans-serif;
 }
 
+/* Tăng độ rõ nét & tối hơn cho chữ/placeholders ở các ô input chung */
+::placeholder,
+.MuiInputBase-input::placeholder,
+input::placeholder,
+textarea::placeholder {
+  color: #65676b !important;
+  opacity: 1 !important;
+}
+
+@media (prefers-color-scheme: dark) {
+  ::placeholder,
+  .MuiInputBase-input::placeholder,
+  input::placeholder,
+  textarea::placeholder {
+    color: #b0b3b8 !important;
+    opacity: 1 !important;
+  }
+}
+
 /* Ensure left navigation bar is always visible */
 #left-nav-bar {
   position: fixed !important;

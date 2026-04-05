@@ -40,7 +40,8 @@ export class ChatService {
     page: number = 1,
     limit: number = 15,
     before?: string, // cursor: load messages before this messageId
-    userId?: string
+    userId?: string,
+    after?: string // cursor: load messages after this messageId (for forward pagination)
   ) {
     // Use $or to match both ObjectId and string conversationId (handles legacy data)
     const objectId = new Types.ObjectId(conversationId);
@@ -62,22 +63,22 @@ export class ChatService {
       }
     }
 
+    // Determine sort direction based on cursor type
+    let sortDirection: 1 | -1 = -1; // default: newest first (before cursor)
+
     // Apply cursor limit if provided
     if (before) {
       const cursorMessage = await this.messageModel.findById(before);
       if (cursorMessage) {
-        const cursorUpdatedAt =
-          (cursorMessage as unknown as { updatedAt?: Date; createdAt: Date }).updatedAt ||
-          cursorMessage.createdAt;
-        // Paginate based on updatedAt (with createdAt tiebreaker)
-        query.$and = [
-          {
-            $or: [
-              { updatedAt: { $lt: cursorUpdatedAt } },
-              { updatedAt: cursorUpdatedAt, createdAt: { $lt: cursorMessage.createdAt } },
-            ],
-          },
-        ];
+        // Paginate based on createdAt
+        query.createdAt = { $lt: cursorMessage.createdAt };
+      }
+    } else if (after) {
+      const cursorMessage = await this.messageModel.findById(after);
+      if (cursorMessage) {
+        // Load messages AFTER this cursor (newer messages)
+        query.createdAt = { $gt: cursorMessage.createdAt };
+        sortDirection = 1; // ascending order for 'after' cursor
       }
     }
 
@@ -90,7 +91,7 @@ export class ChatService {
     const [messages, total] = await Promise.all([
       this.messageModel
         .find(query)
-        .sort({ updatedAt: -1, createdAt: -1 }) // Sort by updatedAt so poll votes move messages down
+        .sort({ createdAt: sortDirection })
         .limit(limit)
         .populate('replyTo', 'content type senderId attachments createdAt')
         .populate('pollData.options.voters', '_id firstName lastName avatar')
@@ -98,8 +99,8 @@ export class ChatService {
       this.messageModel.countDocuments(query), // Also count with query filter
     ]);
 
-    // Reverse to show oldest first in UI
-    const sortedMessages = messages.reverse();
+    // Always return oldest-first order for UI
+    const sortedMessages = sortDirection === -1 ? messages.reverse() : messages;
 
     return {
       data: sortedMessages,
@@ -107,7 +108,8 @@ export class ChatService {
         page,
         limit,
         total,
-        hasMore: messages.length === limit,
+        hasMore: messages.length === limit, // has more older messages (before)
+        hasMoreAfter: after ? messages.length === limit : false, // has more newer messages (after)
       },
     };
   }
@@ -127,16 +129,9 @@ export class ChatService {
     const beforeMessages = await this.messageModel
       .find({
         $or: [{ conversationId: convId }, { conversationId: conversationId }],
-        $and: [
-          {
-            $or: [
-              { updatedAt: { $lt: targetDate } },
-              { updatedAt: targetDate, createdAt: { $lt: targetMessage.createdAt } },
-            ],
-          },
-        ],
+        createdAt: { $lt: targetMessage.createdAt }
       })
-      .sort({ updatedAt: -1, createdAt: -1 })
+      .sort({ createdAt: -1 })
       .limit(half)
       .populate('replyTo', 'content type senderId attachments createdAt')
       .populate('pollData.options.voters', '_id firstName lastName avatar')
@@ -146,16 +141,9 @@ export class ChatService {
     const afterMessages = await this.messageModel
       .find({
         $or: [{ conversationId: convId }, { conversationId: conversationId }],
-        $and: [
-          {
-            $or: [
-              { updatedAt: { $gt: targetDate } },
-              { updatedAt: targetDate, createdAt: { $gte: targetMessage.createdAt } },
-            ],
-          },
-        ],
+        createdAt: { $gte: targetMessage.createdAt }
       })
-      .sort({ updatedAt: 1, createdAt: 1 })
+      .sort({ createdAt: 1 })
       .limit(half + 1) // +1 to include target
       .populate('replyTo', 'content type senderId attachments createdAt')
       .populate('pollData.options.voters', '_id firstName lastName avatar')
@@ -378,8 +366,28 @@ export class ChatService {
     }
 
     if (!targetMessageId) {
-      return { modifiedCount: 0 };
+      // If no specific message, find the latest message in conversation
+      const latestMsg = await this.messageModel
+        .findOne({ conversationId: convObjectId, isDeleted: { $ne: true } })
+        .sort({ createdAt: -1 })
+        .lean();
+      if (latestMsg) {
+        targetMessageId = latestMsg._id;
+      } else {
+        return { modifiedCount: 0 };
+      }
     }
+
+    // Update all messages from OTHER senders to READ status
+    const updateResult = await this.messageModel.updateMany(
+      {
+        $or: [{ conversationId: convObjectId }, { conversationId: conversationId }],
+        senderId: { $ne: userObjectId },
+        status: { $in: ['SENT', 'DELIVERED'] },
+        isDeleted: { $ne: true },
+      },
+      { $set: { status: 'READ' } }
+    );
 
     const result = await this.conversationReadStatusModel
       .findOneAndUpdate(
@@ -705,5 +713,14 @@ export class ChatService {
 
     const message = await this.messageModel.create(messageData);
     return message;
+  }
+
+  // Update a single message's status
+  async updateMessageStatus(messageId: string, status: string) {
+    return await this.messageModel.findByIdAndUpdate(
+      messageId,
+      { $set: { status } },
+      { new: true }
+    );
   }
 }

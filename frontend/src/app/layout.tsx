@@ -9,6 +9,7 @@ import { AuthProvider } from "@/contexts/AuthProvider";
 import { SocketProvider } from "@/contexts/SocketContext";
 import { MediaUploadProvider } from "@/contexts/MediaUploadContext";
 import { ThemeProvider } from "@/contexts/ThemeProvider";
+import { AppRouterCacheProvider } from "@mui/material-nextjs/v15-appRouter";
 
 const myFont = localFont({
   src: [
@@ -83,23 +84,25 @@ export default function RootLayout({
       <body
         suppressHydrationWarning className={`${myFont.variable} font-sans antialiased`}
       >
-        <QueryProvider>
-          <ThemeProvider>
-            <AuthProvider>
-              <SocketProvider>
-                <MediaUploadProvider>
-                  {children}
-                  <Toaster
-                    position="top-right"
-                    richColors
-                    closeButton
-                    duration={4000}
-                  />
-                </MediaUploadProvider>
-              </SocketProvider>
-            </AuthProvider>
-          </ThemeProvider>
-        </QueryProvider>
+        <AppRouterCacheProvider>
+          <QueryProvider>
+            <ThemeProvider>
+              <AuthProvider>
+                <SocketProvider>
+                  <MediaUploadProvider>
+                    {children}
+                    <Toaster
+                      position="top-right"
+                      richColors
+                      closeButton
+                      duration={4000}
+                    />
+                  </MediaUploadProvider>
+                </SocketProvider>
+              </AuthProvider>
+            </ThemeProvider>
+          </QueryProvider>
+        </AppRouterCacheProvider>
       </body>
     </html>
   );

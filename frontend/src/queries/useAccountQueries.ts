@@ -55,6 +55,14 @@ export function useAccountsByPage(
 //   });
 // }
 
+export function useSearchUsers(query: string, limit: number = 20) {
+  return useQuery({
+    queryKey: ['searchUsers', query, limit],
+    queryFn: () => accountService.searchUsers(query, limit),
+    enabled: !!query,
+  });
+}
+
 // export function useAccountById(id: string) {
 //   return useQuery({
 //     queryKey: [QUERY_KEYS.ACCOUNT_BY_ID, id],

@@ -11,23 +11,35 @@ import { toast } from "sonner";
 export function useChatByConversationId(conversationId: string) {
   return useInfiniteQuery<MessagesResponse, Error>({
     queryKey: [QUERY_KEYS.CHATS, conversationId],
-    queryFn: ({ pageParam }) =>
-      chatService.getMessagesByConversationId(
+    queryFn: ({ pageParam }) => {
+      // pageParam can be:
+      // - undefined: initial load (latest messages)
+      // - { before: string }: load older messages
+      // - { after: string }: load newer messages
+      const param = pageParam as { before?: string; after?: string } | undefined;
+      return chatService.getMessagesByConversationId(
         conversationId,
         15,
-        pageParam as string | undefined
-      ),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: () => undefined, // Không load thêm xuống
-    getPreviousPageParam: (firstPage, allPages) => {
-      // fetchPreviousPage prepends new pages, so:
-      // allPages[0] = oldest page (first fetched older page or initial if no older loaded)
-      // allPages[last] = initial page (newest messages)
-      // We need cursor from the oldest page (firstPage = allPages[0])
+        param?.before,
+        param?.after
+      );
+    },
+    initialPageParam: undefined as { before?: string; after?: string } | undefined,
+    getNextPageParam: (lastPage) => {
+      // lastPage = the most recent page (newest messages)
+      // If there are more newer messages available, return cursor
+      if (!lastPage.pagination.hasMoreAfter) return undefined;
+      const messages = lastPage.data;
+      if (messages.length === 0) return undefined;
+      return { after: messages[messages.length - 1]._id };
+    },
+    getPreviousPageParam: (firstPage) => {
+      // firstPage = the oldest loaded page
+      // If there are more older messages, return cursor
       if (!firstPage.pagination.hasMore) return undefined;
       const messages = firstPage.data;
       if (messages.length === 0) return undefined;
-      return messages[0]._id; // First message in oldest page = oldest message overall
+      return { before: messages[0]._id };
     },
     enabled: !!conversationId,
     staleTime: Infinity,

@@ -12,7 +12,7 @@ export class MailService {
     toEmail: string;
     toName?: string;
     otp: string;
-    purpose: 'verify-email' | 'forgot-password';
+    purpose: 'verify-email' | 'forgot-password' | 'change-password';
   }): Promise<void> {
     const apiKey = this.configService.get<string>('BREVO_API_KEY');
     const senderEmail = this.configService.get<string>('BREVO_SENDER_EMAIL');
@@ -22,10 +22,12 @@ export class MailService {
       throw new Error('Brevo configuration is missing (BREVO_API_KEY or BREVO_SENDER_EMAIL)');
     }
 
-    const isVerifyEmail = params.purpose === 'verify-email';
-    const subject = isVerifyEmail
-      ? 'Ma xac thuc email dang ky tai khoan'
-      : 'Ma OTP dat lai mat khau';
+    const subject =
+      params.purpose === 'verify-email'
+        ? 'Ma xac thuc email dang ky tai khoan'
+        : params.purpose === 'change-password'
+          ? 'Ma OTP xac thuc doi mat khau'
+          : 'Ma OTP dat lai mat khau';
 
     const htmlContent = this.buildOtpEmailTemplate({
       otp: params.otp,
@@ -64,18 +66,22 @@ export class MailService {
 
   private buildOtpEmailTemplate(params: {
     otp: string;
-    purpose: 'verify-email' | 'forgot-password';
+    purpose: 'verify-email' | 'forgot-password' | 'change-password';
     toName?: string;
   }): string {
     const title =
       params.purpose === 'verify-email'
         ? 'Xac thuc email dang ky'
-        : 'Xac thuc dat lai mat khau';
+        : params.purpose === 'change-password'
+          ? 'Xac thuc doi mat khau'
+          : 'Xac thuc dat lai mat khau';
 
     const description =
       params.purpose === 'verify-email'
         ? 'Su dung ma OTP ben duoi de xac thuc email dang ky tai khoan cua ban.'
-        : 'Su dung ma OTP ben duoi de dat lai mat khau. Vui long khong chia se ma nay cho bat ky ai.';
+        : params.purpose === 'change-password'
+          ? 'Ban vua yeu cau doi mat khau. Su dung ma OTP ben duoi de xac thuc. Vui long khong chia se ma nay cho bat ky ai.'
+          : 'Su dung ma OTP ben duoi de dat lai mat khau. Vui long khong chia se ma nay cho bat ky ai.';
 
     return `
       <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #111827;">

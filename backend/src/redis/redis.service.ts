@@ -79,4 +79,28 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   async deleteQRSession(uuid: string): Promise<void> {
     await this.client.del(`qr:${uuid}`);
   }
+
+  // ==================== RATE LIMITING ====================
+
+  /**
+   * Tăng bộ đếm rate limit. Trả về số lần hiện tại.
+   * Key tự động hết hạn sau windowSeconds.
+   */
+  async incrementRateLimit(key: string, windowSeconds: number): Promise<number> {
+    const redisKey = `rate:${key}`;
+    const current = await this.client.incr(redisKey);
+    if (current === 1) {
+      await this.client.expire(redisKey, windowSeconds);
+    }
+    return current;
+  }
+
+  /**
+   * Kiểm tra rate limit. Trả về true nếu vẫn còn trong giới hạn.
+   */
+  async checkRateLimit(key: string, maxAttempts: number): Promise<boolean> {
+    const redisKey = `rate:${key}`;
+    const current = await this.client.get(redisKey);
+    return !current || parseInt(current, 10) < maxAttempts;
+  }
 }

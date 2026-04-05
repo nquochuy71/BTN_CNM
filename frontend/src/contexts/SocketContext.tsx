@@ -5,6 +5,9 @@ import { useAuthStore } from '@/stores/useAuthStore';
 import { useOnlineStatusStore } from '@/stores/useOnlineStatusStore';
 import { createContext, useContext, useEffect, useState, ReactNode, useRef } from 'react';
 import { io, Socket } from 'socket.io-client';
+import { toast } from 'sonner';
+import { Box, Typography, Avatar, Button } from '@mui/material';
+import { useRouter } from 'next/navigation';
 
 interface SocketContextType {
   socket: Socket | null;
@@ -33,6 +36,7 @@ export const SocketProvider = ({ children }: { children: ReactNode }) => {
   const [socketReaction, setSocketReaction] = useState<Socket | null>(null);
   const [isConnected, setIsConnected] = useState(false);
   const { user } = useAuthStore();
+  const router = useRouter();
 
   // Track if online status listener is already setup
   const onlineListenerSetup = useRef(false);
@@ -99,6 +103,74 @@ export const SocketProvider = ({ children }: { children: ReactNode }) => {
 
     socketRelationshipIo.on("disconnect", () => {
       console.log("👥 Relationship socket disconnected");
+    });
+
+    socketRelationshipIo.on("friend:new_request", (data: { message: string, sender: any }) => {
+      toast.custom((t) => (
+        <Box
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            p: 1.5,
+            bgcolor: 'background.paper',
+            color: 'text.primary',
+            borderRadius: '12px',
+            boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
+            minWidth: '320px',
+            maxWidth: '360px',
+            cursor: 'pointer',
+            transition: 'all 0.2s',
+            border: '1px solid',
+            borderColor: 'divider',
+            '&:hover': { bgcolor: 'action.hover' }
+          }}
+          onClick={() => {
+            toast.dismiss(t);
+            router.push('/friends');
+          }}
+        >
+          <Avatar src={data.sender?.avatar || ''} sx={{ width: 44, height: 44, mr: 1.5 }} />
+          <Box sx={{ flex: 1 }}>
+            <Typography sx={{ fontSize: '14px', lineHeight: 1.4 }}>
+              <Box component="span" sx={{ fontWeight: 600 }}>{data.sender?.firstName} {data.sender?.lastName}</Box> đã gửi cho bạn một lời mời kết bạn.
+            </Typography>
+          </Box>
+        </Box>
+      ), { duration: 4000 });
+    });
+
+    socketRelationshipIo.on("friend:request_accepted", (data: { message: string, sender: any }) => {
+      toast.custom((t) => (
+        <Box
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            p: 1.5,
+            bgcolor: 'background.paper',
+            color: 'text.primary',
+            borderRadius: '12px',
+            boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
+            minWidth: '320px',
+            maxWidth: '360px',
+            cursor: 'pointer',
+            transition: 'all 0.2s',
+            border: '1px solid',
+            borderColor: 'divider',
+            '&:hover': { bgcolor: 'action.hover' }
+          }}
+          onClick={() => {
+            toast.dismiss(t);
+            router.push(`/profile/${data.sender?.username || ''}`);
+          }}
+        >
+          <Avatar src={data.sender?.avatar || ''} sx={{ width: 44, height: 44, mr: 1.5 }} />
+          <Box sx={{ flex: 1 }}>
+            <Typography sx={{ fontSize: '14px', lineHeight: 1.4 }}>
+              <Box component="span" sx={{ fontWeight: 600 }}>{data.sender?.firstName} {data.sender?.lastName}</Box> đã chấp nhận lời mời kết bạn của bạn.
+            </Typography>
+          </Box>
+        </Box>
+      ), { duration: 4000 });
     });
 
     socketReactionIo.on("connect", () => {
