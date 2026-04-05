@@ -544,32 +544,19 @@ export function ChatInputArea(props: ChatInputAreaProps) {
 
                     {/* Emoji Picker Content */}
                     {emojiPickerTab === 'EMOJI' && (
-                        <Box sx={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', bgcolor: '#f0f2f5' }}>
+                        <Box sx={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', bgcolor: '#ffffff' }}>
                             <Box
                                 sx={{
                                     flex: 1,
-                                    overflow: 'auto',
-                                    p: 1.5,
-                                    '& .emoji-mart': {
-                                        bgcolor: 'transparent',
-                                        border: 'none',
-                                    },
-                                    '& .emoji-mart-scroll': {
-                                        maxHeight: '380px',
-                                    },
-                                    '& .emoji-mart-category-label': {
-                                        fontSize: '13px',
-                                        fontWeight: 600,
-                                        color: '#111827',
-                                        padding: '8px 0',
-                                        bgcolor: 'transparent',
-                                    },
-                                    '& .emoji-mart-emoji': {
-                                        padding: '6px',
-                                        borderRadius: '8px',
-                                        '&:hover': {
-                                            bgcolor: '#e4e6eb',
-                                        },
+                                    overflow: 'hidden',
+                                    display: 'flex',
+                                    alignItems: 'stretch',
+                                    '& em-emoji-picker': {
+                                        display: 'block !important',
+                                        width: '100% !important',
+                                        height: '100% !important',
+                                        '--border-radius': '0px',
+                                        '--color-border': 'transparent',
                                     },
                                 }}
                             >
@@ -582,16 +569,68 @@ export function ChatInputArea(props: ChatInputAreaProps) {
                                             setNewMessage(prev => prev + emoji.native);
                                         }
                                     }}
+                                    ref={(el: any) => {
+                                        if (el) {
+                                            const inject = () => {
+                                                const pickerNode = el.tagName === 'EM-EMOJI-PICKER' ? el : el.querySelector('em-emoji-picker');
+                                                if (pickerNode && pickerNode.shadowRoot) {
+                                                    const shadow = pickerNode.shadowRoot;
+                                                    if (!shadow.querySelector('#zstyle-super')) {
+                                                        const s = document.createElement('style');
+                                                        s.id = 'zstyle-super';
+                                                        // Bắn thẳng css này vào lõi của Emoji-mart!
+                                                        s.innerHTML = `
+                                                            #root {
+                                                                border: none !important;
+                                                                box-shadow: none !important;
+                                                                border-radius: 0 !important;
+                                                                width: 100% !important;
+                                                                min-width: 0 !important;
+                                                                box-sizing: border-box !important;
+                                                            }
+                                                            div[style*="width"] {
+                                                                width: 100% !important;
+                                                                min-width: 0 !important;
+                                                            }
+                                                            .scroll {
+                                                                overflow-x: hidden !important; 
+                                                            }
+                                                            nav {
+                                                                overflow-x: hidden !important;
+                                                                border-bottom: none !important;
+                                                            }
+                                                        `;
+                                                        shadow.appendChild(s);
+                                                        return true; // Thành công
+                                                    }
+                                                    return true;
+                                                }
+                                                return false;
+                                            };
+                                            
+                                            // Chạy ngay lần 1
+                                            if (!inject()) {
+                                                // Nếu lưới DOM của emoji-mart chưa kip thả xuống, ta dùng MutationObserver để "đợi" và gắn ngay khi DOM thay đổi
+                                                const observer = new MutationObserver((mutations, obs) => {
+                                                    if (inject()) {
+                                                        obs.disconnect(); // Ngắt theo dõi khi đã tiêm thành công CSS
+                                                    }
+                                                });
+                                                observer.observe(el, { childList: true, subtree: true });
+                                            }
+                                        }
+                                    }}
                                     locale="vi"
                                     theme="light"
                                     previewPosition="none"
                                     skinTonePosition="none"
                                     perLine={8}
-                                    emojiSize={36}
-                                    emojiButtonSize={44}
+                                    emojiSize={32}
+                                    emojiButtonSize={40}
                                     maxFrequentRows={0}
                                     navPosition="bottom"
                                     searchPosition="none"
+                                    style={{ width: '100%', height: '100%', border: 'none', boxShadow: 'none' }}
                                     set="native"
                                 />
                             </Box>

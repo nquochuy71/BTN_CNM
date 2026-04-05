@@ -2108,35 +2108,97 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                 itemContent={(index, message) => {
                                     const actualIndex = index - firstItemIndex;
                                     const isOwn = message.senderId?.toString() === userId;
-                                    const showAvatar = actualIndex === 0 || (allMessages[actualIndex - 1]?.senderId?.toString() !== message.senderId?.toString());
+
+                                    // Grouping Logic - Time thresholds
+                                    const prevMessage = allMessages[actualIndex - 1];
+                                    const nextMessage = allMessages[actualIndex + 1];
+                                    
+                                    const TIME_THRESHOLD_GROUP = 5 * 60 * 1000; // 5 minutes
+                                    const TIME_THRESHOLD_DIVIDER = 60 * 60 * 1000; // 60 minutes
+                                    
+                                    const msgTime = new Date(message.createdAt).getTime();
+                                    const prevTime = prevMessage ? new Date(prevMessage.createdAt).getTime() : 0;
+                                    const nextTime = nextMessage ? new Date(nextMessage.createdAt).getTime() : 0;
+                                    
+                                    const isSameSenderPrev = prevMessage?.senderId?.toString() === message.senderId?.toString();
+                                    const isSameSenderNext = nextMessage?.senderId?.toString() === message.senderId?.toString();
+                                    
+                                    // Time Divider calculation (shows centered timestamp above messages)
+                                    let showTimeDivider = false;
+                                    if (!prevMessage) {
+                                        showTimeDivider = true;
+                                    } else {
+                                        const prevDateObj = new Date(prevTime);
+                                        const msgDateObj = new Date(msgTime);
+                                        if (msgDateObj.toDateString() !== prevDateObj.toDateString() || (msgTime - prevTime > TIME_THRESHOLD_DIVIDER)) {
+                                            showTimeDivider = true;
+                                        }
+                                    }
+                                    
+                                    // Bubble grouping
+                                    const isGroupStart = !prevMessage || !isSameSenderPrev || (msgTime - prevTime > TIME_THRESHOLD_GROUP) || showTimeDivider;
+                                    const isGroupEnd = !nextMessage || !isSameSenderNext || (nextTime - msgTime > TIME_THRESHOLD_GROUP);
+                                    
+                                    // Avatar visibility: Zalo shows avatar ONLY on the LAST message in a group.
+                                    const showAvatar = isGroupEnd;
+
+                                    const formatTimeDivider = (time: number) => {
+                                        if (!time) return '';
+                                        const date = new Date(time);
+                                        const now = new Date();
+                                        const isToday = date.toDateString() === now.toDateString();
+                                        const yesterday = new Date(); yesterday.setDate(now.getDate() - 1);
+                                        const isYesterday = date.toDateString() === yesterday.toDateString();
+                                        
+                                        const timeStr = date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+                                        if (isToday) return `${timeStr} Hôm nay`;
+                                        if (isYesterday) return `${timeStr} Hôm qua`;
+                                        return `${timeStr} ${date.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' })}`;
+                                    };
+
+                                    const timeDividerNode = showTimeDivider ? (
+                                        <Box sx={{ display: 'flex', justifyContent: 'center', my: 2, width: '100%' }}>
+                                            <Typography fontSize={12} fontWeight={500} sx={{ 
+                                                bgcolor: 'rgba(0,0,0,0.06)', 
+                                                color: '#5a6981', 
+                                                px: 2, 
+                                                py: 0.5, 
+                                                borderRadius: '16px' 
+                                            }}>
+                                                {formatTimeDivider(msgTime)}
+                                            </Typography>
+                                        </Box>
+                                    ) : null;
 
                                     // SYSTEM message - centered giống Zalo
                                     if (message.type === 'SYSTEM') {
                                         return (
-                                            <Box
-                                                key={message._id}
-                                                sx={{
-                                                    display: "flex",
-                                                    justifyContent: "center",
-                                                    alignItems: "center",
-                                                    px: 2,
-                                                    py: 1,
-                                                }}
-                                            >
-                                                <Typography
-                                                    fontSize={12}
+                                            <React.Fragment key={message._id}>
+                                                {timeDividerNode}
+                                                <Box
                                                     sx={{
-                                                        textAlign: 'center',
-                                                        color: '#5a6981',
-                                                        bgcolor: 'rgba(255,255,255,0.75)',
-                                                        px: 1.5,
-                                                        py: 0.5,
-                                                        borderRadius: 2,
+                                                        display: "flex",
+                                                        justifyContent: "center",
+                                                        alignItems: "center",
+                                                        px: 2,
+                                                        py: 1,
                                                     }}
                                                 >
-                                                    {message.content}
-                                                </Typography>
-                                            </Box>
+                                                    <Typography
+                                                        fontSize={12}
+                                                        sx={{
+                                                            textAlign: 'center',
+                                                            color: '#5a6981',
+                                                            bgcolor: 'rgba(255,255,255,0.75)',
+                                                            px: 1.5,
+                                                            py: 0.5,
+                                                            borderRadius: 2,
+                                                        }}
+                                                    >
+                                                        {message.content}
+                                                    </Typography>
+                                                </Box>
+                                            </React.Fragment>
                                         );
                                     }
 
@@ -2172,55 +2234,57 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                         const callInfo = getCallInfo();
 
                                         return (
-                                            <Box
-                                                key={message._id}
-                                                sx={{
-                                                    display: "flex",
-                                                    justifyContent: "center",
-                                                    alignItems: "center",
-                                                    px: 2,
-                                                    py: 1,
-                                                }}
-                                            >
+                                            <React.Fragment key={message._id}>
+                                                {timeDividerNode}
                                                 <Box
                                                     sx={{
-                                                        display: 'flex',
-                                                        alignItems: 'center',
-                                                        gap: 1,
-                                                        bgcolor: '#f3f4f6',
-                                                        borderRadius: 2,
+                                                        display: "flex",
+                                                        justifyContent: "center",
+                                                        alignItems: "center",
                                                         px: 2,
                                                         py: 1,
                                                     }}
                                                 >
                                                     <Box
                                                         sx={{
-                                                            width: 36,
-                                                            height: 36,
-                                                            borderRadius: '50%',
-                                                            bgcolor: callInfo.color,
                                                             display: 'flex',
                                                             alignItems: 'center',
-                                                            justifyContent: 'center',
+                                                            gap: 1,
+                                                            bgcolor: '#f3f4f6',
+                                                            borderRadius: 2,
+                                                            px: 2,
+                                                            py: 1,
                                                         }}
                                                     >
-                                                        {isVideoCall ? (
-                                                            <VideocamIcon sx={{ color: 'white', fontSize: 20 }} />
-                                                        ) : (
-                                                            <PhoneIcon sx={{ color: 'white', fontSize: 20 }} />
-                                                        )}
-                                                    </Box>
-                                                    <Box>
-                                                        <Typography fontSize={13} fontWeight={500} color="#111827">
-                                                            {isVideoCall ? 'Cuộc gọi video' : 'Cuộc gọi thoại'}
-                                                        </Typography>
-                                                        <Typography fontSize={12} color={callInfo.color}>
-                                                            {callInfo.text}
-                                                            {callInfo.showDuration && ` - ${formatDuration(duration)}`}
-                                                        </Typography>
+                                                        <Box
+                                                            sx={{
+                                                                width: 36,
+                                                                height: 36,
+                                                                borderRadius: '50%',
+                                                                bgcolor: callInfo.color,
+                                                                display: 'flex',
+                                                                alignItems: 'center',
+                                                                justifyContent: 'center',
+                                                            }}
+                                                        >
+                                                            {isVideoCall ? (
+                                                                <VideocamIcon sx={{ color: 'white', fontSize: 20 }} />
+                                                            ) : (
+                                                                <PhoneIcon sx={{ color: 'white', fontSize: 20 }} />
+                                                            )}
+                                                        </Box>
+                                                        <Box>
+                                                            <Typography fontSize={13} fontWeight={500} color="#111827">
+                                                                {isVideoCall ? 'Cuộc gọi video' : 'Cuộc gọi thoại'}
+                                                            </Typography>
+                                                            <Typography fontSize={12} color={callInfo.color}>
+                                                                {callInfo.text}
+                                                                {callInfo.showDuration && ` - ${formatDuration(duration)}`}
+                                                            </Typography>
+                                                        </Box>
                                                     </Box>
                                                 </Box>
-                                            </Box>
+                                            </React.Fragment>
                                         );
                                     }
 
@@ -2229,12 +2293,15 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                         if (!message.pollData) {
                                             // Poll data not loaded — show placeholder
                                             return (
-                                                <Box key={message._id} sx={{ display: "flex", justifyContent: isOwn ? "flex-end" : "flex-start", px: 2, py: 0.5 }}>
-                                                    <Box sx={{ bgcolor: "white", borderRadius: 3, p: 2, maxWidth: 320, boxShadow: "0 1px 2px rgba(0,0,0,0.08)" }}>
-                                                        <Typography fontSize={12} color="#0068ff" fontWeight={700}>📊 BÌNH CHỌN</Typography>
-                                                        <Typography fontSize={13} color="#65676b" sx={{ mt: 0.5 }}>Đang tải bình chọn...</Typography>
+                                                <React.Fragment key={message._id}>
+                                                    {timeDividerNode}
+                                                    <Box sx={{ display: "flex", justifyContent: isOwn ? "flex-end" : "flex-start", px: 2, py: 0.5 }}>
+                                                        <Box sx={{ bgcolor: "white", borderRadius: 3, p: 2, maxWidth: 320, boxShadow: "0 1px 2px rgba(0,0,0,0.08)" }}>
+                                                            <Typography fontSize={12} color="#0068ff" fontWeight={700}>📊 BÌNH CHỌN</Typography>
+                                                            <Typography fontSize={13} color="#65676b" sx={{ mt: 0.5 }}>Đang tải bình chọn...</Typography>
+                                                        </Box>
                                                     </Box>
-                                                </Box>
+                                                </React.Fragment>
                                             );
                                         }
                                         const poll = message.pollData;
@@ -2504,23 +2571,24 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                     }
 
                                     return (
-                                        <Box
-                                            key={message._id}
-                                            sx={{
-                                                display: "flex",
-                                                justifyContent: isOwn ? "flex-end" : "flex-start",
-                                                alignItems: "flex-end",
-                                                mx: highlightedMessageId === message._id ? 2 : 0,
-                                                my: highlightedMessageId === message._id ? 1 : 0,
-                                                px: 2,
-                                                pt: (showAvatar ? 0.75 : 0.15) + (highlightedMessageId === message._id ? 1 : 0),
-                                                pb: (message.emotions && message.emotions.length > 0 ? 3 : 0.15) + (highlightedMessageId === message._id ? 1 : 0),
-                                                gap: 1,
-                                                transition: 'all 0.3s ease',
-                                                bgcolor: highlightedMessageId === message._id ? 'rgba(0, 104, 255, 0.15)' : 'transparent',
-                                                borderRadius: 2,
-                                            }}
-                                        >
+                                        <React.Fragment key={message._id}>
+                                            {timeDividerNode}
+                                            <Box
+                                                sx={{
+                                                    display: "flex",
+                                                    justifyContent: isOwn ? "flex-end" : "flex-start",
+                                                    alignItems: "flex-end",
+                                                    mx: highlightedMessageId === message._id ? 2 : 0,
+                                                    my: highlightedMessageId === message._id ? 1 : 0,
+                                                    px: 2,
+                                                    pt: (isGroupStart ? 1 : 0.2) + (highlightedMessageId === message._id ? 1 : 0),
+                                                    pb: (isGroupEnd ? 1 : 0.2) + (message.emotions && message.emotions.length > 0 ? 3 : 0) + (highlightedMessageId === message._id ? 1 : 0),
+                                                    gap: 1,
+                                                    transition: 'all 0.3s ease',
+                                                    bgcolor: highlightedMessageId === message._id ? 'rgba(0, 104, 255, 0.15)' : 'transparent',
+                                                    borderRadius: 2,
+                                                }}
+                                            >
                                             {!isOwn && (
                                                 <Box sx={{ position: 'relative', mb: 0.5 }}>
                                                     <Avatar
@@ -2625,7 +2693,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                         }}
                                                     >
                                                         {/* Sender name for GROUP messages (not own message) */}
-                                                        {!isOwn && selectedConversation.type === 'GROUP' && showAvatar && (() => {
+                                                        {!isOwn && selectedConversation.type === 'GROUP' && isGroupStart && (() => {
                                                             const sender = selectedConversation.participants?.find(
                                                                 p => p.user._id === message.senderId?.toString()
                                                             );
@@ -2663,8 +2731,8 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                     bgcolor: '#f0f2f5',
                                                                     color: '#7589a3',
                                                                     borderRadius: isOwn
-                                                                        ? '18px 4px 18px 18px'
-                                                                        : '4px 18px 18px 18px',
+                                                                        ? `18px ${isGroupStart ? '18px' : '4px'} ${isGroupEnd ? '18px' : '4px'} 18px`
+                                                                        : `${isGroupStart ? '18px' : '4px'} 18px 18px ${isGroupEnd ? '18px' : '4px'}`,
                                                                     wordBreak: "break-word",
                                                                     boxShadow: "none",
                                                                     border: '1px dashed #d1d5db',
@@ -3108,8 +3176,8 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                         return '#081c36';
                                                                     })(),
                                                                     borderRadius: isOwn
-                                                                        ? '18px 4px 18px 18px'
-                                                                        : '4px 18px 18px 18px',
+                                                                        ? `18px ${isGroupStart ? '18px' : '4px'} ${isGroupEnd ? '18px' : '4px'} 18px`
+                                                                        : `${isGroupStart ? '18px' : '4px'} 18px 18px ${isGroupEnd ? '18px' : '4px'}`,
                                                                     wordBreak: "break-word",
                                                                     boxShadow: "none",
                                                                     border: editingMessageId === message._id ? '2px solid #0068ff' : 'none',
@@ -3323,6 +3391,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
 
                                             </Box>
                                         </Box>
+                                        </React.Fragment>
                                     );
                                 }}
                             />
