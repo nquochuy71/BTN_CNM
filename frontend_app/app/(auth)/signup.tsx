@@ -23,7 +23,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 export default function SignUpScreen() {
   const [lastName, setLastName] = useState('');
   const [firstName, setFirstName] = useState('');
-  const [username, setUsername] = useState('');
+  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -32,7 +33,8 @@ export default function SignUpScreen() {
   const [touched, setTouched] = useState<Record<string, boolean>>({});
 
   const firstNameInputRef = useRef<TextInput>(null);
-  const usernameInputRef = useRef<TextInput>(null);
+  const phoneInputRef = useRef<TextInput>(null);
+  const emailInputRef = useRef<TextInput>(null);
   const passwordInputRef = useRef<TextInput>(null);
   const confirmPasswordInputRef = useRef<TextInput>(null);
 
@@ -50,8 +52,10 @@ export default function SignUpScreen() {
       setLastName(value);
     } else if (field === 'firstName') {
       setFirstName(value);
-    } else if (field === 'username') {
-      setUsername(value);
+    } else if (field === 'phone') {
+      setPhone(value);
+    } else if (field === 'email') {
+      setEmail(value);
     } else if (field === 'password') {
       setPassword(value);
     } else if (field === 'confirmPassword') {
@@ -61,7 +65,8 @@ export default function SignUpScreen() {
         const errors = validateSignUpForm({
           lastName,
           firstName,
-          username,
+          phone,
+          email,
           password,
           confirmPassword: value,
         });
@@ -78,7 +83,8 @@ export default function SignUpScreen() {
     const errors = validateSignUpForm({
       lastName,
       firstName,
-      username,
+      phone,
+      email,
       password,
       confirmPassword,
     });
@@ -90,7 +96,8 @@ export default function SignUpScreen() {
     const errors = validateSignUpForm({
       lastName,
       firstName,
-      username,
+      phone,
+      email,
       password,
       confirmPassword,
     });
@@ -99,7 +106,8 @@ export default function SignUpScreen() {
     setTouched({
       lastName: true,
       firstName: true,
-      username: true,
+      phone: true,
+      email: true,
       password: true,
       confirmPassword: true,
     });
@@ -113,27 +121,34 @@ export default function SignUpScreen() {
     try {
       // Call signup action (confirmPassword is NOT sent)
       await signup({
-        username: username.trim(),
+        phone: phone.trim(),
+        email: email.trim(),
         password,
+        confirmPassword,
         firstName: firstName.trim(),
         lastName: lastName.trim(),
-      } as SignUpRequest);
+      });
 
       // Auto-navigate on success
       router.replace('/(tabs)/messages');
     } catch (e: any) {
       // Error is already set in store by signup action
-      // If server error mentions username already exists → highlight username field
+      // If server error mentions duplicated phone/email, highlight related fields
       const serverMsg: string = e?.response?.data?.message || '';
-      if (
-        serverMsg.toLowerCase().includes('username') ||
-        serverMsg.toLowerCase().includes('already')
-      ) {
+      const lowerMsg = serverMsg.toLowerCase();
+      if (lowerMsg.includes('số điện thoại') || lowerMsg.includes('phone')) {
         setFieldErrors((prev) => ({
           ...prev,
-          username: 'Tên đăng nhập đã được sử dụng',
+          phone: 'Số điện thoại đã được sử dụng',
         }));
-        setTouched((prev) => ({ ...prev, username: true }));
+        setTouched((prev) => ({ ...prev, phone: true }));
+      }
+      if (lowerMsg.includes('email')) {
+        setFieldErrors((prev) => ({
+          ...prev,
+          email: 'Email đã được sử dụng',
+        }));
+        setTouched((prev) => ({ ...prev, email: true }));
       }
     }
   };
@@ -141,7 +156,8 @@ export default function SignUpScreen() {
   const isFormEmpty =
     !lastName.trim() ||
     !firstName.trim() ||
-    !username.trim() ||
+    !phone.trim() ||
+    !email.trim() ||
     !password ||
     !confirmPassword;
   const hasClientErrors = Object.values(fieldErrors).some(Boolean);
@@ -243,7 +259,7 @@ export default function SignUpScreen() {
                   onBlur={() => handleBlur('firstName')}
                   returnKeyType="next"
                   onSubmitEditing={() =>
-                    usernameInputRef.current?.focus()
+                    phoneInputRef.current?.focus()
                   }
                   editable={!isLoading}
                 />
@@ -255,26 +271,62 @@ export default function SignUpScreen() {
               )}
             </View>
 
-            {/* Username Input */}
+            {/* Phone Input */}
             <View style={styles.inputWrapper}>
-              <Text style={styles.label}>Tên đăng nhập</Text>
+              <Text style={styles.label}>Số điện thoại</Text>
               <View style={styles.inputContainer}>
                 <Ionicons
-                  name="at-outline"
+                  name="call-outline"
                   size={18}
                   color="#666"
                   style={styles.inputIcon}
                 />
                 <TextInput
-                  ref={usernameInputRef}
+                  ref={phoneInputRef}
                   style={styles.input}
-                  placeholder="abc123 hoặc abc_123"
+                  placeholder="Nhập số điện thoại"
                   placeholderTextColor="#999"
-                  value={username}
+                  value={phone}
                   onChangeText={(text) =>
-                    handleFieldChange('username', text)
+                    handleFieldChange('phone', text)
                   }
-                  onBlur={() => handleBlur('username')}
+                  onBlur={() => handleBlur('phone')}
+                  keyboardType="phone-pad"
+                  returnKeyType="next"
+                  onSubmitEditing={() =>
+                    emailInputRef.current?.focus()
+                  }
+                  editable={!isLoading}
+                />
+              </View>
+              {touched.phone && fieldErrors.phone && (
+                <Text style={styles.errorText}>
+                  {fieldErrors.phone}
+                </Text>
+              )}
+            </View>
+
+            {/* Email Input */}
+            <View style={styles.inputWrapper}>
+              <Text style={styles.label}>Email</Text>
+              <View style={styles.inputContainer}>
+                <Ionicons
+                  name="mail-outline"
+                  size={18}
+                  color="#666"
+                  style={styles.inputIcon}
+                />
+                <TextInput
+                  ref={emailInputRef}
+                  style={styles.input}
+                  placeholder="Nhập email"
+                  placeholderTextColor="#999"
+                  value={email}
+                  onChangeText={(text) =>
+                    handleFieldChange('email', text)
+                  }
+                  onBlur={() => handleBlur('email')}
+                  keyboardType="email-address"
                   autoCapitalize="none"
                   autoCorrect={false}
                   returnKeyType="next"
@@ -284,9 +336,9 @@ export default function SignUpScreen() {
                   editable={!isLoading}
                 />
               </View>
-              {touched.username && fieldErrors.username && (
+              {touched.email && fieldErrors.email && (
                 <Text style={styles.errorText}>
-                  {fieldErrors.username}
+                  {fieldErrors.email}
                 </Text>
               )}
             </View>

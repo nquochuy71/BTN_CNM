@@ -46,7 +46,7 @@ export default function LoginScreen() {
         if (error) clearError();
     };
 
-    const handleSubmitUsername = () => {
+    const handleSubmitPhone = () => {
         passwordInputRef.current?.focus();
     };
 
@@ -86,7 +86,7 @@ export default function LoginScreen() {
                             autoCapitalize="none"
                             autoCorrect={false}
                             returnKeyType="next"
-                            onSubmitEditing={handleSubmitUsername}
+                            onSubmitEditing={handleSubmitPhone}
                             editable={!isLoading}
                         />
                     </View>
