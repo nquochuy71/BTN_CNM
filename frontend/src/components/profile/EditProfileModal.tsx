@@ -30,7 +30,7 @@ import {
 } from '@mui/icons-material';
 import { ProfileType, UpdateProfileType, AddressType } from '@/types/account';
 import { accountService } from '@/services/account.service';
-import { uploadService } from '@/services/upload.service';
+import { mediaUploadService } from '@/services/media-upload.service';
 import { toast } from 'sonner';
 import AddressPickerModal from '@/components/profile/AddressPickerModal';
 import { getAvatarFallback, normalizeAvatarUrl } from '@/utils/avatarFallback';
@@ -92,7 +92,7 @@ export default function EditProfileModal({ open, onClose, profile, onUpdate }: E
 
         try {
             setUploadingAvatar(true);
-            const uploadResult = await uploadService.uploadFile(file);
+            const uploadResult = await mediaUploadService.uploadFile(file, 'avatar');
             const avatarUrl = uploadResult.url;
             setFormData(prev => ({ ...prev, avatar: avatarUrl }));
             toast.success('Tải ảnh đại diện thành công!');
@@ -111,7 +111,7 @@ export default function EditProfileModal({ open, onClose, profile, onUpdate }: E
 
         try {
             setUploadingCover(true);
-            const uploadResult = await uploadService.uploadFile(file);
+            const uploadResult = await mediaUploadService.uploadFile(file, 'background');
             const backgroundUrl = uploadResult.url;
             setFormData(prev => ({ ...prev, background: backgroundUrl }));
             toast.success('Tải ảnh bìa thành công!');

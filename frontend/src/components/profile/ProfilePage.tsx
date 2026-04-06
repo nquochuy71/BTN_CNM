@@ -66,7 +66,7 @@ import { postService } from '@/services/post.service';
 import { ProfileType, FriendType } from '@/types/account';
 import { PostType, PostPrivacy, MediaItem } from '@/types/post';
 import { deleteCloudinaryMedia } from '@/services/cloudinary.service';
-import { uploadService } from '@/services/upload.service';
+import { mediaUploadService } from '@/services/media-upload.service';
 import { useRouter } from 'next/navigation';
 import EditProfileModal from '@/components/profile/EditProfileModal';
 import CreatePostModal from '@/components/posts/CreatePostModal';
@@ -287,7 +287,7 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
 
         try {
             setUploadingAvatar(true);
-            const uploadResult = await uploadService.uploadFile(file);
+            const uploadResult = await mediaUploadService.uploadFile(file, 'avatar');
             const avatarUrl = uploadResult.url;
             const updatedProfile = await accountService.updateProfile({ avatar: avatarUrl });
             setProfile(updatedProfile);
@@ -309,7 +309,7 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
 
         try {
             setUploadingCover(true);
-            const uploadResult = await uploadService.uploadFile(file);
+            const uploadResult = await mediaUploadService.uploadFile(file, 'background');
             const backgroundUrl = uploadResult.url;
             const updatedProfile = await accountService.updateProfile({ background: backgroundUrl });
             setProfile(updatedProfile);
@@ -711,7 +711,7 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
         if (!selectedCoverFile) return;
         try {
             setUploadingCover(true);
-            const uploadResult = await uploadService.uploadFile(selectedCoverFile);
+            const uploadResult = await mediaUploadService.uploadFile(selectedCoverFile, 'background');
             const backgroundUrl = uploadResult.url;
             const updatedProfile = await accountService.updateProfile({ background: backgroundUrl });
             setProfile(updatedProfile);
