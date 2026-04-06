@@ -13,12 +13,13 @@ import {
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { useIsFocused } from '@react-navigation/native';
+import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { postService } from '@/src/services/postService';
+import { accountService } from '@/src/services/accountService';
 import { Post } from '@/src/types/post';
 import { PostItem } from '@/src/components/feed/PostItem';
 
@@ -55,6 +56,19 @@ const resolveAvatarUrl = (value: unknown) => {
 
   const isPlaceholder = AVATAR_PLACEHOLDER_PATTERNS.some((pattern) => pattern.test(normalized));
   return isPlaceholder ? '' : normalized;
+};
+
+const resolveCoverUrl = (value: unknown) => {
+  if (typeof value !== 'string') {
+    return '';
+  }
+
+  const normalized = value.trim();
+  if (!normalized || normalized === 'null' || normalized === 'undefined') {
+    return '';
+  }
+
+  return normalized;
 };
 
 const pickNatureCover = (seedValue: unknown) => {
@@ -101,6 +115,7 @@ export default function ProfileScreen() {
   const isDark = colorScheme === 'dark';
   const { user } = useAuthStore();
 
+  const [profileData, setProfileData] = useState<any | null>(null);
   const [activeTab, setActiveTab] = useState<ProfileTab>('posts');
   const [posts, setPosts] = useState<Post[]>([]);
   const [page, setPage] = useState(1);
@@ -113,6 +128,7 @@ export default function ProfileScreen() {
   const [activePostId, setActivePostId] = useState<string | null>(null);
   const [isAvatarLoadFailed, setIsAvatarLoadFailed] = useState(false);
   const [isCoverLoadFailed, setIsCoverLoadFailed] = useState(false);
+  const [isCoverUnavailable, setIsCoverUnavailable] = useState(false);
 
   const isFetchingRef = useRef(false);
   const viewabilityConfigRef = useRef({ itemVisiblePercentThreshold: 70 });
@@ -126,49 +142,71 @@ export default function ProfileScreen() {
     }
   );
   const userId = user?._id;
+  const profileUser = profileData || user;
 
   const displayName = useMemo(() => {
-    const fromFirstLast = [user?.firstName, user?.lastName].filter(Boolean).join(' ').trim();
-    return fromFirstLast || user?.fullname || 'Người dùng';
-  }, [user?.firstName, user?.fullname, user?.lastName]);
+    const fromFirstLast = [profileUser?.firstName, profileUser?.lastName].filter(Boolean).join(' ').trim();
+    return fromFirstLast || profileUser?.fullname || 'Người dùng';
+  }, [profileUser?.firstName, profileUser?.fullname, profileUser?.lastName]);
 
-  const username = user?.username ? `@${user.username}` : '@unknown';
-  const bio = (user as any)?.bio;
-  const avatar = resolveAvatarUrl(user?.avatar);
+  const username = profileUser?.username ? `@${profileUser.username}` : '@unknown';
+  const bio = (profileUser as any)?.bio;
+  const avatar = resolveAvatarUrl(profileUser?.avatar);
   const hasAvatar = !!avatar;
   const fallbackCover = useMemo(
-    () => pickNatureCover(user?._id || user?.username || displayName),
-    [displayName, user?._id, user?.username]
+    () => pickNatureCover(profileUser?._id || profileUser?.username || displayName),
+    [displayName, profileUser?._id, profileUser?.username]
   );
   const cover = useMemo(() => {
-    const coverSource = (user as any)?.background || (user as any)?.cover || (user as any)?.banner;
-    if (typeof coverSource === 'string' && coverSource.trim()) {
-      return coverSource;
-    }
+    const primary = resolveCoverUrl((profileUser as any)?.background);
+    if (primary) return primary;
+
+    const secondary = resolveCoverUrl((profileUser as any)?.cover);
+    if (secondary) return secondary;
+
+    const tertiary = resolveCoverUrl((profileUser as any)?.banner);
+    if (tertiary) return tertiary;
+
     return fallbackCover;
-  }, [fallbackCover, user]);
+  }, [fallbackCover, profileUser]);
   const profileInitials = useMemo(() => {
-    const first = user?.firstName?.trim() || '';
-    const last = user?.lastName?.trim() || '';
+    const first = profileUser?.firstName?.trim() || '';
+    const last = profileUser?.lastName?.trim() || '';
     const initials = `${first.charAt(0)}${last.charAt(0)}`.toUpperCase();
     if (initials.trim()) {
       return initials;
     }
 
-    return getInitialsFromName(user?.fullname);
-  }, [user?.firstName, user?.fullname, user?.lastName]);
+    return getInitialsFromName(profileUser?.fullname);
+  }, [profileUser?.firstName, profileUser?.fullname, profileUser?.lastName]);
 
   const followersCount = getStatNumber(
-    (user as any)?.followersCount,
-    (user as any)?.totalFollowers,
-    (user as any)?.followers?.length
+    (profileUser as any)?.followersCount,
+    (profileUser as any)?.totalFollowers,
+    (profileUser as any)?.followers?.length
   );
 
   const followingCount = getStatNumber(
-    (user as any)?.followingCount,
-    (user as any)?.totalFollowing,
-    (user as any)?.followings?.length
+    (profileUser as any)?.followingCount,
+    (profileUser as any)?.totalFollowing,
+    (profileUser as any)?.followings?.length
   );
+
+  const loadProfile = useCallback(async () => {
+    if (!userId) {
+      return;
+    }
+
+    try {
+      const profile = await accountService.getProfile();
+      setProfileData(profile);
+      useAuthStore.setState((state) => ({
+        user: state.user ? ({ ...state.user, ...profile } as any) : state.user,
+      }));
+    } catch {
+      // Keep existing store data when profile API is temporarily unavailable.
+    }
+  }, [userId]);
 
   const loadPosts = useCallback(
     async (nextPage: number, mode: 'initial' | 'refresh' | 'more' = 'initial') => {
@@ -253,11 +291,18 @@ export default function ProfileScreen() {
 
   React.useEffect(() => {
     setIsCoverLoadFailed(false);
+    setIsCoverUnavailable(false);
   }, [cover]);
 
+  useFocusEffect(
+    useCallback(() => {
+      void loadProfile();
+    }, [loadProfile])
+  );
+
   const handleRefresh = useCallback(() => {
-    void loadPosts(1, 'refresh');
-  }, [loadPosts]);
+    void Promise.all([loadProfile(), loadPosts(1, 'refresh')]);
+  }, [loadProfile, loadPosts]);
 
   const handleLoadMore = useCallback(() => {
     if (!hasMore || loadingMore || loadingInitial || activeTab !== 'posts') {
@@ -325,11 +370,24 @@ export default function ProfileScreen() {
 
     return (
       <View style={styles.profileHeaderWrap}>
-        <Image
-          source={{ uri: resolvedCover }}
-          style={styles.coverImage}
-          onError={() => setIsCoverLoadFailed(true)}
-        />
+        {isCoverUnavailable ? (
+          <View style={styles.coverImageFallback}>
+            <Ionicons name="image-outline" size={28} color="#ffffff" />
+            <Text style={styles.coverFallbackText}>Không tải được ảnh bìa</Text>
+          </View>
+        ) : (
+          <Image
+            source={{ uri: resolvedCover }}
+            style={styles.coverImage}
+            onError={() => {
+              if (isCoverLoadFailed) {
+                setIsCoverUnavailable(true);
+                return;
+              }
+              setIsCoverLoadFailed(true);
+            }}
+          />
+        )}
 
         {hasAvatar && !isAvatarLoadFailed ? (
           <Image
@@ -515,6 +573,21 @@ const styles = StyleSheet.create({
     height: 170,
     borderRadius: 16,
     marginBottom: 0,
+  },
+  coverImageFallback: {
+    width: '100%',
+    height: 170,
+    borderRadius: 16,
+    marginBottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#64748b',
+    gap: 6,
+  },
+  coverFallbackText: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '600',
   },
   avatar: {
     width: 106,
