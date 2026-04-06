@@ -67,6 +67,19 @@ const resolveAvatarUrl = (value: unknown) => {
   return isPlaceholder ? '' : normalized;
 };
 
+const resolveCoverUrl = (value: unknown) => {
+  if (typeof value !== 'string') {
+    return '';
+  }
+
+  const normalized = value.trim();
+  if (!normalized || normalized === 'null' || normalized === 'undefined') {
+    return '';
+  }
+
+  return normalized;
+};
+
 const pickNatureCover = (seedValue: unknown) => {
   const seed = String(seedValue || 'nature-default');
   let hash = 0;
@@ -139,6 +152,7 @@ export default function OtherProfileScreen() {
   const [activePostId, setActivePostId] = useState<string | null>(null);
   const [isAvatarLoadFailed, setIsAvatarLoadFailed] = useState(false);
   const [isCoverLoadFailed, setIsCoverLoadFailed] = useState(false);
+  const [isCoverUnavailable, setIsCoverUnavailable] = useState(false);
 
   const isFetchingPostsRef = useRef(false);
   const viewabilityConfigRef = useRef({ itemVisiblePercentThreshold: 70 });
@@ -183,10 +197,15 @@ export default function OtherProfileScreen() {
     [displayName, profileUser?._id, profileUser?.username, targetUserId]
   );
   const cover = useMemo(() => {
-    const coverSource = profileUser?.background || profileUser?.cover || profileUser?.banner;
-    if (typeof coverSource === 'string' && coverSource.trim()) {
-      return coverSource;
-    }
+    const primary = resolveCoverUrl(profileUser?.background);
+    if (primary) return primary;
+
+    const secondary = resolveCoverUrl(profileUser?.cover);
+    if (secondary) return secondary;
+
+    const tertiary = resolveCoverUrl(profileUser?.banner);
+    if (tertiary) return tertiary;
+
     return fallbackCover;
   }, [fallbackCover, profileUser]);
 
@@ -486,6 +505,7 @@ export default function OtherProfileScreen() {
 
   React.useEffect(() => {
     setIsCoverLoadFailed(false);
+    setIsCoverUnavailable(false);
   }, [cover]);
 
   const canViewFriendPosts = relationStatus === 'ACCEPTED';
@@ -678,11 +698,24 @@ export default function OtherProfileScreen() {
     return (
       <View style={styles.profileHeaderWrap}>
         <View style={styles.coverContainer}>
-          <Image
-            source={{ uri: resolvedCover }}
-            style={styles.coverImage}
-            onError={() => setIsCoverLoadFailed(true)}
-          />
+          {isCoverUnavailable ? (
+            <View style={styles.coverImageFallback}>
+              <Ionicons name="image-outline" size={28} color="#ffffff" />
+              <Text style={styles.coverFallbackText}>Không tải được ảnh bìa</Text>
+            </View>
+          ) : (
+            <Image
+              source={{ uri: resolvedCover }}
+              style={styles.coverImage}
+              onError={() => {
+                if (isCoverLoadFailed) {
+                  setIsCoverUnavailable(true);
+                  return;
+                }
+                setIsCoverLoadFailed(true);
+              }}
+            />
+          )}
 
           <TouchableOpacity
             onPress={handleBack}
@@ -870,6 +903,20 @@ const styles = StyleSheet.create({
     height: 170,
     borderRadius: 16,
     marginBottom: 0,
+  coverImageFallback: {
+    width: '100%',
+    height: 190,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#64748b',
+    gap: 6,
+  },
+  coverFallbackText: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '600',
+  },
   },
   backFloatingButton: {
     position: 'absolute',
