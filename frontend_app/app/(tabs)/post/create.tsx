@@ -416,7 +416,10 @@ export default function CreatePostScreen() {
       })
     );
 
-    const uploadResults = await uploadService.uploadMultipleFiles(prepared.map((item) => item.file));
+    const uploadResults = await uploadService.uploadMultipleFiles(
+      prepared.map((item) => item.file),
+      'post'
+    );
 
     return uploadResults.map((upload, index) => ({
       mediaType: (upload.mediaType === 'VIDEO' ? 'VIDEO' : 'IMAGE') as 'IMAGE' | 'VIDEO',

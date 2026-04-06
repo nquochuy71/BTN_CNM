@@ -19,6 +19,7 @@ import { useParams, useRouter } from "next/navigation";
 import LeftNavigationSidebar, { SidebarMode } from "@/components/chats/LeftNavigationSidebar";
 import ContactsSidebar from "@/components/chats/ContactsSidebar";
 import { toast } from "sonner";
+import { normalizeAvatarUrl } from "@/utils/avatarFallback";
 
 export default function ChatWithIdPage() {
   const user = useAuthStore((state) => state.user);
@@ -79,9 +80,9 @@ export default function ChatWithIdPage() {
   const displayAvatar = useMemo(() => {
     if (!selectedConversation) return '';
     if (selectedConversation.type === 'ALONE') return '';
-    if (selectedConversation.type === 'GROUP') return selectedConversation.avatar || '';
+    if (selectedConversation.type === 'GROUP') return normalizeAvatarUrl(selectedConversation.avatar);
     const u = otherParticipant?.user;
-    return u?.avatar || `https://ui-avatars.com/api/?name=${u?.username?.[0] || 'U'}&background=1877f2&color=fff`;
+    return normalizeAvatarUrl(u?.avatar);
   }, [selectedConversation, otherParticipant]);
 
   // Auto-select conversation based on URL param
@@ -202,7 +203,7 @@ export default function ChatWithIdPage() {
       setIncomingCallData({
         callerId: data.callerId,
         callerName: callerFullName,
-        callerAvatar: callerParticipant?.user?.avatar || "",
+        callerAvatar: normalizeAvatarUrl(callerParticipant?.user?.avatar) || "",
         callType: data.callType,
         startTime: data.startTime,
         isGroupCall: data.isGroupCall || false,

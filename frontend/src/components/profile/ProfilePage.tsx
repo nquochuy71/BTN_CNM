@@ -65,7 +65,8 @@ import { relationshipService } from '@/services/relationship.service';
 import { postService } from '@/services/post.service';
 import { ProfileType, FriendType } from '@/types/account';
 import { PostType, PostPrivacy, MediaItem } from '@/types/post';
-import { uploadChatMedia, deleteCloudinaryMedia } from '@/services/cloudinary.service';
+import { deleteCloudinaryMedia } from '@/services/cloudinary.service';
+import { mediaUploadService } from '@/services/media-upload.service';
 import { useRouter } from 'next/navigation';
 import EditProfileModal from '@/components/profile/EditProfileModal';
 import CreatePostModal from '@/components/posts/CreatePostModal';
@@ -84,6 +85,7 @@ import { useSocket } from '@/contexts/SocketContext';
 import { useGetUserPostsInfinite } from '@/queries/usePostQueries';
 import { useQueryClient } from '@tanstack/react-query';
 import { QUERY_KEYS } from '@/constants/query-keys';
+import { getAvatarFallback, normalizeAvatarUrl } from '@/utils/avatarFallback';
 
 interface ProfilePageProps {
     userName: string;
@@ -285,15 +287,13 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
 
         try {
             setUploadingAvatar(true);
-            const result = await uploadChatMedia([file]);
-            if (result.success && result.results.length > 0) {
-                const avatarUrl = result.results[0].url;
-                const updatedProfile = await accountService.updateProfile({ avatar: avatarUrl });
-                setProfile(updatedProfile);
-                // Sync avatar to auth store for Header and other components
-                useAuthStore.getState().updateUser({ avatar: avatarUrl });
-                toast.success('Cập nhật ảnh đại diện thành công!');
-            }
+            const uploadResult = await mediaUploadService.uploadFile(file, 'avatar');
+            const avatarUrl = uploadResult.url;
+            const updatedProfile = await accountService.updateProfile({ avatar: avatarUrl });
+            setProfile(updatedProfile);
+            // Sync avatar to auth store for Header and other components
+            useAuthStore.getState().updateUser({ avatar: avatarUrl });
+            toast.success('Cập nhật ảnh đại diện thành công!');
         } catch (error) {
             console.error('Error uploading avatar:', error);
             toast.error('Lỗi khi tải ảnh lên');
@@ -309,13 +309,11 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
 
         try {
             setUploadingCover(true);
-            const result = await uploadChatMedia([file]);
-            if (result.success && result.results.length > 0) {
-                const backgroundUrl = result.results[0].url;
-                const updatedProfile = await accountService.updateProfile({ background: backgroundUrl });
-                setProfile(updatedProfile);
-                toast.success('Cập nhật ảnh bìa thành công!');
-            }
+            const uploadResult = await mediaUploadService.uploadFile(file, 'background');
+            const backgroundUrl = uploadResult.url;
+            const updatedProfile = await accountService.updateProfile({ background: backgroundUrl });
+            setProfile(updatedProfile);
+            toast.success('Cập nhật ảnh bìa thành công!');
         } catch (error) {
             console.error('Error uploading cover:', error);
             toast.error('Lỗi khi tải ảnh lên');
@@ -713,14 +711,12 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
         if (!selectedCoverFile) return;
         try {
             setUploadingCover(true);
-            const result = await uploadChatMedia([selectedCoverFile]);
-            if (result.success && result.results.length > 0) {
-                const backgroundUrl = result.results[0].url;
-                const updatedProfile = await accountService.updateProfile({ background: backgroundUrl });
-                setProfile(updatedProfile);
-                toast.success('Cập nhật ảnh bìa thành công!');
-                handleCloseCoverEditModal();
-            }
+            const uploadResult = await mediaUploadService.uploadFile(selectedCoverFile, 'background');
+            const backgroundUrl = uploadResult.url;
+            const updatedProfile = await accountService.updateProfile({ background: backgroundUrl });
+            setProfile(updatedProfile);
+            toast.success('Cập nhật ảnh bìa thành công!');
+            handleCloseCoverEditModal();
         } catch (error) {
             console.error('Error uploading cover:', error);
             toast.error('Lỗi khi tải ảnh lên');
@@ -865,6 +861,14 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
     }
 
     const fullName = `${profile.firstName || ''} ${profile.lastName || ''}`.trim();
+    const profileAvatar = normalizeAvatarUrl(profile.avatar);
+    const profileAvatarFallback = getAvatarFallback({
+        firstName: profile.firstName,
+        lastName: profile.lastName,
+        fullName,
+        username: profile.username,
+        seed: profile.username || profile._id,
+    });
 
     return (
         <Box sx={{ bgcolor: mainBg, minHeight: '100vh' }}>
@@ -955,18 +959,19 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
                             {/* Avatar */}
                             <Box sx={{ position: 'relative' }}>
                                 <Avatar
-                                    src={profile.avatar}
+                                    src={profileAvatar || undefined}
                                     sx={{
                                         width: { xs: 140, md: 168 },
                                         height: { xs: 140, md: 168 },
                                         border: `4px solid ${paperBg}`,
                                         boxShadow: '0 2px 8px rgba(0,0,0,0.15)',
-                                        bgcolor: isDark ? 'rgba(255,255,255,0.1)' : '#e4e6eb',
+                                        bgcolor: profileAvatar ? 'transparent' : profileAvatarFallback.backgroundColor,
                                         fontSize: 64,
-                                        color: isDark ? theme.palette.text.secondary : '#65676b',
+                                        color: '#ffffff',
+                                        fontWeight: 700,
                                     }}
                                 >
-                                    {!profile.avatar && fullName.charAt(0)}
+                                    {!profileAvatar && profileAvatarFallback.initials}
                                 </Avatar>
                                 {uploadingAvatar && (
                                     <Box sx={{
@@ -1020,22 +1025,38 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
                                 {/* Friends avatars preview */}
                                 {friends.length > 0 && (
                                     <Box sx={{ display: 'flex', mt: 0.5, justifyContent: { xs: 'center', md: 'flex-start' } }}>
-                                        {friends.slice(0, 8).map((friend, idx) => (
-                                            <Avatar
-                                                key={friend._id}
-                                                src={friend.avatar}
-                                                sx={{
-                                                    width: 32,
-                                                    height: 32,
-                                                    border: `2px solid ${paperBg}`,
-                                                    ml: idx > 0 ? -1 : 0,
-                                                    cursor: 'pointer',
-                                                    '&:hover': { zIndex: 1, transform: 'scale(1.1)' },
-                                                    transition: 'transform 0.2s'
-                                                }}
-                                                onClick={() => navigateToProfile(friend.username)}
-                                            />
-                                        ))}
+                                        {friends.slice(0, 8).map((friend, idx) => {
+                                            const friendAvatar = normalizeAvatarUrl(friend.avatar);
+                                            const friendFallback = getAvatarFallback({
+                                                firstName: friend.firstName,
+                                                lastName: friend.lastName,
+                                                username: friend.username,
+                                                seed: friend._id,
+                                            });
+
+                                            return (
+                                                <Avatar
+                                                    key={friend._id}
+                                                    src={friendAvatar || undefined}
+                                                    sx={{
+                                                        width: 32,
+                                                        height: 32,
+                                                        border: `2px solid ${paperBg}`,
+                                                        bgcolor: friendAvatar ? 'transparent' : friendFallback.backgroundColor,
+                                                        color: '#ffffff',
+                                                        fontWeight: 700,
+                                                        fontSize: 12,
+                                                        ml: idx > 0 ? -1 : 0,
+                                                        cursor: 'pointer',
+                                                        '&:hover': { zIndex: 1, transform: 'scale(1.1)' },
+                                                        transition: 'transform 0.2s'
+                                                    }}
+                                                    onClick={() => navigateToProfile(friend.username)}
+                                                >
+                                                    {!friendAvatar && friendFallback.initials}
+                                                </Avatar>
+                                            );
+                                        })}
                                     </Box>
                                 )}
                             </Box>
@@ -1376,16 +1397,49 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
                                                             }}
                                                             onClick={() => navigateToProfile(friend.username)}
                                                         >
-                                                            <Box
-                                                                component="img"
-                                                                src={friend.avatar || `https://ui-avatars.com/api/?name=${friend.firstName}+${friend.lastName}&background=e4e6eb&color=050505`}
-                                                                sx={{
-                                                                    width: '100%',
-                                                                    aspectRatio: '1',
-                                                                    objectFit: 'cover',
-                                                                    borderRadius: 2,
-                                                                }}
-                                                            />
+                                                            {(() => {
+                                                                const friendAvatar = normalizeAvatarUrl(friend.avatar);
+                                                                const friendFallback = getAvatarFallback({
+                                                                    firstName: friend.firstName,
+                                                                    lastName: friend.lastName,
+                                                                    username: friend.username,
+                                                                    seed: friend._id,
+                                                                });
+
+                                                                if (friendAvatar) {
+                                                                    return (
+                                                                        <Box
+                                                                            component="img"
+                                                                            src={friendAvatar}
+                                                                            sx={{
+                                                                                width: '100%',
+                                                                                aspectRatio: '1',
+                                                                                objectFit: 'cover',
+                                                                                borderRadius: 2,
+                                                                            }}
+                                                                        />
+                                                                    );
+                                                                }
+
+                                                                return (
+                                                                    <Box
+                                                                        sx={{
+                                                                            width: '100%',
+                                                                            aspectRatio: '1',
+                                                                            borderRadius: 2,
+                                                                            display: 'flex',
+                                                                            alignItems: 'center',
+                                                                            justifyContent: 'center',
+                                                                            bgcolor: friendFallback.backgroundColor,
+                                                                            color: '#ffffff',
+                                                                            fontSize: 30,
+                                                                            fontWeight: 700,
+                                                                        }}
+                                                                    >
+                                                                        {friendFallback.initials}
+                                                                    </Box>
+                                                                );
+                                                            })()}
                                                             <Typography
                                                                 fontSize={13}
                                                                 fontWeight={500}
@@ -1416,15 +1470,16 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
                                         <CardContent>
                                             <Box sx={{ display: 'flex', gap: 2, alignItems: 'center' }}>
                                                 <Avatar
-                                                    src={profile.avatar}
+                                                    src={profileAvatar || undefined}
                                                     sx={{
                                                         width: 40,
                                                         height: 40,
-                                                        bgcolor: isDark ? 'rgba(255,255,255,0.1)' : '#e4e6eb',
-                                                        color: isDark ? theme.palette.text.secondary : '#65676b',
+                                                        bgcolor: profileAvatar ? 'transparent' : profileAvatarFallback.backgroundColor,
+                                                        color: '#ffffff',
+                                                        fontWeight: 700,
                                                     }}
                                                 >
-                                                    {!profile.avatar && fullName.charAt(0)}
+                                                    {!profileAvatar && profileAvatarFallback.initials}
                                                 </Avatar>
                                                 <Button
                                                     fullWidth
@@ -1701,9 +1756,30 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
                                                     onClick={() => navigateToProfile(friend.username)}
                                                 >
                                                     <Avatar
-                                                        src={friend.avatar}
-                                                        sx={{ width: 80, height: 80, borderRadius: 2 }}
-                                                    />
+                                                        src={normalizeAvatarUrl(friend.avatar) || undefined}
+                                                        sx={{
+                                                            width: 80,
+                                                            height: 80,
+                                                            borderRadius: 2,
+                                                            bgcolor: normalizeAvatarUrl(friend.avatar)
+                                                                ? 'transparent'
+                                                                : getAvatarFallback({
+                                                                    firstName: friend.firstName,
+                                                                    lastName: friend.lastName,
+                                                                    username: friend.username,
+                                                                    seed: friend._id,
+                                                                }).backgroundColor,
+                                                            color: '#ffffff',
+                                                            fontWeight: 700,
+                                                        }}
+                                                    >
+                                                        {!normalizeAvatarUrl(friend.avatar) && getAvatarFallback({
+                                                            firstName: friend.firstName,
+                                                            lastName: friend.lastName,
+                                                            username: friend.username,
+                                                            seed: friend._id,
+                                                        }).initials}
+                                                    </Avatar>
                                                     <Box sx={{ flex: 1 }}>
                                                         <Typography fontWeight={600} color={textPrimary}>
                                                             {friend.firstName} {friend.lastName}
