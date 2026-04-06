@@ -12,11 +12,18 @@ import {
   useColorScheme,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { accountService } from '@/src/services/accountService';
+import authService from '@/src/services/authService';
 
 const extractErrorMessage = (error: unknown, fallback: string) => {
   const maybeError = error as any;
-  return maybeError?.response?.data?.message || maybeError?.message || fallback;
+  const message = maybeError?.response?.data?.message || maybeError?.message;
+  if (Array.isArray(message)) {
+    return message[0] || fallback;
+  }
+  if (typeof message === 'string') {
+    return message;
+  }
+  return fallback;
 };
 
 export default function ChangePasswordScreen() {
@@ -25,8 +32,13 @@ export default function ChangePasswordScreen() {
   const isDark = colorScheme === 'dark';
 
   const [oldPassword, setOldPassword] = useState('');
+  const [otp, setOtp] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [resetToken, setResetToken] = useState('');
+  const [maskedEmail, setMaskedEmail] = useState('');
+
+  const [step, setStep] = useState<1 | 2 | 3>(1);
 
   const [showOldPassword, setShowOldPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
@@ -37,8 +49,25 @@ export default function ChangePasswordScreen() {
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
   const validationMessage = useMemo(() => {
-    if (!oldPassword.trim() || !newPassword.trim() || !confirmPassword.trim()) {
-      return 'Vui lòng nhập đầy đủ các trường bắt buộc.';
+    if (step === 1) {
+      if (!oldPassword.trim()) {
+        return 'Vui lòng nhập mật khẩu hiện tại.';
+      }
+      return null;
+    }
+
+    if (step === 2) {
+      if (!otp.trim()) {
+        return 'Vui lòng nhập mã OTP.';
+      }
+      if (!/^\d{6}$/.test(otp.trim())) {
+        return 'Mã OTP phải gồm 6 chữ số.';
+      }
+      return null;
+    }
+
+    if (!newPassword.trim() || !confirmPassword.trim()) {
+      return 'Vui lòng nhập đầy đủ mật khẩu mới.';
     }
 
     if (newPassword.trim().length < 6) {
@@ -53,15 +82,23 @@ export default function ChangePasswordScreen() {
       return 'Mật khẩu mới cần khác mật khẩu hiện tại.';
     }
 
+    if (!resetToken) {
+      return 'Phiên xác thực không hợp lệ. Vui lòng thực hiện lại.';
+    }
+
     return null;
-  }, [confirmPassword, newPassword, oldPassword]);
+  }, [confirmPassword, newPassword, oldPassword, otp, resetToken, step]);
 
   const canSubmit = !isSaving && !validationMessage;
 
   const clearForm = () => {
     setOldPassword('');
+    setOtp('');
     setNewPassword('');
     setConfirmPassword('');
+    setResetToken('');
+    setMaskedEmail('');
+    setStep(1);
   };
 
   const handleSubmit = async () => {
@@ -75,15 +112,34 @@ export default function ChangePasswordScreen() {
       setErrorMessage(null);
       setSuccessMessage(null);
 
-      await accountService.changePassword({
-        oldPassword: oldPassword.trim(),
-        newPassword: newPassword.trim(),
-      });
+      if (step === 1) {
+        const verifyOldRes = await authService.changePasswordVerifyOld(oldPassword.trim());
+        setMaskedEmail(verifyOldRes.maskedEmail || 'email của bạn');
+        setStep(2);
+        setSuccessMessage(
+          `Đã gửi OTP đến ${verifyOldRes.maskedEmail || 'email của bạn'}. Vui lòng kiểm tra email.`
+        );
+        return;
+      }
+
+      if (step === 2) {
+        const verifyOtpRes = await authService.changePasswordVerifyOtp(otp.trim());
+        setResetToken(verifyOtpRes.resetToken);
+        setStep(3);
+        setSuccessMessage('OTP hợp lệ. Vui lòng nhập mật khẩu mới.');
+        return;
+      }
+
+      await authService.changePasswordReset(
+        resetToken,
+        newPassword.trim(),
+        confirmPassword.trim()
+      );
 
       clearForm();
       setSuccessMessage('Đổi mật khẩu thành công.');
 
-      Alert.alert('Thành công', 'Mật khẩu đã được cập nhật.', [
+      Alert.alert('Thành công', 'Mật khẩu đã được cập nhật. Vui lòng đăng nhập lại.', [
         {
           text: 'OK',
           onPress: () => router.back(),
@@ -162,32 +218,77 @@ export default function ChangePasswordScreen() {
       </View>
 
       <View style={[styles.card, { backgroundColor: isDark ? '#0d1623' : '#ffffff' }]}>
-        {renderPasswordField({
-          label: 'Mật khẩu hiện tại',
-          placeholder: 'Nhập mật khẩu hiện tại',
-          value: oldPassword,
-          onChangeText: setOldPassword,
-          secure: !showOldPassword,
-          onToggleSecure: () => setShowOldPassword((prev) => !prev),
-        })}
+        <View style={[styles.stepWrap, { backgroundColor: isDark ? '#0b1420' : '#eef4fb' }]}>
+          <Text style={[styles.stepText, { color: isDark ? '#c4d2e0' : '#334155' }]}>Bước {step}/3</Text>
+          {step === 1 ? (
+            <Text style={[styles.stepHint, { color: isDark ? '#8ea3b8' : '#64748b' }]}>Xác thực mật khẩu hiện tại để nhận OTP qua email.</Text>
+          ) : null}
+          {step === 2 ? (
+            <Text style={[styles.stepHint, { color: isDark ? '#8ea3b8' : '#64748b' }]}>Nhập OTP đã gửi đến {maskedEmail || 'email của bạn'}.</Text>
+          ) : null}
+          {step === 3 ? (
+            <Text style={[styles.stepHint, { color: isDark ? '#8ea3b8' : '#64748b' }]}>Đặt mật khẩu mới cho tài khoản.</Text>
+          ) : null}
+        </View>
 
-        {renderPasswordField({
-          label: 'Mật khẩu mới',
-          placeholder: 'Nhập mật khẩu mới',
-          value: newPassword,
-          onChangeText: setNewPassword,
-          secure: !showNewPassword,
-          onToggleSecure: () => setShowNewPassword((prev) => !prev),
-        })}
+        {step === 1 ? (
+          renderPasswordField({
+            label: 'Mật khẩu hiện tại',
+            placeholder: 'Nhập mật khẩu hiện tại',
+            value: oldPassword,
+            onChangeText: setOldPassword,
+            secure: !showOldPassword,
+            onToggleSecure: () => setShowOldPassword((prev) => !prev),
+          })
+        ) : null}
 
-        {renderPasswordField({
-          label: 'Xác nhận mật khẩu mới',
-          placeholder: 'Nhập lại mật khẩu mới',
-          value: confirmPassword,
-          onChangeText: setConfirmPassword,
-          secure: !showConfirmPassword,
-          onToggleSecure: () => setShowConfirmPassword((prev) => !prev),
-        })}
+        {step === 2 ? (
+          <View style={styles.fieldWrap}>
+            <Text style={[styles.fieldLabel, { color: isDark ? '#dbe7f3' : '#0f172a' }]}>Mã OTP</Text>
+            <View
+              style={[
+                styles.inputRow,
+                {
+                  borderColor: isDark ? '#223247' : '#d9e4f2',
+                  backgroundColor: isDark ? '#0d1623' : '#ffffff',
+                },
+              ]}
+            >
+              <TextInput
+                style={[styles.input, { color: isDark ? '#e6edf6' : '#0f172a' }]}
+                placeholder="Nhập OTP 6 chữ số"
+                placeholderTextColor={isDark ? '#64748b' : '#94a3b8'}
+                keyboardType="number-pad"
+                value={otp}
+                onChangeText={setOtp}
+                autoCapitalize="none"
+                maxLength={6}
+              />
+            </View>
+          </View>
+        ) : null}
+
+        {step === 3 ? (
+          <>
+            {renderPasswordField({
+              label: 'Mật khẩu mới',
+              placeholder: 'Nhập mật khẩu mới',
+              value: newPassword,
+              onChangeText: setNewPassword,
+              secure: !showNewPassword,
+              onToggleSecure: () => setShowNewPassword((prev) => !prev),
+            })}
+
+            {renderPasswordField({
+              label: 'Xác nhận mật khẩu mới',
+              placeholder: 'Nhập lại mật khẩu mới',
+              value: confirmPassword,
+              onChangeText: setConfirmPassword,
+              secure: !showConfirmPassword,
+              onToggleSecure: () => setShowConfirmPassword((prev) => !prev),
+            })}
+          </>
+        ) : null}
 
         {errorMessage ? (
           <View style={[styles.messageWrap, { backgroundColor: isDark ? '#3f1d2e' : '#fee2e2' }]}>
@@ -216,9 +317,22 @@ export default function ChangePasswordScreen() {
           {isSaving ? (
             <ActivityIndicator size="small" color="#ffffff" />
           ) : (
-            <Text style={styles.submitButtonText}>Lưu mật khẩu mới</Text>
+            <Text style={styles.submitButtonText}>
+              {step === 1 ? 'Gửi OTP' : step === 2 ? 'Xác thực OTP' : 'Lưu mật khẩu mới'}
+            </Text>
           )}
         </TouchableOpacity>
+
+        {step > 1 ? (
+          <TouchableOpacity
+            style={[styles.secondaryButton, { borderColor: isDark ? '#28405c' : '#c8d8eb' }]}
+            onPress={clearForm}
+            activeOpacity={0.85}
+            disabled={isSaving}
+          >
+            <Text style={[styles.secondaryButtonText, { color: isDark ? '#c9d7e5' : '#334155' }]}>Bắt đầu lại</Text>
+          </TouchableOpacity>
+        ) : null}
       </View>
     </SafeAreaView>
   );
@@ -250,6 +364,23 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     paddingHorizontal: 14,
     paddingVertical: 16,
+  },
+  stepWrap: {
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 12,
+  },
+  stepText: {
+    fontSize: 12,
+    fontWeight: '700',
+    marginBottom: 4,
+    textTransform: 'uppercase',
+  },
+  stepHint: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '500',
   },
   fieldWrap: {
     marginBottom: 12,
@@ -305,6 +436,18 @@ const styles = StyleSheet.create({
     color: '#ffffff',
     fontSize: 14,
     fontWeight: '700',
+  },
+  secondaryButton: {
+    marginTop: 10,
+    minHeight: 42,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  secondaryButtonText: {
+    fontSize: 14,
+    fontWeight: '600',
   },
   buttonDisabled: {
     opacity: 0.75,
