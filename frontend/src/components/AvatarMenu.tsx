@@ -34,6 +34,7 @@ import { authService } from '@/services/auth.service';
 import { toast } from 'sonner';
 import { useRouter } from 'next/navigation';
 import { CLIENT_PATH } from '@/constants/paths';
+import { getAvatarFallback, normalizeAvatarUrl } from '@/utils/avatarFallback';
 
 interface AvatarMenuProps {
     onClose: () => void;
@@ -100,6 +101,13 @@ export default function AvatarMenu({ onClose }: AvatarMenuProps) {
         setFontSize(newSize);
     };
 
+    const userAvatar = normalizeAvatarUrl(user?.avatar);
+    const userAvatarFallback = getAvatarFallback({
+        fullName: user?.fullName,
+        username: user?.username,
+        seed: user?.username || user?.id,
+    });
+
     const iconBoxStyle = {
         width: 36,
         height: 36,
@@ -150,9 +158,17 @@ export default function AvatarMenu({ onClose }: AvatarMenuProps) {
                                 }}
                             >
                                 <Avatar
-                                    src={user?.avatar || `https://ui-avatars.com/api/?name=${user?.username || 'User'}&background=1877f2&color=fff`}
-                                    sx={{ width: 60, height: 60 }}
-                                />
+                                    src={userAvatar || undefined}
+                                    sx={{
+                                        width: 60,
+                                        height: 60,
+                                        bgcolor: userAvatar ? 'transparent' : userAvatarFallback.backgroundColor,
+                                        color: '#ffffff',
+                                        fontWeight: 700,
+                                    }}
+                                >
+                                    {!userAvatar && userAvatarFallback.initials}
+                                </Avatar>
                                 <Box sx={{ flex: 1 }}>
                                     <Typography variant="subtitle1" fontWeight={600} color="text.primary">
                                         {user?.fullName || user?.username}
