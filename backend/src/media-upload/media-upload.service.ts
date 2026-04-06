@@ -50,7 +50,7 @@ const PURPOSE_UPLOAD_POLICY: Record<MediaUploadPurpose, PurposeUploadPolicy> = {
   },
   post: {
     allowVideo: true,
-    maxFileSize: 10 * 1024 * 1024,
+    maxFileSize: 50 * 1024 * 1024,
     maxFiles: 10,
     defaultPrefix: 'post_attachments',
   },

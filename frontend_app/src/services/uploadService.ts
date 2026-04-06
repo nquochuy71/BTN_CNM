@@ -1,12 +1,15 @@
 import { BaseService } from './baseService';
 import axiosClient from '../api/axiosClient';
 
-export type CloudinaryUploadResult = {
+export type UploadPurpose = 'chat' | 'avatar' | 'background' | 'post';
+
+export type MediaUploadResult = {
     url: string;
     publicId: string;
     fileName: string;
     fileSize: number;
-    mediaType: 'IMAGE' | 'VIDEO' | 'RAW';
+    mediaType: 'IMAGE' | 'VIDEO';
+    purpose?: UploadPurpose;
 };
 
 export type LocalUploadFile = {
@@ -17,34 +20,40 @@ export type LocalUploadFile = {
 
 class UploadService extends BaseService<any> {
     constructor() {
-        super('/cloudinary');
+        super('/media');
     }
 
-    // Xóa ảnh trên Cloudinary
-    // Backend: POST /cloudinary/delete
+    // Legacy cleanup route for Cloudinary objects that may still exist.
     async deleteMedia(mediaIds: string[]) {
-        const response = await axiosClient.post(`${this.endpoint}/delete`, { 
+        const response = await axiosClient.post(`/cloudinary/delete`, {
             media: mediaIds.map(id => ({ publicId: id, mediaType: 'IMAGE' })) 
         });
         return response.data;
     }
 
-    async uploadSingleFile(file: LocalUploadFile): Promise<CloudinaryUploadResult> {
+    async uploadSingleFile(
+        file: LocalUploadFile,
+        purpose: UploadPurpose = 'post'
+    ): Promise<MediaUploadResult> {
         const formData = new FormData();
         formData.append('file', {
             uri: file.uri,
             name: file.name,
             type: file.type,
         } as any);
+        formData.append('purpose', purpose);
 
-        const response = await axiosClient.post(`${this.endpoint}/upload`, formData, {
+        const response = await axiosClient.post(`${this.endpoint}/upload?purpose=${purpose}`, formData, {
             headers: { 'Content-Type': 'multipart/form-data' },
         });
 
         return response?.data || response;
     }
 
-    async uploadMultipleFiles(files: LocalUploadFile[]): Promise<CloudinaryUploadResult[]> {
+    async uploadMultipleFiles(
+        files: LocalUploadFile[],
+        purpose: UploadPurpose = 'post'
+    ): Promise<MediaUploadResult[]> {
         const formData = new FormData();
         files.forEach((file) => {
             formData.append('files', {
@@ -53,12 +62,20 @@ class UploadService extends BaseService<any> {
                 type: file.type,
             } as any);
         });
+        formData.append('purpose', purpose);
 
-        const response = await axiosClient.post(`${this.endpoint}/upload-multiple`, formData, {
+        const response = await axiosClient.post(`${this.endpoint}/upload-multiple?purpose=${purpose}`, formData, {
             headers: { 'Content-Type': 'multipart/form-data' },
         });
 
         return response?.data || response || [];
+    }
+
+    async uploadProfileImage(
+        file: LocalUploadFile,
+        target: 'avatar' | 'background'
+    ): Promise<MediaUploadResult> {
+        return this.uploadSingleFile(file, target);
     }
 
     // Lưu ý: Upload ảnh thường dùng Multer hoặc gọi trực tiếp API upload 

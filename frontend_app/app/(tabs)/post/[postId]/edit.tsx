@@ -486,7 +486,10 @@ export default function EditPostScreen() {
     );
 
     const uploadResults = prepared.length
-      ? await uploadService.uploadMultipleFiles(prepared.map((item) => item.file))
+      ? await uploadService.uploadMultipleFiles(
+          prepared.map((item) => item.file),
+          'post'
+        )
       : [];
 
     let uploadCursor = 0;
