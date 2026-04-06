@@ -1,0 +1,337 @@
+import { PutObjectCommand, S3Client, S3ClientConfig } from '@aws-sdk/client-s3';
+import {
+  BadRequestException,
+  Injectable,
+  InternalServerErrorException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { randomUUID } from 'crypto';
+import { extname } from 'path';
+
+export type MediaUploadPurpose = 'chat' | 'avatar' | 'background' | 'post';
+export type MediaUploadMediaType = 'IMAGE' | 'VIDEO';
+
+export interface MediaUploadResult {
+  url: string;
+  publicId: string;
+  fileName: string;
+  fileSize: number;
+  mediaType: MediaUploadMediaType;
+  purpose: MediaUploadPurpose;
+}
+
+interface PurposeUploadPolicy {
+  allowVideo: boolean;
+  maxFileSize: number;
+  maxFiles: number;
+  defaultPrefix: string;
+}
+
+const MEDIA_UPLOAD_PURPOSES: MediaUploadPurpose[] = ['chat', 'avatar', 'background', 'post'];
+
+const PURPOSE_UPLOAD_POLICY: Record<MediaUploadPurpose, PurposeUploadPolicy> = {
+  chat: {
+    allowVideo: true,
+    maxFileSize: 50 * 1024 * 1024,
+    maxFiles: 10,
+    defaultPrefix: 'chat_attachments',
+  },
+  avatar: {
+    allowVideo: false,
+    maxFileSize: 50 * 1024 * 1024,
+    maxFiles: 1,
+    defaultPrefix: 'avatars',
+  },
+  background: {
+    allowVideo: false,
+    maxFileSize: 50 * 1024 * 1024,
+    maxFiles: 1,
+    defaultPrefix: 'profile_backgrounds',
+  },
+  post: {
+    allowVideo: true,
+    maxFileSize: 10 * 1024 * 1024,
+    maxFiles: 10,
+    defaultPrefix: 'post_attachments',
+  },
+};
+
+const ALLOWED_IMAGE_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/heic',
+  'image/heif',
+]);
+
+const ALLOWED_VIDEO_MIME_TYPES = new Set([
+  'video/mp4',
+  'video/webm',
+  'video/quicktime',
+  'video/x-matroska',
+  'video/ogg',
+  'video/3gpp',
+]);
+
+const MIME_EXTENSION_MAP: Record<string, string> = {
+  'image/jpeg': '.jpg',
+  'image/jpg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp',
+  'image/gif': '.gif',
+  'image/heic': '.heic',
+  'image/heif': '.heif',
+  'video/mp4': '.mp4',
+  'video/webm': '.webm',
+  'video/quicktime': '.mov',
+  'video/x-matroska': '.mkv',
+  'video/ogg': '.ogv',
+  'video/3gpp': '.3gp',
+};
+
+@Injectable()
+export class MediaUploadService {
+  private readonly s3Client: S3Client;
+  private readonly bucketName: string;
+  private readonly region: string;
+  private readonly publicBaseUrl?: string;
+  private readonly endpoint?: string;
+  private readonly prefixByPurpose: Record<MediaUploadPurpose, string>;
+
+  constructor(private readonly configService: ConfigService) {
+    const accessKeyId = this.configService.get<string>('AWS_ACCESS_KEY_ID');
+    const secretAccessKey = this.configService.get<string>('AWS_SECRET_ACCESS_KEY');
+
+    this.bucketName =
+      this.configService.get<string>('AWS_S3_BUCKET_NAME') ||
+      this.configService.get<string>('BUCKET_NAME') ||
+      '';
+
+    this.region =
+      this.configService.get<string>('AWS_REGION') ||
+      this.configService.get<string>('AWS_S3_REGION') ||
+      'ap-southeast-1';
+
+    this.publicBaseUrl = this.normalizeBaseUrl(
+      this.configService.get<string>('AWS_S3_PUBLIC_BASE_URL')
+    );
+
+    this.endpoint = this.normalizeBaseUrl(this.configService.get<string>('AWS_S3_ENDPOINT'));
+
+    const s3Config: S3ClientConfig = {
+      region: this.region,
+    };
+
+    if (accessKeyId && secretAccessKey) {
+      s3Config.credentials = {
+        accessKeyId,
+        secretAccessKey,
+      };
+    }
+
+    if (this.endpoint) {
+      s3Config.endpoint = this.endpoint;
+    }
+
+    if (this.configService.get<string>('AWS_S3_FORCE_PATH_STYLE') === 'true') {
+      s3Config.forcePathStyle = true;
+    }
+
+    this.s3Client = new S3Client(s3Config);
+
+    this.prefixByPurpose = {
+      chat: this.resolvePurposePrefix('AWS_S3_CHAT_PREFIX', PURPOSE_UPLOAD_POLICY.chat.defaultPrefix),
+      avatar: this.resolvePurposePrefix(
+        'AWS_S3_AVATAR_PREFIX',
+        PURPOSE_UPLOAD_POLICY.avatar.defaultPrefix
+      ),
+      background: this.resolvePurposePrefix(
+        'AWS_S3_BACKGROUND_PREFIX',
+        PURPOSE_UPLOAD_POLICY.background.defaultPrefix
+      ),
+      post: this.resolvePurposePrefix('AWS_S3_POST_PREFIX', PURPOSE_UPLOAD_POLICY.post.defaultPrefix),
+    };
+  }
+
+  parsePurpose(purpose?: string): MediaUploadPurpose {
+    const normalized = (purpose || '').trim().toLowerCase();
+    if (!this.isMediaUploadPurpose(normalized)) {
+      throw new BadRequestException(
+        `Invalid purpose. Valid values are: ${MEDIA_UPLOAD_PURPOSES.join(', ')}`
+      );
+    }
+
+    return normalized;
+  }
+
+  async uploadFile(
+    file: Express.Multer.File,
+    purpose: MediaUploadPurpose
+  ): Promise<MediaUploadResult> {
+    if (!file) {
+      throw new BadRequestException('No file provided');
+    }
+
+    if (!file.buffer || file.buffer.length === 0) {
+      throw new BadRequestException('File buffer is empty');
+    }
+
+    this.ensureS3Config();
+
+    const policy = PURPOSE_UPLOAD_POLICY[purpose];
+    if (!policy) {
+      throw new BadRequestException('Unsupported upload purpose');
+    }
+
+    if (file.size > policy.maxFileSize) {
+      throw new BadRequestException(
+        `File too large for purpose "${purpose}". Max size is ${Math.floor(
+          policy.maxFileSize / (1024 * 1024)
+        )}MB.`
+      );
+    }
+
+    const mediaType = this.detectMediaType(file.mimetype, policy.allowVideo);
+    if (!mediaType) {
+      throw new BadRequestException(
+        `Unsupported file type "${file.mimetype}" for purpose "${purpose}".`
+      );
+    }
+
+    const objectKey = this.buildObjectKey(file, purpose, mediaType);
+
+    try {
+      await this.s3Client.send(
+        new PutObjectCommand({
+          Bucket: this.bucketName,
+          Key: objectKey,
+          Body: file.buffer,
+          ContentType: file.mimetype,
+          ContentLength: file.size,
+        })
+      );
+    } catch (error) {
+      console.error('S3 upload failed:', error);
+      throw new InternalServerErrorException('Failed to upload file to S3');
+    }
+
+    return {
+      url: this.buildPublicUrl(objectKey),
+      publicId: objectKey,
+      fileName: file.originalname,
+      fileSize: file.size,
+      mediaType,
+      purpose,
+    };
+  }
+
+  async uploadMultiple(
+    files: Express.Multer.File[],
+    purpose: MediaUploadPurpose
+  ): Promise<MediaUploadResult[]> {
+    if (!files || files.length === 0) {
+      throw new BadRequestException('No files provided');
+    }
+
+    const policy = PURPOSE_UPLOAD_POLICY[purpose];
+    if (!policy) {
+      throw new BadRequestException('Unsupported upload purpose');
+    }
+
+    if (files.length > policy.maxFiles) {
+      throw new BadRequestException(
+        `Too many files for purpose "${purpose}". Max files is ${policy.maxFiles}.`
+      );
+    }
+
+    return Promise.all(files.map((file) => this.uploadFile(file, purpose)));
+  }
+
+  private ensureS3Config() {
+    if (!this.bucketName) {
+      throw new InternalServerErrorException(
+        'Missing S3 bucket config. Please set AWS_S3_BUCKET_NAME or BUCKET_NAME.'
+      );
+    }
+  }
+
+  private detectMediaType(mimetype: string, allowVideo: boolean): MediaUploadMediaType | null {
+    const normalizedMimeType = (mimetype || '').toLowerCase();
+
+    if (ALLOWED_IMAGE_MIME_TYPES.has(normalizedMimeType)) {
+      return 'IMAGE';
+    }
+
+    if (allowVideo && ALLOWED_VIDEO_MIME_TYPES.has(normalizedMimeType)) {
+      return 'VIDEO';
+    }
+
+    return null;
+  }
+
+  private buildObjectKey(
+    file: Express.Multer.File,
+    purpose: MediaUploadPurpose,
+    mediaType: MediaUploadMediaType
+  ): string {
+    const now = new Date();
+    const year = now.getUTCFullYear();
+    const month = String(now.getUTCMonth() + 1).padStart(2, '0');
+
+    const extension = this.resolveExtension(file, mediaType);
+    const prefix = this.prefixByPurpose[purpose];
+
+    return `${prefix}/${year}/${month}/${mediaType.toLowerCase()}/${randomUUID()}${extension}`;
+  }
+
+  private resolveExtension(file: Express.Multer.File, mediaType: MediaUploadMediaType): string {
+    const originalExt = extname(file.originalname || '').toLowerCase();
+    if (originalExt) {
+      return originalExt;
+    }
+
+    const mappedExtension = MIME_EXTENSION_MAP[(file.mimetype || '').toLowerCase()];
+    if (mappedExtension) {
+      return mappedExtension;
+    }
+
+    return mediaType === 'VIDEO' ? '.mp4' : '.jpg';
+  }
+
+  private buildPublicUrl(objectKey: string): string {
+    const encodedKey = objectKey.split('/').map(encodeURIComponent).join('/');
+
+    if (this.publicBaseUrl) {
+      return `${this.publicBaseUrl}/${encodedKey}`;
+    }
+
+    if (this.endpoint) {
+      return `${this.endpoint}/${this.bucketName}/${encodedKey}`;
+    }
+
+    return `https://${this.bucketName}.s3.${this.region}.amazonaws.com/${encodedKey}`;
+  }
+
+  private resolvePurposePrefix(configKey: string, fallbackPrefix: string): string {
+    const configuredPrefix = this.configService.get<string>(configKey);
+    return this.normalizePrefix(configuredPrefix || fallbackPrefix);
+  }
+
+  private normalizePrefix(value: string): string {
+    return value.replace(/^\/+/, '').replace(/\/+$/, '');
+  }
+
+  private normalizeBaseUrl(value?: string): string | undefined {
+    if (!value) {
+      return undefined;
+    }
+
+    return value.trim().replace(/\/+$/, '');
+  }
+
+  private isMediaUploadPurpose(value: string): value is MediaUploadPurpose {
+    return MEDIA_UPLOAD_PURPOSES.includes(value as MediaUploadPurpose);
+  }
+}

@@ -17,6 +17,7 @@ import { CommentModule } from '../comment/comment.module';
 import { ReactionModule } from '../reaction/reaction.module';
 import { HttpModule } from '@nestjs/axios';
 import { ChatGateway } from './chat.gateway';
+import { MediaUploadModule } from '../media-upload/media-upload.module';
 
 @Module({
   imports: [
@@ -33,6 +34,7 @@ import { ChatGateway } from './chat.gateway';
     CommentModule,
     ReactionModule,
     HttpModule,
+    MediaUploadModule,
   ],
   controllers: [ChatController],
   providers: [ChatGateway, ChatService],
