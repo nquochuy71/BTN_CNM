@@ -20,6 +20,45 @@ import { useAuthStore } from '../../../../src/store/useAuthStore';
 
 const { width } = Dimensions.get('window');
 
+const AVATAR_PLACEHOLDER_PATTERNS = [
+  /ui-avatars\.com/i,
+  /api\.dicebear\.com/i,
+  /images\.unsplash\.com\/photo-1535713875002-d1d0cf377fde/i,
+  /images\.unsplash\.com\/photo-1527980965255-d3b416303d12/i,
+  /images\.unsplash\.com\/photo-1545996124-0501ebae84d0/i,
+];
+
+const resolveAvatarUrl = (value: unknown) => {
+  if (typeof value !== 'string') {
+    return '';
+  }
+
+  const normalized = value.trim();
+  if (!normalized || normalized === 'null' || normalized === 'undefined') {
+    return '';
+  }
+
+  const isPlaceholder = AVATAR_PLACEHOLDER_PATTERNS.some((pattern) => pattern.test(normalized));
+  return isPlaceholder ? '' : normalized;
+};
+
+const getInitials = (fullName?: string) => {
+  const tokens = (fullName || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+
+  if (tokens.length >= 2) {
+    return `${tokens[0][0]}${tokens[tokens.length - 1][0]}`.toUpperCase();
+  }
+
+  if (tokens.length === 1) {
+    return tokens[0].slice(0, 2).toUpperCase();
+  }
+
+  return 'U';
+};
+
 // Helper function để map reaction type sang emoji
 const getReactionEmoji = (type: string): string => {
   const emojiMap: Record<string, string> = {
@@ -57,6 +96,7 @@ export default function UserProfileScreen() {
   const reactionButtonLayout = useRef<any>({});
   const reactionButtonRef = useRef<TouchableOpacity>(null);
   const [actionLoading, setActionLoading] = useState(false);
+  const [isAvatarLoadFailed, setIsAvatarLoadFailed] = useState(false);
 
   // Consider it a self profile view if userId matches currentUser
   const isSelf = userId === currentUser?._id || userId === 'me';
@@ -514,11 +554,17 @@ export default function UserProfileScreen() {
     : (initialName as string || (isSelf ? (currentUser?.fullname || 'Tôi') : (loading ? '...' : 'Người dùng')));
 
   // Choose correct avatar depending on context
-  const displayAvatar = profileUser?.avatar 
-    || (initialAvatar as string)
-    || ((isSelf && (currentUser as any)?.avatar) 
-        ? (currentUser as any).avatar 
-        : `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName === '...' ? 'U' : displayName)}&background=random&size=200`);
+  const profileAvatar = resolveAvatarUrl(profileUser?.avatar);
+  const initialRouteAvatar = resolveAvatarUrl(initialAvatar as string);
+  const currentUserAvatar = resolveAvatarUrl((currentUser as any)?.avatar);
+  const displayAvatar = profileAvatar || initialRouteAvatar || (isSelf ? currentUserAvatar : '');
+  const hasDisplayAvatar = !!displayAvatar;
+  const initialsName = profileUser
+    ? (`${profileUser.lastName || ''} ${profileUser.firstName || ''}`.trim() || profileUser.fullname || '')
+    : (isSelf
+        ? (`${(currentUser as any)?.lastName || ''} ${(currentUser as any)?.firstName || ''}`.trim() || (currentUser as any)?.fullname || '')
+        : '');
+  const avatarInitials = getInitials(initialsName);
 
   const displayCover = profileUser?.background 
     || 'https://images.unsplash.com/photo-1495462310493-b6fef2ff216f?w=600&h=400&fit=crop';
@@ -556,11 +602,24 @@ export default function UserProfileScreen() {
         {/* 3. Avatar and Basic Info */}
         <View style={[styles.userInfoSection, { backgroundColor: isDark ? '#1a1a1a' : '#fff' }]}>
           <View style={styles.avatarContainer}>
-             <Image
-              source={{ uri: displayAvatar }}
-              style={[styles.avatar, { borderColor: isDark ? '#1a1a1a' : '#fff' }]}
-              resizeMode="cover"
-            />
+            {hasDisplayAvatar && !isAvatarLoadFailed ? (
+              <Image
+                source={{ uri: displayAvatar }}
+                style={[styles.avatar, { borderColor: isDark ? '#1a1a1a' : '#fff' }]}
+                resizeMode="cover"
+                onError={() => setIsAvatarLoadFailed(true)}
+              />
+            ) : (
+              <View
+                style={[
+                  styles.avatar,
+                  styles.avatarFallback,
+                  { borderColor: isDark ? '#1a1a1a' : '#fff' },
+                ]}
+              >
+                <Text style={styles.avatarFallbackText}>{avatarInitials}</Text>
+              </View>
+            )}
           </View>
           
           <View style={styles.nameContainer}>
@@ -865,6 +924,17 @@ const styles = StyleSheet.create({
     borderWidth: 4,
     overflow: 'hidden',
     backgroundColor: '#fff',
+  },
+  avatarFallback: {
+    backgroundColor: '#0084ff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarFallbackText: {
+    color: '#ffffff',
+    fontSize: 34,
+    fontWeight: '800',
+    letterSpacing: 0.5,
   },
   nameContainer: {
     flexDirection: 'row',

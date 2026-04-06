@@ -107,6 +107,76 @@ class AuthService extends BaseService<any> {
         return response?.data || response;
     }
 
+    async sendVerifyEmailOtp(email: string): Promise<{ success: boolean; message: string; ttlSeconds?: number }> {
+        const response = await axiosClient.post(`${this.endpoint}/verify-email/send-otp`, { email });
+        return response?.data || response;
+    }
+
+    async verifyEmailOtp(email: string, otp: string): Promise<{ success: boolean; message: string }> {
+        const response = await axiosClient.post(`${this.endpoint}/verify-email/confirm`, {
+            email,
+            otp,
+        });
+        return response?.data || response;
+    }
+
+    async sendForgotPasswordOtp(email: string): Promise<{ success: boolean; message: string; ttlSeconds?: number }> {
+        const response = await axiosClient.post(`${this.endpoint}/forgot-password/send-otp`, {
+            email,
+        });
+        return response?.data || response;
+    }
+
+    async verifyForgotPasswordOtp(email: string, otp: string): Promise<{ success: boolean; message: string }> {
+        const response = await axiosClient.post(`${this.endpoint}/forgot-password/verify-otp`, {
+            email,
+            otp,
+        });
+        return response?.data || response;
+    }
+
+    async resetPasswordWithOtp(
+        email: string,
+        otp: string,
+        newPassword: string,
+        confirmPassword: string
+    ): Promise<{ success: boolean; message: string }> {
+        const response = await axiosClient.post(`${this.endpoint}/forgot-password/reset`, {
+            email,
+            otp,
+            newPassword,
+            confirmPassword,
+        });
+        return response?.data || response;
+    }
+
+    async changePasswordVerifyOld(oldPassword: string): Promise<{ success: boolean; message: string; maskedEmail?: string; ttlSeconds?: number }> {
+        const response = await axiosClient.post(`${this.endpoint}/change-password/verify-old`, {
+            oldPassword,
+        });
+        return response?.data || response;
+    }
+
+    async changePasswordVerifyOtp(otp: string): Promise<{ success: boolean; message: string; resetToken: string }> {
+        const response = await axiosClient.post(`${this.endpoint}/change-password/verify-otp`, {
+            otp,
+        });
+        return response?.data || response;
+    }
+
+    async changePasswordReset(
+        resetToken: string,
+        newPassword: string,
+        confirmPassword: string
+    ): Promise<{ success: boolean; message: string }> {
+        const response = await axiosClient.post(`${this.endpoint}/change-password/reset`, {
+            resetToken,
+            newPassword,
+            confirmPassword,
+        });
+        return response?.data || response;
+    }
+
     // QR Login - Mobile quét lần 1 báo Server
     async scanQRLogin(uuid: string): Promise<{ success: boolean; secureUuid?: string }> {
         try {

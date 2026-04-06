@@ -22,6 +22,17 @@ export interface UserLoginType {
   avatar?: string;
   role?: string;
   gender?: string;
+  emailVerified?: boolean;
+}
+
+export interface SearchUserType {
+  _id: string;
+  firstName: string;
+  lastName: string;
+  username: string;
+  phone?: string;
+  avatar?: string;
+  lastActive?: string;
 }
 
 export interface AccountCardFriendType {

@@ -118,7 +118,7 @@ export class AccountService {
       const keyword = search.trim();
       const searchRegex = new RegExp(keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
       filter.$or = [
-        { phone: searchRegex },
+        { phone: keyword },
         { firstName: searchRegex },
         { lastName: searchRegex },
         { username: searchRegex },
@@ -164,12 +164,12 @@ export class AccountService {
           { lastName: searchRegex },
           { username: searchRegex },
           { email: searchRegex },
-          { phone: searchRegex },
+          { phone: keyword },
         ],
         isDeleted: false,
         isActive: true,
       })
-      .select('_id firstName lastName username avatar isActive')
+      .select('_id firstName lastName username avatar isActive phone')
       .limit(limit)
       .lean();
 
@@ -192,6 +192,33 @@ export class AccountService {
     return await this.accountModel
       .findOne({ phone: phone })
       .select('-accessToken -resetPasswordToken -resetPasswordExpires');
+  }
+
+  async findByEmail(email: string) {
+    return await this.accountModel
+      .findOne({ email: email })
+      .select('-accessToken -resetPasswordToken -resetPasswordExpires');
+  }
+
+  async setEmailVerified(userId: string) {
+    return await this.accountModel.findByIdAndUpdate(
+      userId,
+      { emailVerified: true },
+      { new: true }
+    );
+  }
+
+  async updatePasswordByUserId(userId: string, newPassword: string) {
+    const hashedPassword = await bcrypt.hash(newPassword, 10);
+    return await this.accountModel.findByIdAndUpdate(
+      userId,
+      {
+        password: hashedPassword,
+        resetPasswordToken: null,
+        resetPasswordExpires: null,
+      },
+      { new: true }
+    );
   }
 
   // Get profile by ID (for viewing other users)

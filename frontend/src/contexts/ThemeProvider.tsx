@@ -159,11 +159,25 @@ const getComponentOverrides = (mode: PaletteMode) => ({
             },
         },
     },
-    MuiTextField: {
+    MuiInputBase: {
         styleOverrides: {
             root: {
-                '& .MuiInputBase-root': {
-                    color: mode === 'dark' ? '#e4e6eb' : '#050505',
+                color: mode === 'dark' ? '#e4e6eb' : '#050505',
+            },
+            input: {
+                '&::placeholder': {
+                    color: mode === 'dark' ? '#b0b3b8' : '#65676b',
+                    opacity: 0.9,
+                },
+            },
+        },
+    },
+    MuiOutlinedInput: {
+        styleOverrides: {
+            input: {
+                '&::placeholder': {
+                    color: mode === 'dark' ? '#b0b3b8' : '#65676b',
+                    opacity: 0.9,
                 },
             },
         },

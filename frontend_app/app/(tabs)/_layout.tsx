@@ -43,19 +43,17 @@ function TabButton({ tab, isFocused, onPress, isDark }: TabButtonProps) {
           color={isFocused ? '#0084ff' : isDark ? '#999' : '#65676b'}
         />
       </View>
-      {isFocused && (
-        <Animated.Text
-          style={[
-            styles.tabLabel,
-            {
-              opacity: opacityAnim,
-              transform: [{ translateY: translateYAnim }],
-            },
-          ]}
-        >
-          {tab.label}
-        </Animated.Text>
-      )}
+      <Animated.Text
+        style={[
+          styles.tabLabel,
+          {
+            opacity: opacityAnim,
+            transform: [{ translateY: translateYAnim }],
+          },
+        ]}
+      >
+        {tab.label}
+      </Animated.Text>
     </TouchableOpacity>
   );
 }
@@ -69,6 +67,9 @@ interface TabBarProps {
 
 function CustomTabBar({ state, descriptors, navigation, colorScheme }: TabBarProps) {
   const isDark = colorScheme === 'dark';
+
+  const getRouteIndex = (routeName: string) =>
+    state.routes.findIndex((route: any) => route.name === routeName);
 
   const tabs = [
     { 
@@ -101,6 +102,15 @@ function CustomTabBar({ state, descriptors, navigation, colorScheme }: TabBarPro
     },
   ];
 
+  const handleTabPress = (tabName: string) => {
+    if (tabName === 'profile') {
+      navigation.navigate('profile', { screen: 'index' });
+      return;
+    }
+
+    navigation.navigate(tabName);
+  };
+
   return (
     <View
       style={[
@@ -117,8 +127,8 @@ function CustomTabBar({ state, descriptors, navigation, colorScheme }: TabBarPro
           <TabButton
             key={tab.name}
             tab={tab}
-            isFocused={state.index === index}
-            onPress={() => navigation.navigate(tab.name)}
+            isFocused={state.index === getRouteIndex(tab.name)}
+            onPress={() => handleTabPress(tab.name)}
             isDark={isDark}
           />
         ))}
@@ -135,12 +145,12 @@ function CustomTabBar({ state, descriptors, navigation, colorScheme }: TabBarPro
 
       {/* Last two tabs */}
       <View style={styles.tabsContainer}>
-        {tabs.slice(2, 4).map((tab, index) => (
+        {tabs.slice(2, 4).map((tab) => (
           <TabButton
             key={tab.name}
             tab={tab}
-            isFocused={state.index === index + 2}
-            onPress={() => navigation.navigate(tab.name)}
+            isFocused={state.index === getRouteIndex(tab.name)}
+            onPress={() => handleTabPress(tab.name)}
             isDark={isDark}
           />
         ))}
@@ -349,21 +359,22 @@ const styles = StyleSheet.create({
   tabButton: {
     flex: 1,
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'flex-start',
     height: '100%',
-    gap: 2,
+    paddingTop: 6,
   },
   iconContainer: {
     alignItems: 'center',
     justifyContent: 'center',
-    height: 30,
+    height: 28,
+    marginBottom: 2,
   },
   tabLabel: {
     fontSize: 11,
-    marginTop: 2,
+    lineHeight: 14,
+    height: 14,
     color: '#0084ff',
     fontWeight: '600',
-    marginBottom: 10,
   },
   tabsContainer: {
     flex: 1,

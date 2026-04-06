@@ -6,6 +6,7 @@ import { JwtModule, JwtService } from '@nestjs/jwt';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { AccountModule } from '../account/account.module';
 import { RedisModule } from '../redis/redis.module';
+import { MailModule } from '../mail/mail.module';
 const ms = require('ms');
 
 @Module({
@@ -13,6 +14,7 @@ const ms = require('ms');
     AccountModule,
     PassportModule,
     RedisModule,
+    MailModule,
     JwtModule.registerAsync({
       imports: [ConfigModule],
       inject: [ConfigService],

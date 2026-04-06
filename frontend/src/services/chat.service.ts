@@ -9,6 +9,7 @@ export interface MessagesResponse {
     limit: number;
     total: number;
     hasMore: boolean;
+    hasMoreAfter?: boolean;
   };
 }
 
@@ -17,10 +18,12 @@ class ChatService {
     conversationId: string,
     limit: number = 15,
     before?: string,
+    after?: string,
   ): Promise<MessagesResponse> {
     const params = new URLSearchParams();
     params.append("limit", limit.toString());
     if (before) params.append("before", before);
+    if (after) params.append("after", after);
 
     const response = await axios.get(
       `/chat/messages/${conversationId}?${params.toString()}`,
@@ -149,6 +152,12 @@ class ChatService {
       `/chat/messages/${conversationId}/around/${messageId}?limit=${limit}`,
     );
     return response.data?.data || response.data;
+  }
+
+  async markAsRead(conversationId: string, messageId?: string): Promise<void> {
+    await axios.put(`/chat/conversations/${conversationId}/read`, {
+      ...(messageId ? { messageId } : {}),
+    });
   }
 }
 

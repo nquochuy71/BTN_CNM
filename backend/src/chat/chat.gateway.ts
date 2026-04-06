@@ -340,6 +340,27 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         }
       });
 
+      // Auto-mark message as DELIVERED if any non-sender participant is online
+      const senderId = data.senderId?.toString() || '';
+      const hasOnlineRecipient = activeParticipants.some((p: any) => {
+        const pid = p.user._id.toString();
+        return pid !== senderId && userSockets.has(pid) && (userSockets.get(pid)?.size ?? 0) > 0;
+      });
+      if (hasOnlineRecipient && savedMessage._id) {
+        await this.chatService.updateMessageStatus(savedMessage._id.toString(), 'DELIVERED');
+        // Notify sender about delivery
+        const senderSockets = userSockets.get(senderId);
+        if (senderSockets && senderSockets.size > 0) {
+          senderSockets.forEach((socketId) => {
+            this.server.to(socketId).emit('message:status:updated', {
+              messageId: savedMessage._id.toString(),
+              conversationId: data.conversationId,
+              status: 'DELIVERED',
+            });
+          });
+        }
+      }
+
       // Parse mentions from message content and emit mention notifications
       const mentionRegex = /@\[([^\]:]+):([^\]]+)\]/g;
       const content = data.content || '';

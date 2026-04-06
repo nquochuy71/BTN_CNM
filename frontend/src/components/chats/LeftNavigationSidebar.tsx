@@ -4,13 +4,14 @@ import { Box, Avatar, IconButton, Tooltip } from "@mui/material";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useRouter } from "next/navigation";
 import { conversationService } from "@/services/conversation.service";
-import { IoChatbubbleEllipsesOutline, IoChatbubbleEllipses } from "react-icons/io5";
-import { RiContactsBook2Line, RiContactsBook2Fill } from "react-icons/ri";
-import { AiOutlineCloud } from "react-icons/ai";
-import { PiFolderSimple } from "react-icons/pi";
-import { BsBriefcase } from "react-icons/bs";
-import { FiSettings } from "react-icons/fi";
-import SettingsDialog from "./SettingsDialog";
+import ChatBubbleOutlineIcon from "@mui/icons-material/ChatBubbleOutline";
+import ChatBubbleIcon from "@mui/icons-material/ChatBubble";
+import ContactsOutlinedIcon from "@mui/icons-material/ContactsOutlined";
+import ContactsIcon from "@mui/icons-material/Contacts";
+import CloudOutlinedIcon from "@mui/icons-material/CloudOutlined";
+import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined";
+import WorkOutlineIcon from "@mui/icons-material/WorkOutline";
+import SettingsOutlinedIcon from "@mui/icons-material/SettingsOutlined";
 
 export type SidebarMode = "chat" | "contacts";
 
@@ -22,7 +23,6 @@ interface LeftNavigationSidebarProps {
 export default function LeftNavigationSidebar({ mode = "chat", onModeChange }: LeftNavigationSidebarProps) {
     const { user } = useAuthStore();
     const router = useRouter();
-    const [settingsOpen, setSettingsOpen] = useState(false);
 
     const getInitials = (name?: string) => {
         if (!name) return "U";
@@ -141,8 +141,8 @@ export default function LeftNavigationSidebar({ mode = "chat", onModeChange }: L
                 <Tooltip title="Tin nhắn" placement="right">
                     <IconButton onClick={() => onModeChange?.("chat")} sx={navIconSx(isChatActive)}>
                         {isChatActive
-                            ? <IoChatbubbleEllipses size={26} color="white" />
-                            : <IoChatbubbleEllipsesOutline size={26} color="white" />
+                            ? <ChatBubbleIcon sx={{ fontSize: 26, color: "white" }} />
+                            : <ChatBubbleOutlineIcon sx={{ fontSize: 26, color: "white" }} />
                         }
                     </IconButton>
                 </Tooltip>
@@ -165,8 +165,8 @@ export default function LeftNavigationSidebar({ mode = "chat", onModeChange }: L
                 <Tooltip title="Danh bạ" placement="right">
                     <IconButton onClick={() => onModeChange?.("contacts")} sx={navIconSx(isContactActive)}>
                         {isContactActive
-                            ? <RiContactsBook2Fill size={25} color="white" />
-                            : <RiContactsBook2Line size={25} color="white" />
+                            ? <ContactsIcon sx={{ fontSize: 25, color: "white" }} />
+                            : <ContactsOutlinedIcon sx={{ fontSize: 25, color: "white" }} />
                         }
                     </IconButton>
                 </Tooltip>
@@ -179,30 +179,28 @@ export default function LeftNavigationSidebar({ mode = "chat", onModeChange }: L
             <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5, alignItems: "center" }}>
                 <Tooltip title="Cloud của tôi" placement="right">
                     <IconButton onClick={handleCloudClick} sx={bottomIconSx}>
-                        <AiOutlineCloud size={24} />
+                        <CloudOutlinedIcon sx={{ fontSize: 24 }} />
                     </IconButton>
                 </Tooltip>
 
                 <Tooltip title="Bộ sưu tập" placement="right">
                     <IconButton sx={bottomIconSx}>
-                        <PiFolderSimple size={23} />
+                        <FolderOutlinedIcon sx={{ fontSize: 23 }} />
                     </IconButton>
                 </Tooltip>
 
                 <Tooltip title="Công việc" placement="right">
                     <IconButton sx={bottomIconSx}>
-                        <BsBriefcase size={21} />
+                        <WorkOutlineIcon sx={{ fontSize: 21 }} />
                     </IconButton>
                 </Tooltip>
 
                 <Tooltip title="Cài đặt" placement="right">
-                    <IconButton onClick={() => setSettingsOpen(true)} sx={bottomIconSx}>
-                        <FiSettings size={22} />
+                    <IconButton onClick={() => router.push("/settings")} sx={bottomIconSx}>
+                        <SettingsOutlinedIcon sx={{ fontSize: 22 }} />
                     </IconButton>
                 </Tooltip>
             </Box>
-
-            <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
         </Box>
     );
 }

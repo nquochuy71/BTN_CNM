@@ -47,6 +47,21 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     await this.client.del(`session:${sessionId}`);
   }
 
+  /** Lưu OTP theo key nghiệp vụ */
+  async setOtp(key: string, otp: string, ttlSeconds: number): Promise<void> {
+    await this.client.set(`otp:${key}`, otp, 'EX', ttlSeconds);
+  }
+
+  /** Lấy OTP theo key nghiệp vụ */
+  async getOtp(key: string): Promise<string | null> {
+    return this.client.get(`otp:${key}`);
+  }
+
+  /** Xóa OTP theo key nghiệp vụ */
+  async deleteOtp(key: string): Promise<void> {
+    await this.client.del(`otp:${key}`);
+  }
+
   // ==================== QR LOGIN ====================
 
   /** Tạo QR session: key = "qr:{uuid}" → value = JSON { status, userId? } */
@@ -63,5 +78,29 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   /** Xóa QR session */
   async deleteQRSession(uuid: string): Promise<void> {
     await this.client.del(`qr:${uuid}`);
+  }
+
+  // ==================== RATE LIMITING ====================
+
+  /**
+   * Tăng bộ đếm rate limit. Trả về số lần hiện tại.
+   * Key tự động hết hạn sau windowSeconds.
+   */
+  async incrementRateLimit(key: string, windowSeconds: number): Promise<number> {
+    const redisKey = `rate:${key}`;
+    const current = await this.client.incr(redisKey);
+    if (current === 1) {
+      await this.client.expire(redisKey, windowSeconds);
+    }
+    return current;
+  }
+
+  /**
+   * Kiểm tra rate limit. Trả về true nếu vẫn còn trong giới hạn.
+   */
+  async checkRateLimit(key: string, maxAttempts: number): Promise<boolean> {
+    const redisKey = `rate:${key}`;
+    const current = await this.client.get(redisKey);
+    return !current || parseInt(current, 10) < maxAttempts;
   }
 }

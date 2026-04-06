@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   StyleSheet,
   ActivityIndicator,
+  Alert,
   KeyboardAvoidingView,
   ScrollView,
   Platform,
@@ -14,11 +15,10 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { useAuthStore } from '../../src/store/useAuthStore';
-import { SignUpRequest } from '../../src/types/auth';
 import { validateSignUpForm, SignUpFormErrors } from '../../src/utils/validation';
 import PasswordStrengthIndicator from '../../src/components/auth/PasswordStrengthIndicator';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import authService from '../../src/services/authService';
 
 export default function SignUpScreen() {
   const [lastName, setLastName] = useState('');
@@ -31,6 +31,8 @@ export default function SignUpScreen() {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<SignUpFormErrors>({});
   const [touched, setTouched] = useState<Record<string, boolean>>({});
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState('');
 
   const firstNameInputRef = useRef<TextInput>(null);
   const phoneInputRef = useRef<TextInput>(null);
@@ -38,11 +40,10 @@ export default function SignUpScreen() {
   const passwordInputRef = useRef<TextInput>(null);
   const confirmPasswordInputRef = useRef<TextInput>(null);
 
-  const { signup, isLoading, error, clearError } = useAuthStore();
   const router = useRouter();
 
   const handleClearError = () => {
-    clearError();
+    setError('');
   };
 
   const handleFieldChange = (field: string, value: string) => {
@@ -119,8 +120,9 @@ export default function SignUpScreen() {
     }
 
     try {
-      // Call signup action (confirmPassword is NOT sent)
-      await signup({
+      setIsLoading(true);
+
+      await authService.signup({
         phone: phone.trim(),
         email: email.trim(),
         password,
@@ -129,12 +131,24 @@ export default function SignUpScreen() {
         lastName: lastName.trim(),
       });
 
-      // Auto-navigate on success
-      router.replace('/(tabs)/messages');
+      Alert.alert(
+        'Đăng ký thành công',
+        'Vui lòng nhập OTP để xác thực email trước khi sử dụng tài khoản.',
+      );
+      router.push({
+        pathname: '/(auth)/verify-otp',
+        params: {
+          mode: 'verify-email',
+          email: email.trim(),
+        },
+      });
     } catch (e: any) {
-      // Error is already set in store by signup action
+      const serverMessage =
+        e?.response?.data?.message || e?.message || 'Đăng ký thất bại. Vui lòng thử lại.';
+      setError(serverMessage);
+
       // If server error mentions duplicated phone/email, highlight related fields
-      const serverMsg: string = e?.response?.data?.message || '';
+      const serverMsg: string = e?.response?.data?.message || e?.message || '';
       const lowerMsg = serverMsg.toLowerCase();
       if (lowerMsg.includes('số điện thoại') || lowerMsg.includes('phone')) {
         setFieldErrors((prev) => ({
@@ -150,6 +164,8 @@ export default function SignUpScreen() {
         }));
         setTouched((prev) => ({ ...prev, email: true }));
       }
+    } finally {
+      setIsLoading(false);
     }
   };
 

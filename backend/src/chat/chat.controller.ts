@@ -115,14 +115,16 @@ export class ChatController {
     @UserInfo() user: any,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
-    @Query('before') before?: string
+    @Query('before') before?: string,
+    @Query('after') after?: string
   ) {
     return this.chatService.findAllMessagesByConversationId(
       conversationId,
       page ? parseInt(page) : 1,
       limit ? parseInt(limit) : 15,
       before,
-      user._id.toString() // Passed user ID to check deletedAt
+      user._id.toString(), // Passed user ID to check deletedAt
+      after
     );
   }
 

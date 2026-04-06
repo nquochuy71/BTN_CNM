@@ -1,4 +1,3 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -16,8 +15,8 @@ import {
   View,
   useColorScheme,
 } from 'react-native';
+import * as SecureStore from 'expo-secure-store';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { accountService } from '@/src/services/accountService';
 import authService from '@/src/services/authService';
 import { useAuthStore } from '@/src/store/useAuthStore';
 
@@ -67,6 +66,7 @@ type SettingRowProps = {
 
 const LOCAL_SETTINGS_KEY = 'profile_settings_local_v1';
 const THEME_PREFERENCE_KEY = 'app_theme_preference_v1';
+const COMING_SOON_MESSAGE = 'Tính năng này đang được hoàn thiện và sẽ sớm cập nhật.';
 
 const PROFILE_VISIBILITY_OPTIONS: PickerOption<ProfileVisibility>[] = [
   { label: 'Công khai', value: 'PUBLIC' },
@@ -131,6 +131,23 @@ const extractErrorMessage = (error: unknown, fallback: string) => {
   return maybeError?.response?.data?.message || maybeError?.message || fallback;
 };
 
+const safeGetItem = async (key: string): Promise<string | null> => {
+  try {
+    return await SecureStore.getItemAsync(key);
+  } catch (error) {
+    console.warn(`[Settings] Failed to read key ${key}:`, error);
+    return null;
+  }
+};
+
+const safeSetItem = async (key: string, value: string) => {
+  try {
+    await SecureStore.setItemAsync(key, value);
+  } catch (error) {
+    console.warn(`[Settings] Failed to save key ${key}:`, error);
+  }
+};
+
 const getOptionLabel = <T extends string>(value: T, options: PickerOption<T>[]) => {
   return options.find((option) => option.value === value)?.label || value;
 };
@@ -145,18 +162,14 @@ export default function SettingsScreen() {
   const [localSettings, setLocalSettings] = useState<LocalProfileSettings>(() =>
     sanitizeLocalSettings({}, defaultTheme)
   );
-  const [showActivityStatus, setShowActivityStatus] = useState(true);
   const [isInitializing, setIsInitializing] = useState(true);
-  const [isActivitySaving, setIsActivitySaving] = useState(false);
-  const [isThemeUpdating, setIsThemeUpdating] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
-  const [isSelfBlocking, setIsSelfBlocking] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [selectionTarget, setSelectionTarget] = useState<SelectionTarget>(null);
 
   const persistLocalSettings = useCallback(async (settings: LocalProfileSettings) => {
-    await AsyncStorage.setItem(LOCAL_SETTINGS_KEY, JSON.stringify(settings));
+    await safeSetItem(LOCAL_SETTINGS_KEY, JSON.stringify(settings));
   }, []);
 
   const updateLocalSettings = useCallback(
@@ -172,7 +185,7 @@ export default function SettingsScreen() {
 
   const applyTheme = useCallback(async (theme: ThemePreference) => {
     updateLocalSettings({ theme });
-    await AsyncStorage.setItem(THEME_PREFERENCE_KEY, theme);
+    await safeSetItem(THEME_PREFERENCE_KEY, theme);
     Appearance.setColorScheme(theme);
   }, [updateLocalSettings]);
 
@@ -181,10 +194,9 @@ export default function SettingsScreen() {
       setIsInitializing(true);
       setErrorMessage(null);
 
-      const [storedSettingsRaw, storedTheme, serverSettings] = await Promise.all([
-        AsyncStorage.getItem(LOCAL_SETTINGS_KEY),
-        AsyncStorage.getItem(THEME_PREFERENCE_KEY),
-        accountService.getSettings().catch(() => null),
+      const [storedSettingsRaw, storedTheme] = await Promise.all([
+        safeGetItem(LOCAL_SETTINGS_KEY),
+        safeGetItem(THEME_PREFERENCE_KEY),
       ]);
 
       const mergedSettings = sanitizeLocalSettings(
@@ -196,10 +208,6 @@ export default function SettingsScreen() {
 
       if (storedTheme === 'light' || storedTheme === 'dark') {
         Appearance.setColorScheme(storedTheme);
-      }
-
-      if (serverSettings) {
-        setShowActivityStatus(Boolean(serverSettings.showActivityStatus));
       }
     } catch (error) {
       setErrorMessage(extractErrorMessage(error, 'Không thể tải cài đặt.'));
@@ -221,45 +229,9 @@ export default function SettingsScreen() {
     return () => clearTimeout(timer);
   }, [successMessage]);
 
-  const handleToggleDarkMode = useCallback(
-    async (enabled: boolean) => {
-      try {
-        setIsThemeUpdating(true);
-        setErrorMessage(null);
-        setSuccessMessage(null);
-
-        const nextTheme: ThemePreference = enabled ? 'dark' : 'light';
-        await applyTheme(nextTheme);
-        setSuccessMessage(enabled ? 'Đã bật chế độ tối.' : 'Đã tắt chế độ tối.');
-      } catch (error) {
-        setErrorMessage(extractErrorMessage(error, 'Không thể cập nhật chế độ tối.'));
-      } finally {
-        setIsThemeUpdating(false);
-      }
-    },
-    [applyTheme]
-  );
-
-  const handleToggleActivityStatus = useCallback(
-    async (nextValue: boolean) => {
-      const previous = showActivityStatus;
-
-      try {
-        setIsActivitySaving(true);
-        setErrorMessage(null);
-        setSuccessMessage(null);
-        setShowActivityStatus(nextValue);
-        await accountService.toggleActivityStatus(nextValue);
-        setSuccessMessage('Đã cập nhật trạng thái hoạt động.');
-      } catch (error) {
-        setShowActivityStatus(previous);
-        setErrorMessage(extractErrorMessage(error, 'Không thể cập nhật trạng thái hoạt động.'));
-      } finally {
-        setIsActivitySaving(false);
-      }
-    },
-    [showActivityStatus]
-  );
+  const showComingSoon = useCallback(() => {
+    Alert.alert('Sắp triển khai', COMING_SOON_MESSAGE);
+  }, []);
 
   const performLogout = useCallback(async () => {
     try {
@@ -287,40 +259,6 @@ export default function SettingsScreen() {
       },
     ]);
   }, [performLogout]);
-
-  const performSelfBlock = useCallback(async () => {
-    try {
-      setIsSelfBlocking(true);
-      setErrorMessage(null);
-      setSuccessMessage(null);
-      await accountService.selfBlockAccount();
-      setSuccessMessage('Tài khoản đã được tạm khóa 30 ngày.');
-      await authService.logout();
-      await logout();
-      router.replace('/(auth)/login');
-    } catch (error) {
-      setErrorMessage(extractErrorMessage(error, 'Không thể tạm khóa tài khoản.'));
-    } finally {
-      setIsSelfBlocking(false);
-    }
-  }, [logout, router]);
-
-  const confirmSelfBlock = useCallback(() => {
-    Alert.alert(
-      'Tạm khóa tài khoản 30 ngày',
-      'Sau khi xác nhận, tài khoản sẽ bị khóa tạm thời trong 30 ngày. Bạn có muốn tiếp tục?',
-      [
-        { text: 'Huỷ', style: 'cancel' },
-        {
-          text: 'Tạm khóa',
-          style: 'destructive',
-          onPress: () => {
-            void performSelfBlock();
-          },
-        },
-      ]
-    );
-  }, [performSelfBlock]);
 
   const selectionConfig = useMemo<PickerConfig<any> | null>(() => {
     switch (selectionTarget) {
@@ -438,7 +376,6 @@ export default function SettingsScreen() {
     );
   }
 
-  const darkModeEnabled = localSettings.theme === 'dark';
   const appVersion = '1.0.0';
 
   return (
@@ -486,18 +423,14 @@ export default function SettingsScreen() {
             icon: 'language-outline',
             label: 'Ngôn ngữ',
             value: getOptionLabel(localSettings.language, LANGUAGE_OPTIONS),
-            onPress: () => setSelectionTarget('language'),
+            onPress: showComingSoon,
           })}
 
           {renderSettingRow({
             icon: 'moon-outline',
             label: 'Dark mode',
-            rightNode: isThemeUpdating ? (
-              <ActivityIndicator size="small" color="#1e7bfd" />
-            ) : (
-              <Switch value={darkModeEnabled} onValueChange={handleToggleDarkMode} />
-            ),
-            hideChevron: true,
+            value: 'Sắp triển khai',
+            onPress: showComingSoon,
             noBorder: true,
           })}
         </View>
@@ -508,21 +441,21 @@ export default function SettingsScreen() {
             icon: 'eye-outline',
             label: 'Ai có thể xem trang của bạn',
             value: getOptionLabel(localSettings.profileVisibility, PROFILE_VISIBILITY_OPTIONS),
-            onPress: () => setSelectionTarget('profileVisibility'),
+            onPress: showComingSoon,
           })}
 
           {renderSettingRow({
             icon: 'person-add-outline',
             label: 'Ai có thể gửi lời mời kết bạn',
             value: getOptionLabel(localSettings.friendRequestPermission, FRIEND_REQUEST_OPTIONS),
-            onPress: () => setSelectionTarget('friendRequestPermission'),
+            onPress: showComingSoon,
           })}
 
           {renderSettingRow({
             icon: 'chatbubble-ellipses-outline',
             label: 'Ai có thể nhắn tin cho bạn',
             value: getOptionLabel(localSettings.messagePermission, MESSAGE_PERMISSION_OPTIONS),
-            onPress: () => setSelectionTarget('messagePermission'),
+            onPress: showComingSoon,
             noBorder: true,
           })}
         </View>
@@ -532,7 +465,7 @@ export default function SettingsScreen() {
           {renderSettingRow({
             icon: 'ban-outline',
             label: 'Danh sách bị chặn',
-            onPress: () => router.push('/(tabs)/profile/settings/blocked'),
+            onPress: showComingSoon,
             noBorder: true,
           })}
         </View>
@@ -542,12 +475,8 @@ export default function SettingsScreen() {
           {renderSettingRow({
             icon: 'radio-outline',
             label: 'Hiển thị trạng thái hoạt động',
-            rightNode: isActivitySaving ? (
-              <ActivityIndicator size="small" color="#1e7bfd" />
-            ) : (
-              <Switch value={showActivityStatus} onValueChange={handleToggleActivityStatus} />
-            ),
-            hideChevron: true,
+            value: 'Sắp triển khai',
+            onPress: showComingSoon,
             noBorder: true,
           })}
         </View>
@@ -557,12 +486,9 @@ export default function SettingsScreen() {
           {renderSettingRow({
             icon: 'warning-outline',
             label: 'Tạm khóa tài khoản 30 ngày',
-            onPress: confirmSelfBlock,
-            rightNode: isSelfBlocking ? <ActivityIndicator size="small" color="#ef4444" /> : undefined,
+            onPress: showComingSoon,
             destructive: true,
-            hideChevron: isSelfBlocking,
             noBorder: true,
-            disabled: isSelfBlocking,
           })}
         </View>
 
@@ -587,7 +513,7 @@ export default function SettingsScreen() {
       </ScrollView>
 
       <Modal
-        visible={Boolean(selectionConfig)}
+        visible={false}
         transparent
         animationType="fade"
         onRequestClose={() => setSelectionTarget(null)}

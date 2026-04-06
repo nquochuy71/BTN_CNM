@@ -33,6 +33,43 @@ export class AuthController {
     return this.authService.signup(signupData, response);
   }
 
+  @Public()
+  @Post('/verify-email/send-otp')
+  async sendVerifyEmailOtp(@Body() body: { email: string }) {
+    return this.authService.sendVerifyEmailOtp(body.email);
+  }
+
+  @Public()
+  @Post('/verify-email/confirm')
+  async verifyEmailOtp(@Body() body: { email: string; otp: string }) {
+    return this.authService.verifyEmailOtp(body.email, body.otp);
+  }
+
+  @Public()
+  @Post('/forgot-password/send-otp')
+  async sendForgotPasswordOtp(@Body() body: { email: string }) {
+    return this.authService.sendForgotPasswordOtp(body.email);
+  }
+
+  @Public()
+  @Post('/forgot-password/verify-otp')
+  async verifyForgotPasswordOtp(@Body() body: { email: string; otp: string }) {
+    return this.authService.verifyForgotPasswordOtp(body.email, body.otp);
+  }
+
+  @Public()
+  @Post('/forgot-password/reset')
+  async resetPasswordWithOtp(
+    @Body() body: { email: string; otp: string; newPassword: string; confirmPassword: string }
+  ) {
+    return this.authService.resetPasswordWithOtp(
+      body.email,
+      body.otp,
+      body.newPassword,
+      body.confirmPassword
+    );
+  }
+
   @Post('/logout')
   handleLogout(
     @Body() body: { sessionId?: string },
@@ -64,7 +101,39 @@ export class AuthController {
     return this.authService.decodeToken(token, type);
   }
 
-  // ==================== QR LOGIN ====================
+  // ==================== CHANGE PASSWORD (MFA) ====================
+
+  // Step 1: Xác thực mật khẩu cũ → gửi OTP qua email
+  @Post('/change-password/verify-old')
+  async changePasswordVerifyOld(
+    @Body() body: { oldPassword: string },
+    @UserInfo() user: any
+  ) {
+    return this.authService.changePasswordVerifyOld(user._id.toString(), body.oldPassword);
+  }
+
+  // Step 2: Xác thực OTP → trả về resetToken tạm thời
+  @Post('/change-password/verify-otp')
+  async changePasswordVerifyOtp(
+    @Body() body: { otp: string },
+    @UserInfo() user: any
+  ) {
+    return this.authService.changePasswordVerifyOtp(user._id.toString(), body.otp);
+  }
+
+  // Step 3: Đặt mật khẩu mới (cần resetToken)
+  @Post('/change-password/reset')
+  async changePasswordReset(
+    @Body() body: { resetToken: string; newPassword: string; confirmPassword: string },
+    @UserInfo() user: any
+  ) {
+    return this.authService.changePasswordExecute(
+      user._id.toString(),
+      body.resetToken,
+      body.newPassword,
+      body.confirmPassword
+    );
+  }
 
   @Public()
   @Get('/qr/generate')

@@ -7,9 +7,14 @@ import { v4 as uuidv4 } from 'uuid';
 import { AccountService } from '../account/account.service';
 import { QRSessionData, RedisService } from '../redis/redis.service';
 import { Account } from '../account/entities/account.entity';
+import { MailService } from '../mail/mail.service';
 
 const bcrypt = require('bcrypt');
 const ms = require('ms');
+const EMAIL_OTP_TTL_SECONDS = 10 * 60;
+const RATE_LIMIT_MAX_SEND = 5;      // Max OTP gửi / window
+const RATE_LIMIT_MAX_VERIFY = 5;    // Max lần thử OTP sai / window
+const RATE_LIMIT_WINDOW = 15 * 60;  // 15 phút
 
 @Injectable()
 export class AuthService {
@@ -18,8 +23,31 @@ export class AuthService {
     private accountService: AccountService,
     private jwtService: JwtService,
     private configService: ConfigService,
-    private redisService: RedisService
+    private redisService: RedisService,
+    private mailService: MailService
   ) {}
+
+  private normalizeEmail(email: string): string {
+    return (email || '').trim().toLowerCase();
+  }
+
+  private generateOtp(length = 6): string {
+    const min = 10 ** (length - 1);
+    const max = 10 ** length - 1;
+    return String(Math.floor(Math.random() * (max - min + 1)) + min);
+  }
+
+  private getVerifyEmailOtpKey(email: string): string {
+    return `verify-email:${this.normalizeEmail(email)}`;
+  }
+
+  private getForgotPasswordOtpKey(email: string): string {
+    return `forgot-password:${this.normalizeEmail(email)}`;
+  }
+
+  private getChangePasswordOtpKey(userId: string): string {
+    return `change-password:${userId}`;
+  }
 
   // Verify account bằng phone hoặc username
   async verifyAccount(phoneOrUsername: string, passPlainText: string): Promise<any | null> {
@@ -52,6 +80,7 @@ export class AuthService {
       avatar: account.avatar,
       email: account.email,
       phone: account.phone,
+      emailVerified: account.emailVerified || false,
       _id: sessionId,
     };
 
@@ -106,6 +135,7 @@ export class AuthService {
         username: signupData.username || signupData.phone,
         password: signupData.password,
       });
+
       return this.login(newAccount, response);
     } catch (error: any) {
       // MongoDB duplicate key error
@@ -149,6 +179,7 @@ export class AuthService {
         avatar: account.avatar,
         email: account.email,
         phone: account.phone,
+        emailVerified: account.emailVerified || false,
         _id: account._id.toString(),
       };
 
@@ -192,6 +223,329 @@ export class AuthService {
     }
     response.clearCookie('refresh_token');
     return { message: 'Đăng xuất thành công' };
+  }
+
+  async sendVerifyEmailOtp(email: string) {
+    const normalizedEmail = this.normalizeEmail(email);
+    if (!normalizedEmail) {
+      throw new BadRequestException('Email không hợp lệ');
+    }
+
+    const account = (await this.accountService.findByEmail(normalizedEmail)) as Account;
+    if (!account) {
+      throw new BadRequestException('Tài khoản không tồn tại');
+    }
+
+    const otp = this.generateOtp();
+    await this.redisService.setOtp(this.getVerifyEmailOtpKey(normalizedEmail), otp, EMAIL_OTP_TTL_SECONDS);
+
+    await this.mailService.sendOtpEmail({
+      toEmail: normalizedEmail,
+      toName: `${account.firstName || ''} ${account.lastName || ''}`.trim() || account.username,
+      otp,
+      purpose: 'verify-email',
+    });
+
+    return {
+      success: true,
+      message: 'Đã gửi mã OTP xác thực email',
+      ttlSeconds: EMAIL_OTP_TTL_SECONDS,
+    };
+  }
+
+  async verifyEmailOtp(email: string, otp: string) {
+    const normalizedEmail = this.normalizeEmail(email);
+    const normalizedOtp = (otp || '').trim();
+
+    if (!normalizedEmail || !normalizedOtp) {
+      throw new BadRequestException('Email hoặc OTP không hợp lệ');
+    }
+
+    const account = (await this.accountService.findByEmail(normalizedEmail)) as Account;
+    if (!account) {
+      throw new BadRequestException('Tài khoản không tồn tại');
+    }
+
+    const cachedOtp = await this.redisService.getOtp(this.getVerifyEmailOtpKey(normalizedEmail));
+    if (!cachedOtp || cachedOtp !== normalizedOtp) {
+      throw new BadRequestException('OTP không hợp lệ hoặc đã hết hạn');
+    }
+
+    await this.accountService.setEmailVerified(account._id.toString());
+    await this.redisService.deleteOtp(this.getVerifyEmailOtpKey(normalizedEmail));
+
+    return {
+      success: true,
+      message: 'Xác thực email thành công',
+    };
+  }
+
+  async sendForgotPasswordOtp(email: string) {
+    const normalizedEmail = this.normalizeEmail(email);
+    if (!normalizedEmail) {
+      throw new BadRequestException('Email không hợp lệ');
+    }
+
+    // Rate limiting: tối đa 5 lần gửi OTP / 15 phút
+    const rateLimitKey = `forgot-send:${normalizedEmail}`;
+    const allowed = await this.redisService.checkRateLimit(rateLimitKey, RATE_LIMIT_MAX_SEND);
+    if (!allowed) {
+      throw new BadRequestException('Bạn đã gửi quá nhiều yêu cầu. Vui lòng thử lại sau 15 phút.');
+    }
+    await this.redisService.incrementRateLimit(rateLimitKey, RATE_LIMIT_WINDOW);
+
+    const account = (await this.accountService.findByEmail(normalizedEmail)) as Account;
+    if (!account) {
+      return {
+        success: true,
+        message: 'Nếu email tồn tại, hệ thống đã gửi OTP đặt lại mật khẩu',
+      };
+    }
+
+    const otp = this.generateOtp();
+    await this.redisService.setOtp(
+      this.getForgotPasswordOtpKey(normalizedEmail),
+      otp,
+      EMAIL_OTP_TTL_SECONDS
+    );
+
+    await this.mailService.sendOtpEmail({
+      toEmail: normalizedEmail,
+      toName: `${account.firstName || ''} ${account.lastName || ''}`.trim() || account.username,
+      otp,
+      purpose: 'forgot-password',
+    });
+
+    return {
+      success: true,
+      message: 'Nếu email tồn tại, hệ thống đã gửi OTP đặt lại mật khẩu',
+      ttlSeconds: EMAIL_OTP_TTL_SECONDS,
+    };
+  }
+
+  async verifyForgotPasswordOtp(email: string, otp: string) {
+    const normalizedEmail = this.normalizeEmail(email);
+    const normalizedOtp = (otp || '').trim();
+
+    if (!normalizedEmail || !normalizedOtp) {
+      throw new BadRequestException('Email hoặc OTP không hợp lệ');
+    }
+
+    // Rate limiting: tối đa 5 lần thử OTP sai / 15 phút
+    const rateLimitKey = `forgot-verify:${normalizedEmail}`;
+    const allowed = await this.redisService.checkRateLimit(rateLimitKey, RATE_LIMIT_MAX_VERIFY);
+    if (!allowed) {
+      throw new BadRequestException('Bạn đã nhập sai quá nhiều lần. Vui lòng thử lại sau 15 phút.');
+    }
+
+    const cachedOtp = await this.redisService.getOtp(this.getForgotPasswordOtpKey(normalizedEmail));
+    if (!cachedOtp || cachedOtp !== normalizedOtp) {
+      await this.redisService.incrementRateLimit(rateLimitKey, RATE_LIMIT_WINDOW);
+      throw new BadRequestException('OTP không hợp lệ hoặc đã hết hạn');
+    }
+
+    return {
+      success: true,
+      message: 'OTP hợp lệ',
+    };
+  }
+
+  async resetPasswordWithOtp(
+    email: string,
+    otp: string,
+    newPassword: string,
+    confirmPassword: string
+  ) {
+    const normalizedEmail = this.normalizeEmail(email);
+    const normalizedOtp = (otp || '').trim();
+
+    if (!normalizedEmail || !normalizedOtp) {
+      throw new BadRequestException('Email hoặc OTP không hợp lệ');
+    }
+
+    if (!newPassword || newPassword.length < 6) {
+      throw new BadRequestException('Mật khẩu mới phải có ít nhất 6 ký tự');
+    }
+
+    if (newPassword !== confirmPassword) {
+      throw new BadRequestException('Mật khẩu nhập lại không khớp');
+    }
+
+    const account = (await this.accountService.findByEmail(normalizedEmail)) as Account;
+    if (!account) {
+      throw new BadRequestException('Tài khoản không tồn tại');
+    }
+
+    const cachedOtp = await this.redisService.getOtp(this.getForgotPasswordOtpKey(normalizedEmail));
+    if (!cachedOtp || cachedOtp !== normalizedOtp) {
+      throw new BadRequestException('OTP không hợp lệ hoặc đã hết hạn');
+    }
+
+    await this.accountService.updatePasswordByUserId(account._id.toString(), newPassword);
+    await this.redisService.deleteOtp(this.getForgotPasswordOtpKey(normalizedEmail));
+
+    await this.redisService.deleteSession(account._id.toString());
+
+    return {
+      success: true,
+      message: 'Đặt lại mật khẩu thành công',
+    };
+  }
+
+  // ==================== CHANGE PASSWORD (MFA) ====================
+
+  /**
+   * Step 1: Xác thực mật khẩu cũ → gửi OTP qua email
+   */
+  async changePasswordVerifyOld(userId: string, oldPassword: string) {
+    if (!oldPassword) {
+      throw new BadRequestException('Vui lòng nhập mật khẩu hiện tại');
+    }
+
+    const account = (await this.accountService.findOne(userId)) as any;
+    if (!account) {
+      throw new BadRequestException('Tài khoản không tồn tại');
+    }
+
+    // Lấy account có password (findOne đã loại bỏ password)
+    const fullAccount = (await this.accountService.findByUsername(account.username)) as Account;
+    if (!fullAccount) {
+      throw new BadRequestException('Tài khoản không tồn tại');
+    }
+
+    const isCorrect = bcrypt.compareSync(oldPassword, fullAccount.password || '');
+    if (!isCorrect) {
+      throw new BadRequestException('Mật khẩu hiện tại không đúng');
+    }
+
+    // Rate limiting
+    const rateLimitKey = `change-send:${userId}`;
+    const allowed = await this.redisService.checkRateLimit(rateLimitKey, RATE_LIMIT_MAX_SEND);
+    if (!allowed) {
+      throw new BadRequestException('Bạn đã gửi quá nhiều yêu cầu. Vui lòng thử lại sau 15 phút.');
+    }
+    await this.redisService.incrementRateLimit(rateLimitKey, RATE_LIMIT_WINDOW);
+
+    const email = this.normalizeEmail(fullAccount.email);
+    if (!email) {
+      throw new BadRequestException('Tài khoản chưa có email. Vui lòng cập nhật email trước.');
+    }
+
+    const otp = this.generateOtp();
+    await this.redisService.setOtp(this.getChangePasswordOtpKey(userId), otp, EMAIL_OTP_TTL_SECONDS);
+
+    await this.mailService.sendOtpEmail({
+      toEmail: email,
+      toName: `${fullAccount.firstName || ''} ${fullAccount.lastName || ''}`.trim() || fullAccount.username,
+      otp,
+      purpose: 'change-password',
+    });
+
+    // Mask email: t***@gmail.com
+    const [localPart, domain] = email.split('@');
+    const maskedEmail = localPart.length > 2
+      ? localPart[0] + '***' + '@' + domain
+      : localPart + '@' + domain;
+
+    this.logger.log(`🔐 [CHANGE_PASSWORD] Step 1: OTP sent to ${maskedEmail} for user ${userId}`);
+
+    return {
+      success: true,
+      message: 'Đã gửi mã OTP xác thực đến email của bạn',
+      maskedEmail,
+      ttlSeconds: EMAIL_OTP_TTL_SECONDS,
+    };
+  }
+
+  /**
+   * Step 2: Xác thực OTP → Trả về resetToken tạm thời (5 phút)
+   */
+  async changePasswordVerifyOtp(userId: string, otp: string) {
+    const normalizedOtp = (otp || '').trim();
+    if (!normalizedOtp) {
+      throw new BadRequestException('Vui lòng nhập mã OTP');
+    }
+
+    // Rate limiting
+    const rateLimitKey = `change-verify:${userId}`;
+    const allowed = await this.redisService.checkRateLimit(rateLimitKey, RATE_LIMIT_MAX_VERIFY);
+    if (!allowed) {
+      throw new BadRequestException('Bạn đã nhập sai quá nhiều lần. Vui lòng thử lại sau 15 phút.');
+    }
+
+    const cachedOtp = await this.redisService.getOtp(this.getChangePasswordOtpKey(userId));
+    if (!cachedOtp || cachedOtp !== normalizedOtp) {
+      await this.redisService.incrementRateLimit(rateLimitKey, RATE_LIMIT_WINDOW);
+      throw new BadRequestException('OTP không hợp lệ hoặc đã hết hạn');
+    }
+
+    // Xóa OTP sau khi verify thành công
+    await this.redisService.deleteOtp(this.getChangePasswordOtpKey(userId));
+
+    // Tạo resetToken tạm thời (5 phút)
+    const resetToken = this.jwtService.sign(
+      { userId, purpose: 'change-password' },
+      {
+        secret: this.configService.get<string>('JWT_ACCESS_TOKEN_SECRET'),
+        expiresIn: 300, // 5 phút
+      }
+    );
+
+    this.logger.log(`🔐 [CHANGE_PASSWORD] Step 2: OTP verified for user ${userId}`);
+
+    return {
+      success: true,
+      message: 'OTP hợp lệ. Vui lòng nhập mật khẩu mới.',
+      resetToken,
+    };
+  }
+
+  /**
+   * Step 3: Đổi mật khẩu (cần resetToken từ Step 2)
+   */
+  async changePasswordExecute(
+    userId: string,
+    resetToken: string,
+    newPassword: string,
+    confirmPassword: string
+  ) {
+    if (!resetToken) {
+      throw new BadRequestException('Phiên xác thực không hợp lệ. Vui lòng thực hiện lại.');
+    }
+
+    if (!newPassword || newPassword.length < 6) {
+      throw new BadRequestException('Mật khẩu mới phải có ít nhất 6 ký tự');
+    }
+
+    if (newPassword !== confirmPassword) {
+      throw new BadRequestException('Mật khẩu nhập lại không khớp');
+    }
+
+    // Verify resetToken
+    try {
+      const decoded = this.jwtService.verify(resetToken, {
+        secret: this.configService.get<string>('JWT_ACCESS_TOKEN_SECRET'),
+      });
+
+      if (decoded.userId !== userId || decoded.purpose !== 'change-password') {
+        throw new BadRequestException('Phiên xác thực không hợp lệ');
+      }
+    } catch {
+      throw new BadRequestException('Phiên xác thực đã hết hạn. Vui lòng thực hiện lại.');
+    }
+
+    // Đổi mật khẩu
+    await this.accountService.updatePasswordByUserId(userId, newPassword);
+
+    // Xóa session (đăng xuất tất cả phiên)
+    await this.redisService.deleteSession(userId);
+
+    this.logger.log(`🔐 [CHANGE_PASSWORD] Step 3: Password changed for user ${userId}. All sessions revoked.`);
+
+    return {
+      success: true,
+      message: 'Đổi mật khẩu thành công. Vui lòng đăng nhập lại.',
+    };
   }
 
   // ==================== QR LOGIN ====================

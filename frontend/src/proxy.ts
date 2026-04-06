@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 const PUBLIC_PATHS = [
   "/auth/login",
-  "/auth/signin",
+  "/auth/register",
   "/auth/forgot-password",
   "/auth/reset-password",
 ];
