@@ -95,6 +95,7 @@ import CreateGroupDialog from "@/components/shared/CreateGroupDialog";
 import PollIcon from "@mui/icons-material/Poll";
 import SearchMessages from "./SearchMessages";
 import AddMemberDialog from "@/components/shared/AddMemberDialog";
+import { getAvatarFallback, normalizeAvatarUrl } from "@/utils/avatarFallback";
 
 const ReactQuill = dynamic(() => import("react-quill-new"), { ssr: false });
 
@@ -180,6 +181,26 @@ const getFileIcon = (fileName: string, mediaType?: string) => {
 };
 
 // Helper component để render avatar nhóm tổng hợp
+const getParticipantAvatarData = (participant: {
+    user: {
+        _id: string;
+        avatar?: string;
+        firstName?: string;
+        lastName?: string;
+        username?: string;
+    };
+}) => {
+    const avatar = normalizeAvatarUrl(participant.user.avatar);
+    const fallback = getAvatarFallback({
+        firstName: participant.user.firstName,
+        lastName: participant.user.lastName,
+        username: participant.user.username,
+        seed: participant.user._id,
+    });
+
+    return { avatar, fallback };
+};
+
 const GroupAvatarComposite = ({ participants, size = 40 }: {
     participants: Array<{
         user: {
@@ -204,20 +225,30 @@ const GroupAvatarComposite = ({ participants, size = 40 }: {
         ];
         return (
             <Box sx={{ position: 'relative', width: size, height: size }}>
-                {allParticipants.map((p, idx) => (
-                    <Avatar
-                        key={p.user._id}
-                        src={p.user.avatar}
-                        sx={{
-                            width: itemSize,
-                            height: itemSize,
-                            position: 'absolute',
-                            ...positions[idx],
-                            border: '2px solid white',
-                            boxSizing: 'content-box',
-                        }}
-                    />
-                ))}
+                {allParticipants.map((p, idx) => {
+                    const { avatar, fallback } = getParticipantAvatarData(p);
+
+                    return (
+                        <Avatar
+                            key={p.user._id}
+                            src={avatar || undefined}
+                            sx={{
+                                width: itemSize,
+                                height: itemSize,
+                                position: 'absolute',
+                                ...positions[idx],
+                                border: '2px solid white',
+                                boxSizing: 'content-box',
+                                bgcolor: avatar ? 'transparent' : fallback.backgroundColor,
+                                color: '#ffffff',
+                                fontWeight: 700,
+                                fontSize: itemSize * 0.45,
+                            }}
+                        >
+                            {!avatar && fallback.initials}
+                        </Avatar>
+                    );
+                })}
             </Box>
         );
     }
@@ -231,20 +262,30 @@ const GroupAvatarComposite = ({ participants, size = 40 }: {
         ];
         return (
             <Box sx={{ position: 'relative', width: size, height: size }}>
-                {allParticipants.map((p, idx) => (
-                    <Avatar
-                        key={p.user._id}
-                        src={p.user.avatar}
-                        sx={{
-                            width: itemSize,
-                            height: itemSize,
-                            position: 'absolute',
-                            ...positions[idx],
-                            border: '2px solid white',
-                            boxSizing: 'content-box',
-                        }}
-                    />
-                ))}
+                {allParticipants.map((p, idx) => {
+                    const { avatar, fallback } = getParticipantAvatarData(p);
+
+                    return (
+                        <Avatar
+                            key={p.user._id}
+                            src={avatar || undefined}
+                            sx={{
+                                width: itemSize,
+                                height: itemSize,
+                                position: 'absolute',
+                                ...positions[idx],
+                                border: '2px solid white',
+                                boxSizing: 'content-box',
+                                bgcolor: avatar ? 'transparent' : fallback.backgroundColor,
+                                color: '#ffffff',
+                                fontWeight: 700,
+                                fontSize: itemSize * 0.45,
+                            }}
+                        >
+                            {!avatar && fallback.initials}
+                        </Avatar>
+                    );
+                })}
             </Box>
         );
     }
@@ -259,20 +300,30 @@ const GroupAvatarComposite = ({ participants, size = 40 }: {
         ];
         return (
             <Box sx={{ position: 'relative', width: size, height: size }}>
-                {allParticipants.map((p, idx) => (
-                    <Avatar
-                        key={p.user._id}
-                        src={p.user.avatar}
-                        sx={{
-                            width: itemSize,
-                            height: itemSize,
-                            position: 'absolute',
-                            ...positions[idx],
-                            border: '2px solid white',
-                            boxSizing: 'content-box',
-                        }}
-                    />
-                ))}
+                {allParticipants.map((p, idx) => {
+                    const { avatar, fallback } = getParticipantAvatarData(p);
+
+                    return (
+                        <Avatar
+                            key={p.user._id}
+                            src={avatar || undefined}
+                            sx={{
+                                width: itemSize,
+                                height: itemSize,
+                                position: 'absolute',
+                                ...positions[idx],
+                                border: '2px solid white',
+                                boxSizing: 'content-box',
+                                bgcolor: avatar ? 'transparent' : fallback.backgroundColor,
+                                color: '#ffffff',
+                                fontWeight: 700,
+                                fontSize: itemSize * 0.45,
+                            }}
+                        >
+                            {!avatar && fallback.initials}
+                        </Avatar>
+                    );
+                })}
             </Box>
         );
     }
@@ -288,20 +339,30 @@ const GroupAvatarComposite = ({ participants, size = 40 }: {
 
     return (
         <Box sx={{ position: 'relative', width: size, height: size }}>
-            {allParticipants.slice(0, 3).map((p, idx) => (
-                <Avatar
-                    key={p.user._id}
-                    src={p.user.avatar}
-                    sx={{
-                        width: itemSize,
-                        height: itemSize,
-                        position: 'absolute',
-                        ...positions[idx],
-                        border: '2px solid white',
-                        boxSizing: 'content-box',
-                    }}
-                />
-            ))}
+            {allParticipants.slice(0, 3).map((p, idx) => {
+                const { avatar, fallback } = getParticipantAvatarData(p);
+
+                return (
+                    <Avatar
+                        key={p.user._id}
+                        src={avatar || undefined}
+                        sx={{
+                            width: itemSize,
+                            height: itemSize,
+                            position: 'absolute',
+                            ...positions[idx],
+                            border: '2px solid white',
+                            boxSizing: 'content-box',
+                            bgcolor: avatar ? 'transparent' : fallback.backgroundColor,
+                            color: '#ffffff',
+                            fontWeight: 700,
+                            fontSize: itemSize * 0.45,
+                        }}
+                    >
+                        {!avatar && fallback.initials}
+                    </Avatar>
+                );
+            })}
             {/* Góc thứ 4: số còn lại */}
             <Box
                 sx={{
@@ -392,10 +453,25 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
     const otherId = otherParticipant?.user._id || '';
     const displayAvatar = useMemo(() => {
         if (selectedConversation.type === 'ALONE') return '';
-        if (selectedConversation.type === 'GROUP') return selectedConversation.avatar || '';
+        if (selectedConversation.type === 'GROUP') return normalizeAvatarUrl(selectedConversation.avatar);
         const u = otherParticipant?.user;
-        return u?.avatar || `https://ui-avatars.com/api/?name=${u?.username?.[0] || 'U'}&background=1877f2&color=fff`;
+        return normalizeAvatarUrl(u?.avatar);
     }, [selectedConversation.type, selectedConversation.avatar, otherParticipant]);
+
+    const directFallbackAvatar = useMemo(
+        () => getAvatarFallback({
+            firstName: otherParticipant?.user?.firstName,
+            lastName: otherParticipant?.user?.lastName,
+            username: otherParticipant?.user?.username,
+            seed: otherParticipant?.user?._id,
+        }),
+        [otherParticipant],
+    );
+
+    const groupHeaderAvatar = useMemo(
+        () => normalizeAvatarUrl(selectedConversation.avatar),
+        [selectedConversation.avatar],
+    );
 
     const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
     const [editContent, setEditContent] = useState<string>('');
@@ -1816,13 +1892,13 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                 <CloudQueueIcon />
                             </Avatar>
                         ) : selectedConversation.type === "GROUP" ? (
-                            selectedConversation.avatar ? (
+                            groupHeaderAvatar ? (
                                 <Avatar
-                                    src={selectedConversation.avatar}
+                                    src={groupHeaderAvatar}
                                     sx={{ width: 40, height: 40, cursor: 'pointer' }}
                                     onClick={() => {
-                                        if (selectedConversation.avatar) {
-                                            setLightboxImages([{ src: selectedConversation.avatar }]);
+                                        if (groupHeaderAvatar) {
+                                            setLightboxImages([{ src: groupHeaderAvatar }]);
                                             setLightboxIndex(0);
                                             setLightboxOpen(true);
                                         }
@@ -1854,7 +1930,18 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                     },
                                 }}
                             >
-                                <Avatar src={displayAvatar} sx={{ width: 44, height: 44 }} />
+                                <Avatar
+                                    src={displayAvatar || undefined}
+                                    sx={{
+                                        width: 44,
+                                        height: 44,
+                                        bgcolor: displayAvatar ? 'transparent' : directFallbackAvatar.backgroundColor,
+                                        color: '#ffffff',
+                                        fontWeight: 700,
+                                    }}
+                                >
+                                    {!displayAvatar && directFallbackAvatar.initials}
+                                </Avatar>
                             </Badge>
                         )}
                         <Box>
@@ -2112,17 +2199,17 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                     // Grouping Logic - Time thresholds
                                     const prevMessage = allMessages[actualIndex - 1];
                                     const nextMessage = allMessages[actualIndex + 1];
-                                    
+
                                     const TIME_THRESHOLD_GROUP = 5 * 60 * 1000; // 5 minutes
                                     const TIME_THRESHOLD_DIVIDER = 60 * 60 * 1000; // 60 minutes
-                                    
+
                                     const msgTime = new Date(message.createdAt).getTime();
                                     const prevTime = prevMessage ? new Date(prevMessage.createdAt).getTime() : 0;
                                     const nextTime = nextMessage ? new Date(nextMessage.createdAt).getTime() : 0;
-                                    
+
                                     const isSameSenderPrev = prevMessage?.senderId?.toString() === message.senderId?.toString();
                                     const isSameSenderNext = nextMessage?.senderId?.toString() === message.senderId?.toString();
-                                    
+
                                     // Time Divider calculation (shows centered timestamp above messages)
                                     let showTimeDivider = false;
                                     if (!prevMessage) {
@@ -2134,11 +2221,11 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                             showTimeDivider = true;
                                         }
                                     }
-                                    
+
                                     // Bubble grouping
                                     const isGroupStart = !prevMessage || !isSameSenderPrev || (msgTime - prevTime > TIME_THRESHOLD_GROUP) || showTimeDivider;
                                     const isGroupEnd = !nextMessage || !isSameSenderNext || (nextTime - msgTime > TIME_THRESHOLD_GROUP);
-                                    
+
                                     // Avatar visibility: Zalo shows avatar ONLY on the LAST message in a group.
                                     const showAvatar = isGroupEnd;
 
@@ -2149,7 +2236,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                         const isToday = date.toDateString() === now.toDateString();
                                         const yesterday = new Date(); yesterday.setDate(now.getDate() - 1);
                                         const isYesterday = date.toDateString() === yesterday.toDateString();
-                                        
+
                                         const timeStr = date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
                                         if (isToday) return `${timeStr} Hôm nay`;
                                         if (isYesterday) return `${timeStr} Hôm qua`;
@@ -2158,12 +2245,12 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
 
                                     const timeDividerNode = showTimeDivider ? (
                                         <Box sx={{ display: 'flex', justifyContent: 'center', my: 2, width: '100%' }}>
-                                            <Typography fontSize={12} fontWeight={500} sx={{ 
-                                                bgcolor: 'rgba(0,0,0,0.06)', 
-                                                color: '#5a6981', 
-                                                px: 2, 
-                                                py: 0.5, 
-                                                borderRadius: '16px' 
+                                            <Typography fontSize={12} fontWeight={500} sx={{
+                                                bgcolor: 'rgba(0,0,0,0.06)',
+                                                color: '#5a6981',
+                                                px: 2,
+                                                py: 0.5,
+                                                borderRadius: '16px'
                                             }}>
                                                 {formatTimeDivider(msgTime)}
                                             </Typography>
@@ -2589,808 +2676,808 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                     borderRadius: 2,
                                                 }}
                                             >
-                                            {!isOwn && (
-                                                <Box sx={{ position: 'relative', mb: 0.5 }}>
-                                                    <Avatar
-                                                        src={
-                                                            selectedConversation.type === 'GROUP'
-                                                                ? selectedConversation.participants?.find(
-                                                                    p => p.user._id === message.senderId?.toString()
-                                                                )?.user.avatar || selectedConversation.avatar
-                                                                : selectedConversation.avatar
-                                                        }
-                                                        sx={{
-                                                            width: 28,
-                                                            height: 28,
-                                                            visibility: showAvatar ? "visible" : "hidden",
-                                                        }}
-                                                    />
-                                                    {/* Key icon cho chủ nhóm */}
-                                                    {selectedConversation.type === "GROUP" &&
-                                                        selectedConversation.creator === message.senderId.toString() && (
-                                                            <Box
-                                                                sx={{
-                                                                    position: 'absolute',
-                                                                    bottom: -2,
-                                                                    right: -2,
-                                                                    width: 16,
-                                                                    height: 16,
-                                                                    borderRadius: '50%',
-                                                                    bgcolor: '#111827',
-                                                                    display: 'flex',
-                                                                    alignItems: 'center',
-                                                                    justifyContent: 'center',
-                                                                    border: '2px solid white',
-                                                                    visibility: showAvatar ? "visible" : "hidden",
-                                                                }}
-                                                            >
-                                                                <VpnKeyIcon sx={{ fontSize: 10, color: '#facc15' }} />
-                                                            </Box>
-                                                        )}
-                                                </Box>
-                                            )}
-                                            <Box
-                                                sx={{
-                                                    maxWidth: "65%",
-                                                    display: "flex",
-                                                    flexDirection: "column",
-                                                    alignItems: isOwn ? "flex-end" : "flex-start",
-                                                }}
-                                            >
-                                                <Box sx={{
-                                                    position: 'relative',
-                                                    display: 'flex',
-                                                    flexDirection: isOwn ? 'row' : 'row-reverse',
-                                                    alignItems: 'center',
-                                                    gap: 0.5,
-                                                    maxWidth: '100%',
-                                                }}>
-                                                    {/* 3-Action box - show on hover */}
-                                                    {!message.isRecalled && (
-                                                        <Box
+                                                {!isOwn && (
+                                                    <Box sx={{ position: 'relative', mb: 0.5 }}>
+                                                        <Avatar
+                                                            src={
+                                                                selectedConversation.type === 'GROUP'
+                                                                    ? selectedConversation.participants?.find(
+                                                                        p => p.user._id === message.senderId?.toString()
+                                                                    )?.user.avatar || selectedConversation.avatar
+                                                                    : selectedConversation.avatar
+                                                            }
                                                             sx={{
-                                                                display: 'flex',
-                                                                flexDirection: isOwn ? 'row' : 'row-reverse',
-                                                                alignItems: 'center',
-                                                                gap: 0.25,
-                                                                opacity: 0,
-                                                                flexShrink: 0,
-                                                                '.MuiBox-root:hover > &': { opacity: 1 },
-                                                                transition: 'opacity 0.15s',
+                                                                width: 28,
+                                                                height: 28,
+                                                                visibility: showAvatar ? "visible" : "hidden",
                                                             }}
-                                                        >
-                                                            <IconButton
-                                                                size="small"
-                                                                sx={{ p: 0.5, color: '#7589a3', '&:hover': { color: '#0068ff' } }}
-                                                                onClick={(e) => handleOpenMenu(e, message)}
-                                                            >
-                                                                <MoreVertIcon sx={{ fontSize: 16 }} />
-                                                            </IconButton>
-                                                            <IconButton size="small" onClick={() => handleReply(message)} sx={{ p: 0.5, color: '#7589a3', '&:hover': { color: '#0068ff' } }}>
-                                                                <ReplyIcon sx={{ fontSize: 16 }} />
-                                                            </IconButton>
-                                                            <IconButton
-                                                                size="small"
-                                                                onClick={(e) => handleOpenReactions(e, message._id)}
-                                                                sx={{ p: 0.5, color: '#7589a3', '&:hover': { color: '#0068ff' } }}
-                                                            >
-                                                                <EmojiEmotionsIcon sx={{ fontSize: 16 }} />
-                                                            </IconButton>
-                                                        </Box>
-                                                    )}
-
-                                                    {/* Message content */}
-                                                    <Box
-                                                        sx={{
-                                                            position: 'relative',
-                                                            display: 'flex',
-                                                            flexDirection: 'column',
-                                                            alignItems: isOwn ? 'flex-end' : 'flex-start',
-                                                            justifyContent: 'flex-start',
-                                                            minWidth: 2,
-                                                            maxWidth: '100%',
-                                                            pb: (message.emotions && message.emotions.length > 0) ? '10px' : 0,
-                                                        }}
-                                                    >
-                                                        {/* Sender name for GROUP messages (not own message) */}
-                                                        {!isOwn && selectedConversation.type === 'GROUP' && isGroupStart && (() => {
-                                                            const sender = selectedConversation.participants?.find(
-                                                                p => p.user._id === message.senderId?.toString()
-                                                            );
-                                                            const senderName = sender
-                                                                ? `${sender.user.firstName || ''} ${sender.user.lastName || ''}`.trim() || sender.user.username
-                                                                : 'Unknown';
-                                                            return (
-                                                                <Typography
-                                                                    fontSize={12}
-                                                                    color="#65676b"
-                                                                    sx={{ mb: 0.25, ml: 1 }}
-                                                                >
-                                                                    {senderName}
-                                                                </Typography>
-                                                            );
-                                                        })()}
-                                                        {/* Reply-to preview moved inside the message Paper for unified design */}
-                                                        {message.type === 'EMOJI' ? (
-                                                            // EMOJI type - display emoji only, no bubble
-                                                            <Box
-                                                                sx={{
-                                                                    fontSize: message.emojiSize || 24,
-                                                                    lineHeight: 1,
-                                                                    userSelect: 'none',
-                                                                }}
-                                                            >
-                                                                {message.content}
-                                                            </Box>
-                                                        ) : message.isRecalled ? (
-                                                            // Tin nhắn đã bị thu hồi
-                                                            <Paper
-                                                                sx={{
-                                                                    px: 1.75,
-                                                                    py: 1,
-                                                                    bgcolor: '#f0f2f5',
-                                                                    color: '#7589a3',
-                                                                    borderRadius: isOwn
-                                                                        ? `18px ${isGroupStart ? '18px' : '4px'} ${isGroupEnd ? '18px' : '4px'} 18px`
-                                                                        : `${isGroupStart ? '18px' : '4px'} 18px 18px ${isGroupEnd ? '18px' : '4px'}`,
-                                                                    wordBreak: "break-word",
-                                                                    boxShadow: "none",
-                                                                    border: '1px dashed #d1d5db',
-                                                                    width: 'fit-content',
-                                                                    maxWidth: "100%",
-                                                                }}
-                                                            >
-                                                                <Typography fontSize={15} sx={{ lineHeight: 1.4, fontStyle: 'italic' }}>
-                                                                    {message.recallType === 'EVERYONE'
-                                                                        ? 'Tin nhắn đã bị thu hồi'
-                                                                        : message.senderId === userId
-                                                                            ? 'Bạn đã gỡ tin nhắn này'
-                                                                            : message.content}
-                                                                </Typography>
-                                                            </Paper>
-                                                        ) : message.type === 'IMAGE' && message.attachments && message.attachments.length > 0 ? (
-                                                            // Tin nhắn hình ảnh: hiển thị tối đa 4 ảnh, có overlay nếu > 4
-                                                            <Box
-                                                                sx={{
-                                                                    display: 'grid',
-                                                                    gridTemplateColumns: message.attachments.length === 1 ? '1fr' : 'repeat(2, 1fr)',
-                                                                    gap: 0.5,
-                                                                    maxWidth: message.attachments.length === 1 ? 280 : 360,
-                                                                    width: '100%',
-                                                                    position: 'relative',
-                                                                    overflow: 'hidden',
-                                                                    borderRadius: 2,
-                                                                }}
-                                                            >
-                                                                {/* Upload loading overlay */}
-                                                                {message._id.startsWith('temp_upload_') && (
-                                                                    <Box sx={{
+                                                        />
+                                                        {/* Key icon cho chủ nhóm */}
+                                                        {selectedConversation.type === "GROUP" &&
+                                                            selectedConversation.creator === message.senderId.toString() && (
+                                                                <Box
+                                                                    sx={{
                                                                         position: 'absolute',
-                                                                        top: 0, left: 0, right: 0, bottom: 0,
-                                                                        bgcolor: 'rgba(255,255,255,0.6)',
+                                                                        bottom: -2,
+                                                                        right: -2,
+                                                                        width: 16,
+                                                                        height: 16,
+                                                                        borderRadius: '50%',
+                                                                        bgcolor: '#111827',
                                                                         display: 'flex',
                                                                         alignItems: 'center',
                                                                         justifyContent: 'center',
-                                                                        zIndex: 2,
+                                                                        border: '2px solid white',
+                                                                        visibility: showAvatar ? "visible" : "hidden",
+                                                                    }}
+                                                                >
+                                                                    <VpnKeyIcon sx={{ fontSize: 10, color: '#facc15' }} />
+                                                                </Box>
+                                                            )}
+                                                    </Box>
+                                                )}
+                                                <Box
+                                                    sx={{
+                                                        maxWidth: "65%",
+                                                        display: "flex",
+                                                        flexDirection: "column",
+                                                        alignItems: isOwn ? "flex-end" : "flex-start",
+                                                    }}
+                                                >
+                                                    <Box sx={{
+                                                        position: 'relative',
+                                                        display: 'flex',
+                                                        flexDirection: isOwn ? 'row' : 'row-reverse',
+                                                        alignItems: 'center',
+                                                        gap: 0.5,
+                                                        maxWidth: '100%',
+                                                    }}>
+                                                        {/* 3-Action box - show on hover */}
+                                                        {!message.isRecalled && (
+                                                            <Box
+                                                                sx={{
+                                                                    display: 'flex',
+                                                                    flexDirection: isOwn ? 'row' : 'row-reverse',
+                                                                    alignItems: 'center',
+                                                                    gap: 0.25,
+                                                                    opacity: 0,
+                                                                    flexShrink: 0,
+                                                                    '.MuiBox-root:hover > &': { opacity: 1 },
+                                                                    transition: 'opacity 0.15s',
+                                                                }}
+                                                            >
+                                                                <IconButton
+                                                                    size="small"
+                                                                    sx={{ p: 0.5, color: '#7589a3', '&:hover': { color: '#0068ff' } }}
+                                                                    onClick={(e) => handleOpenMenu(e, message)}
+                                                                >
+                                                                    <MoreVertIcon sx={{ fontSize: 16 }} />
+                                                                </IconButton>
+                                                                <IconButton size="small" onClick={() => handleReply(message)} sx={{ p: 0.5, color: '#7589a3', '&:hover': { color: '#0068ff' } }}>
+                                                                    <ReplyIcon sx={{ fontSize: 16 }} />
+                                                                </IconButton>
+                                                                <IconButton
+                                                                    size="small"
+                                                                    onClick={(e) => handleOpenReactions(e, message._id)}
+                                                                    sx={{ p: 0.5, color: '#7589a3', '&:hover': { color: '#0068ff' } }}
+                                                                >
+                                                                    <EmojiEmotionsIcon sx={{ fontSize: 16 }} />
+                                                                </IconButton>
+                                                            </Box>
+                                                        )}
+
+                                                        {/* Message content */}
+                                                        <Box
+                                                            sx={{
+                                                                position: 'relative',
+                                                                display: 'flex',
+                                                                flexDirection: 'column',
+                                                                alignItems: isOwn ? 'flex-end' : 'flex-start',
+                                                                justifyContent: 'flex-start',
+                                                                minWidth: 2,
+                                                                maxWidth: '100%',
+                                                                pb: (message.emotions && message.emotions.length > 0) ? '10px' : 0,
+                                                            }}
+                                                        >
+                                                            {/* Sender name for GROUP messages (not own message) */}
+                                                            {!isOwn && selectedConversation.type === 'GROUP' && isGroupStart && (() => {
+                                                                const sender = selectedConversation.participants?.find(
+                                                                    p => p.user._id === message.senderId?.toString()
+                                                                );
+                                                                const senderName = sender
+                                                                    ? `${sender.user.firstName || ''} ${sender.user.lastName || ''}`.trim() || sender.user.username
+                                                                    : 'Unknown';
+                                                                return (
+                                                                    <Typography
+                                                                        fontSize={12}
+                                                                        color="#65676b"
+                                                                        sx={{ mb: 0.25, ml: 1 }}
+                                                                    >
+                                                                        {senderName}
+                                                                    </Typography>
+                                                                );
+                                                            })()}
+                                                            {/* Reply-to preview moved inside the message Paper for unified design */}
+                                                            {message.type === 'EMOJI' ? (
+                                                                // EMOJI type - display emoji only, no bubble
+                                                                <Box
+                                                                    sx={{
+                                                                        fontSize: message.emojiSize || 24,
+                                                                        lineHeight: 1,
+                                                                        userSelect: 'none',
+                                                                    }}
+                                                                >
+                                                                    {message.content}
+                                                                </Box>
+                                                            ) : message.isRecalled ? (
+                                                                // Tin nhắn đã bị thu hồi
+                                                                <Paper
+                                                                    sx={{
+                                                                        px: 1.75,
+                                                                        py: 1,
+                                                                        bgcolor: '#f0f2f5',
+                                                                        color: '#7589a3',
+                                                                        borderRadius: isOwn
+                                                                            ? `18px ${isGroupStart ? '18px' : '4px'} ${isGroupEnd ? '18px' : '4px'} 18px`
+                                                                            : `${isGroupStart ? '18px' : '4px'} 18px 18px ${isGroupEnd ? '18px' : '4px'}`,
+                                                                        wordBreak: "break-word",
+                                                                        boxShadow: "none",
+                                                                        border: '1px dashed #d1d5db',
+                                                                        width: 'fit-content',
+                                                                        maxWidth: "100%",
+                                                                    }}
+                                                                >
+                                                                    <Typography fontSize={15} sx={{ lineHeight: 1.4, fontStyle: 'italic' }}>
+                                                                        {message.recallType === 'EVERYONE'
+                                                                            ? 'Tin nhắn đã bị thu hồi'
+                                                                            : message.senderId === userId
+                                                                                ? 'Bạn đã gỡ tin nhắn này'
+                                                                                : message.content}
+                                                                    </Typography>
+                                                                </Paper>
+                                                            ) : message.type === 'IMAGE' && message.attachments && message.attachments.length > 0 ? (
+                                                                // Tin nhắn hình ảnh: hiển thị tối đa 4 ảnh, có overlay nếu > 4
+                                                                <Box
+                                                                    sx={{
+                                                                        display: 'grid',
+                                                                        gridTemplateColumns: message.attachments.length === 1 ? '1fr' : 'repeat(2, 1fr)',
+                                                                        gap: 0.5,
+                                                                        maxWidth: message.attachments.length === 1 ? 280 : 360,
+                                                                        width: '100%',
+                                                                        position: 'relative',
+                                                                        overflow: 'hidden',
                                                                         borderRadius: 2,
-                                                                    }}>
-                                                                        <Box sx={{ textAlign: 'center' }}>
-                                                                            <CircularProgress size={36} sx={{ color: '#0068ff' }} />
-                                                                            <Typography fontSize={12} color="#0068ff" fontWeight={600} sx={{ mt: 0.5 }}>
-                                                                                Đang tải lên...
-                                                                            </Typography>
+                                                                    }}
+                                                                >
+                                                                    {/* Upload loading overlay */}
+                                                                    {message._id.startsWith('temp_upload_') && (
+                                                                        <Box sx={{
+                                                                            position: 'absolute',
+                                                                            top: 0, left: 0, right: 0, bottom: 0,
+                                                                            bgcolor: 'rgba(255,255,255,0.6)',
+                                                                            display: 'flex',
+                                                                            alignItems: 'center',
+                                                                            justifyContent: 'center',
+                                                                            zIndex: 2,
+                                                                            borderRadius: 2,
+                                                                        }}>
+                                                                            <Box sx={{ textAlign: 'center' }}>
+                                                                                <CircularProgress size={36} sx={{ color: '#0068ff' }} />
+                                                                                <Typography fontSize={12} color="#0068ff" fontWeight={600} sx={{ mt: 0.5 }}>
+                                                                                    Đang tải lên...
+                                                                                </Typography>
+                                                                            </Box>
                                                                         </Box>
-                                                                    </Box>
-                                                                )}
-                                                                {message.attachments.slice(0, 4).map((att, idx) => {
-                                                                    const isLastImage = idx === 3;
-                                                                    const remainingCount = message.attachments!.length - 4;
-                                                                    const hasMore = isLastImage && remainingCount > 0;
+                                                                    )}
+                                                                    {message.attachments.slice(0, 4).map((att, idx) => {
+                                                                        const isLastImage = idx === 3;
+                                                                        const remainingCount = message.attachments!.length - 4;
+                                                                        const hasMore = isLastImage && remainingCount > 0;
 
-                                                                    return (
-                                                                        <Box
-                                                                            key={idx}
-                                                                            onClick={() => {
-                                                                                setLightboxImages(message.attachments!.map(a => ({ src: a.url })));
-                                                                                setLightboxIndex(idx);
-                                                                                setLightboxOpen(true);
-                                                                            }}
-                                                                            sx={{
-                                                                                position: 'relative',
-                                                                                borderRadius: 2,
-                                                                                overflow: 'hidden',
-                                                                                border: '1px solid rgba(0,0,0,0.08)',
-                                                                                cursor: 'pointer',
-                                                                                '&:hover': {
-                                                                                    opacity: 0.9,
-                                                                                },
-                                                                            }}
-                                                                        >
-                                                                            <Image
-                                                                                src={att.url}
-                                                                                alt={att.fileName}
-                                                                                style={{ width: '100%', height: '100%', aspectRatio: '1 / 1', objectFit: 'cover', display: 'block' }}
-                                                                                width={200}
-                                                                                height={200}
-                                                                            />
+                                                                        return (
+                                                                            <Box
+                                                                                key={idx}
+                                                                                onClick={() => {
+                                                                                    setLightboxImages(message.attachments!.map(a => ({ src: a.url })));
+                                                                                    setLightboxIndex(idx);
+                                                                                    setLightboxOpen(true);
+                                                                                }}
+                                                                                sx={{
+                                                                                    position: 'relative',
+                                                                                    borderRadius: 2,
+                                                                                    overflow: 'hidden',
+                                                                                    border: '1px solid rgba(0,0,0,0.08)',
+                                                                                    cursor: 'pointer',
+                                                                                    '&:hover': {
+                                                                                        opacity: 0.9,
+                                                                                    },
+                                                                                }}
+                                                                            >
+                                                                                <Image
+                                                                                    src={att.url}
+                                                                                    alt={att.fileName}
+                                                                                    style={{ width: '100%', height: '100%', aspectRatio: '1 / 1', objectFit: 'cover', display: 'block' }}
+                                                                                    width={200}
+                                                                                    height={200}
+                                                                                />
 
-                                                                            {/* Overlay cho ảnh thứ 4 nếu còn nhiều ảnh */}
-                                                                            {hasMore && (
-                                                                                <Box
-                                                                                    sx={{
-                                                                                        position: 'absolute',
-                                                                                        top: 0,
-                                                                                        left: 0,
-                                                                                        right: 0,
-                                                                                        bottom: 0,
-                                                                                        bgcolor: 'rgba(0,0,0,0.6)',
-                                                                                        display: 'flex',
-                                                                                        alignItems: 'center',
-                                                                                        justifyContent: 'center',
-                                                                                    }}
-                                                                                >
-                                                                                    <Typography
+                                                                                {/* Overlay cho ảnh thứ 4 nếu còn nhiều ảnh */}
+                                                                                {hasMore && (
+                                                                                    <Box
                                                                                         sx={{
+                                                                                            position: 'absolute',
+                                                                                            top: 0,
+                                                                                            left: 0,
+                                                                                            right: 0,
+                                                                                            bottom: 0,
+                                                                                            bgcolor: 'rgba(0,0,0,0.6)',
+                                                                                            display: 'flex',
+                                                                                            alignItems: 'center',
+                                                                                            justifyContent: 'center',
+                                                                                        }}
+                                                                                    >
+                                                                                        <Typography
+                                                                                            sx={{
+                                                                                                color: 'white',
+                                                                                                fontSize: 32,
+                                                                                                fontWeight: 600,
+                                                                                            }}
+                                                                                        >
+                                                                                            +{remainingCount}
+                                                                                        </Typography>
+                                                                                    </Box>
+                                                                                )}
+
+                                                                                {/* HD Badge */}
+                                                                                {!hasMore && (
+                                                                                    <Box
+                                                                                        sx={{
+                                                                                            position: 'absolute',
+                                                                                            top: 4,
+                                                                                            left: 4,
+                                                                                            bgcolor: 'rgba(0,0,0,0.6)',
                                                                                             color: 'white',
-                                                                                            fontSize: 32,
+                                                                                            px: 0.75,
+                                                                                            py: 0.25,
+                                                                                            borderRadius: 1,
+                                                                                            fontSize: 10,
                                                                                             fontWeight: 600,
                                                                                         }}
                                                                                     >
-                                                                                        +{remainingCount}
-                                                                                    </Typography>
-                                                                                </Box>
-                                                                            )}
-
-                                                                            {/* HD Badge */}
-                                                                            {!hasMore && (
-                                                                                <Box
-                                                                                    sx={{
-                                                                                        position: 'absolute',
-                                                                                        top: 4,
-                                                                                        left: 4,
-                                                                                        bgcolor: 'rgba(0,0,0,0.6)',
-                                                                                        color: 'white',
-                                                                                        px: 0.75,
-                                                                                        py: 0.25,
-                                                                                        borderRadius: 1,
-                                                                                        fontSize: 10,
-                                                                                        fontWeight: 600,
-                                                                                    }}
-                                                                                >
-                                                                                    HD
-                                                                                </Box>
-                                                                            )}
-                                                                            {/* Cloud Icon */}
-                                                                            {!hasMore && (
-                                                                                <Box
-                                                                                    sx={{
-                                                                                        position: 'absolute',
-                                                                                        bottom: 4,
-                                                                                        left: 4,
-                                                                                        bgcolor: 'rgba(255,255,255,0.9)',
-                                                                                        borderRadius: '50%',
-                                                                                        p: 0.5,
-                                                                                        display: 'flex',
-                                                                                        alignItems: 'center',
-                                                                                        justifyContent: 'center',
-                                                                                    }}
-                                                                                >
-                                                                                    <CloudUploadIcon sx={{ fontSize: 14, color: '#4b5563' }} />
-                                                                                </Box>
-                                                                            )}
-                                                                        </Box>
-                                                                    );
-                                                                })}
-                                                            </Box>
-                                                        ) : message.type === 'VIDEO' && message.attachments && message.attachments.length > 0 ? (
-                                                            // Tin nhắn video: hiển thị player
-                                                            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, maxWidth: 360, position: 'relative' }}>
-                                                                {message._id.startsWith('temp_upload_') && (
-                                                                    <Box sx={{
-                                                                        position: 'absolute',
-                                                                        top: 0, left: 0, right: 0, bottom: 0,
-                                                                        bgcolor: 'rgba(0,0,0,0.5)',
-                                                                        display: 'flex',
-                                                                        alignItems: 'center',
-                                                                        justifyContent: 'center',
-                                                                        zIndex: 2,
-                                                                        borderRadius: 3,
-                                                                    }}>
-                                                                        <Box sx={{ textAlign: 'center' }}>
-                                                                            <CircularProgress size={36} sx={{ color: 'white' }} />
-                                                                            <Typography fontSize={12} color="white" fontWeight={600} sx={{ mt: 0.5 }}>
-                                                                                Đang tải lên...
-                                                                            </Typography>
-                                                                        </Box>
-                                                                    </Box>
-                                                                )}
-                                                                {message.attachments.map((att, idx) => (
-                                                                    <Box
-                                                                        key={idx}
-                                                                        sx={{
+                                                                                        HD
+                                                                                    </Box>
+                                                                                )}
+                                                                                {/* Cloud Icon */}
+                                                                                {!hasMore && (
+                                                                                    <Box
+                                                                                        sx={{
+                                                                                            position: 'absolute',
+                                                                                            bottom: 4,
+                                                                                            left: 4,
+                                                                                            bgcolor: 'rgba(255,255,255,0.9)',
+                                                                                            borderRadius: '50%',
+                                                                                            p: 0.5,
+                                                                                            display: 'flex',
+                                                                                            alignItems: 'center',
+                                                                                            justifyContent: 'center',
+                                                                                        }}
+                                                                                    >
+                                                                                        <CloudUploadIcon sx={{ fontSize: 14, color: '#4b5563' }} />
+                                                                                    </Box>
+                                                                                )}
+                                                                            </Box>
+                                                                        );
+                                                                    })}
+                                                                </Box>
+                                                            ) : message.type === 'VIDEO' && message.attachments && message.attachments.length > 0 ? (
+                                                                // Tin nhắn video: hiển thị player
+                                                                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, maxWidth: 360, position: 'relative' }}>
+                                                                    {message._id.startsWith('temp_upload_') && (
+                                                                        <Box sx={{
+                                                                            position: 'absolute',
+                                                                            top: 0, left: 0, right: 0, bottom: 0,
+                                                                            bgcolor: 'rgba(0,0,0,0.5)',
+                                                                            display: 'flex',
+                                                                            alignItems: 'center',
+                                                                            justifyContent: 'center',
+                                                                            zIndex: 2,
                                                                             borderRadius: 3,
-                                                                            overflow: 'hidden',
-                                                                            border: '1px solid rgba(0,0,0,0.08)',
-                                                                            bgcolor: '#000',
-                                                                        }}
-                                                                    >
-                                                                        <video
-                                                                            src={att.url}
-                                                                            controls
-                                                                            preload="metadata"
-                                                                            style={{
-                                                                                width: '100%',
-                                                                                maxHeight: 300,
-                                                                                display: 'block',
-                                                                                borderRadius: 12,
-                                                                            }}
-                                                                        />
-                                                                    </Box>
-                                                                ))}
-                                                            </Box>
-                                                        ) : message.type === 'FILE' && message.attachments && message.attachments.length > 0 ? (
-                                                            // Tin nhắn file: hiển thị dạng thẻ file giống Zalo
-                                                            <Box
-                                                                sx={{
-                                                                    display: 'flex',
-                                                                    flexDirection: 'column',
-                                                                    gap: 0.5,
-                                                                    width: 280,
-                                                                    position: 'relative',
-                                                                }}
-                                                            >
-                                                                {message._id.startsWith('temp_upload_') && (
-                                                                    <Box sx={{
-                                                                        position: 'absolute',
-                                                                        top: 0, left: 0, right: 0, bottom: 0,
-                                                                        bgcolor: 'rgba(255,255,255,0.7)',
-                                                                        display: 'flex',
-                                                                        alignItems: 'center',
-                                                                        justifyContent: 'center',
-                                                                        zIndex: 2,
-                                                                        borderRadius: 3,
-                                                                    }}>
-                                                                        <Box sx={{ textAlign: 'center' }}>
-                                                                            <CircularProgress size={28} sx={{ color: '#0068ff' }} />
-                                                                            <Typography fontSize={11} color="#0068ff" fontWeight={600} sx={{ mt: 0.5 }}>
-                                                                                Đang tải lên...
-                                                                            </Typography>
+                                                                        }}>
+                                                                            <Box sx={{ textAlign: 'center' }}>
+                                                                                <CircularProgress size={36} sx={{ color: 'white' }} />
+                                                                                <Typography fontSize={12} color="white" fontWeight={600} sx={{ mt: 0.5 }}>
+                                                                                    Đang tải lên...
+                                                                                </Typography>
+                                                                            </Box>
                                                                         </Box>
-                                                                    </Box>
-                                                                )}
-                                                                {message.attachments.map((att, idx) => {
-                                                                    const fileExists = att.url && att.url.trim() !== '';
-                                                                    return (
-                                                                        <Paper
+                                                                    )}
+                                                                    {message.attachments.map((att, idx) => (
+                                                                        <Box
                                                                             key={idx}
                                                                             sx={{
-                                                                                p: 1.5,
-                                                                                display: 'flex',
-                                                                                alignItems: 'center',
-                                                                                gap: 1.5,
-                                                                                bgcolor: '#ffffff',
                                                                                 borderRadius: 3,
-                                                                                boxShadow: '0 1px 2px rgba(0,0,0,0.08)',
-                                                                                cursor: fileExists ? 'pointer' : 'default',
-                                                                                border: '1px solid #e8ebed',
-                                                                                '&:hover': fileExists ? {
-                                                                                    bgcolor: '#f5f7fa',
-                                                                                } : {},
-                                                                            }}
-                                                                            onClick={() => {
-                                                                                if (fileExists && att.fileName) {
-                                                                                    downloadFileWithCustomName(att.url, att.fileName);
-                                                                                }
+                                                                                overflow: 'hidden',
+                                                                                border: '1px solid rgba(0,0,0,0.08)',
+                                                                                bgcolor: '#000',
                                                                             }}
                                                                         >
-                                                                            {/* File Icon */}
-                                                                            <Box
-                                                                                sx={{
-                                                                                    width: 48,
-                                                                                    height: 48,
-                                                                                    borderRadius: 1.5,
-                                                                                    bgcolor: 'white',
-                                                                                    display: 'flex',
-                                                                                    alignItems: 'center',
-                                                                                    justifyContent: 'center',
-                                                                                    flexShrink: 0,
-                                                                                    border: '1px solid #e4e6eb',
+                                                                            <video
+                                                                                src={att.url}
+                                                                                controls
+                                                                                preload="metadata"
+                                                                                style={{
+                                                                                    width: '100%',
+                                                                                    maxHeight: 300,
+                                                                                    display: 'block',
+                                                                                    borderRadius: 12,
                                                                                 }}
-                                                                            >
-                                                                                {getFileIcon(att.fileName || '', att.mediaType)}
-                                                                            </Box>
-
-                                                                            {/* File Info */}
-                                                                            <Box sx={{ flex: 1, minWidth: 2 }}>
-                                                                                <Typography
-                                                                                    fontSize={14}
-                                                                                    fontWeight={600}
-                                                                                    noWrap
-                                                                                    sx={{ color: '#111827', mb: 0.25 }}
-                                                                                    title={att.fileName ? decodeURIComponent(att.fileName) : 'File không có tên'}
-                                                                                >
-                                                                                    {att.fileName ? decodeURIComponent(att.fileName) : 'File không có tên'}
-                                                                                </Typography>
-                                                                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-                                                                                    <Typography
-                                                                                        fontSize={12}
-                                                                                        sx={{ color: '#6b7280' }}
-                                                                                    >
-                                                                                        {formatFileSize(att.fileSize || 0)}
-                                                                                    </Typography>
-                                                                                    {!fileExists && (
-                                                                                        <>
-                                                                                            <Typography fontSize={12} sx={{ color: '#6b7280' }}>•</Typography>
-                                                                                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                                                                                                <Box
-                                                                                                    sx={{
-                                                                                                        width: 16,
-                                                                                                        height: 16,
-                                                                                                        borderRadius: '50%',
-                                                                                                        bgcolor: '#ef4444',
-                                                                                                        display: 'flex',
-                                                                                                        alignItems: 'center',
-                                                                                                        justifyContent: 'center',
-                                                                                                    }}
-                                                                                                >
-                                                                                                    <Typography sx={{ fontSize: 10, color: 'white', fontWeight: 700 }}>!</Typography>
-                                                                                                </Box>
-                                                                                                <Typography fontSize={12} sx={{ color: '#ef4444' }}>
-                                                                                                    File không tồn tại
-                                                                                                </Typography>
-                                                                                            </Box>
-                                                                                        </>
-                                                                                    )}
-                                                                                </Box>
-                                                                            </Box>
-
-                                                                            {/* Download Icon */}
-                                                                            {fileExists && (
-                                                                                <IconButton
-                                                                                    size="small"
-                                                                                    onClick={(e) => {
-                                                                                        e.stopPropagation();
-                                                                                        if (att.fileName) {
-                                                                                            downloadFileWithCustomName(att.url, att.fileName);
-                                                                                        }
-                                                                                    }}
-                                                                                    sx={{
-                                                                                        color: '#4b5563',
-                                                                                        '&:hover': { bgcolor: 'rgba(0,0,0,0.05)' },
-                                                                                    }}
-                                                                                >
-                                                                                    <CloudDownloadIcon fontSize="small" />
-                                                                                </IconButton>
-                                                                            )}
-                                                                        </Paper>
-                                                                    );
-                                                                })}
-                                                            </Box>
-                                                        ) : message.type === 'SHARE_GROUP' ? (
-                                                            // Share group card - Zalo style
-                                                            (() => {
-                                                                const lines = (message.content || '').split('\n');
-                                                                const groupName = lines[0] || 'Nhóm';
-                                                                const inviteText = lines[1] || 'Bấm vào đây để tham gia nhóm';
-                                                                const link = lines[2] || '';
-                                                                // Extract shortId from link and check if user is already a member
-                                                                return (
-                                                                    <Paper
-                                                                        onClick={() => { if (link) window.open(link, '_blank', 'noopener'); }}
-                                                                        sx={{
-                                                                            width: 300,
-                                                                            borderRadius: 3,
-                                                                            overflow: 'hidden',
-                                                                            cursor: link ? 'pointer' : 'default',
-                                                                            boxShadow: '0 2px 12px rgba(0,0,0,0.14)',
-                                                                            '&:hover': link ? { boxShadow: '0 4px 20px rgba(0,0,0,0.2)' } : {},
-                                                                            transition: 'box-shadow 0.2s',
-                                                                        }}
-                                                                    >
-                                                                        {/* Blue gradient header */}
-                                                                        <Box
-                                                                            sx={{
-                                                                                background: 'linear-gradient(135deg, #0068ff 0%, #00c6ff 100%)',
-                                                                                display: 'flex',
-                                                                                alignItems: 'center',
-                                                                                gap: 2,
-                                                                                px: 2.5,
-                                                                                py: 2.5,
-                                                                            }}
-                                                                        >
-                                                                            <Box
-                                                                                sx={{
-                                                                                    width: 56,
-                                                                                    height: 56,
-                                                                                    borderRadius: '50%',
-                                                                                    bgcolor: 'rgba(255,255,255,0.25)',
-                                                                                    display: 'flex',
-                                                                                    alignItems: 'center',
-                                                                                    justifyContent: 'center',
-                                                                                    flexShrink: 0,
-                                                                                }}
-                                                                            >
-                                                                                <GroupsIcon sx={{ color: 'white', fontSize: 32 }} />
-                                                                            </Box>
-                                                                            <Box sx={{ minWidth: 2 }}>
-                                                                                <Typography
-                                                                                    fontSize={16}
-                                                                                    fontWeight={700}
-                                                                                    color="white"
-                                                                                    sx={{ wordBreak: 'break-word', lineHeight: 1.3 }}
-                                                                                    title={groupName}
-                                                                                >
-                                                                                    {groupName}
-                                                                                </Typography>
-                                                                                <Typography
-                                                                                    fontSize={13}
-                                                                                    color="rgba(255,255,255,0.85)"
-                                                                                    sx={{ mt: 0.5 }}
-                                                                                >
-                                                                                    {inviteText}
-                                                                                </Typography>
-                                                                            </Box>
-                                                                        </Box>
-                                                                        {/* Footer */}
-                                                                        <Box
-                                                                            sx={{
-                                                                                bgcolor: '#f0f4ff',
-                                                                                px: 2,
-                                                                                py: 1.5,
-                                                                                display: 'flex',
-                                                                                alignItems: 'center',
-                                                                                justifyContent: 'center',
-                                                                            }}
-                                                                        >
-                                                                            <Typography fontSize={14} fontWeight={600} color="#0068ff">
-                                                                                Tham gia nhóm
-                                                                            </Typography>
-                                                                        </Box>
-                                                                    </Paper>
-                                                                );
-                                                            })()
-                                                        ) : message.content.trim().match(/^https?:\/\/[^\s]*\/join\/([^/\s?#]+)/) ? (
-                                                            // Join URL text message - render as join group card
-                                                            <JoinGroupCard
-                                                                link={message.content.trim()}
-                                                            />
-                                                        ) : (
-                                                            // Normal message with bubble - giống Zalo
-                                                            <Paper
-                                                                sx={{
-                                                                    px: 1.75,
-                                                                    py: 0.85,
-                                                                    bgcolor: isOwn ? chatTheme.messageBgOwn : chatTheme.messageBgOther,
-                                                                    color: (() => {
-                                                                        const bg = isOwn ? chatTheme.messageBgOwn : chatTheme.messageBgOther;
-                                                                        if (bg && bg !== '#dbf0ff' && bg !== '#ffffff' && bg !== '#fff') {
-                                                                            const hex = bg.replace('#', '');
-                                                                            if (hex.length === 6) {
-                                                                                const r = parseInt(hex.slice(0, 2), 16);
-                                                                                const g = parseInt(hex.slice(2, 4), 16);
-                                                                                const b = parseInt(hex.slice(4, 6), 16);
-                                                                                const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-                                                                                return luminance < 0.5 ? '#ffffff' : '#081c36';
-                                                                            }
-                                                                        }
-                                                                        return '#081c36';
-                                                                    })(),
-                                                                    borderRadius: isOwn
-                                                                        ? `18px ${isGroupStart ? '18px' : '4px'} ${isGroupEnd ? '18px' : '4px'} 18px`
-                                                                        : `${isGroupStart ? '18px' : '4px'} 18px 18px ${isGroupEnd ? '18px' : '4px'}`,
-                                                                    wordBreak: "break-word",
-                                                                    boxShadow: "none",
-                                                                    border: editingMessageId === message._id ? '2px solid #0068ff' : 'none',
-                                                                    width: 'fit-content',
-                                                                    maxWidth: "100%",
-                                                                }}
-                                                            >
-                                                                {/* Reply-to preview inside message bubble */}
-                                                                {message.replyTo && typeof message.replyTo === 'object' && (message.replyTo.content !== undefined || message.replyTo.type) && (
-                                                                    <Box
-                                                                        sx={{
-                                                                            bgcolor: "rgba(0, 0, 0, 0.05)",
-                                                                            borderRadius: '8px',
-                                                                            mb: 0.75,
-                                                                            cursor: 'pointer',
-                                                                            position: 'relative',
-                                                                            overflow: 'hidden',
-                                                                            display: 'flex',
-                                                                            flexDirection: 'row',
-                                                                            alignItems: 'stretch',
-                                                                            '&:hover': { bgcolor: "rgba(0, 0, 0, 0.08)" }
-                                                                        }}
-                                                                        onClick={(e) => {
-                                                                            e.stopPropagation();
-                                                                            const replyId = typeof message.replyTo === 'object' ? (message.replyTo as any)._id : null;
-                                                                            if (replyId) {
-                                                                                handleSearchMessageClick(replyId);
-                                                                            }
-                                                                        }}
-                                                                    >
-                                                                        {/* Blue left accent bar */}
-                                                                        <Box sx={{
-                                                                            width: 2,
-                                                                            minWidth: 2,
-                                                                            flexShrink: 0,
-                                                                            bgcolor: '#0068ff',
-                                                                        }} />
-                                                                        <Box sx={{ flex: 1, minWidth: 0, pl: 1, pr: 1.5, py: 0.75 }}>
-                                                                            <Typography
-                                                                                fontSize={12}
-                                                                                fontWeight={700}
-                                                                                noWrap
-                                                                                sx={{ color: '#0068ff', lineHeight: 1.3 }}
-                                                                            >
-                                                                                Trả lời {(() => {
-                                                                                    const reply = message.replyTo;
-                                                                                    const replySenderId = typeof reply.senderId === 'object' ? reply.senderId?._id : reply.senderId;
-                                                                                    if (replySenderId?.toString() === userId) return 'chính mình';
-                                                                                    const sender = selectedConversation.participants?.find(p => p.user._id === replySenderId?.toString());
-                                                                                    return sender ? `${sender.user.firstName || ''} ${sender.user.lastName || ''}`.trim() || sender.user.username : 'Ai đó';
-                                                                                })()}
-                                                                            </Typography>
-                                                                            <Typography
-                                                                                fontSize={13}
-                                                                                noWrap
-                                                                                sx={{ color: 'inherit', opacity: 0.8, lineHeight: 1.4, mt: 0.25, maxWidth: 240 }}
-                                                                            >
-                                                                                {(() => {
-                                                                                    const reply = message.replyTo;
-                                                                                    if (reply.type === 'IMAGE') return '📷 Hình ảnh';
-                                                                                    if (reply.type === 'VIDEO') return '🎬 Video';
-                                                                                    if (reply.type === 'FILE') return '📎 File';
-                                                                                    if (reply.type === 'POLL') return '📊 Bình chọn';
-                                                                                    return (reply.content || '').replace(/<[^>]*>/g, '').slice(0, 80);
-                                                                                })()}
-                                                                            </Typography>
-                                                                        </Box>
-                                                                    </Box>
-                                                                )}
-
-                                                                {message.content.includes('<') && message.content.includes('>') ? (
-                                                                    <Box
-                                                                        sx={{
-                                                                            fontSize: 15,
-                                                                            lineHeight: 1.45,
-                                                                            '& p': { m: 0 },
-                                                                            '& strong': { fontWeight: 700 },
-                                                                            '& em': { fontStyle: 'italic' },
-                                                                            '& u': { textDecoration: 'underline' },
-                                                                            '& s': { textDecoration: 'line-through' },
-                                                                            '& blockquote': {
-                                                                                borderLeft: '3px solid #0068ff',
-                                                                                pl: 1,
-                                                                                ml: 0,
-                                                                                my: 0.5,
-                                                                                opacity: 0.85,
-                                                                            },
-                                                                            '& pre': {
-                                                                                bgcolor: 'rgba(0,0,0,0.06)',
-                                                                                borderRadius: 1,
-                                                                                p: 1,
-                                                                                my: 0.5,
-                                                                                fontSize: 13,
-                                                                                fontFamily: 'monospace',
-                                                                                overflow: 'auto',
-                                                                            },
-                                                                            '& a': { color: '#0068ff' },
-                                                                            '& ol, & ul': { pl: 2, my: 0.5 },
-                                                                        }}
-                                                                        dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(message.content) }}
-                                                                    />
-                                                                ) : (
-                                                                    <Typography fontSize={15} sx={{ lineHeight: 1.45, color: 'inherit', overflowWrap: 'break-word' }}>
-                                                                        {message.content.split(/(@\[[^\]]+\]|@\S+)/g).map((part, i) => {
-                                                                            // Parse encoded mention format: @[userId:displayName]
-                                                                            const encodedMatch = part.match(/^@\[([^\]:]+):([^\]]+)\]$/);
-                                                                            if (encodedMatch) {
-                                                                                const displayName = encodedMatch[2];
-                                                                                return (
-                                                                                    <Box component="span" key={i} sx={{ color: '#0068ff', fontWeight: 600 }}>@{displayName}</Box>
-                                                                                );
-                                                                            }
-                                                                            // Fallback: old-style plain @mention
-                                                                            if (part.startsWith('@') && part.length > 1) {
-                                                                                return (
-                                                                                    <Box component="span" key={i} sx={{ color: '#0068ff', fontWeight: 600 }}>{part}</Box>
-                                                                                );
-                                                                            }
-                                                                            return part;
-                                                                        })}
-                                                                    </Typography>
-                                                                )}
-                                                            </Paper>
-                                                        )}
-                                                        {/* Reaction emoji badge - Zalo style overlay */}
-                                                        {message.emotions && message.emotions.length > 0 && (
-                                                            <Box
-                                                                onClick={() => handleOpenReactionDetail(message)}
-                                                                sx={{
-                                                                    position: 'absolute',
-                                                                    bottom: 0,
-                                                                    [isOwn ? 'right' : 'left']: 8,
-                                                                    display: 'flex',
-                                                                    alignItems: 'center',
-                                                                    bgcolor: 'white',
-                                                                    borderRadius: 10,
-                                                                    px: 0.5,
-                                                                    py: 0.25,
-                                                                    boxShadow: '0 1px 4px rgba(0,0,0,0.12)',
-                                                                    cursor: 'pointer',
-                                                                    zIndex: 2,
-                                                                    transition: 'box-shadow 0.15s',
-                                                                    '&:hover': { boxShadow: '0 2px 8px rgba(0,0,0,0.18)' },
-                                                                }}
-                                                            >
-                                                                <Box sx={{ display: 'flex', gap: '1px' }}>
-                                                                    {Object.keys(
-                                                                        message.emotions.reduce((acc, e) => {
-                                                                            acc[e.emotionType] = true;
-                                                                            return acc;
-                                                                        }, {} as Record<string, boolean>)
-                                                                    ).slice(0, 3).map((type) => (
-                                                                        <Box
-                                                                            key={type}
-                                                                            sx={{
-                                                                                fontSize: 13,
-                                                                                lineHeight: 1,
-                                                                            }}
-                                                                        >
-                                                                            {EMOJI_MAP[type as EmotionType] || type}
+                                                                            />
                                                                         </Box>
                                                                     ))}
                                                                 </Box>
-                                                                {message.emotions.length > 1 && (
-                                                                    <Typography sx={{ fontSize: 11, color: '#65676b', fontWeight: 500, ml: 0.25 }}>
-                                                                        {message.emotions.length}
-                                                                    </Typography>
-                                                                )}
-                                                            </Box>
-                                                        )}
-                                                    </Box>
-                                                </Box>
+                                                            ) : message.type === 'FILE' && message.attachments && message.attachments.length > 0 ? (
+                                                                // Tin nhắn file: hiển thị dạng thẻ file giống Zalo
+                                                                <Box
+                                                                    sx={{
+                                                                        display: 'flex',
+                                                                        flexDirection: 'column',
+                                                                        gap: 0.5,
+                                                                        width: 280,
+                                                                        position: 'relative',
+                                                                    }}
+                                                                >
+                                                                    {message._id.startsWith('temp_upload_') && (
+                                                                        <Box sx={{
+                                                                            position: 'absolute',
+                                                                            top: 0, left: 0, right: 0, bottom: 0,
+                                                                            bgcolor: 'rgba(255,255,255,0.7)',
+                                                                            display: 'flex',
+                                                                            alignItems: 'center',
+                                                                            justifyContent: 'center',
+                                                                            zIndex: 2,
+                                                                            borderRadius: 3,
+                                                                        }}>
+                                                                            <Box sx={{ textAlign: 'center' }}>
+                                                                                <CircularProgress size={28} sx={{ color: '#0068ff' }} />
+                                                                                <Typography fontSize={11} color="#0068ff" fontWeight={600} sx={{ mt: 0.5 }}>
+                                                                                    Đang tải lên...
+                                                                                </Typography>
+                                                                            </Box>
+                                                                        </Box>
+                                                                    )}
+                                                                    {message.attachments.map((att, idx) => {
+                                                                        const fileExists = att.url && att.url.trim() !== '';
+                                                                        return (
+                                                                            <Paper
+                                                                                key={idx}
+                                                                                sx={{
+                                                                                    p: 1.5,
+                                                                                    display: 'flex',
+                                                                                    alignItems: 'center',
+                                                                                    gap: 1.5,
+                                                                                    bgcolor: '#ffffff',
+                                                                                    borderRadius: 3,
+                                                                                    boxShadow: '0 1px 2px rgba(0,0,0,0.08)',
+                                                                                    cursor: fileExists ? 'pointer' : 'default',
+                                                                                    border: '1px solid #e8ebed',
+                                                                                    '&:hover': fileExists ? {
+                                                                                        bgcolor: '#f5f7fa',
+                                                                                    } : {},
+                                                                                }}
+                                                                                onClick={() => {
+                                                                                    if (fileExists && att.fileName) {
+                                                                                        downloadFileWithCustomName(att.url, att.fileName);
+                                                                                    }
+                                                                                }}
+                                                                            >
+                                                                                {/* File Icon */}
+                                                                                <Box
+                                                                                    sx={{
+                                                                                        width: 48,
+                                                                                        height: 48,
+                                                                                        borderRadius: 1.5,
+                                                                                        bgcolor: 'white',
+                                                                                        display: 'flex',
+                                                                                        alignItems: 'center',
+                                                                                        justifyContent: 'center',
+                                                                                        flexShrink: 0,
+                                                                                        border: '1px solid #e4e6eb',
+                                                                                    }}
+                                                                                >
+                                                                                    {getFileIcon(att.fileName || '', att.mediaType)}
+                                                                                </Box>
 
-                                                <Box
-                                                    sx={{
-                                                        display: 'flex',
-                                                        alignItems: 'center',
-                                                        justifyContent: isOwn ? 'flex-end' : 'flex-start',
-                                                        gap: 0.5,
-                                                        width: '100%',
-                                                        mt: 0.5,
-                                                        px: 0.5,
-                                                    }}
-                                                >
-                                                    <Typography
-                                                        variant="caption"
+                                                                                {/* File Info */}
+                                                                                <Box sx={{ flex: 1, minWidth: 2 }}>
+                                                                                    <Typography
+                                                                                        fontSize={14}
+                                                                                        fontWeight={600}
+                                                                                        noWrap
+                                                                                        sx={{ color: '#111827', mb: 0.25 }}
+                                                                                        title={att.fileName ? decodeURIComponent(att.fileName) : 'File không có tên'}
+                                                                                    >
+                                                                                        {att.fileName ? decodeURIComponent(att.fileName) : 'File không có tên'}
+                                                                                    </Typography>
+                                                                                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                                                                                        <Typography
+                                                                                            fontSize={12}
+                                                                                            sx={{ color: '#6b7280' }}
+                                                                                        >
+                                                                                            {formatFileSize(att.fileSize || 0)}
+                                                                                        </Typography>
+                                                                                        {!fileExists && (
+                                                                                            <>
+                                                                                                <Typography fontSize={12} sx={{ color: '#6b7280' }}>•</Typography>
+                                                                                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                                                                                                    <Box
+                                                                                                        sx={{
+                                                                                                            width: 16,
+                                                                                                            height: 16,
+                                                                                                            borderRadius: '50%',
+                                                                                                            bgcolor: '#ef4444',
+                                                                                                            display: 'flex',
+                                                                                                            alignItems: 'center',
+                                                                                                            justifyContent: 'center',
+                                                                                                        }}
+                                                                                                    >
+                                                                                                        <Typography sx={{ fontSize: 10, color: 'white', fontWeight: 700 }}>!</Typography>
+                                                                                                    </Box>
+                                                                                                    <Typography fontSize={12} sx={{ color: '#ef4444' }}>
+                                                                                                        File không tồn tại
+                                                                                                    </Typography>
+                                                                                                </Box>
+                                                                                            </>
+                                                                                        )}
+                                                                                    </Box>
+                                                                                </Box>
+
+                                                                                {/* Download Icon */}
+                                                                                {fileExists && (
+                                                                                    <IconButton
+                                                                                        size="small"
+                                                                                        onClick={(e) => {
+                                                                                            e.stopPropagation();
+                                                                                            if (att.fileName) {
+                                                                                                downloadFileWithCustomName(att.url, att.fileName);
+                                                                                            }
+                                                                                        }}
+                                                                                        sx={{
+                                                                                            color: '#4b5563',
+                                                                                            '&:hover': { bgcolor: 'rgba(0,0,0,0.05)' },
+                                                                                        }}
+                                                                                    >
+                                                                                        <CloudDownloadIcon fontSize="small" />
+                                                                                    </IconButton>
+                                                                                )}
+                                                                            </Paper>
+                                                                        );
+                                                                    })}
+                                                                </Box>
+                                                            ) : message.type === 'SHARE_GROUP' ? (
+                                                                // Share group card - Zalo style
+                                                                (() => {
+                                                                    const lines = (message.content || '').split('\n');
+                                                                    const groupName = lines[0] || 'Nhóm';
+                                                                    const inviteText = lines[1] || 'Bấm vào đây để tham gia nhóm';
+                                                                    const link = lines[2] || '';
+                                                                    // Extract shortId from link and check if user is already a member
+                                                                    return (
+                                                                        <Paper
+                                                                            onClick={() => { if (link) window.open(link, '_blank', 'noopener'); }}
+                                                                            sx={{
+                                                                                width: 300,
+                                                                                borderRadius: 3,
+                                                                                overflow: 'hidden',
+                                                                                cursor: link ? 'pointer' : 'default',
+                                                                                boxShadow: '0 2px 12px rgba(0,0,0,0.14)',
+                                                                                '&:hover': link ? { boxShadow: '0 4px 20px rgba(0,0,0,0.2)' } : {},
+                                                                                transition: 'box-shadow 0.2s',
+                                                                            }}
+                                                                        >
+                                                                            {/* Blue gradient header */}
+                                                                            <Box
+                                                                                sx={{
+                                                                                    background: 'linear-gradient(135deg, #0068ff 0%, #00c6ff 100%)',
+                                                                                    display: 'flex',
+                                                                                    alignItems: 'center',
+                                                                                    gap: 2,
+                                                                                    px: 2.5,
+                                                                                    py: 2.5,
+                                                                                }}
+                                                                            >
+                                                                                <Box
+                                                                                    sx={{
+                                                                                        width: 56,
+                                                                                        height: 56,
+                                                                                        borderRadius: '50%',
+                                                                                        bgcolor: 'rgba(255,255,255,0.25)',
+                                                                                        display: 'flex',
+                                                                                        alignItems: 'center',
+                                                                                        justifyContent: 'center',
+                                                                                        flexShrink: 0,
+                                                                                    }}
+                                                                                >
+                                                                                    <GroupsIcon sx={{ color: 'white', fontSize: 32 }} />
+                                                                                </Box>
+                                                                                <Box sx={{ minWidth: 2 }}>
+                                                                                    <Typography
+                                                                                        fontSize={16}
+                                                                                        fontWeight={700}
+                                                                                        color="white"
+                                                                                        sx={{ wordBreak: 'break-word', lineHeight: 1.3 }}
+                                                                                        title={groupName}
+                                                                                    >
+                                                                                        {groupName}
+                                                                                    </Typography>
+                                                                                    <Typography
+                                                                                        fontSize={13}
+                                                                                        color="rgba(255,255,255,0.85)"
+                                                                                        sx={{ mt: 0.5 }}
+                                                                                    >
+                                                                                        {inviteText}
+                                                                                    </Typography>
+                                                                                </Box>
+                                                                            </Box>
+                                                                            {/* Footer */}
+                                                                            <Box
+                                                                                sx={{
+                                                                                    bgcolor: '#f0f4ff',
+                                                                                    px: 2,
+                                                                                    py: 1.5,
+                                                                                    display: 'flex',
+                                                                                    alignItems: 'center',
+                                                                                    justifyContent: 'center',
+                                                                                }}
+                                                                            >
+                                                                                <Typography fontSize={14} fontWeight={600} color="#0068ff">
+                                                                                    Tham gia nhóm
+                                                                                </Typography>
+                                                                            </Box>
+                                                                        </Paper>
+                                                                    );
+                                                                })()
+                                                            ) : message.content.trim().match(/^https?:\/\/[^\s]*\/join\/([^/\s?#]+)/) ? (
+                                                                // Join URL text message - render as join group card
+                                                                <JoinGroupCard
+                                                                    link={message.content.trim()}
+                                                                />
+                                                            ) : (
+                                                                // Normal message with bubble - giống Zalo
+                                                                <Paper
+                                                                    sx={{
+                                                                        px: 1.75,
+                                                                        py: 0.85,
+                                                                        bgcolor: isOwn ? chatTheme.messageBgOwn : chatTheme.messageBgOther,
+                                                                        color: (() => {
+                                                                            const bg = isOwn ? chatTheme.messageBgOwn : chatTheme.messageBgOther;
+                                                                            if (bg && bg !== '#dbf0ff' && bg !== '#ffffff' && bg !== '#fff') {
+                                                                                const hex = bg.replace('#', '');
+                                                                                if (hex.length === 6) {
+                                                                                    const r = parseInt(hex.slice(0, 2), 16);
+                                                                                    const g = parseInt(hex.slice(2, 4), 16);
+                                                                                    const b = parseInt(hex.slice(4, 6), 16);
+                                                                                    const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+                                                                                    return luminance < 0.5 ? '#ffffff' : '#081c36';
+                                                                                }
+                                                                            }
+                                                                            return '#081c36';
+                                                                        })(),
+                                                                        borderRadius: isOwn
+                                                                            ? `18px ${isGroupStart ? '18px' : '4px'} ${isGroupEnd ? '18px' : '4px'} 18px`
+                                                                            : `${isGroupStart ? '18px' : '4px'} 18px 18px ${isGroupEnd ? '18px' : '4px'}`,
+                                                                        wordBreak: "break-word",
+                                                                        boxShadow: "none",
+                                                                        border: editingMessageId === message._id ? '2px solid #0068ff' : 'none',
+                                                                        width: 'fit-content',
+                                                                        maxWidth: "100%",
+                                                                    }}
+                                                                >
+                                                                    {/* Reply-to preview inside message bubble */}
+                                                                    {message.replyTo && typeof message.replyTo === 'object' && (message.replyTo.content !== undefined || message.replyTo.type) && (
+                                                                        <Box
+                                                                            sx={{
+                                                                                bgcolor: "rgba(0, 0, 0, 0.05)",
+                                                                                borderRadius: '8px',
+                                                                                mb: 0.75,
+                                                                                cursor: 'pointer',
+                                                                                position: 'relative',
+                                                                                overflow: 'hidden',
+                                                                                display: 'flex',
+                                                                                flexDirection: 'row',
+                                                                                alignItems: 'stretch',
+                                                                                '&:hover': { bgcolor: "rgba(0, 0, 0, 0.08)" }
+                                                                            }}
+                                                                            onClick={(e) => {
+                                                                                e.stopPropagation();
+                                                                                const replyId = typeof message.replyTo === 'object' ? (message.replyTo as any)._id : null;
+                                                                                if (replyId) {
+                                                                                    handleSearchMessageClick(replyId);
+                                                                                }
+                                                                            }}
+                                                                        >
+                                                                            {/* Blue left accent bar */}
+                                                                            <Box sx={{
+                                                                                width: 2,
+                                                                                minWidth: 2,
+                                                                                flexShrink: 0,
+                                                                                bgcolor: '#0068ff',
+                                                                            }} />
+                                                                            <Box sx={{ flex: 1, minWidth: 0, pl: 1, pr: 1.5, py: 0.75 }}>
+                                                                                <Typography
+                                                                                    fontSize={12}
+                                                                                    fontWeight={700}
+                                                                                    noWrap
+                                                                                    sx={{ color: '#0068ff', lineHeight: 1.3 }}
+                                                                                >
+                                                                                    Trả lời {(() => {
+                                                                                        const reply = message.replyTo;
+                                                                                        const replySenderId = typeof reply.senderId === 'object' ? reply.senderId?._id : reply.senderId;
+                                                                                        if (replySenderId?.toString() === userId) return 'chính mình';
+                                                                                        const sender = selectedConversation.participants?.find(p => p.user._id === replySenderId?.toString());
+                                                                                        return sender ? `${sender.user.firstName || ''} ${sender.user.lastName || ''}`.trim() || sender.user.username : 'Ai đó';
+                                                                                    })()}
+                                                                                </Typography>
+                                                                                <Typography
+                                                                                    fontSize={13}
+                                                                                    noWrap
+                                                                                    sx={{ color: 'inherit', opacity: 0.8, lineHeight: 1.4, mt: 0.25, maxWidth: 240 }}
+                                                                                >
+                                                                                    {(() => {
+                                                                                        const reply = message.replyTo;
+                                                                                        if (reply.type === 'IMAGE') return '📷 Hình ảnh';
+                                                                                        if (reply.type === 'VIDEO') return '🎬 Video';
+                                                                                        if (reply.type === 'FILE') return '📎 File';
+                                                                                        if (reply.type === 'POLL') return '📊 Bình chọn';
+                                                                                        return (reply.content || '').replace(/<[^>]*>/g, '').slice(0, 80);
+                                                                                    })()}
+                                                                                </Typography>
+                                                                            </Box>
+                                                                        </Box>
+                                                                    )}
+
+                                                                    {message.content.includes('<') && message.content.includes('>') ? (
+                                                                        <Box
+                                                                            sx={{
+                                                                                fontSize: 15,
+                                                                                lineHeight: 1.45,
+                                                                                '& p': { m: 0 },
+                                                                                '& strong': { fontWeight: 700 },
+                                                                                '& em': { fontStyle: 'italic' },
+                                                                                '& u': { textDecoration: 'underline' },
+                                                                                '& s': { textDecoration: 'line-through' },
+                                                                                '& blockquote': {
+                                                                                    borderLeft: '3px solid #0068ff',
+                                                                                    pl: 1,
+                                                                                    ml: 0,
+                                                                                    my: 0.5,
+                                                                                    opacity: 0.85,
+                                                                                },
+                                                                                '& pre': {
+                                                                                    bgcolor: 'rgba(0,0,0,0.06)',
+                                                                                    borderRadius: 1,
+                                                                                    p: 1,
+                                                                                    my: 0.5,
+                                                                                    fontSize: 13,
+                                                                                    fontFamily: 'monospace',
+                                                                                    overflow: 'auto',
+                                                                                },
+                                                                                '& a': { color: '#0068ff' },
+                                                                                '& ol, & ul': { pl: 2, my: 0.5 },
+                                                                            }}
+                                                                            dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(message.content) }}
+                                                                        />
+                                                                    ) : (
+                                                                        <Typography fontSize={15} sx={{ lineHeight: 1.45, color: 'inherit', overflowWrap: 'break-word' }}>
+                                                                            {message.content.split(/(@\[[^\]]+\]|@\S+)/g).map((part, i) => {
+                                                                                // Parse encoded mention format: @[userId:displayName]
+                                                                                const encodedMatch = part.match(/^@\[([^\]:]+):([^\]]+)\]$/);
+                                                                                if (encodedMatch) {
+                                                                                    const displayName = encodedMatch[2];
+                                                                                    return (
+                                                                                        <Box component="span" key={i} sx={{ color: '#0068ff', fontWeight: 600 }}>@{displayName}</Box>
+                                                                                    );
+                                                                                }
+                                                                                // Fallback: old-style plain @mention
+                                                                                if (part.startsWith('@') && part.length > 1) {
+                                                                                    return (
+                                                                                        <Box component="span" key={i} sx={{ color: '#0068ff', fontWeight: 600 }}>{part}</Box>
+                                                                                    );
+                                                                                }
+                                                                                return part;
+                                                                            })}
+                                                                        </Typography>
+                                                                    )}
+                                                                </Paper>
+                                                            )}
+                                                            {/* Reaction emoji badge - Zalo style overlay */}
+                                                            {message.emotions && message.emotions.length > 0 && (
+                                                                <Box
+                                                                    onClick={() => handleOpenReactionDetail(message)}
+                                                                    sx={{
+                                                                        position: 'absolute',
+                                                                        bottom: 0,
+                                                                        [isOwn ? 'right' : 'left']: 8,
+                                                                        display: 'flex',
+                                                                        alignItems: 'center',
+                                                                        bgcolor: 'white',
+                                                                        borderRadius: 10,
+                                                                        px: 0.5,
+                                                                        py: 0.25,
+                                                                        boxShadow: '0 1px 4px rgba(0,0,0,0.12)',
+                                                                        cursor: 'pointer',
+                                                                        zIndex: 2,
+                                                                        transition: 'box-shadow 0.15s',
+                                                                        '&:hover': { boxShadow: '0 2px 8px rgba(0,0,0,0.18)' },
+                                                                    }}
+                                                                >
+                                                                    <Box sx={{ display: 'flex', gap: '1px' }}>
+                                                                        {Object.keys(
+                                                                            message.emotions.reduce((acc, e) => {
+                                                                                acc[e.emotionType] = true;
+                                                                                return acc;
+                                                                            }, {} as Record<string, boolean>)
+                                                                        ).slice(0, 3).map((type) => (
+                                                                            <Box
+                                                                                key={type}
+                                                                                sx={{
+                                                                                    fontSize: 13,
+                                                                                    lineHeight: 1,
+                                                                                }}
+                                                                            >
+                                                                                {EMOJI_MAP[type as EmotionType] || type}
+                                                                            </Box>
+                                                                        ))}
+                                                                    </Box>
+                                                                    {message.emotions.length > 1 && (
+                                                                        <Typography sx={{ fontSize: 11, color: '#65676b', fontWeight: 500, ml: 0.25 }}>
+                                                                            {message.emotions.length}
+                                                                        </Typography>
+                                                                    )}
+                                                                </Box>
+                                                            )}
+                                                        </Box>
+                                                    </Box>
+
+                                                    <Box
                                                         sx={{
-                                                            color: '#7589a3',
-                                                            fontSize: 11,
-                                                            lineHeight: 1,
+                                                            display: 'flex',
+                                                            alignItems: 'center',
+                                                            justifyContent: isOwn ? 'flex-end' : 'flex-start',
+                                                            gap: 0.5,
+                                                            width: '100%',
+                                                            mt: 0.5,
+                                                            px: 0.5,
                                                         }}
                                                     >
-                                                        {formatTime(message.createdAt)}
-                                                        {message.isEdited && ' · Đã chỉnh sửa'}
-                                                    </Typography>
-                                                    {isOwn && message._id === lastOwnMessageId && (
-                                                        (() => {
-                                                            const status = (message as any).status || 'SENT';
-                                                            if (status === 'READ') {
-                                                                return <DoneAllIcon sx={{ fontSize: 14, color: '#0068ff' }} />;
-                                                            } else if (status === 'DELIVERED') {
-                                                                return <DoneAllIcon sx={{ fontSize: 14, color: '#7589a3' }} />;
-                                                            } else if (status === 'SENT') {
-                                                                return <DoneIcon sx={{ fontSize: 14, color: '#7589a3' }} />;
-                                                            } else {
-                                                                return <ScheduleIcon sx={{ fontSize: 12, color: '#aaa' }} />;
-                                                            }
-                                                        })()
-                                                    )}
-                                                </Box>
+                                                        <Typography
+                                                            variant="caption"
+                                                            sx={{
+                                                                color: '#7589a3',
+                                                                fontSize: 11,
+                                                                lineHeight: 1,
+                                                            }}
+                                                        >
+                                                            {formatTime(message.createdAt)}
+                                                            {message.isEdited && ' · Đã chỉnh sửa'}
+                                                        </Typography>
+                                                        {isOwn && message._id === lastOwnMessageId && (
+                                                            (() => {
+                                                                const status = (message as any).status || 'SENT';
+                                                                if (status === 'READ') {
+                                                                    return <DoneAllIcon sx={{ fontSize: 14, color: '#0068ff' }} />;
+                                                                } else if (status === 'DELIVERED') {
+                                                                    return <DoneAllIcon sx={{ fontSize: 14, color: '#7589a3' }} />;
+                                                                } else if (status === 'SENT') {
+                                                                    return <DoneIcon sx={{ fontSize: 14, color: '#7589a3' }} />;
+                                                                } else {
+                                                                    return <ScheduleIcon sx={{ fontSize: 12, color: '#aaa' }} />;
+                                                                }
+                                                            })()
+                                                        )}
+                                                    </Box>
 
+                                                </Box>
                                             </Box>
-                                        </Box>
                                         </React.Fragment>
                                     );
                                 }}
@@ -4276,7 +4363,30 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                 <Typography sx={{ color: 'white', fontWeight: 700, fontSize: 14 }}>@</Typography>
                             </Box>
                         ) : (
-                            <Avatar src={mention.avatar} sx={{ width: 36, height: 36 }} />
+                            (() => {
+                                const mentionAvatar = normalizeAvatarUrl(mention.avatar);
+                                const mentionFallback = getAvatarFallback({
+                                    fullName: mention.name,
+                                    username: mention._id,
+                                    seed: mention._id,
+                                });
+
+                                return (
+                                    <Avatar
+                                        src={mentionAvatar || undefined}
+                                        sx={{
+                                            width: 36,
+                                            height: 36,
+                                            bgcolor: mentionAvatar ? 'transparent' : mentionFallback.backgroundColor,
+                                            color: '#ffffff',
+                                            fontWeight: 700,
+                                            fontSize: 13,
+                                        }}
+                                    >
+                                        {!mentionAvatar && mentionFallback.initials}
+                                    </Avatar>
+                                );
+                            })()
                         )}
                         <Box>
                             <Typography fontSize={14} fontWeight={500} color="#050505">

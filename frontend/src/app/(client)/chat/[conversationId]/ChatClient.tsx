@@ -15,6 +15,7 @@ import { useWebRTC } from "../../../../../hooks/useWebRTC";
 import IncomingCallModal from "@/components/call/IncomingCallModal";
 import VideoCallDialog from "@/components/call/VideoCallDialog";
 import { useParams, useRouter } from "next/navigation";
+import { normalizeAvatarUrl } from "@/utils/avatarFallback";
 
 export default function ChatClient() {
     const user = useAuthStore((state) => state.user);
@@ -52,9 +53,9 @@ export default function ChatClient() {
     const displayAvatar = useMemo(() => {
         if (!selectedConversation) return '';
         if (selectedConversation.type === 'ALONE') return '';
-        if (selectedConversation.type === 'GROUP') return selectedConversation.avatar || '';
+        if (selectedConversation.type === 'GROUP') return normalizeAvatarUrl(selectedConversation.avatar);
         const u = otherParticipant?.user;
-        return u?.avatar || `https://ui-avatars.com/api/?name=${u?.username?.[0] || 'U'}&background=1877f2&color=fff`;
+        return normalizeAvatarUrl(u?.avatar);
     }, [selectedConversation, otherParticipant]);
 
     // WebRTC hook
@@ -164,7 +165,7 @@ export default function ChatClient() {
             setIncomingCallData({
                 callerId: data.callerId,
                 callerName: callerFullName,
-                callerAvatar: callerParticipant?.user?.avatar || "",
+                callerAvatar: normalizeAvatarUrl(callerParticipant?.user?.avatar) || "",
                 callType: data.callType,
                 startTime: data.startTime,
             });

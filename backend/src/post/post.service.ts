@@ -164,7 +164,6 @@ export class PostService {
         this.postModel.countDocuments(filter),
       ]);
 
-      console.log('Fetched News Feed Posts:', data);
 
       const postIds = data.map((p) => p._id);
       const postIdStrings = postIds.map((id) => id.toString());

@@ -24,6 +24,7 @@ import { JwtAuthGuard } from './auth/jwt-auth.guard';
 import { JwtStrategy } from './auth/jwt.strategy';
 import { LocalStrategy } from './auth/passport/local.strategy';
 import { GoogleStrategy } from './auth/passport/google.strategy';
+import { MediaUploadModule } from './media-upload/media-upload.module';
 const mongooseAutoPopulate = require('mongoose-autopopulate');
 @Module({
   imports: [
@@ -44,6 +45,7 @@ const mongooseAutoPopulate = require('mongoose-autopopulate');
     RelationshipModule,
     ConversationModule,
     ChatModule,
+    MediaUploadModule,
     PostModule,
     CloudinaryModule,
     CommentModule,

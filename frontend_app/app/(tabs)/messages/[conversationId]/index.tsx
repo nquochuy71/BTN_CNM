@@ -1,3 +1,4 @@
+import { ChatUploadFile, chatUploadService } from '@/src/services/chatUploadService';
 import { conversationService } from '@/src/services/conversationService';
 import { messageService } from '@/src/services/messageService';
 import { callSocket } from '@/src/socket/call.socket';
@@ -6,30 +7,45 @@ import { emitConversationDeleted, emitLocalConversationRead, onNewMessage } from
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { parseSystemMessage } from '@/src/utils/messageParser';
 import { Ionicons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-    ActivityIndicator,
-    Alert,
-    FlatList,
-    Image,
-    KeyboardAvoidingView,
-    Platform,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    useColorScheme,
-    View
+  ActivityIndicator,
+  Alert,
+  Dimensions,
+  FlatList,
+  Image,
+  KeyboardAvoidingView,
+  Linking,
+  Modal,
+  Platform,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  useColorScheme,
+  View
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+
+const CHAT_MAX_UPLOAD_FILES = 10;
+const CHAT_IMAGE_SIZE = Math.min(260, Math.round(Dimensions.get('window').width * 0.65));
+
+interface MessageAttachment {
+  url: string;
+  fileName?: string;
+  fileSize?: number;
+  mediaType: 'IMAGE' | 'VIDEO' | 'RAW';
+}
 
 interface Message {
   _id: string;
   content: string;
-  senderId: string;
+  senderId: string | { _id: string };
   type: string;
   createdAt: string;
+  attachments?: MessageAttachment[];
   sender?: {
     firstName: string;
     lastName: string;
@@ -75,9 +91,57 @@ export default function ChatDetailScreen() {
   const [conversation, setConversation] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [isTyping, setIsTyping] = useState(false);
+  const [isUploadingMedia, setIsUploadingMedia] = useState(false);
+  const [viewerVisible, setViewerVisible] = useState(false);
+  const [viewerImages, setViewerImages] = useState<string[]>([]);
+  const [viewerIndex, setViewerIndex] = useState(0);
   const [conversationId, setConversationId] = useState(params.conversationId);
   const flatListRef = useRef<FlatList>(null);
   const handledBlockedAccessRef = useRef(false);
+
+  const resolveSenderId = (sender: Message['senderId']) => {
+    if (!sender) return '';
+    if (typeof sender === 'string') return sender;
+    return sender._id || '';
+  };
+
+  const normalizeUploadMimeType = (asset: any) => {
+    if (asset?.mimeType) return asset.mimeType;
+    if (asset?.type === 'video') return 'video/mp4';
+    return 'image/jpeg';
+  };
+
+  const buildUploadFileName = (asset: any, index: number) => {
+    if (asset?.fileName && String(asset.fileName).trim()) {
+      return asset.fileName;
+    }
+
+    const mimeType = normalizeUploadMimeType(asset);
+    const extFromMime = mimeType.split('/')[1] || (asset?.type === 'video' ? 'mp4' : 'jpg');
+    return `chat-media-${Date.now()}-${index}.${extFromMime}`;
+  };
+
+  const openImageViewer = (imageUrls: string[], startIndex: number) => {
+    if (!imageUrls.length) return;
+
+    setViewerImages(imageUrls);
+    setViewerIndex(startIndex);
+    setViewerVisible(true);
+  };
+
+  const closeImageViewer = () => {
+    setViewerVisible(false);
+    setViewerImages([]);
+    setViewerIndex(0);
+  };
+
+  const showPreviousImage = () => {
+    setViewerIndex((prev) => (prev > 0 ? prev - 1 : prev));
+  };
+
+  const showNextImage = () => {
+    setViewerIndex((prev) => (prev < viewerImages.length - 1 ? prev + 1 : prev));
+  };
 
   // Derived header data with Instant UI support
   const otherParticipantParams = conversation?.participants?.find((p: any) => p.user._id !== user?._id);
@@ -327,6 +391,107 @@ export default function ChatDetailScreen() {
     }
   };
 
+  const handlePickAndSendMedia = async () => {
+    if (!conversationId) {
+      Alert.alert('Không thể gửi file', 'Thiếu thông tin cuộc trò chuyện.');
+      return;
+    }
+
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+
+      if (!permission.granted) {
+        Alert.alert('Quyền truy cập', 'Bạn cần cấp quyền thư viện để chọn ảnh/video.');
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images', 'videos'],
+        allowsEditing: false,
+        allowsMultipleSelection: true,
+        quality: 0.9,
+        selectionLimit: CHAT_MAX_UPLOAD_FILES,
+      });
+
+      if (result.canceled) {
+        return;
+      }
+
+      const assets = result.assets || [];
+      if (assets.length === 0) {
+        return;
+      }
+
+      const files: ChatUploadFile[] = assets
+        .slice(0, CHAT_MAX_UPLOAD_FILES)
+        .map((asset: any, index: number) => ({
+          uri: asset.uri,
+          name: buildUploadFileName(asset, index),
+          type: normalizeUploadMimeType(asset),
+        }));
+
+      if (files.length === 0) {
+        Alert.alert('Không thể gửi file', 'Không đọc được dữ liệu file đã chọn.');
+        return;
+      }
+
+      setIsUploadingMedia(true);
+      const uploadResults =
+        files.length === 1
+          ? [await chatUploadService.uploadSingleFile(files[0])]
+          : await chatUploadService.uploadMultipleFiles(files);
+
+      if (!uploadResults || uploadResults.length === 0) {
+        Alert.alert('Upload thất bại', 'Không nhận được dữ liệu upload từ máy chủ.');
+        return;
+      }
+
+      const hasVideo = uploadResults.some((item) => item.mediaType === 'VIDEO');
+      const messageType = hasVideo ? 'VIDEO' : 'IMAGE';
+
+      const payload = {
+        conversationId,
+        senderId: user?._id,
+        type: messageType,
+        content: messageText.trim(),
+        attachments: uploadResults.map((item) => ({
+          url: item.url,
+          fileName: item.fileName,
+          fileSize: item.fileSize,
+          mediaType: item.mediaType,
+        })),
+      };
+
+      chatSocket.sendMessage(payload, (res: any) => {
+        if (!res?.success) {
+          console.error('Failed to send media message:', res?.error || res);
+          Alert.alert('Không thể gửi', 'Gửi tin nhắn media thất bại. Vui lòng thử lại.');
+        }
+      });
+
+      setMessageText('');
+      chatSocket.emitTypingStop(conversationId);
+    } catch (error: any) {
+      const backendMessage =
+        error?.response?.data?.message ||
+        error?.response?.message ||
+        error?.message;
+
+      console.error('Failed to pick/upload media:', {
+        message: error?.message,
+        status: error?.response?.status,
+        response: error?.response?.data,
+      });
+
+      Alert.alert(
+        'Upload thất bại',
+        backendMessage || 'Không thể upload ảnh/video. Vui lòng thử lại.'
+      );
+    } finally {
+      setIsUploadingMedia(false);
+    }
+  };
+
   const handleInputFocus = () => {
     if (conversationId) {
       chatSocket.emitTypingStart(conversationId);
@@ -350,7 +515,23 @@ export default function ChatDetailScreen() {
       );
     }
 
-    const isMe = item.senderId === user?._id;
+    const isMe = resolveSenderId(item.senderId) === user?._id;
+    const attachments = Array.isArray(item.attachments) ? item.attachments : [];
+    const imageAttachments = attachments.filter((att) => att.mediaType === 'IMAGE');
+    const videoAttachments = attachments.filter((att) => att.mediaType === 'VIDEO');
+    const textContent = (item.content || '').trim();
+    const imageUrls = imageAttachments.map((attachment) => attachment.url).filter(Boolean);
+
+    const handleOpenMediaLink = async (url: string) => {
+      if (!url) return;
+
+      try {
+        await Linking.openURL(url);
+      } catch {
+        Alert.alert('Không thể mở media', 'Không thể mở tệp media này.');
+      }
+    };
+
     return (
       <View
         style={[
@@ -358,23 +539,69 @@ export default function ChatDetailScreen() {
           isMe ? styles.userMessageContainer : styles.otherMessageContainer,
         ]}
       >
-        <View
-          style={[
-            styles.messageBubble,
-            {
-              backgroundColor: isMe ? '#0084ff' : isDark ? '#333' : '#f0f0f0',
-            },
-          ]}
-        >
-          <Text
+        {!!textContent && (
+          <View
             style={[
-              styles.messageText,
-              { color: isMe ? '#fff' : isDark ? '#fff' : '#000' },
+              styles.messageBubble,
+              {
+                backgroundColor: isMe ? '#0084ff' : isDark ? '#333' : '#f0f0f0',
+              },
             ]}
           >
-            {item.content}
-          </Text>
-        </View>
+            <Text
+              style={[
+                styles.messageText,
+                { color: isMe ? '#fff' : isDark ? '#fff' : '#000' },
+              ]}
+            >
+              {textContent}
+            </Text>
+          </View>
+        )}
+
+        {imageAttachments.length > 0 && (
+          <View style={styles.mediaListContainer}>
+            {imageAttachments.map((attachment, index) => (
+              <TouchableOpacity
+                key={`${item._id}-image-${index}`}
+                activeOpacity={0.92}
+                onPress={() => openImageViewer(imageUrls, index)}
+              >
+                <Image
+                  source={{ uri: attachment.url }}
+                  style={styles.imageAttachment}
+                  resizeMode="contain"
+                />
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
+
+        {videoAttachments.length > 0 && (
+          <View style={styles.mediaListContainer}>
+            {videoAttachments.map((attachment, index) => (
+              <TouchableOpacity
+                key={`${item._id}-video-${index}`}
+                style={styles.videoAttachmentCard}
+                onPress={() => {
+                  void handleOpenMediaLink(attachment.url);
+                }}
+              >
+                <Ionicons name="play-circle" size={18} color={isMe ? '#fff' : '#0084ff'} />
+                <Text
+                  style={[
+                    styles.videoAttachmentText,
+                    { color: isMe ? '#fff' : isDark ? '#fff' : '#000' },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {attachment.fileName || 'Video đính kèm'}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
+
         <Text style={[styles.messageTime, { color: isDark ? '#999' : '#666' }]}>
           {new Date(item.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
         </Text>
@@ -479,8 +706,18 @@ export default function ChatDetailScreen() {
             },
           ]}
         >
-          <TouchableOpacity style={styles.actionButton}>
-            <Ionicons name="add-circle" size={28} color="#0084ff" />
+          <TouchableOpacity
+            style={styles.actionButton}
+            onPress={() => {
+              void handlePickAndSendMedia();
+            }}
+            disabled={isUploadingMedia}
+          >
+            {isUploadingMedia ? (
+              <ActivityIndicator size="small" color="#0084ff" />
+            ) : (
+              <Ionicons name="images" size={26} color="#0084ff" />
+            )}
           </TouchableOpacity>
 
           <TextInput
@@ -502,13 +739,56 @@ export default function ChatDetailScreen() {
 
           <TouchableOpacity 
             onPress={handleSendMessage} 
-            style={[styles.sendButton, !messageText.trim() && { opacity: 0.5 }]}
-            disabled={!messageText.trim()}
+            style={[styles.sendButton, (!messageText.trim() || isUploadingMedia) && { opacity: 0.5 }]}
+            disabled={!messageText.trim() || isUploadingMedia}
           >
             <Ionicons name="send" size={22} color="#0084ff" />
           </TouchableOpacity>
         </View>
       </KeyboardAvoidingView>
+
+      <Modal visible={viewerVisible} transparent animationType="fade" onRequestClose={closeImageViewer}>
+        <View style={styles.viewerOverlay}>
+          <TouchableOpacity style={styles.viewerCloseButton} onPress={closeImageViewer}>
+            <Ionicons name="close" size={28} color="#fff" />
+          </TouchableOpacity>
+
+          {!!viewerImages[viewerIndex] && (
+            <Image
+              source={{ uri: viewerImages[viewerIndex] }}
+              style={styles.viewerImage}
+              resizeMode="contain"
+            />
+          )}
+
+          {viewerImages.length > 1 && (
+            <View style={styles.viewerNavigationContainer}>
+              <TouchableOpacity
+                style={[styles.viewerNavButton, viewerIndex === 0 && styles.viewerNavButtonDisabled]}
+                onPress={showPreviousImage}
+                disabled={viewerIndex === 0}
+              >
+                <Ionicons name="chevron-back" size={24} color="#fff" />
+              </TouchableOpacity>
+
+              <Text style={styles.viewerCounterText}>
+                {viewerIndex + 1}/{viewerImages.length}
+              </Text>
+
+              <TouchableOpacity
+                style={[
+                  styles.viewerNavButton,
+                  viewerIndex === viewerImages.length - 1 && styles.viewerNavButtonDisabled,
+                ]}
+                onPress={showNextImage}
+                disabled={viewerIndex === viewerImages.length - 1}
+              >
+                <Ionicons name="chevron-forward" size={24} color="#fff" />
+              </TouchableOpacity>
+            </View>
+          )}
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -535,6 +815,24 @@ const styles = StyleSheet.create({
   messageBubble: { maxWidth: '75%', paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20 },
   messageText: { fontSize: 15, lineHeight: 20 },
   messageTime: { fontSize: 11, marginTop: 4, marginHorizontal: 4 },
+  mediaListContainer: { marginTop: 6, gap: 6 },
+  imageAttachment: {
+    width: CHAT_IMAGE_SIZE,
+    height: CHAT_IMAGE_SIZE,
+    borderRadius: 10,
+    backgroundColor: 'transparent',
+  },
+  videoAttachmentCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: 'rgba(0, 132, 255, 0.12)',
+    maxWidth: 220,
+  },
+  videoAttachmentText: { fontSize: 13, flexShrink: 1 },
   inputContainer: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8, paddingVertical: 10, borderTopWidth: 1 },
   actionButton: { padding: 8 },
   messageInput: { flex: 1, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20, fontSize: 15, maxHeight: 100, marginHorizontal: 4 },
@@ -545,4 +843,46 @@ const styles = StyleSheet.create({
   typingContainer: { flexDirection: 'row', alignItems: 'center' },
   systemMessageContainer: { marginVertical: 12, alignItems: 'center', paddingHorizontal: 16 },
   systemMessageText: { fontSize: 13, color: '#888', textAlign: 'center' },
+  viewerOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.92)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  viewerCloseButton: {
+    position: 'absolute',
+    top: 48,
+    right: 20,
+    zIndex: 20,
+    padding: 8,
+  },
+  viewerImage: {
+    width: '100%',
+    height: '78%',
+  },
+  viewerNavigationContainer: {
+    position: 'absolute',
+    bottom: 50,
+    width: '100%',
+    paddingHorizontal: 24,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  viewerNavButton: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  viewerNavButtonDisabled: {
+    opacity: 0.35,
+  },
+  viewerCounterText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '600',
+  },
 });

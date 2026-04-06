@@ -16,6 +16,7 @@ import {
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useRouter } from 'next/navigation';
 import { CLIENT_PATH } from '@/constants/paths';
+import { getAvatarFallback, normalizeAvatarUrl } from '@/utils/avatarFallback';
 
 export default function Sidebar() {
     const { user } = useAuthStore();
@@ -100,10 +101,30 @@ export default function Sidebar() {
                     >
                         {item.avatar ? (
                             <ListItemIcon sx={{ minWidth: 44 }}>
-                                <Avatar
-                                    sx={{ width: 36, height: 36 }}
-                                    src={item.avatarSrc || '/avatar-placeholder.jpg'}
-                                />
+                                {(() => {
+                                    const avatarSrc = normalizeAvatarUrl(item.avatarSrc);
+                                    const avatarFallback = getAvatarFallback({
+                                        fullName: user?.fullName || item.label,
+                                        username: user?.username,
+                                        seed: user?.username || user?.id,
+                                    });
+
+                                    return (
+                                        <Avatar
+                                            sx={{
+                                                width: 36,
+                                                height: 36,
+                                                bgcolor: avatarSrc ? 'transparent' : avatarFallback.backgroundColor,
+                                                color: '#ffffff',
+                                                fontWeight: 700,
+                                                fontSize: 13,
+                                            }}
+                                            src={avatarSrc || undefined}
+                                        >
+                                            {!avatarSrc && avatarFallback.initials}
+                                        </Avatar>
+                                    );
+                                })()}
                             </ListItemIcon>
                         ) : (
                             <ListItemIcon sx={{ minWidth: 44 }}>

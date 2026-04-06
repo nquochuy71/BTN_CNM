@@ -1,22 +1,70 @@
-import { Controller, Get, Post, Body, Patch, Param, Delete, Query, Put } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Put,
+  Query,
+  UploadedFile,
+  UploadedFiles,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
 import { ChatService } from './chat.service';
 import { CreateMessageDto } from './dto/create-message.dto';
 import { UpdateMessageDto } from './dto/update-message.dto';
 import { UserInfo } from '../../decorators/customize';
 import { ChatGateway } from './chat.gateway';
 import { ConversationService } from '../conversation/conversation.service';
+import { MediaUploadService } from '../media-upload/media-upload.service';
+
+const CHAT_UPLOAD_MAX_FILE_SIZE = 50 * 1024 * 1024;
+const CHAT_UPLOAD_MAX_FILES = 10;
+const chatUploadMulterOptions = {
+  storage: memoryStorage(),
+  limits: {
+    fileSize: CHAT_UPLOAD_MAX_FILE_SIZE,
+    files: CHAT_UPLOAD_MAX_FILES,
+  },
+};
 
 @Controller('chat')
 export class ChatController {
   constructor(
     private readonly chatService: ChatService,
     private readonly chatGateway: ChatGateway,
-    private readonly conversationService: ConversationService
+    private readonly conversationService: ConversationService,
+    private readonly mediaUploadService: MediaUploadService
   ) {}
 
   @Post('/messages')
   sendMessageByConversationId(@Body() createMessageDto: CreateMessageDto) {
     return this.chatService.sendMessage(createMessageDto);
+  }
+
+  @Post('/upload')
+  @UseInterceptors(FileInterceptor('file', chatUploadMulterOptions))
+  async uploadChatFile(@UploadedFile() file: Express.Multer.File) {
+    if (!file) {
+      throw new BadRequestException('No file provided');
+    }
+
+    return this.mediaUploadService.uploadFile(file, 'chat');
+  }
+
+  @Post('/upload-multiple')
+  @UseInterceptors(FilesInterceptor('files', CHAT_UPLOAD_MAX_FILES, chatUploadMulterOptions))
+  async uploadChatFiles(@UploadedFiles() files: Express.Multer.File[]) {
+    if (!files || files.length === 0) {
+      throw new BadRequestException('No files provided');
+    }
+
+    return this.mediaUploadService.uploadMultiple(files, 'chat');
   }
 
   @Put('/conversations/:id/read')
