@@ -30,9 +30,10 @@ import {
 } from '@mui/icons-material';
 import { ProfileType, UpdateProfileType, AddressType } from '@/types/account';
 import { accountService } from '@/services/account.service';
-import { uploadChatMedia } from '@/services/cloudinary.service';
+import { uploadService } from '@/services/upload.service';
 import { toast } from 'sonner';
 import AddressPickerModal from '@/components/profile/AddressPickerModal';
+import { getAvatarFallback, normalizeAvatarUrl } from '@/utils/avatarFallback';
 
 interface EditProfileModalProps {
     open: boolean;
@@ -91,12 +92,10 @@ export default function EditProfileModal({ open, onClose, profile, onUpdate }: E
 
         try {
             setUploadingAvatar(true);
-            const result = await uploadChatMedia([file]);
-            if (result.success && result.results.length > 0) {
-                const avatarUrl = result.results[0].url;
-                setFormData(prev => ({ ...prev, avatar: avatarUrl }));
-                toast.success('Tải ảnh đại diện thành công!');
-            }
+            const uploadResult = await uploadService.uploadFile(file);
+            const avatarUrl = uploadResult.url;
+            setFormData(prev => ({ ...prev, avatar: avatarUrl }));
+            toast.success('Tải ảnh đại diện thành công!');
         } catch (error) {
             console.error('Error uploading avatar:', error);
             toast.error('Lỗi khi tải ảnh lên');
@@ -112,12 +111,10 @@ export default function EditProfileModal({ open, onClose, profile, onUpdate }: E
 
         try {
             setUploadingCover(true);
-            const result = await uploadChatMedia([file]);
-            if (result.success && result.results.length > 0) {
-                const backgroundUrl = result.results[0].url;
-                setFormData(prev => ({ ...prev, background: backgroundUrl }));
-                toast.success('Tải ảnh bìa thành công!');
-            }
+            const uploadResult = await uploadService.uploadFile(file);
+            const backgroundUrl = uploadResult.url;
+            setFormData(prev => ({ ...prev, background: backgroundUrl }));
+            toast.success('Tải ảnh bìa thành công!');
         } catch (error) {
             console.error('Error uploading cover:', error);
             toast.error('Lỗi khi tải ảnh lên');
@@ -143,6 +140,15 @@ export default function EditProfileModal({ open, onClose, profile, onUpdate }: E
     };
 
     const fullName = `${formData.firstName} ${formData.lastName}`.trim();
+    const normalizedAvatar = normalizeAvatarUrl(formData.avatar);
+    const avatarFallback = getAvatarFallback({
+        firstName: formData.firstName,
+        lastName: formData.lastName,
+        fullName,
+        username: profile.username,
+        phone: formData.phone || profile.phone,
+        seed: profile._id || profile.username,
+    });
 
     return (
         <Dialog
@@ -223,15 +229,17 @@ export default function EditProfileModal({ open, onClose, profile, onUpdate }: E
                     <Box sx={{ position: 'absolute', bottom: -36, left: '50%', transform: 'translateX(-50%)' }}>
                         <Box sx={{ position: 'relative' }}>
                             <Avatar
-                                src={formData.avatar}
+                                src={normalizedAvatar || undefined}
                                 sx={{
                                     width: 72, height: 72,
                                     border: '3px solid white',
-                                    bgcolor: '#e4e6eb',
+                                    bgcolor: normalizedAvatar ? 'transparent' : avatarFallback.backgroundColor,
+                                    color: '#ffffff',
+                                    fontWeight: 700,
                                     fontSize: 28,
                                 }}
                             >
-                                {!formData.avatar && fullName.charAt(0)}
+                                {!normalizedAvatar && avatarFallback.initials}
                             </Avatar>
                             {uploadingAvatar && (
                                 <Box sx={{

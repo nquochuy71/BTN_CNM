@@ -1,6 +1,13 @@
-import { Injectable, OnModuleInit } from '@nestjs/common';
+import {
+  GatewayTimeoutException,
+  Injectable,
+  Logger,
+  OnModuleInit,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { v2 as cloudinary } from 'cloudinary';
+import * as https from 'node:https';
 
 export interface DeleteMediaDto {
   publicId: string;
@@ -9,7 +16,36 @@ export interface DeleteMediaDto {
 
 @Injectable()
 export class CloudinaryService implements OnModuleInit {
+  private readonly logger = new Logger(CloudinaryService.name);
+  private readonly ipv4Agent = new https.Agent({ family: 4, keepAlive: true });
+
   constructor(private configService: ConfigService) {}
+
+  private withIpv4Agent<T extends Record<string, unknown>>(options: T): T & { agent: https.Agent } {
+    return {
+      ...options,
+      agent: this.ipv4Agent,
+    };
+  }
+
+  private mapCloudinaryError(error: unknown): Error {
+    const err = error as {
+      name?: string;
+      message?: string;
+      http_code?: number;
+      code?: string;
+    };
+
+    if (err?.name === 'TimeoutError' || err?.http_code === 499) {
+      return new GatewayTimeoutException('Cloudinary upload timed out. Please try again.');
+    }
+
+    if (err?.http_code === 401 || err?.http_code === 403) {
+      return new ServiceUnavailableException('Cloudinary credentials are invalid or access is denied.');
+    }
+
+    return new ServiceUnavailableException(err?.message || 'Cloudinary request failed.');
+  }
 
   onModuleInit() {
     cloudinary.config({
@@ -17,6 +53,8 @@ export class CloudinaryService implements OnModuleInit {
       api_key: this.configService.get<string>('CLOUDINARY_API_KEY'),
       api_secret: this.configService.get<string>('CLOUDINARY_API_SECRET'),
     });
+
+    this.logger.log('Cloudinary configured with IPv4 upload agent');
   }
 
   async uploadFile(file: Express.Multer.File): Promise<{
@@ -28,13 +66,13 @@ export class CloudinaryService implements OnModuleInit {
   }> {
     return new Promise((resolve, reject) => {
       const uploadStream = cloudinary.uploader.upload_stream(
-        {
+        this.withIpv4Agent({
           folder: 'chat_attachments',
           resource_type: 'auto',
-        },
+        }) as any,
         (err, result) => {
           if (err) {
-            reject(err);
+            reject(this.mapCloudinaryError(err));
           } else if (!result) {
             reject(new Error('Upload failed: No result returned from Cloudinary'));
           } else {
@@ -79,16 +117,16 @@ export class CloudinaryService implements OnModuleInit {
     return new Promise((resolve, reject) => {
       cloudinary.uploader
         .upload_stream(
-          {
+          this.withIpv4Agent({
             resource_type: resourceType,
             folder: 'chat_attachments',
             public_id: safeFilename,
             use_filename: false,
             unique_filename: false,
-          },
+          }) as any,
           (error, result) => {
             if (error) {
-              reject(error);
+              reject(this.mapCloudinaryError(error));
             } else if (result) {
               let url = result.secure_url;
 
@@ -161,9 +199,12 @@ export class CloudinaryService implements OnModuleInit {
   async deleteMedia(publicId: string, mediaType: 'IMAGE' | 'VIDEO' = 'IMAGE'): Promise<boolean> {
     try {
       const resourceType = mediaType === 'VIDEO' ? 'video' : 'image';
-      const result = await cloudinary.uploader.destroy(publicId, {
-        resource_type: resourceType,
-      });
+      const result = await cloudinary.uploader.destroy(
+        publicId,
+        this.withIpv4Agent({
+          resource_type: resourceType,
+        }) as any
+      );
       return result.result === 'ok';
     } catch (error) {
       console.error(`Failed to delete media ${publicId}:`, error);
@@ -191,9 +232,12 @@ export class CloudinaryService implements OnModuleInit {
    */
   async bulkDelete(publicIds: string[], resourceType: 'image' | 'video' = 'image'): Promise<any> {
     try {
-      const result = await cloudinary.api.delete_resources(publicIds, {
-        resource_type: resourceType,
-      });
+      const result = await cloudinary.api.delete_resources(
+        publicIds,
+        this.withIpv4Agent({
+          resource_type: resourceType,
+        }) as any
+      );
       return result;
     } catch (error) {
       console.error('Bulk delete failed:', error);

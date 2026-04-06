@@ -35,6 +35,7 @@ import { QUERY_KEYS } from '@/constants/query-keys';
 import { ConversationResponseData } from '@/types/conversation';
 import { MessageResponse } from '@/types/chat';
 import { CLIENT_PATH } from '@/constants/paths';
+import { getAvatarFallback, normalizeAvatarUrl } from '@/utils/avatarFallback';
 
 export default function Header() {
     const { user } = useAuthStore();
@@ -51,6 +52,12 @@ export default function Header() {
 
     const theme = useTheme();
     const isMobile = useMediaQuery(theme.breakpoints.down('md'));
+    const userAvatar = normalizeAvatarUrl(user?.avatar);
+    const userAvatarFallback = getAvatarFallback({
+        fullName: user?.fullName,
+        username: user?.username,
+        seed: user?.username || user?.id,
+    });
 
     // Lazy load - only fetch conversations when popup is opened
     const { data: listConversation, isLoading: isLoadingConversations, refetch: refetchConversations } = useConversationByUserId(
@@ -551,11 +558,16 @@ export default function Header() {
                                     width: 40,
                                     height: 40,
                                     cursor: 'pointer',
-                                    border: showAvatarMenu ? `2px solid ${theme.palette.primary.main}` : 'none'
+                                    border: showAvatarMenu ? `2px solid ${theme.palette.primary.main}` : 'none',
+                                    bgcolor: userAvatar ? 'transparent' : userAvatarFallback.backgroundColor,
+                                    color: '#ffffff',
+                                    fontWeight: 700,
                                 }}
                                 alt={user?.fullName || user?.username || 'User'}
-                                src={user?.avatar || '/avatar-placeholder.jpg'}
-                            />
+                                src={userAvatar || undefined}
+                            >
+                                {!userAvatar && userAvatarFallback.initials}
+                            </Avatar>
 
                             {showAvatarMenu && (
                                 <ClickAwayListener onClickAway={() => setShowAvatarMenu(false)}>
