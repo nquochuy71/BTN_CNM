@@ -3,7 +3,6 @@ import {
   View,
   Text,
   StyleSheet,
-  Alert,
   TouchableOpacity,
   TextInput,
   KeyboardAvoidingView,
@@ -13,12 +12,14 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import authService from '../../src/services/authService';
+import { useAppAlert } from '../../src/hooks/useAppAlert';
 import { useI18n } from '../../src/i18n/useI18n';
 
 type OtpMode = 'verify-email' | 'forgot-password';
 
 export default function VerifyOTPScreen() {
   const { t } = useI18n();
+  const { showAlert } = useAppAlert();
   const router = useRouter();
   const params = useLocalSearchParams();
   const emailParam = Array.isArray(params.email) ? params.email[0] : params.email;
@@ -76,7 +77,11 @@ export default function VerifyOTPScreen() {
         await authService.sendVerifyEmailOtp(email);
       }
 
-      Alert.alert(t('auth.verifyOtp.resendTitle'), t('auth.verifyOtp.resendMessage'));
+      showAlert({
+        title: t('auth.verifyOtp.resendTitle'),
+        message: t('auth.verifyOtp.resendMessage'),
+        type: 'success',
+      });
     } catch (e: any) {
       setError(
         e?.response?.data?.message ||
@@ -106,12 +111,20 @@ export default function VerifyOTPScreen() {
       if (isForgotMode) {
         await authService.verifyForgotPasswordOtp(email, otpCode);
         setIsOtpVerified(true);
-        Alert.alert(t('auth.verifyOtp.otpValidTitle'), t('auth.verifyOtp.otpValidMessage'));
+        showAlert({
+          title: t('auth.verifyOtp.otpValidTitle'),
+          message: t('auth.verifyOtp.otpValidMessage'),
+          type: 'success',
+        });
         return;
       }
 
       await authService.verifyEmailOtp(email, otpCode);
-      Alert.alert(t('auth.verifyOtp.verifySuccessTitle'), t('auth.verifyOtp.verifySuccessMessage'));
+      showAlert({
+        title: t('auth.verifyOtp.verifySuccessTitle'),
+        message: t('auth.verifyOtp.verifySuccessMessage'),
+        type: 'success',
+      });
       router.replace('/(auth)/login');
     } catch (e: any) {
       setError(
@@ -150,7 +163,11 @@ export default function VerifyOTPScreen() {
 
     try {
       await authService.resetPasswordWithOtp(email, otpCode, newPassword, confirmPassword);
-      Alert.alert(t('auth.verifyOtp.resetSuccessTitle'), t('auth.verifyOtp.resetSuccessMessage'));
+      showAlert({
+        title: t('auth.verifyOtp.resetSuccessTitle'),
+        message: t('auth.verifyOtp.resetSuccessMessage'),
+        type: 'success',
+      });
       router.replace('/(auth)/login');
     } catch (e: any) {
       setError(

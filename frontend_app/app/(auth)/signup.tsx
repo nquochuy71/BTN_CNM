@@ -6,7 +6,6 @@ import {
   TouchableOpacity,
   StyleSheet,
   ActivityIndicator,
-  Alert,
   KeyboardAvoidingView,
   ScrollView,
   Platform,
@@ -19,10 +18,12 @@ import { validateSignUpForm, SignUpFormErrors } from '../../src/utils/validation
 import PasswordStrengthIndicator from '../../src/components/auth/PasswordStrengthIndicator';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import authService from '../../src/services/authService';
+import { useAppAlert } from '../../src/hooks/useAppAlert';
 import { useI18n } from '../../src/i18n/useI18n';
 
 export default function SignUpScreen() {
   const { t } = useI18n();
+  const { showAlert } = useAppAlert();
   const [lastName, setLastName] = useState('');
   const [firstName, setFirstName] = useState('');
   const [phone, setPhone] = useState('');
@@ -133,10 +134,11 @@ export default function SignUpScreen() {
         lastName: lastName.trim(),
       });
 
-      Alert.alert(
-        t('auth.signup.successTitle'),
-        t('auth.signup.successMessage'),
-      );
+      showAlert({
+        title: t('auth.signup.successTitle'),
+        message: t('auth.signup.successMessage'),
+        type: 'success',
+      });
       router.push({
         pathname: '/(auth)/verify-otp',
         params: {

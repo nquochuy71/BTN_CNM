@@ -5,7 +5,6 @@ import {
   StyleSheet,
   SafeAreaView,
   TouchableOpacity,
-  Alert,
   ActivityIndicator,
   useColorScheme,
 } from 'react-native';
@@ -13,10 +12,12 @@ import { useRouter } from 'expo-router';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import authService from '../../src/services/authService';
+import { useAppAlert } from '../../src/hooks/useAppAlert';
 import { useI18n } from '../../src/i18n/useI18n';
 
 export default function QrLoginScreen() {
   const { t } = useI18n();
+  const { showAlert } = useAppAlert();
   const router = useRouter();
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
@@ -29,7 +30,11 @@ export default function QrLoginScreen() {
 
     // Kiểm tra format QR: "zalo-qr-login:{uuid}"
     if (!data.startsWith('zalo-qr-login:')) {
-      Alert.alert(t('auth.qr.invalidQrTitle'), t('auth.qr.invalidQrMessage'));
+      showAlert({
+        title: t('auth.qr.invalidQrTitle'),
+        message: t('auth.qr.invalidQrMessage'),
+        type: 'warning',
+      });
       return;
     }
 
@@ -39,17 +44,26 @@ export default function QrLoginScreen() {
 
     try {
       await authService.confirmQRLogin(uuid);
-      Alert.alert(
-        t('auth.qr.successTitle'),
-        t('auth.qr.successMessage'),
-        [{ text: t('common.ok'), onPress: () => router.back() }]
-      );
+      showAlert({
+        title: t('auth.qr.successTitle'),
+        message: t('auth.qr.successMessage'),
+        type: 'success',
+        actions: [{ label: t('common.ok'), style: 'primary', onPress: () => router.back() }],
+      });
     } catch (error: any) {
-      Alert.alert(
-        t('auth.qr.invalidQrTitle'),
-        error?.response?.data?.message || t('auth.qr.expiredFallback'),
-        [{ text: t('auth.qr.retry'), onPress: () => { setScanned(false); setConfirming(false); } }]
-      );
+      showAlert({
+        title: t('auth.qr.invalidQrTitle'),
+        message: error?.response?.data?.message || t('auth.qr.expiredFallback'),
+        type: 'error',
+        actions: [{
+          label: t('auth.qr.retry'),
+          style: 'primary',
+          onPress: () => {
+            setScanned(false);
+            setConfirming(false);
+          },
+        }],
+      });
     }
   };
 

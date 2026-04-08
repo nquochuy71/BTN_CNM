@@ -3,7 +3,6 @@ import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   ScrollView,
   StyleSheet,
   Switch,
@@ -15,6 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import authService from '@/src/services/authService';
 import { accountService, type AccountSettings } from '@/src/services/accountService';
 import { useAppPreferences, type AppLanguage, type AppTheme } from '@/src/contexts/AppPreferencesContext';
+import { useAppAlert } from '@/src/hooks/useAppAlert';
 import { useI18n } from '@/src/i18n/useI18n';
 import { useAuthStore } from '@/src/store/useAuthStore';
 
@@ -42,6 +42,7 @@ const extractErrorMessage = (error: unknown, fallback: string) => {
 
 export default function SettingsScreen() {
   const { t, language: appLanguage } = useI18n();
+  const { showAlert, showConfirm } = useAppAlert();
   const router = useRouter();
   const { theme, language, setTheme, setLanguage } = useAppPreferences();
   const isDark = theme === 'dark';
@@ -153,22 +154,27 @@ export default function SettingsScreen() {
   );
 
   const openLanguagePicker = useCallback(() => {
-    Alert.alert(t('settings.languagePicker.title'), t('settings.languagePicker.message'), [
-      {
-        text: t('settings.language.vi'),
-        onPress: () => {
-          void handleChangeLanguage('vi');
+    showAlert({
+      title: t('settings.languagePicker.title'),
+      message: t('settings.languagePicker.message'),
+      type: 'info',
+      actions: [
+        {
+          label: t('settings.language.vi'),
+          onPress: () => {
+            void handleChangeLanguage('vi');
+          },
         },
-      },
-      {
-        text: t('settings.language.en'),
-        onPress: () => {
-          void handleChangeLanguage('en');
+        {
+          label: t('settings.language.en'),
+          onPress: () => {
+            void handleChangeLanguage('en');
+          },
         },
-      },
-      { text: t('common.cancel'), style: 'cancel' },
-    ]);
-  }, [handleChangeLanguage, t]);
+        { label: t('common.cancel'), style: 'cancel' },
+      ],
+    });
+  }, [handleChangeLanguage, showAlert, t]);
 
   const handleToggleActivityStatus = useCallback(
     async (show: boolean) => {
@@ -234,21 +240,17 @@ export default function SettingsScreen() {
       return;
     }
 
-    Alert.alert(
-      t('settings.selfBlock.confirmTitle'),
-      t('settings.selfBlock.confirmMessage'),
-      [
-        { text: t('common.cancel'), style: 'cancel' },
-        {
-          text: t('settings.selfBlock.confirmAction'),
-          style: 'destructive',
-          onPress: () => {
-            void handleSelfBlock();
-          },
-        },
-      ]
-    );
-  }, [handleSelfBlock, isBackendSettingsLoading, isLoggingOut, isSelfBlockUpdating, t]);
+    showConfirm({
+      title: t('settings.selfBlock.confirmTitle'),
+      message: t('settings.selfBlock.confirmMessage'),
+      cancelLabel: t('common.cancel'),
+      confirmLabel: t('settings.selfBlock.confirmAction'),
+      destructive: true,
+      onConfirm: () => {
+        void handleSelfBlock();
+      },
+    });
+  }, [handleSelfBlock, isBackendSettingsLoading, isLoggingOut, isSelfBlockUpdating, showConfirm, t]);
 
   const handleUnblockSelf = useCallback(async () => {
     if (isSelfBlockUpdating || isBackendSettingsLoading || isLoggingOut) {
@@ -278,17 +280,16 @@ export default function SettingsScreen() {
       return;
     }
 
-    Alert.alert(t('settings.selfBlock.unblockTitle'), t('settings.selfBlock.unblockMessage'), [
-      { text: t('common.cancel'), style: 'cancel' },
-      {
-        text: t('settings.selfBlock.unblockAction'),
-        style: 'default',
-        onPress: () => {
-          void handleUnblockSelf();
-        },
+    showConfirm({
+      title: t('settings.selfBlock.unblockTitle'),
+      message: t('settings.selfBlock.unblockMessage'),
+      cancelLabel: t('common.cancel'),
+      confirmLabel: t('settings.selfBlock.unblockAction'),
+      onConfirm: () => {
+        void handleUnblockSelf();
       },
-    ]);
-  }, [handleUnblockSelf, isBackendSettingsLoading, isLoggingOut, isSelfBlockUpdating, t]);
+    });
+  }, [handleUnblockSelf, isBackendSettingsLoading, isLoggingOut, isSelfBlockUpdating, showConfirm, t]);
 
   const performLogout = useCallback(async () => {
     try {
@@ -305,17 +306,17 @@ export default function SettingsScreen() {
   }, [logout, router, t]);
 
   const confirmLogout = useCallback(() => {
-    Alert.alert(t('settings.logout.title'), t('settings.logout.message'), [
-      { text: t('common.cancel'), style: 'cancel' },
-      {
-        text: t('settings.logout.action'),
-        style: 'destructive',
-        onPress: () => {
-          void performLogout();
-        },
+    showConfirm({
+      title: t('settings.logout.title'),
+      message: t('settings.logout.message'),
+      cancelLabel: t('common.cancel'),
+      confirmLabel: t('settings.logout.action'),
+      destructive: true,
+      onConfirm: () => {
+        void performLogout();
       },
-    ]);
-  }, [performLogout, t]);
+    });
+  }, [performLogout, showConfirm, t]);
 
   const renderSettingRow = ({
     icon,

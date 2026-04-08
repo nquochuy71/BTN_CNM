@@ -3,7 +3,6 @@ import {
   View,
   Text,
   StyleSheet,
-  Alert,
   TouchableOpacity,
   TextInput,
   KeyboardAvoidingView,
@@ -13,10 +12,12 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import authService from '../../src/services/authService';
+import { useAppAlert } from '../../src/hooks/useAppAlert';
 import { useI18n } from '../../src/i18n/useI18n';
 
 export default function ForgotPasswordScreen() {
   const { t } = useI18n();
+  const { showAlert } = useAppAlert();
   const router = useRouter();
   const [email, setEmail] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -45,7 +46,11 @@ export default function ForgotPasswordScreen() {
 
     try {
       await authService.sendForgotPasswordOtp(normalizedEmail);
-      Alert.alert(t('auth.forgotPassword.otpSentTitle'), t('auth.forgotPassword.otpSentMessage'));
+      showAlert({
+        title: t('auth.forgotPassword.otpSentTitle'),
+        message: t('auth.forgotPassword.otpSentMessage'),
+        type: 'success',
+      });
 
       router.push({
         pathname: '/(auth)/verify-otp',
