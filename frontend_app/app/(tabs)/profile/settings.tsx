@@ -1,12 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   Appearance,
-  Modal,
-  Pressable,
   ScrollView,
   StyleSheet,
   Switch,
@@ -21,18 +19,12 @@ import authService from '@/src/services/authService';
 import { accountService, type AccountSettings } from '@/src/services/accountService';
 import { useAuthStore } from '@/src/store/useAuthStore';
 
-type ProfileVisibility = 'PUBLIC' | 'FRIENDS' | 'PRIVATE';
-type FriendRequestPermission = 'EVERYONE' | 'FRIENDS_OF_FRIENDS' | 'NOBODY';
-type MessagePermission = 'EVERYONE' | 'FRIENDS' | 'NOBODY';
 type LanguageValue = 'vi' | 'en';
 type ThemePreference = 'light' | 'dark';
 
 type LocalProfileSettings = {
   language: LanguageValue;
   theme: ThemePreference;
-  profileVisibility: ProfileVisibility;
-  friendRequestPermission: FriendRequestPermission;
-  messagePermission: MessagePermission;
 };
 
 type BackendSettingsState = Pick<
@@ -40,22 +32,9 @@ type BackendSettingsState = Pick<
   'showActivityStatus' | 'isSelfBlocked' | 'selfBlockExpireAt'
 >;
 
-type SelectionTarget =
-  | 'language'
-  | 'profileVisibility'
-  | 'friendRequestPermission'
-  | 'messagePermission'
-  | null;
-
 type PickerOption<T extends string> = {
   label: string;
   value: T;
-};
-
-type PickerConfig<T extends string> = {
-  title: string;
-  value: T;
-  options: PickerOption<T>[];
 };
 
 type SettingRowProps = {
@@ -72,28 +51,8 @@ type SettingRowProps = {
 
 const LOCAL_SETTINGS_KEY = 'profile_settings_local_v1';
 const THEME_PREFERENCE_KEY = 'app_theme_preference_v1';
-const COMING_SOON_MESSAGE =
-  'Tính năng này đang được hoàn thiện. Backend chưa hỗ trợ nên chưa thể đồng bộ.';
 const LOCAL_ONLY_MESSAGE =
   'Cài đặt này hiện chỉ lưu trên thiết bị này (cục bộ), chưa đồng bộ lên backend.';
-
-const PROFILE_VISIBILITY_OPTIONS: PickerOption<ProfileVisibility>[] = [
-  { label: 'Công khai', value: 'PUBLIC' },
-  { label: 'Bạn bè', value: 'FRIENDS' },
-  { label: 'Riêng tư', value: 'PRIVATE' },
-];
-
-const FRIEND_REQUEST_OPTIONS: PickerOption<FriendRequestPermission>[] = [
-  { label: 'Mọi người', value: 'EVERYONE' },
-  { label: 'Bạn của bạn bè', value: 'FRIENDS_OF_FRIENDS' },
-  { label: 'Không ai', value: 'NOBODY' },
-];
-
-const MESSAGE_PERMISSION_OPTIONS: PickerOption<MessagePermission>[] = [
-  { label: 'Mọi người', value: 'EVERYONE' },
-  { label: 'Bạn bè', value: 'FRIENDS' },
-  { label: 'Không ai', value: 'NOBODY' },
-];
 
 const LANGUAGE_OPTIONS: PickerOption<LanguageValue>[] = [
   { label: 'Tiếng Việt', value: 'vi' },
@@ -108,30 +67,9 @@ const sanitizeLocalSettings = (
 
   const theme: ThemePreference = raw.theme === 'dark' || raw.theme === 'light' ? raw.theme : fallbackTheme;
 
-  const profileVisibility: ProfileVisibility = PROFILE_VISIBILITY_OPTIONS.some(
-    (option) => option.value === raw.profileVisibility
-  )
-    ? (raw.profileVisibility as ProfileVisibility)
-    : 'PUBLIC';
-
-  const friendRequestPermission: FriendRequestPermission = FRIEND_REQUEST_OPTIONS.some(
-    (option) => option.value === raw.friendRequestPermission
-  )
-    ? (raw.friendRequestPermission as FriendRequestPermission)
-    : 'EVERYONE';
-
-  const messagePermission: MessagePermission = MESSAGE_PERMISSION_OPTIONS.some(
-    (option) => option.value === raw.messagePermission
-  )
-    ? (raw.messagePermission as MessagePermission)
-    : 'EVERYONE';
-
   return {
     language,
     theme,
-    profileVisibility,
-    friendRequestPermission,
-    messagePermission,
   };
 };
 
@@ -146,14 +84,6 @@ const safeGetItem = async (key: string): Promise<string | null> => {
   } catch (error) {
     console.warn(`[Settings] Failed to read key ${key}:`, error);
     return null;
-  }
-};
-
-const safeSetItem = async (key: string, value: string) => {
-  try {
-    await SecureStore.setItemAsync(key, value);
-  } catch (error) {
-    console.warn(`[Settings] Failed to save key ${key}:`, error);
   }
 };
 
@@ -175,7 +105,6 @@ export default function SettingsScreen() {
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
-  const [selectionTarget, setSelectionTarget] = useState<SelectionTarget>(null);
   const [backendSettings, setBackendSettings] = useState<BackendSettingsState>({
     showActivityStatus: true,
     isSelfBlocked: false,
@@ -186,27 +115,6 @@ export default function SettingsScreen() {
   const [isActivityStatusUpdating, setIsActivityStatusUpdating] = useState(false);
   const [isSelfBlockUpdating, setIsSelfBlockUpdating] = useState(false);
 
-  const persistLocalSettings = useCallback(async (settings: LocalProfileSettings) => {
-    await safeSetItem(LOCAL_SETTINGS_KEY, JSON.stringify(settings));
-  }, []);
-
-  const updateLocalSettings = useCallback(
-    (patch: Partial<LocalProfileSettings>) => {
-      setLocalSettings((prev) => {
-        const next = { ...prev, ...patch };
-        void persistLocalSettings(next);
-        return next;
-      });
-    },
-    [persistLocalSettings]
-  );
-
-  const applyTheme = useCallback(async (theme: ThemePreference) => {
-    updateLocalSettings({ theme });
-    await safeSetItem(THEME_PREFERENCE_KEY, theme);
-    Appearance.setColorScheme(theme);
-  }, [updateLocalSettings]);
-
   const loadSettings = useCallback(async () => {
     try {
       setIsInitializing(true);
@@ -216,6 +124,7 @@ export default function SettingsScreen() {
       const [storedSettingsRaw, storedTheme, backendRaw] = await Promise.all([
         safeGetItem(LOCAL_SETTINGS_KEY),
         safeGetItem(THEME_PREFERENCE_KEY),
+        // Only backend-supported settings are synced from server.
         accountService.getSettings(),
       ]);
 
@@ -256,10 +165,6 @@ export default function SettingsScreen() {
     const timer = setTimeout(() => setSuccessMessage(null), 2200);
     return () => clearTimeout(timer);
   }, [successMessage]);
-
-  const showComingSoon = useCallback(() => {
-    Alert.alert('Sắp triển khai', COMING_SOON_MESSAGE);
-  }, []);
 
   const showLocalOnlyInfo = useCallback(() => {
     Alert.alert('Cài đặt cục bộ', LOCAL_ONLY_MESSAGE);
@@ -412,68 +317,6 @@ export default function SettingsScreen() {
     ]);
   }, [performLogout]);
 
-  const selectionConfig = useMemo<PickerConfig<any> | null>(() => {
-    switch (selectionTarget) {
-      case 'language':
-        return {
-          title: 'Chọn ngôn ngữ',
-          value: localSettings.language,
-          options: LANGUAGE_OPTIONS,
-        };
-      case 'profileVisibility':
-        return {
-          title: 'Ai có thể xem trang của bạn?',
-          value: localSettings.profileVisibility,
-          options: PROFILE_VISIBILITY_OPTIONS,
-        };
-      case 'friendRequestPermission':
-        return {
-          title: 'Ai có thể gửi lời mời kết bạn?',
-          value: localSettings.friendRequestPermission,
-          options: FRIEND_REQUEST_OPTIONS,
-        };
-      case 'messagePermission':
-        return {
-          title: 'Ai có thể nhắn tin cho bạn?',
-          value: localSettings.messagePermission,
-          options: MESSAGE_PERMISSION_OPTIONS,
-        };
-      default:
-        return null;
-    }
-  }, [localSettings.friendRequestPermission, localSettings.language, localSettings.messagePermission, localSettings.profileVisibility, selectionTarget]);
-
-  const handleSelectOption = useCallback(
-    (value: string) => {
-      if (!selectionTarget) {
-        return;
-      }
-
-      if (selectionTarget === 'language') {
-        updateLocalSettings({ language: value as LanguageValue });
-        setSuccessMessage('Đã cập nhật ngôn ngữ hiển thị.');
-      }
-
-      if (selectionTarget === 'profileVisibility') {
-        updateLocalSettings({ profileVisibility: value as ProfileVisibility });
-        setSuccessMessage('Đã cập nhật quyền xem trang cá nhân.');
-      }
-
-      if (selectionTarget === 'friendRequestPermission') {
-        updateLocalSettings({ friendRequestPermission: value as FriendRequestPermission });
-        setSuccessMessage('Đã cập nhật quyền gửi lời mời kết bạn.');
-      }
-
-      if (selectionTarget === 'messagePermission') {
-        updateLocalSettings({ messagePermission: value as MessagePermission });
-        setSuccessMessage('Đã cập nhật quyền nhắn tin.');
-      }
-
-      setSelectionTarget(null);
-    },
-    [selectionTarget, updateLocalSettings]
-  );
-
   const renderSettingRow = ({
     icon,
     label,
@@ -568,7 +411,7 @@ export default function SettingsScreen() {
           </View>
         ) : null}
 
-        <Text style={[styles.scopeHintText, { color: isDark ? '#7e8fa3' : '#64748b' }]}>Mục có nhãn "Cục bộ" chưa đồng bộ backend.</Text>
+        <Text style={[styles.scopeHintText, { color: isDark ? '#7e8fa3' : '#64748b' }]}>Ngôn ngữ và Dark mode chỉ lưu cục bộ trên thiết bị này.</Text>
 
         <Text style={[styles.sectionTitle, { color: isDark ? '#8ca0b5' : '#5b6675' }]}>TÀI KHOẢN & BẢO MẬT</Text>
         <View style={[styles.card, { backgroundColor: isDark ? '#0d1623' : '#ffffff' }]}>
@@ -700,46 +543,6 @@ export default function SettingsScreen() {
         </Text>
         <Text style={[styles.footerText, { color: isDark ? '#64748b' : '#94a3b8' }]}>Phiên bản ứng dụng: {appVersion}</Text>
       </ScrollView>
-
-      <Modal
-        visible={false}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setSelectionTarget(null)}
-      >
-        <View style={styles.modalOverlay}>
-          <Pressable style={styles.modalBackdrop} onPress={() => setSelectionTarget(null)} />
-          {selectionConfig ? (
-            <View style={[styles.modalCard, { backgroundColor: isDark ? '#0d1623' : '#ffffff' }]}>
-              <Text style={[styles.modalTitle, { color: isDark ? '#e6edf6' : '#0f172a' }]}>{selectionConfig.title}</Text>
-              {selectionConfig.options.map((option) => {
-                const selected = selectionConfig.value === option.value;
-
-                return (
-                  <TouchableOpacity
-                    key={option.value}
-                    style={[
-                      styles.modalOption,
-                      {
-                        borderColor: isDark ? '#223247' : '#dbe4ef',
-                        backgroundColor: selected ? (isDark ? '#13314f' : '#e0efff') : 'transparent',
-                      },
-                    ]}
-                    onPress={() => handleSelectOption(option.value)}
-                    activeOpacity={0.86}
-                  >
-                    <Text style={[styles.modalOptionText, { color: isDark ? '#e6edf6' : '#0f172a' }]}>{option.label}</Text>
-                    {selected ? <Ionicons name="checkmark" size={18} color="#1e7bfd" /> : null}
-                  </TouchableOpacity>
-                );
-              })}
-              <TouchableOpacity style={styles.modalCloseButton} onPress={() => setSelectionTarget(null)}>
-                <Text style={styles.modalCloseText}>Đóng</Text>
-              </TouchableOpacity>
-            </View>
-          ) : null}
-        </View>
-      </Modal>
     </SafeAreaView>
   );
 }
@@ -889,50 +692,5 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontSize: 12,
     fontWeight: '500',
-  },
-  modalOverlay: {
-    flex: 1,
-    justifyContent: 'center',
-    paddingHorizontal: 24,
-  },
-  modalBackdrop: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(7, 12, 18, 0.58)',
-  },
-  modalCard: {
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingTop: 14,
-    paddingBottom: 10,
-  },
-  modalTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    marginBottom: 10,
-  },
-  modalOption: {
-    minHeight: 44,
-    borderRadius: 10,
-    borderWidth: 1,
-    marginBottom: 8,
-    paddingHorizontal: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  modalOptionText: {
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  modalCloseButton: {
-    marginTop: 4,
-    alignSelf: 'flex-end',
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-  },
-  modalCloseText: {
-    color: '#1e7bfd',
-    fontSize: 13,
-    fontWeight: '700',
   },
 });
