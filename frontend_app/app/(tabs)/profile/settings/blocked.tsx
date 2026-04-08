@@ -15,7 +15,6 @@ import {
   useColorScheme,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { accountService } from '@/src/services/accountService';
 import { relationshipService } from '@/src/services/relationshipService';
 import { useAuthStore } from '@/src/store/useAuthStore';
 
@@ -79,7 +78,7 @@ export default function BlockedUsersScreen() {
       }
 
       setErrorMessage(null);
-      const response = await accountService.getBlockedUsers();
+      const response = await relationshipService.getBlockedUsers();
       const rawItems = Array.isArray(response)
         ? response
         : Array.isArray(response?.data)

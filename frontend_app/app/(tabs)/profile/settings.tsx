@@ -615,7 +615,7 @@ export default function SettingsScreen() {
           {renderSettingRow({
             icon: 'ban-outline',
             label: 'Danh sách bị chặn',
-            onPress: showComingSoon,
+            onPress: () => router.push('/(tabs)/profile/settings/blocked'),
             noBorder: true,
           })}
         </View>
