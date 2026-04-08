@@ -4,28 +4,18 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Appearance,
   ScrollView,
   StyleSheet,
   Switch,
   Text,
   TouchableOpacity,
   View,
-  useColorScheme,
 } from 'react-native';
-import * as SecureStore from 'expo-secure-store';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import authService from '@/src/services/authService';
 import { accountService, type AccountSettings } from '@/src/services/accountService';
+import { useAppPreferences, type AppLanguage, type AppTheme } from '@/src/contexts/AppPreferencesContext';
 import { useAuthStore } from '@/src/store/useAuthStore';
-
-type LanguageValue = 'vi' | 'en';
-type ThemePreference = 'light' | 'dark';
-
-type LocalProfileSettings = {
-  language: LanguageValue;
-  theme: ThemePreference;
-};
 
 type BackendSettingsState = Pick<
   AccountSettings,
@@ -49,42 +39,14 @@ type SettingRowProps = {
   noBorder?: boolean;
 };
 
-const LOCAL_SETTINGS_KEY = 'profile_settings_local_v1';
-const THEME_PREFERENCE_KEY = 'app_theme_preference_v1';
-const LOCAL_ONLY_MESSAGE =
-  'Cài đặt này hiện chỉ lưu trên thiết bị này (cục bộ), chưa đồng bộ lên backend.';
-
-const LANGUAGE_OPTIONS: PickerOption<LanguageValue>[] = [
+const LANGUAGE_OPTIONS: PickerOption<AppLanguage>[] = [
   { label: 'Tiếng Việt', value: 'vi' },
   { label: 'English', value: 'en' },
 ];
 
-const sanitizeLocalSettings = (
-  raw: Partial<LocalProfileSettings>,
-  fallbackTheme: ThemePreference
-): LocalProfileSettings => {
-  const language = raw.language === 'en' ? 'en' : 'vi';
-
-  const theme: ThemePreference = raw.theme === 'dark' || raw.theme === 'light' ? raw.theme : fallbackTheme;
-
-  return {
-    language,
-    theme,
-  };
-};
-
 const extractErrorMessage = (error: unknown, fallback: string) => {
   const maybeError = error as any;
   return maybeError?.response?.data?.message || maybeError?.message || fallback;
-};
-
-const safeGetItem = async (key: string): Promise<string | null> => {
-  try {
-    return await SecureStore.getItemAsync(key);
-  } catch (error) {
-    console.warn(`[Settings] Failed to read key ${key}:`, error);
-    return null;
-  }
 };
 
 const getOptionLabel = <T extends string>(value: T, options: PickerOption<T>[]) => {
@@ -93,14 +55,10 @@ const getOptionLabel = <T extends string>(value: T, options: PickerOption<T>[]) 
 
 export default function SettingsScreen() {
   const router = useRouter();
-  const colorScheme = useColorScheme();
-  const isDark = colorScheme === 'dark';
+  const { theme, language, setTheme, setLanguage } = useAppPreferences();
+  const isDark = theme === 'dark';
   const { logout, user } = useAuthStore();
 
-  const defaultTheme: ThemePreference = isDark ? 'dark' : 'light';
-  const [localSettings, setLocalSettings] = useState<LocalProfileSettings>(() =>
-    sanitizeLocalSettings({}, defaultTheme)
-  );
   const [isInitializing, setIsInitializing] = useState(true);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -114,6 +72,8 @@ export default function SettingsScreen() {
   const [hasBackendSettingsSynced, setHasBackendSettingsSynced] = useState(false);
   const [isActivityStatusUpdating, setIsActivityStatusUpdating] = useState(false);
   const [isSelfBlockUpdating, setIsSelfBlockUpdating] = useState(false);
+  const [isThemeUpdating, setIsThemeUpdating] = useState(false);
+  const [isLanguageUpdating, setIsLanguageUpdating] = useState(false);
 
   const loadSettings = useCallback(async () => {
     try {
@@ -121,19 +81,7 @@ export default function SettingsScreen() {
       setIsBackendSettingsLoading(true);
       setErrorMessage(null);
 
-      const [storedSettingsRaw, storedTheme, backendRaw] = await Promise.all([
-        safeGetItem(LOCAL_SETTINGS_KEY),
-        safeGetItem(THEME_PREFERENCE_KEY),
-        // Only backend-supported settings are synced from server.
-        accountService.getSettings(),
-      ]);
-
-      const mergedSettings = sanitizeLocalSettings(
-        storedSettingsRaw ? JSON.parse(storedSettingsRaw) : {},
-        defaultTheme
-      );
-
-      setLocalSettings(mergedSettings);
+      const backendRaw = await accountService.getSettings();
 
       setBackendSettings({
         showActivityStatus: backendRaw?.showActivityStatus ?? true,
@@ -141,17 +89,13 @@ export default function SettingsScreen() {
         selfBlockExpireAt: backendRaw?.selfBlockExpireAt ?? null,
       });
       setHasBackendSettingsSynced(true);
-
-      if (storedTheme === 'light' || storedTheme === 'dark') {
-        Appearance.setColorScheme(storedTheme);
-      }
     } catch (error) {
       setErrorMessage(extractErrorMessage(error, 'Không thể tải cài đặt.'));
     } finally {
       setIsBackendSettingsLoading(false);
       setIsInitializing(false);
     }
-  }, [defaultTheme]);
+  }, []);
 
   useEffect(() => {
     void loadSettings();
@@ -166,9 +110,77 @@ export default function SettingsScreen() {
     return () => clearTimeout(timer);
   }, [successMessage]);
 
-  const showLocalOnlyInfo = useCallback(() => {
-    Alert.alert('Cài đặt cục bộ', LOCAL_ONLY_MESSAGE);
-  }, []);
+  const handleToggleTheme = useCallback(
+    async (isDarkNext: boolean) => {
+      if (isThemeUpdating) {
+        return;
+      }
+
+      const nextTheme: AppTheme = isDarkNext ? 'dark' : 'light';
+
+      if (nextTheme === theme) {
+        return;
+      }
+
+      try {
+        setIsThemeUpdating(true);
+        setErrorMessage(null);
+        await setTheme(nextTheme);
+        setSuccessMessage(
+          nextTheme === 'dark'
+            ? 'Đã chuyển sang giao diện tối (cục bộ).'
+            : 'Đã chuyển sang giao diện sáng (cục bộ).'
+        );
+      } catch (error) {
+        setErrorMessage(extractErrorMessage(error, 'Không thể cập nhật giao diện lúc này.'));
+      } finally {
+        setIsThemeUpdating(false);
+      }
+    },
+    [isThemeUpdating, setTheme, theme]
+  );
+
+  const handleChangeLanguage = useCallback(
+    async (nextLanguage: AppLanguage) => {
+      if (isLanguageUpdating || nextLanguage === language) {
+        return;
+      }
+
+      try {
+        setIsLanguageUpdating(true);
+        setErrorMessage(null);
+        await setLanguage(nextLanguage);
+        setSuccessMessage(
+          nextLanguage === 'vi'
+            ? 'Đã chuyển ngôn ngữ sang Tiếng Việt (cục bộ).'
+            : 'Language changed to English (local only).'
+        );
+      } catch (error) {
+        setErrorMessage(extractErrorMessage(error, 'Không thể cập nhật ngôn ngữ lúc này.'));
+      } finally {
+        setIsLanguageUpdating(false);
+      }
+    },
+    [isLanguageUpdating, language, setLanguage]
+  );
+
+  const openLanguagePicker = useCallback(() => {
+    Alert.alert('Ngôn ngữ (cục bộ)', 'Chọn ngôn ngữ hiển thị cho thiết bị này.', [
+      {
+        text: 'Tiếng Việt',
+        onPress: () => {
+          void handleChangeLanguage('vi');
+        },
+      },
+      {
+        text: 'English',
+        onPress: () => {
+          void handleChangeLanguage('en');
+        },
+      },
+      { text: 'Huỷ', style: 'cancel' },
+    ]);
+  }, [handleChangeLanguage]);
 
   const handleToggleActivityStatus = useCallback(
     async (show: boolean) => {
@@ -425,15 +437,32 @@ export default function SettingsScreen() {
           {renderSettingRow({
             icon: 'language-outline',
             label: 'Ngôn ngữ',
-            value: `${getOptionLabel(localSettings.language, LANGUAGE_OPTIONS)} (Cục bộ)`,
-            onPress: showLocalOnlyInfo,
+            value: `${getOptionLabel(language, LANGUAGE_OPTIONS)} (Cục bộ)`,
+            onPress: openLanguagePicker,
+            disabled: isLanguageUpdating,
           })}
 
           {renderSettingRow({
             icon: 'moon-outline',
             label: 'Dark mode',
-            value: `${localSettings.theme === 'dark' ? 'Tối' : 'Sáng'} (Cục bộ)`,
-            onPress: showLocalOnlyInfo,
+            value: `${theme === 'dark' ? 'Tối' : 'Sáng'} (Cục bộ)`,
+            onPress: () => {
+              void handleToggleTheme(theme !== 'dark');
+            },
+            rightNode: (
+              <Switch
+                value={theme === 'dark'}
+                onValueChange={(nextValue) => {
+                  void handleToggleTheme(nextValue);
+                }}
+                disabled={isThemeUpdating}
+                trackColor={{ false: isDark ? '#334155' : '#cbd5e1', true: '#93c5fd' }}
+                thumbColor={theme === 'dark' ? '#1e7bfd' : '#f8fafc'}
+                ios_backgroundColor={isDark ? '#334155' : '#cbd5e1'}
+              />
+            ),
+            hideChevron: true,
+            disabled: isThemeUpdating,
             noBorder: true,
           })}
         </View>
