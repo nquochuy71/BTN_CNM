@@ -3,6 +3,7 @@ import { Tabs, usePathname, useRouter } from 'expo-router';
 import React, { useEffect, useRef } from 'react';
 import { Animated, StyleSheet, TouchableOpacity, useColorScheme, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useI18n } from '@/src/i18n/useI18n';
 
 interface TabButtonProps {
   tab: any;
@@ -67,6 +68,7 @@ interface TabBarProps {
 }
 
 function CustomTabBar({ state, descriptors, navigation, colorScheme }: TabBarProps) {
+  const { t } = useI18n();
   const isDark = colorScheme === 'dark';
   const insets = useSafeAreaInsets();
   const bottomInset = Math.max(insets.bottom, 12);
@@ -81,28 +83,28 @@ function CustomTabBar({ state, descriptors, navigation, colorScheme }: TabBarPro
       icon: 'message-text', 
       iconOutline: 'message-text-outline',
       IconComponent: MaterialCommunityIcons,
-      label: 'Tin nhắn' 
+      label: t('tabs.messages') 
     },
     { 
       name: 'contacts', 
       icon: 'account-group', 
       iconOutline: 'account-group-outline',
       IconComponent: MaterialCommunityIcons,
-      label: 'Danh bạ' 
+      label: t('tabs.contacts') 
     },
     { 
       name: 'feed', 
       icon: 'compass', 
       iconOutline: 'compass-outline',
       IconComponent: MaterialCommunityIcons,
-      label: 'Khám phá' 
+      label: t('tabs.feed') 
     },
     { 
       name: 'profile', 
       icon: 'account-circle', 
       iconOutline: 'account-circle-outline',
       IconComponent: MaterialCommunityIcons,
-      label: 'Cá nhân' 
+      label: t('tabs.profile') 
     },
   ];
 
@@ -175,6 +177,7 @@ import { useNotificationStore } from '../../src/store/useNotificationStore';
 import { unreadCountCache } from '../../src/utils/unreadCountCache';
 
 export default function TabsLayout() {
+  const { t } = useI18n();
   const colorScheme = useColorScheme();
   const router = useRouter();
   const pathname = usePathname();
@@ -343,11 +346,11 @@ export default function TabsLayout() {
         headerShown: false,
       }}
     >
-      <Tabs.Screen name="messages" options={{ title: 'Tin nhắn' }} />
-      <Tabs.Screen name="contacts" options={{ title: 'Danh bạ' }} />
-      <Tabs.Screen name="feed" options={{ title: 'Khám phá' }} />
+      <Tabs.Screen name="messages" options={{ title: t('tabs.messages') }} />
+      <Tabs.Screen name="contacts" options={{ title: t('tabs.contacts') }} />
+      <Tabs.Screen name="feed" options={{ title: t('tabs.feed') }} />
       <Tabs.Screen name="post" options={{ href: null }} />
-      <Tabs.Screen name="profile" options={{ title: 'Cá nhân' }} />
+      <Tabs.Screen name="profile" options={{ title: t('tabs.profile') }} />
     </Tabs>
   );
 }

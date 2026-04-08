@@ -19,8 +19,10 @@ import { validateSignUpForm, SignUpFormErrors } from '../../src/utils/validation
 import PasswordStrengthIndicator from '../../src/components/auth/PasswordStrengthIndicator';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import authService from '../../src/services/authService';
+import { useI18n } from '../../src/i18n/useI18n';
 
 export default function SignUpScreen() {
+  const { t } = useI18n();
   const [lastName, setLastName] = useState('');
   const [firstName, setFirstName] = useState('');
   const [phone, setPhone] = useState('');
@@ -132,8 +134,8 @@ export default function SignUpScreen() {
       });
 
       Alert.alert(
-        'Đăng ký thành công',
-        'Vui lòng nhập OTP để xác thực email trước khi sử dụng tài khoản.',
+        t('auth.signup.successTitle'),
+        t('auth.signup.successMessage'),
       );
       router.push({
         pathname: '/(auth)/verify-otp',
@@ -144,7 +146,7 @@ export default function SignUpScreen() {
       });
     } catch (e: any) {
       const serverMessage =
-        e?.response?.data?.message || e?.message || 'Đăng ký thất bại. Vui lòng thử lại.';
+        e?.response?.data?.message || e?.message || t('auth.signup.fallbackError');
       setError(serverMessage);
 
       // If server error mentions duplicated phone/email, highlight related fields
@@ -153,14 +155,14 @@ export default function SignUpScreen() {
       if (lowerMsg.includes('số điện thoại') || lowerMsg.includes('phone')) {
         setFieldErrors((prev) => ({
           ...prev,
-          phone: 'Số điện thoại đã được sử dụng',
+          phone: t('auth.signup.phoneExists'),
         }));
         setTouched((prev) => ({ ...prev, phone: true }));
       }
       if (lowerMsg.includes('email')) {
         setFieldErrors((prev) => ({
           ...prev,
-          email: 'Email đã được sử dụng',
+          email: t('auth.signup.emailExists'),
         }));
         setTouched((prev) => ({ ...prev, email: true }));
       }
@@ -200,12 +202,12 @@ export default function SignUpScreen() {
                   color="#000"
                 />
               </TouchableOpacity>
-              <Text style={styles.headerTitle}>Tạo tài khoản</Text>
+              <Text style={styles.headerTitle}>{t('auth.signup.header')}</Text>
               <View style={{ width: 24 }} />
             </View>
 
             {/* Subtitle */}
-            <Text style={styles.subtitle}>Điền thông tin để bắt đầu</Text>
+            <Text style={styles.subtitle}>{t('auth.signup.subtitle')}</Text>
 
             {/* Server Error Banner */}
             {error && (
@@ -222,7 +224,7 @@ export default function SignUpScreen() {
 
             {/* Last Name Input */}
             <View style={styles.inputWrapper}>
-              <Text style={styles.label}>Họ</Text>
+              <Text style={styles.label}>{t('auth.signup.lastName')}</Text>
               <View style={styles.inputContainer}>
                 <Ionicons
                   name="person-outline"
@@ -232,7 +234,7 @@ export default function SignUpScreen() {
                 />
                 <TextInput
                   style={styles.input}
-                  placeholder="Nhập họ của bạn"
+                  placeholder={t('auth.signup.lastNamePlaceholder')}
                   placeholderTextColor="#999"
                   value={lastName}
                   onChangeText={(text) =>
@@ -255,7 +257,7 @@ export default function SignUpScreen() {
 
             {/* First Name Input */}
             <View style={styles.inputWrapper}>
-              <Text style={styles.label}>Tên</Text>
+              <Text style={styles.label}>{t('auth.signup.firstName')}</Text>
               <View style={styles.inputContainer}>
                 <Ionicons
                   name="person-outline"
@@ -266,7 +268,7 @@ export default function SignUpScreen() {
                 <TextInput
                   ref={firstNameInputRef}
                   style={styles.input}
-                  placeholder="Nhập tên của bạn"
+                  placeholder={t('auth.signup.firstNamePlaceholder')}
                   placeholderTextColor="#999"
                   value={firstName}
                   onChangeText={(text) =>
@@ -289,7 +291,7 @@ export default function SignUpScreen() {
 
             {/* Phone Input */}
             <View style={styles.inputWrapper}>
-              <Text style={styles.label}>Số điện thoại</Text>
+              <Text style={styles.label}>{t('auth.signup.phone')}</Text>
               <View style={styles.inputContainer}>
                 <Ionicons
                   name="call-outline"
@@ -300,7 +302,7 @@ export default function SignUpScreen() {
                 <TextInput
                   ref={phoneInputRef}
                   style={styles.input}
-                  placeholder="Nhập số điện thoại"
+                  placeholder={t('auth.signup.phonePlaceholder')}
                   placeholderTextColor="#999"
                   value={phone}
                   onChangeText={(text) =>
@@ -324,7 +326,7 @@ export default function SignUpScreen() {
 
             {/* Email Input */}
             <View style={styles.inputWrapper}>
-              <Text style={styles.label}>Email</Text>
+              <Text style={styles.label}>{t('auth.signup.email')}</Text>
               <View style={styles.inputContainer}>
                 <Ionicons
                   name="mail-outline"
@@ -335,7 +337,7 @@ export default function SignUpScreen() {
                 <TextInput
                   ref={emailInputRef}
                   style={styles.input}
-                  placeholder="Nhập email"
+                  placeholder={t('auth.signup.emailPlaceholder')}
                   placeholderTextColor="#999"
                   value={email}
                   onChangeText={(text) =>
@@ -361,7 +363,7 @@ export default function SignUpScreen() {
 
             {/* Password Input */}
             <View style={styles.inputWrapper}>
-              <Text style={styles.label}>Mật khẩu</Text>
+              <Text style={styles.label}>{t('auth.signup.password')}</Text>
               <View style={styles.inputContainer}>
                 <Ionicons
                   name="lock-closed-outline"
@@ -372,7 +374,7 @@ export default function SignUpScreen() {
                 <TextInput
                   ref={passwordInputRef}
                   style={styles.input}
-                  placeholder="Tối thiểu 6 ký tự"
+                  placeholder={t('auth.signup.passwordPlaceholder')}
                   placeholderTextColor="#999"
                   value={password}
                   onChangeText={(text) =>
@@ -413,7 +415,7 @@ export default function SignUpScreen() {
 
             {/* Confirm Password Input */}
             <View style={styles.inputWrapper}>
-              <Text style={styles.label}>Xác nhận mật khẩu</Text>
+              <Text style={styles.label}>{t('auth.signup.confirmPassword')}</Text>
               <View style={styles.inputContainer}>
                 <Ionicons
                   name="lock-closed-outline"
@@ -424,7 +426,7 @@ export default function SignUpScreen() {
                 <TextInput
                   ref={confirmPasswordInputRef}
                   style={styles.input}
-                  placeholder="Nhập lại mật khẩu"
+                  placeholder={t('auth.signup.confirmPasswordPlaceholder')}
                   placeholderTextColor="#999"
                   value={confirmPassword}
                   onChangeText={(text) =>
@@ -471,17 +473,17 @@ export default function SignUpScreen() {
               {isLoading ? (
                 <ActivityIndicator color="#fff" size="small" />
               ) : (
-                <Text style={styles.buttonText}>Đăng ký</Text>
+                <Text style={styles.buttonText}>{t('auth.signup.button')}</Text>
               )}
             </TouchableOpacity>
 
             {/* Login Link */}
             <View style={styles.loginLinkContainer}>
               <Text style={styles.loginLinkText}>
-                Đã có tài khoản?{' '}
+                {t('auth.signup.haveAccount')}{' '}
               </Text>
               <TouchableOpacity onPress={() => router.back()}>
-                <Text style={styles.loginLink}>Đăng nhập ngay</Text>
+                <Text style={styles.loginLink}>{t('auth.signup.loginNow')}</Text>
               </TouchableOpacity>
             </View>
           </ScrollView>
