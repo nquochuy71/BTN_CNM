@@ -181,6 +181,7 @@ export default function SettingsScreen() {
   const [isBackendSettingsLoading, setIsBackendSettingsLoading] = useState(false);
   const [hasBackendSettingsSynced, setHasBackendSettingsSynced] = useState(false);
   const [isActivityStatusUpdating, setIsActivityStatusUpdating] = useState(false);
+  const [isSelfBlockUpdating, setIsSelfBlockUpdating] = useState(false);
 
   const persistLocalSettings = useCallback(async (settings: LocalProfileSettings) => {
     await safeSetItem(LOCAL_SETTINGS_KEY, JSON.stringify(settings));
@@ -287,6 +288,95 @@ export default function SettingsScreen() {
     },
     [isActivityStatusUpdating, isBackendSettingsLoading]
   );
+
+  const handleSelfBlock = useCallback(async () => {
+    if (isSelfBlockUpdating || isBackendSettingsLoading || isLoggingOut) {
+      return;
+    }
+
+    try {
+      setIsSelfBlockUpdating(true);
+      setErrorMessage(null);
+
+      const result = await accountService.selfBlockAccount();
+      const nextExpireAt = result?.selfBlockExpireAt ?? null;
+
+      setBackendSettings((prev) => ({
+        ...prev,
+        isSelfBlocked: true,
+        selfBlockExpireAt: nextExpireAt,
+      }));
+
+      await authService.logout();
+      await logout();
+      router.replace('/(auth)/login');
+    } catch (error) {
+      setErrorMessage(extractErrorMessage(error, 'Không thể tự khóa tài khoản lúc này.'));
+    } finally {
+      setIsSelfBlockUpdating(false);
+    }
+  }, [isBackendSettingsLoading, isLoggingOut, isSelfBlockUpdating, logout, router]);
+
+  const confirmSelfBlock = useCallback(() => {
+    if (isSelfBlockUpdating || isBackendSettingsLoading || isLoggingOut) {
+      return;
+    }
+
+    Alert.alert(
+      'Tạm khóa tài khoản 30 ngày',
+      'Tài khoản sẽ bị tạm khóa trong 30 ngày và bạn sẽ được đăng xuất ngay. Bạn có chắc chắn muốn tiếp tục?',
+      [
+        { text: 'Huỷ', style: 'cancel' },
+        {
+          text: 'Xác nhận khóa',
+          style: 'destructive',
+          onPress: () => {
+            void handleSelfBlock();
+          },
+        },
+      ]
+    );
+  }, [handleSelfBlock, isBackendSettingsLoading, isLoggingOut, isSelfBlockUpdating]);
+
+  const handleUnblockSelf = useCallback(async () => {
+    if (isSelfBlockUpdating || isBackendSettingsLoading || isLoggingOut) {
+      return;
+    }
+
+    try {
+      setIsSelfBlockUpdating(true);
+      setErrorMessage(null);
+
+      await accountService.unblockSelfAccount();
+      setBackendSettings((prev) => ({
+        ...prev,
+        isSelfBlocked: false,
+        selfBlockExpireAt: null,
+      }));
+      setSuccessMessage('Đã mở khóa tài khoản thành công.');
+    } catch (error) {
+      setErrorMessage(extractErrorMessage(error, 'Không thể mở khóa tài khoản lúc này.'));
+    } finally {
+      setIsSelfBlockUpdating(false);
+    }
+  }, [isBackendSettingsLoading, isLoggingOut, isSelfBlockUpdating]);
+
+  const confirmUnblockSelf = useCallback(() => {
+    if (isSelfBlockUpdating || isBackendSettingsLoading || isLoggingOut) {
+      return;
+    }
+
+    Alert.alert('Mở khóa tài khoản', 'Bạn có muốn mở khóa tài khoản sớm không?', [
+      { text: 'Huỷ', style: 'cancel' },
+      {
+        text: 'Mở khóa',
+        style: 'default',
+        onPress: () => {
+          void handleUnblockSelf();
+        },
+      },
+    ]);
+  }, [handleUnblockSelf, isBackendSettingsLoading, isLoggingOut, isSelfBlockUpdating]);
 
   const performLogout = useCallback(async () => {
     try {
@@ -434,7 +524,7 @@ export default function SettingsScreen() {
   const appVersion = '1.0.0';
   const selfBlockStatusText = backendSettings.isSelfBlocked
     ? backendSettings.selfBlockExpireAt
-      ? `Đang khóa đến ${new Date(backendSettings.selfBlockExpireAt).toLocaleDateString('vi-VN')}`
+      ? `Khóa đến ${new Date(backendSettings.selfBlockExpireAt).toLocaleDateString('vi-VN')}`
       : 'Đang tạm khóa'
     : 'Chưa khóa';
 
@@ -561,9 +651,44 @@ export default function SettingsScreen() {
           {renderSettingRow({
             icon: 'warning-outline',
             label: 'Tạm khóa tài khoản 30 ngày',
-            value: isBackendSettingsLoading ? 'Đang đồng bộ...' : selfBlockStatusText,
-            onPress: showComingSoon,
+            value: !backendSettings.isSelfBlocked
+              ? isSelfBlockUpdating
+                ? 'Đang xử lý...'
+                : isBackendSettingsLoading
+                  ? 'Đang đồng bộ...'
+                  : selfBlockStatusText
+              : undefined,
+            onPress: backendSettings.isSelfBlocked ? confirmUnblockSelf : confirmSelfBlock,
             destructive: true,
+            disabled: isBackendSettingsLoading || isSelfBlockUpdating || isLoggingOut,
+            hideChevron: backendSettings.isSelfBlocked,
+            rightNode: backendSettings.isSelfBlocked ? (
+              <View style={styles.selfBlockActionWrap}>
+                <Text
+                  style={[styles.selfBlockInfoText, { color: isDark ? '#94a3b8' : '#5b6675' }]}
+                  numberOfLines={1}
+                >
+                  {isSelfBlockUpdating ? 'Đang xử lý...' : selfBlockStatusText}
+                </Text>
+                <TouchableOpacity
+                  style={[
+                    styles.inlineActionButton,
+                    (isBackendSettingsLoading || isSelfBlockUpdating || isLoggingOut) && styles.buttonDisabled,
+                  ]}
+                  activeOpacity={0.85}
+                  disabled={isBackendSettingsLoading || isSelfBlockUpdating || isLoggingOut}
+                  onPress={() => {
+                    void confirmUnblockSelf();
+                  }}
+                >
+                  {isSelfBlockUpdating ? (
+                    <ActivityIndicator size="small" color="#ffffff" />
+                  ) : (
+                    <Text style={styles.inlineActionButtonText}>Mở khóa sớm</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            ) : undefined,
             noBorder: true,
           })}
         </View>
@@ -719,7 +844,7 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   settingRight: {
-    maxWidth: '45%',
+    maxWidth: '56%',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -728,6 +853,28 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     textAlign: 'right',
+  },
+  inlineActionButton: {
+    minHeight: 28,
+    borderRadius: 8,
+    backgroundColor: '#1e7bfd',
+    paddingHorizontal: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  inlineActionButtonText: {
+    color: '#ffffff',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  selfBlockActionWrap: {
+    maxWidth: 180,
+    alignItems: 'flex-end',
+    gap: 6,
+  },
+  selfBlockInfoText: {
+    fontSize: 11,
+    fontWeight: '600',
   },
   logoutButton: {
     marginTop: 22,
