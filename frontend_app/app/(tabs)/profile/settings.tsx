@@ -18,6 +18,7 @@ import {
 import * as SecureStore from 'expo-secure-store';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import authService from '@/src/services/authService';
+import { accountService, type AccountSettings } from '@/src/services/accountService';
 import { useAuthStore } from '@/src/store/useAuthStore';
 
 type ProfileVisibility = 'PUBLIC' | 'FRIENDS' | 'PRIVATE';
@@ -33,6 +34,11 @@ type LocalProfileSettings = {
   friendRequestPermission: FriendRequestPermission;
   messagePermission: MessagePermission;
 };
+
+type BackendSettingsState = Pick<
+  AccountSettings,
+  'showActivityStatus' | 'isSelfBlocked' | 'selfBlockExpireAt'
+>;
 
 type SelectionTarget =
   | 'language'
@@ -167,6 +173,14 @@ export default function SettingsScreen() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [selectionTarget, setSelectionTarget] = useState<SelectionTarget>(null);
+  const [backendSettings, setBackendSettings] = useState<BackendSettingsState>({
+    showActivityStatus: true,
+    isSelfBlocked: false,
+    selfBlockExpireAt: null,
+  });
+  const [isBackendSettingsLoading, setIsBackendSettingsLoading] = useState(false);
+  const [hasBackendSettingsSynced, setHasBackendSettingsSynced] = useState(false);
+  const [isActivityStatusUpdating, setIsActivityStatusUpdating] = useState(false);
 
   const persistLocalSettings = useCallback(async (settings: LocalProfileSettings) => {
     await safeSetItem(LOCAL_SETTINGS_KEY, JSON.stringify(settings));
@@ -192,11 +206,13 @@ export default function SettingsScreen() {
   const loadSettings = useCallback(async () => {
     try {
       setIsInitializing(true);
+      setIsBackendSettingsLoading(true);
       setErrorMessage(null);
 
-      const [storedSettingsRaw, storedTheme] = await Promise.all([
+      const [storedSettingsRaw, storedTheme, backendRaw] = await Promise.all([
         safeGetItem(LOCAL_SETTINGS_KEY),
         safeGetItem(THEME_PREFERENCE_KEY),
+        accountService.getSettings(),
       ]);
 
       const mergedSettings = sanitizeLocalSettings(
@@ -206,12 +222,20 @@ export default function SettingsScreen() {
 
       setLocalSettings(mergedSettings);
 
+      setBackendSettings({
+        showActivityStatus: backendRaw?.showActivityStatus ?? true,
+        isSelfBlocked: backendRaw?.isSelfBlocked ?? false,
+        selfBlockExpireAt: backendRaw?.selfBlockExpireAt ?? null,
+      });
+      setHasBackendSettingsSynced(true);
+
       if (storedTheme === 'light' || storedTheme === 'dark') {
         Appearance.setColorScheme(storedTheme);
       }
     } catch (error) {
       setErrorMessage(extractErrorMessage(error, 'Không thể tải cài đặt.'));
     } finally {
+      setIsBackendSettingsLoading(false);
       setIsInitializing(false);
     }
   }, [defaultTheme]);
@@ -232,6 +256,37 @@ export default function SettingsScreen() {
   const showComingSoon = useCallback(() => {
     Alert.alert('Sắp triển khai', COMING_SOON_MESSAGE);
   }, []);
+
+  const handleToggleActivityStatus = useCallback(
+    async (show: boolean) => {
+      if (isBackendSettingsLoading || isActivityStatusUpdating) {
+        return;
+      }
+
+      try {
+        setIsActivityStatusUpdating(true);
+        setErrorMessage(null);
+
+        const updated = await accountService.toggleActivityStatus(show);
+        const resolvedShow = updated?.showActivityStatus ?? show;
+
+        setBackendSettings((prev) => ({
+          ...prev,
+          showActivityStatus: resolvedShow,
+        }));
+        setSuccessMessage(
+          resolvedShow
+            ? 'Đã bật hiển thị trạng thái hoạt động.'
+            : 'Đã tắt hiển thị trạng thái hoạt động.'
+        );
+      } catch (error) {
+        setErrorMessage(extractErrorMessage(error, 'Không thể cập nhật trạng thái hoạt động.'));
+      } finally {
+        setIsActivityStatusUpdating(false);
+      }
+    },
+    [isActivityStatusUpdating, isBackendSettingsLoading]
+  );
 
   const performLogout = useCallback(async () => {
     try {
@@ -377,6 +432,11 @@ export default function SettingsScreen() {
   }
 
   const appVersion = '1.0.0';
+  const selfBlockStatusText = backendSettings.isSelfBlocked
+    ? backendSettings.selfBlockExpireAt
+      ? `Đang khóa đến ${new Date(backendSettings.selfBlockExpireAt).toLocaleDateString('vi-VN')}`
+      : 'Đang tạm khóa'
+    : 'Chưa khóa';
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#070d15' : '#f3f7fc' }]}>
@@ -475,8 +535,23 @@ export default function SettingsScreen() {
           {renderSettingRow({
             icon: 'radio-outline',
             label: 'Hiển thị trạng thái hoạt động',
-            value: 'Sắp triển khai',
-            onPress: showComingSoon,
+            onPress: () => {
+              void handleToggleActivityStatus(!backendSettings.showActivityStatus);
+            },
+            disabled: isBackendSettingsLoading || isActivityStatusUpdating,
+            hideChevron: true,
+            rightNode: (
+              <Switch
+                value={backendSettings.showActivityStatus}
+                onValueChange={(nextValue) => {
+                  void handleToggleActivityStatus(nextValue);
+                }}
+                disabled={isBackendSettingsLoading || isActivityStatusUpdating}
+                trackColor={{ false: isDark ? '#334155' : '#cbd5e1', true: '#93c5fd' }}
+                thumbColor={backendSettings.showActivityStatus ? '#1e7bfd' : '#f8fafc'}
+                ios_backgroundColor={isDark ? '#334155' : '#cbd5e1'}
+              />
+            ),
             noBorder: true,
           })}
         </View>
@@ -486,6 +561,7 @@ export default function SettingsScreen() {
           {renderSettingRow({
             icon: 'warning-outline',
             label: 'Tạm khóa tài khoản 30 ngày',
+            value: isBackendSettingsLoading ? 'Đang đồng bộ...' : selfBlockStatusText,
             onPress: showComingSoon,
             destructive: true,
             noBorder: true,
@@ -509,6 +585,9 @@ export default function SettingsScreen() {
         </TouchableOpacity>
 
         <Text style={[styles.footerText, { color: isDark ? '#64748b' : '#94a3b8' }]}>UID: {user?._id || 'N/A'}</Text>
+        <Text style={[styles.footerText, { color: isDark ? '#64748b' : '#94a3b8' }]}>
+          Backend settings: {hasBackendSettingsSynced ? 'Đã đồng bộ' : 'Chưa đồng bộ'}
+        </Text>
         <Text style={[styles.footerText, { color: isDark ? '#64748b' : '#94a3b8' }]}>Phiên bản ứng dụng: {appVersion}</Text>
       </ScrollView>
 
