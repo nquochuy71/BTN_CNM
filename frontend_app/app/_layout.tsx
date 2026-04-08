@@ -3,14 +3,25 @@ import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native
 import { Stack, useRouter, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useColorScheme } from 'react-native';
+import { AppAlertProvider } from '../src/contexts/AppAlertContext';
+import { AppPreferencesProvider, useAppPreferences } from '../src/contexts/AppPreferencesContext';
 import { useAuthStore } from '../src/store/useAuthStore';
 
 // Prevent splash screen from auto-hiding
 SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
-  const colorScheme = useColorScheme();
+  return (
+    <AppPreferencesProvider>
+      <AppAlertProvider>
+        <RootLayoutContent />
+      </AppAlertProvider>
+    </AppPreferencesProvider>
+  );
+}
+
+function RootLayoutContent() {
+  const { theme, isReady: isPreferencesReady } = useAppPreferences();
   const { isAuthenticated, isLoading, loadUser } = useAuthStore();
   const segments = useSegments();
   const router = useRouter();
@@ -22,10 +33,10 @@ export default function RootLayout() {
 
   // Hide splash screen when loading completes
   useEffect(() => {
-    if (!isLoading) {
+    if (!isLoading && isPreferencesReady) {
       SplashScreen.hideAsync().catch(() => {});
     }
-  }, [isLoading]);
+  }, [isLoading, isPreferencesReady]);
 
   // Handle authentication-based routing
   useEffect(() => {
@@ -42,17 +53,17 @@ export default function RootLayout() {
     }
   }, [isAuthenticated, segments, isLoading, router]);
 
-  if (isLoading) {
+  if (isLoading || !isPreferencesReady) {
     return null;
   }
 
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+    <ThemeProvider value={theme === 'dark' ? DarkTheme : DefaultTheme}>
       <Stack
         screenOptions={{
           headerShown: false,
           cardStyle: {
-            backgroundColor: colorScheme === 'dark' ? '#000' : '#fff',
+            backgroundColor: theme === 'dark' ? '#000' : '#fff',
           },
         }}
       >
@@ -86,7 +97,7 @@ export default function RootLayout() {
       </Stack>
 
       <StatusBar
-        barStyle={colorScheme === 'dark' ? 'light-content' : 'dark-content'}
+        barStyle={theme === 'dark' ? 'light-content' : 'dark-content'}
       />
     </ThemeProvider>
   );

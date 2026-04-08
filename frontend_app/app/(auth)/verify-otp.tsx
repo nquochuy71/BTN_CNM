@@ -3,7 +3,6 @@ import {
   View,
   Text,
   StyleSheet,
-  Alert,
   TouchableOpacity,
   TextInput,
   KeyboardAvoidingView,
@@ -13,10 +12,14 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import authService from '../../src/services/authService';
+import { useAppAlert } from '../../src/hooks/useAppAlert';
+import { useI18n } from '../../src/i18n/useI18n';
 
 type OtpMode = 'verify-email' | 'forgot-password';
 
 export default function VerifyOTPScreen() {
+  const { t } = useI18n();
+  const { showAlert } = useAppAlert();
   const router = useRouter();
   const params = useLocalSearchParams();
   const emailParam = Array.isArray(params.email) ? params.email[0] : params.email;
@@ -60,7 +63,7 @@ export default function VerifyOTPScreen() {
 
   const handleResend = async () => {
     if (!email) {
-      setError('Thiếu email để gửi lại OTP. Vui lòng quay lại bước trước.');
+      setError(t('auth.verifyOtp.missingEmailResend'));
       return;
     }
 
@@ -74,12 +77,16 @@ export default function VerifyOTPScreen() {
         await authService.sendVerifyEmailOtp(email);
       }
 
-      Alert.alert('Đã gửi lại OTP', 'Vui lòng kiểm tra hộp thư của bạn.');
+      showAlert({
+        title: t('auth.verifyOtp.resendTitle'),
+        message: t('auth.verifyOtp.resendMessage'),
+        type: 'success',
+      });
     } catch (e: any) {
       setError(
         e?.response?.data?.message ||
           e?.message ||
-          'Không thể gửi lại OTP. Vui lòng thử lại.'
+          t('auth.verifyOtp.resendFallbackError')
       );
     } finally {
       setIsLoading(false);
@@ -88,12 +95,12 @@ export default function VerifyOTPScreen() {
 
   const handleVerifyOtp = async () => {
     if (!email) {
-      setError('Thiếu email xác thực. Vui lòng quay lại bước trước.');
+      setError(t('auth.verifyOtp.missingEmailVerify'));
       return;
     }
 
     if (otpCode.length !== 6) {
-      setError('Vui lòng nhập đủ 6 chữ số OTP');
+      setError(t('auth.verifyOtp.invalidOtpLength'));
       return;
     }
 
@@ -104,18 +111,26 @@ export default function VerifyOTPScreen() {
       if (isForgotMode) {
         await authService.verifyForgotPasswordOtp(email, otpCode);
         setIsOtpVerified(true);
-        Alert.alert('OTP hợp lệ', 'Bây giờ bạn có thể đặt mật khẩu mới.');
+        showAlert({
+          title: t('auth.verifyOtp.otpValidTitle'),
+          message: t('auth.verifyOtp.otpValidMessage'),
+          type: 'success',
+        });
         return;
       }
 
       await authService.verifyEmailOtp(email, otpCode);
-      Alert.alert('Xác thực thành công', 'Email đã được xác thực. Bạn có thể đăng nhập ngay.');
+      showAlert({
+        title: t('auth.verifyOtp.verifySuccessTitle'),
+        message: t('auth.verifyOtp.verifySuccessMessage'),
+        type: 'success',
+      });
       router.replace('/(auth)/login');
     } catch (e: any) {
       setError(
         e?.response?.data?.message ||
           e?.message ||
-          'Xác thực OTP thất bại. Vui lòng thử lại.'
+          t('auth.verifyOtp.verifyFallbackError')
       );
     } finally {
       setIsLoading(false);
@@ -124,22 +139,22 @@ export default function VerifyOTPScreen() {
 
   const handleResetPassword = async () => {
     if (!email) {
-      setError('Thiếu email để đặt lại mật khẩu.');
+      setError(t('auth.verifyOtp.missingEmailReset'));
       return;
     }
 
     if (otpCode.length !== 6) {
-      setError('OTP không hợp lệ, vui lòng nhập lại.');
+      setError(t('auth.verifyOtp.invalidOtp'));
       return;
     }
 
     if (!newPassword || newPassword.length < 6) {
-      setError('Mật khẩu mới cần tối thiểu 6 ký tự.');
+      setError(t('auth.verifyOtp.newPasswordMin'));
       return;
     }
 
     if (newPassword !== confirmPassword) {
-      setError('Xác nhận mật khẩu không khớp.');
+      setError(t('auth.verifyOtp.passwordMismatch'));
       return;
     }
 
@@ -148,13 +163,17 @@ export default function VerifyOTPScreen() {
 
     try {
       await authService.resetPasswordWithOtp(email, otpCode, newPassword, confirmPassword);
-      Alert.alert('Đổi mật khẩu thành công', 'Vui lòng đăng nhập lại bằng mật khẩu mới.');
+      showAlert({
+        title: t('auth.verifyOtp.resetSuccessTitle'),
+        message: t('auth.verifyOtp.resetSuccessMessage'),
+        type: 'success',
+      });
       router.replace('/(auth)/login');
     } catch (e: any) {
       setError(
         e?.response?.data?.message ||
           e?.message ||
-          'Không thể đặt lại mật khẩu. Vui lòng thử lại.'
+          t('auth.verifyOtp.resetFallbackError')
       );
     } finally {
       setIsLoading(false);
@@ -172,7 +191,7 @@ export default function VerifyOTPScreen() {
             <Ionicons name="chevron-back" size={28} color="#0084ff" />
           </TouchableOpacity>
           <Text style={styles.headerTitle}>
-            {isForgotMode ? 'Quên mật khẩu' : 'Xác thực email'}
+            {isForgotMode ? t('auth.verifyOtp.headerForgot') : t('auth.verifyOtp.headerVerifyEmail')}
           </Text>
           <View style={styles.placeholder} />
         </View>
@@ -186,11 +205,11 @@ export default function VerifyOTPScreen() {
           />
 
           <Text style={styles.title}>
-            Nhập mã xác thực
+            {t('auth.verifyOtp.title')}
           </Text>
 
           <Text style={styles.description}>
-            Chúng tôi đã gửi mã xác thực 6 chữ số tới {email}
+            {t('auth.verifyOtp.description', { email })}
           </Text>
 
           <View style={styles.otpContainer}>
@@ -224,7 +243,7 @@ export default function VerifyOTPScreen() {
               disabled={isLoading}
             >
               <Text style={styles.buttonText}>
-                {isLoading ? 'Đang xác thực...' : 'Xác thực email'}
+                {isLoading ? t('auth.verifyOtp.buttonVerifyingEmail') : t('auth.verifyOtp.buttonVerifyEmail')}
               </Text>
             </TouchableOpacity>
           )}
@@ -236,19 +255,19 @@ export default function VerifyOTPScreen() {
               disabled={isLoading}
             >
               <Text style={styles.buttonText}>
-                {isLoading ? 'Đang kiểm tra...' : 'Xác thực OTP'}
+                {isLoading ? t('auth.verifyOtp.buttonCheckingOtp') : t('auth.verifyOtp.buttonVerifyOtp')}
               </Text>
             </TouchableOpacity>
           )}
 
           {isForgotMode && isOtpVerified && (
             <View style={styles.resetSection}>
-              <Text style={styles.resetTitle}>Đặt mật khẩu mới</Text>
+              <Text style={styles.resetTitle}>{t('auth.verifyOtp.resetTitle')}</Text>
 
               <View style={styles.passwordInputContainer}>
                 <TextInput
                   style={styles.passwordInput}
-                  placeholder="Mật khẩu mới (tối thiểu 6 ký tự)"
+                  placeholder={t('auth.verifyOtp.newPasswordPlaceholder')}
                   placeholderTextColor="#999"
                   secureTextEntry={!showNewPassword}
                   value={newPassword}
@@ -272,7 +291,7 @@ export default function VerifyOTPScreen() {
               <View style={styles.passwordInputContainer}>
                 <TextInput
                   style={styles.passwordInput}
-                  placeholder="Xác nhận mật khẩu mới"
+                  placeholder={t('auth.verifyOtp.confirmNewPasswordPlaceholder')}
                   placeholderTextColor="#999"
                   secureTextEntry={!showConfirmPassword}
                   value={confirmPassword}
@@ -299,7 +318,7 @@ export default function VerifyOTPScreen() {
                 disabled={isLoading}
               >
                 <Text style={styles.buttonText}>
-                  {isLoading ? 'Đang cập nhật...' : 'Đặt lại mật khẩu'}
+                  {isLoading ? t('auth.verifyOtp.buttonUpdating') : t('auth.verifyOtp.buttonReset')}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -307,7 +326,7 @@ export default function VerifyOTPScreen() {
 
           <TouchableOpacity onPress={handleResend} disabled={isLoading}>
             <Text style={styles.linkText}>
-              Không nhận được mã? Gửi lại
+              {t('auth.verifyOtp.resendLink')}
             </Text>
           </TouchableOpacity>
         </View>

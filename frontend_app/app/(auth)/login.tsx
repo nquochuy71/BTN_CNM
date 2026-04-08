@@ -14,9 +14,11 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { useI18n } from '../../src/i18n/useI18n';
 import { useAuthStore } from '../../src/store/useAuthStore';
 
 export default function LoginScreen() {
+    const { t } = useI18n();
     const [phone, setPhone] = useState('');
     const [password, setPassword] = useState('');
     const [showPassword, setShowPassword] = useState(false);
@@ -69,8 +71,8 @@ export default function LoginScreen() {
 
                     {/* Title and Subtitle */}
                     <View style={styles.titleSection}>
-                        <Text style={styles.title}>Đăng nhập</Text>
-                        <Text style={styles.subtitle}>Vui lòng nhập thông tin tài khoản của bạn</Text>
+                        <Text style={styles.title}>{t('auth.login.title')}</Text>
+                        <Text style={styles.subtitle}>{t('auth.login.subtitle')}</Text>
                     </View>
 
                     {/* Phone Input */}
@@ -78,7 +80,7 @@ export default function LoginScreen() {
                         <Ionicons name="call-outline" size={20} color="#666" style={styles.inputIcon} />
                         <TextInput
                             style={styles.input}
-                            placeholder="Số điện thoại"
+                            placeholder={t('auth.login.phonePlaceholder')}
                             placeholderTextColor="#999"
                             value={phone}
                             onChangeText={handlePhoneChange}
@@ -102,7 +104,7 @@ export default function LoginScreen() {
                         <TextInput
                             ref={passwordInputRef}
                             style={styles.input}
-                            placeholder="Mật khẩu"
+                            placeholder={t('auth.login.passwordPlaceholder')}
                             placeholderTextColor="#999"
                             value={password}
                             onChangeText={handlePasswordChange}
@@ -128,7 +130,7 @@ export default function LoginScreen() {
                         style={styles.forgotContainer}
                         onPress={() => router.push('/(auth)/forgot-password')}
                     >
-                        <Text style={styles.forgotText}>Quên mật khẩu?</Text>
+                        <Text style={styles.forgotText}>{t('auth.login.forgotPassword')}</Text>
                     </TouchableOpacity>
 
                     {/* Error Message */}
@@ -143,15 +145,15 @@ export default function LoginScreen() {
                         {isLoading ? (
                             <ActivityIndicator color="#fff" size="small" />
                         ) : (
-                            <Text style={styles.buttonText}>Đăng nhập</Text>
+                            <Text style={styles.buttonText}>{t('auth.login.button')}</Text>
                         )}
                     </TouchableOpacity>
 
                     {/* Sign Up Link */}
                     <View style={styles.signupContainer}>
-                        <Text style={styles.signupText}>Chưa có tài khoản? </Text>
+                        <Text style={styles.signupText}>{t('auth.login.noAccount')} </Text>
                         <TouchableOpacity onPress={() => router.push('/(auth)/signup')}>
-                            <Text style={styles.signupLink}>Đăng ký ngay</Text>
+                            <Text style={styles.signupLink}>{t('auth.login.signupNow')}</Text>
                         </TouchableOpacity>
                     </View>
                 </ScrollView>

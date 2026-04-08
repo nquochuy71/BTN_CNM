@@ -11,6 +11,7 @@ import {
   View,
   useColorScheme,
 } from 'react-native';
+import { appAlert } from '@/src/utils/appAlertAdapter';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import authService from '@/src/services/authService';
 
@@ -139,7 +140,7 @@ export default function ChangePasswordScreen() {
       clearForm();
       setSuccessMessage('Đổi mật khẩu thành công.');
 
-      Alert.alert('Thành công', 'Mật khẩu đã được cập nhật. Vui lòng đăng nhập lại.', [
+      appAlert('Thành công', 'Mật khẩu đã được cập nhật. Vui lòng đăng nhập lại.', [
         {
           text: 'OK',
           onPress: () => router.back(),

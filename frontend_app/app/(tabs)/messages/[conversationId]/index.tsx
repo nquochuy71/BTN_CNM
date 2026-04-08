@@ -27,6 +27,7 @@ import {
   useColorScheme,
   View
 } from 'react-native';
+import { appAlert } from '@/src/utils/appAlertAdapter';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 const CHAT_MAX_UPLOAD_FILES = 10;
@@ -208,7 +209,7 @@ export default function ChatDetailScreen() {
       emitConversationDeleted({ conversationId: String(blockedConversationId) });
     }
 
-    Alert.alert('Không thể truy cập', 'Bạn đã rời nhóm hoặc không còn là thành viên của nhóm này.', [
+    appAlert('Không thể truy cập', 'Bạn đã rời nhóm hoặc không còn là thành viên của nhóm này.', [
       {
         text: 'OK',
         onPress: () => {
@@ -221,22 +222,22 @@ export default function ChatDetailScreen() {
 
   const startCall = (callType: 'video' | 'audio') => {
     if (!conversationId) {
-      Alert.alert('Không thể gọi', 'Thiếu conversationId.');
+      appAlert('Không thể gọi', 'Thiếu conversationId.');
       return;
     }
 
     if (!callSocket.isConnected()) {
-      Alert.alert('Không thể gọi', 'Kết nối cuộc gọi chưa sẵn sàng, vui lòng thử lại sau vài giây.');
+      appAlert('Không thể gọi', 'Kết nối cuộc gọi chưa sẵn sàng, vui lòng thử lại sau vài giây.');
       return;
     }
 
     if (conversation?.isGroup) {
-      Alert.alert('Chưa hỗ trợ', 'Hiện chỉ hỗ trợ cuộc gọi 1:1.');
+      appAlert('Chưa hỗ trợ', 'Hiện chỉ hỗ trợ cuộc gọi 1:1.');
       return;
     }
 
     if (!targetUserId) {
-      Alert.alert('Không thể gọi', 'Không tìm thấy người nhận cuộc gọi.');
+      appAlert('Không thể gọi', 'Không tìm thấy người nhận cuộc gọi.');
       return;
     }
 
@@ -393,7 +394,7 @@ export default function ChatDetailScreen() {
 
   const handlePickAndSendMedia = async () => {
     if (!conversationId) {
-      Alert.alert('Không thể gửi file', 'Thiếu thông tin cuộc trò chuyện.');
+      appAlert('Không thể gửi file', 'Thiếu thông tin cuộc trò chuyện.');
       return;
     }
 
@@ -401,7 +402,7 @@ export default function ChatDetailScreen() {
       const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
 
       if (!permission.granted) {
-        Alert.alert('Quyền truy cập', 'Bạn cần cấp quyền thư viện để chọn ảnh/video.');
+        appAlert('Quyền truy cập', 'Bạn cần cấp quyền thư viện để chọn ảnh/video.');
         return;
       }
 
@@ -431,7 +432,7 @@ export default function ChatDetailScreen() {
         }));
 
       if (files.length === 0) {
-        Alert.alert('Không thể gửi file', 'Không đọc được dữ liệu file đã chọn.');
+        appAlert('Không thể gửi file', 'Không đọc được dữ liệu file đã chọn.');
         return;
       }
 
@@ -442,7 +443,7 @@ export default function ChatDetailScreen() {
           : await chatUploadService.uploadMultipleFiles(files);
 
       if (!uploadResults || uploadResults.length === 0) {
-        Alert.alert('Upload thất bại', 'Không nhận được dữ liệu upload từ máy chủ.');
+        appAlert('Upload thất bại', 'Không nhận được dữ liệu upload từ máy chủ.');
         return;
       }
 
@@ -465,7 +466,7 @@ export default function ChatDetailScreen() {
       chatSocket.sendMessage(payload, (res: any) => {
         if (!res?.success) {
           console.error('Failed to send media message:', res?.error || res);
-          Alert.alert('Không thể gửi', 'Gửi tin nhắn media thất bại. Vui lòng thử lại.');
+          appAlert('Không thể gửi', 'Gửi tin nhắn media thất bại. Vui lòng thử lại.');
         }
       });
 
@@ -483,7 +484,7 @@ export default function ChatDetailScreen() {
         response: error?.response?.data,
       });
 
-      Alert.alert(
+      appAlert(
         'Upload thất bại',
         backendMessage || 'Không thể upload ảnh/video. Vui lòng thử lại.'
       );
@@ -528,7 +529,7 @@ export default function ChatDetailScreen() {
       try {
         await Linking.openURL(url);
       } catch {
-        Alert.alert('Không thể mở media', 'Không thể mở tệp media này.');
+        appAlert('Không thể mở media', 'Không thể mở tệp media này.');
       }
     };
 

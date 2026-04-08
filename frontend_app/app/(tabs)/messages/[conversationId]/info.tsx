@@ -19,6 +19,7 @@ import {
   useColorScheme,
   View
 } from 'react-native';
+import { appAlert } from '@/src/utils/appAlertAdapter';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 export default function ChatInfoScreen() {
@@ -54,7 +55,7 @@ export default function ChatInfoScreen() {
 
         if (isGroup && myParticipant && (myParticipant.leftAt || myParticipant.kickedAt)) {
           emitConversationDeleted({ conversationId: String(conversationId) });
-          Alert.alert('Không thể truy cập', 'Bạn đã rời nhóm hoặc không còn là thành viên của nhóm này.', [
+          appAlert('Không thể truy cập', 'Bạn đã rời nhóm hoặc không còn là thành viên của nhóm này.', [
             {
               text: 'OK',
               onPress: () => {
@@ -168,7 +169,7 @@ export default function ChatInfoScreen() {
 
   const handleChangeNickname = () => {
     if (!targetUserId) {
-      Alert.alert('Lỗi', 'Không tìm thấy thông tin người dùng.');
+      appAlert('Lỗi', 'Không tìm thấy thông tin người dùng.');
       return;
     }
     setIsLoading(true);
@@ -180,13 +181,13 @@ export default function ChatInfoScreen() {
       setIsLoading(false);
       setNicknameModalVisible(false);
       if (res && !res.success) {
-        Alert.alert('Lỗi', res.error || 'Cập nhật biệt danh thất bại.');
+        appAlert('Lỗi', res.error || 'Cập nhật biệt danh thất bại.');
       }
     });
   };
 
   const handleDeleteConversation = () => {
-    Alert.alert(
+    appAlert(
       'Xóa lịch sử trò chuyện',
       'Bạn có chắc chắn muốn xóa toàn bộ lịch sử trò chuyện này không? Hành động này không thể hoàn tác.',
       [
@@ -197,7 +198,7 @@ export default function ChatInfoScreen() {
           onPress: () => {
             chatSocket.deleteConversation(conversationId, (res: any) => {
               if (res && !res.success) {
-                Alert.alert('Lỗi', res.error || 'Xóa cuộc trò chuyện thất bại.');
+                appAlert('Lỗi', res.error || 'Xóa cuộc trò chuyện thất bại.');
               } else {
                 // Return to messages list and remove this screen from history
                 router.dismissAll();
@@ -214,14 +215,14 @@ export default function ChatInfoScreen() {
     if (!conversationId) return;
 
     if (isCreator) {
-      Alert.alert(
+      appAlert(
         'Không thể rời nhóm',
         'Bạn đang là trưởng nhóm. Vui lòng chuyển quyền trưởng nhóm cho một thành viên khác trước khi rời nhóm.'
       );
       return;
     }
 
-    Alert.alert(
+    appAlert(
       'Rời nhóm',
       'Bạn có chắc chắn muốn rời nhóm này không?',
       [
@@ -235,7 +236,7 @@ export default function ChatInfoScreen() {
               setIsLeavingGroup(false);
 
               if (res && !res.success) {
-                Alert.alert('Lỗi', res.error || 'Rời nhóm thất bại.');
+                appAlert('Lỗi', res.error || 'Rời nhóm thất bại.');
                 return;
               }
 
