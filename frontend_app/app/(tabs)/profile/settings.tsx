@@ -72,7 +72,10 @@ type SettingRowProps = {
 
 const LOCAL_SETTINGS_KEY = 'profile_settings_local_v1';
 const THEME_PREFERENCE_KEY = 'app_theme_preference_v1';
-const COMING_SOON_MESSAGE = 'Tính năng này đang được hoàn thiện và sẽ sớm cập nhật.';
+const COMING_SOON_MESSAGE =
+  'Tính năng này đang được hoàn thiện. Backend chưa hỗ trợ nên chưa thể đồng bộ.';
+const LOCAL_ONLY_MESSAGE =
+  'Cài đặt này hiện chỉ lưu trên thiết bị này (cục bộ), chưa đồng bộ lên backend.';
 
 const PROFILE_VISIBILITY_OPTIONS: PickerOption<ProfileVisibility>[] = [
   { label: 'Công khai', value: 'PUBLIC' },
@@ -256,6 +259,10 @@ export default function SettingsScreen() {
 
   const showComingSoon = useCallback(() => {
     Alert.alert('Sắp triển khai', COMING_SOON_MESSAGE);
+  }, []);
+
+  const showLocalOnlyInfo = useCallback(() => {
+    Alert.alert('Cài đặt cục bộ', LOCAL_ONLY_MESSAGE);
   }, []);
 
   const handleToggleActivityStatus = useCallback(
@@ -561,51 +568,29 @@ export default function SettingsScreen() {
           </View>
         ) : null}
 
+        <Text style={[styles.scopeHintText, { color: isDark ? '#7e8fa3' : '#64748b' }]}>Mục có nhãn "Cục bộ" chưa đồng bộ backend.</Text>
+
         <Text style={[styles.sectionTitle, { color: isDark ? '#8ca0b5' : '#5b6675' }]}>TÀI KHOẢN & BẢO MẬT</Text>
         <View style={[styles.card, { backgroundColor: isDark ? '#0d1623' : '#ffffff' }]}>
           {renderSettingRow({
             icon: 'key-outline',
             label: 'Thay đổi mật khẩu',
+            value: 'OTP 3 bước',
             onPress: () => router.push('/(tabs)/profile/change-password'),
           })}
 
           {renderSettingRow({
             icon: 'language-outline',
             label: 'Ngôn ngữ',
-            value: getOptionLabel(localSettings.language, LANGUAGE_OPTIONS),
-            onPress: showComingSoon,
+            value: `${getOptionLabel(localSettings.language, LANGUAGE_OPTIONS)} (Cục bộ)`,
+            onPress: showLocalOnlyInfo,
           })}
 
           {renderSettingRow({
             icon: 'moon-outline',
             label: 'Dark mode',
-            value: 'Sắp triển khai',
-            onPress: showComingSoon,
-            noBorder: true,
-          })}
-        </View>
-
-        <Text style={[styles.sectionTitle, { color: isDark ? '#8ca0b5' : '#5b6675' }]}>QUYỀN RIÊNG TƯ</Text>
-        <View style={[styles.card, { backgroundColor: isDark ? '#0d1623' : '#ffffff' }]}>
-          {renderSettingRow({
-            icon: 'eye-outline',
-            label: 'Ai có thể xem trang của bạn',
-            value: getOptionLabel(localSettings.profileVisibility, PROFILE_VISIBILITY_OPTIONS),
-            onPress: showComingSoon,
-          })}
-
-          {renderSettingRow({
-            icon: 'person-add-outline',
-            label: 'Ai có thể gửi lời mời kết bạn',
-            value: getOptionLabel(localSettings.friendRequestPermission, FRIEND_REQUEST_OPTIONS),
-            onPress: showComingSoon,
-          })}
-
-          {renderSettingRow({
-            icon: 'chatbubble-ellipses-outline',
-            label: 'Ai có thể nhắn tin cho bạn',
-            value: getOptionLabel(localSettings.messagePermission, MESSAGE_PERMISSION_OPTIONS),
-            onPress: showComingSoon,
+            value: `${localSettings.theme === 'dark' ? 'Tối' : 'Sáng'} (Cục bộ)`,
+            onPress: showLocalOnlyInfo,
             noBorder: true,
           })}
         </View>
@@ -793,6 +778,12 @@ const styles = StyleSheet.create({
   centerLoaderText: {
     fontSize: 14,
     fontWeight: '500',
+  },
+  scopeHintText: {
+    fontSize: 12,
+    fontWeight: '500',
+    marginBottom: 4,
+    paddingHorizontal: 2,
   },
   banner: {
     borderRadius: 10,
