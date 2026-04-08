@@ -2,6 +2,7 @@ import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { Tabs, usePathname, useRouter } from 'expo-router';
 import React, { useEffect, useRef } from 'react';
 import { Animated, StyleSheet, TouchableOpacity, useColorScheme, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 interface TabButtonProps {
   tab: any;
@@ -67,6 +68,9 @@ interface TabBarProps {
 
 function CustomTabBar({ state, descriptors, navigation, colorScheme }: TabBarProps) {
   const isDark = colorScheme === 'dark';
+  const insets = useSafeAreaInsets();
+  const bottomInset = Math.max(insets.bottom, 12);
+  const tabBarHeight = 64 + bottomInset;
 
   const getRouteIndex = (routeName: string) =>
     state.routes.findIndex((route: any) => route.name === routeName);
@@ -118,6 +122,8 @@ function CustomTabBar({ state, descriptors, navigation, colorScheme }: TabBarPro
         {
           backgroundColor: isDark ? '#1a1a1a' : '#fff',
           borderTopColor: isDark ? '#333' : '#e5e5e5',
+          paddingBottom: bottomInset,
+          height: tabBarHeight,
         },
       ]}
     >
@@ -353,8 +359,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderTopWidth: 0.5,
     paddingTop: 10,
-    paddingBottom: 15,
-    height: 80,
+    minHeight: 64,
   },
   tabButton: {
     flex: 1,
