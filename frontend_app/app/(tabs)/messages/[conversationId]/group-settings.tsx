@@ -15,6 +15,7 @@ import {
     useColorScheme,
     View,
 } from 'react-native';
+import { appAlert } from '@/src/utils/appAlertAdapter';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 export default function GroupSettingsScreen() {
@@ -55,7 +56,7 @@ export default function GroupSettingsScreen() {
       const actual = res?.data ? res.data : res;
       setConversation(actual || null);
     } catch (error: any) {
-      Alert.alert('Lỗi', error?.message || 'Không thể tải cài đặt nhóm.');
+      appAlert('Lỗi', error?.message || 'Không thể tải cài đặt nhóm.');
       setConversation(null);
     } finally {
       setLoading(false);
@@ -70,7 +71,7 @@ export default function GroupSettingsScreen() {
     if (!conversationId) return;
 
     if (!canManageApproval) {
-      Alert.alert('Không có quyền', 'Chỉ trưởng nhóm hoặc phó nhóm mới có thể đổi cài đặt duyệt thành viên.');
+      appAlert('Không có quyền', 'Chỉ trưởng nhóm hoặc phó nhóm mới có thể đổi cài đặt duyệt thành viên.');
       return;
     }
 
@@ -85,7 +86,7 @@ export default function GroupSettingsScreen() {
 
       if (!res || res.success === false) {
         setApprovalEnabled(previousValue);
-        Alert.alert('Lỗi', res?.error || 'Cập nhật cài đặt thất bại.');
+        appAlert('Lỗi', res?.error || 'Cập nhật cài đặt thất bại.');
         return;
       }
 
@@ -107,12 +108,12 @@ export default function GroupSettingsScreen() {
     if (!conversationId) return;
 
     if (!approvalEnabled) {
-      Alert.alert('Duyệt thành viên', 'Nhóm đang tắt duyệt thành viên, không có danh sách chờ duyệt.');
+      appAlert('Duyệt thành viên', 'Nhóm đang tắt duyệt thành viên, không có danh sách chờ duyệt.');
       return;
     }
 
     if (!canManageApproval) {
-      Alert.alert('Không có quyền', 'Chỉ trưởng nhóm hoặc phó nhóm mới có thể duyệt thành viên.');
+      appAlert('Không có quyền', 'Chỉ trưởng nhóm hoặc phó nhóm mới có thể duyệt thành viên.');
       return;
     }
 

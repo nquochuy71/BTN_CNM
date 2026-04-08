@@ -8,6 +8,7 @@ import {
   Image,
   Alert,
 } from 'react-native';
+import { appAlert } from '@/src/utils/appAlertAdapter';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -76,7 +77,7 @@ export default function NotificationsScreen() {
   };
 
   const handleDeleteNotification = (item: PostReactionNotification) => {
-    Alert.alert('Xóa thông báo', 'Bạn có chắc muốn xóa thông báo này?', [
+    appAlert('Xóa thông báo', 'Bạn có chắc muốn xóa thông báo này?', [
       { text: 'Hủy', style: 'cancel' },
       {
         text: 'Xóa',

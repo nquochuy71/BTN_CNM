@@ -9,6 +9,7 @@ import {
   Platform,
   Alert,
 } from 'react-native';
+import { appAlert } from '@/src/utils/appAlertAdapter';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useColorScheme } from 'react-native';
@@ -122,7 +123,7 @@ export default function UserSettingsScreen() {
     : 'Đang tải...';
 
   const handleUnfriend = () => {
-    Alert.alert(
+    appAlert(
       'Xóa bạn',
       `Bạn có chắc chắn muốn xóa ${displayName} khỏi danh sách bạn bè?`,
       [

@@ -14,6 +14,7 @@ import {
   View,
   useColorScheme,
 } from 'react-native';
+import { appAlert } from '@/src/utils/appAlertAdapter';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { relationshipService } from '@/src/services/relationshipService';
 import { useAuthStore } from '@/src/store/useAuthStore';
@@ -114,7 +115,7 @@ export default function BlockedUsersScreen() {
         return;
       }
 
-      Alert.alert('Bỏ chặn người dùng', `Bạn có muốn bỏ chặn ${targetUser.fullName}?`, [
+      appAlert('Bỏ chặn người dùng', `Bạn có muốn bỏ chặn ${targetUser.fullName}?`, [
         { text: 'Huỷ', style: 'cancel' },
         {
           text: 'Bỏ chặn',

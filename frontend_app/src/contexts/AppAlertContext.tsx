@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import AppAlertModal from '@/src/components/alerts/AppAlertModal';
 import { useAppPreferences } from '@/src/contexts/AppPreferencesContext';
 import type { AppAlertAction, AppAlertOptions, AppConfirmOptions } from '@/src/types/appAlert';
+import { setAppAlertHandler } from '@/src/utils/appAlertAdapter';
 
 type AlertQueueItem = {
   id: number;
@@ -47,6 +48,16 @@ export function AppAlertProvider({ children }: { children: React.ReactNode }) {
 
     setQueue((previous) => [...previous, item]);
   }, []);
+
+  useEffect(() => {
+    setAppAlertHandler((options) => {
+      enqueue(options);
+    });
+
+    return () => {
+      setAppAlertHandler(null);
+    };
+  }, [enqueue]);
 
   useEffect(() => {
     if (activeItem || queue.length === 0) {

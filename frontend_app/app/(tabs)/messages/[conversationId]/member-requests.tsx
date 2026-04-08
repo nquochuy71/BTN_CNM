@@ -15,6 +15,7 @@ import {
     useColorScheme,
     View,
 } from 'react-native';
+import { appAlert } from '@/src/utils/appAlertAdapter';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 interface JoinRequest {
@@ -78,7 +79,7 @@ export default function MemberRequestsScreen() {
 
       setRequests(Array.isArray(res.joinRequests) ? res.joinRequests : []);
     } catch (error: any) {
-      Alert.alert('Lỗi', error?.message || 'Không thể tải danh sách chờ duyệt.');
+      appAlert('Lỗi', error?.message || 'Không thể tải danh sách chờ duyệt.');
       setRequests([]);
     } finally {
       setLoading(false);
@@ -100,7 +101,7 @@ export default function MemberRequestsScreen() {
     setProcessingId(null);
 
     if (!res || res.success === false) {
-      Alert.alert('Lỗi', res?.error || 'Duyệt thành viên thất bại.');
+      appAlert('Lỗi', res?.error || 'Duyệt thành viên thất bại.');
       return;
     }
 
@@ -118,7 +119,7 @@ export default function MemberRequestsScreen() {
     setProcessingId(null);
 
     if (!res || res.success === false) {
-      Alert.alert('Lỗi', res?.error || 'Từ chối yêu cầu thất bại.');
+      appAlert('Lỗi', res?.error || 'Từ chối yêu cầu thất bại.');
       return;
     }
 
