@@ -182,6 +182,11 @@ export default function ChatDetailScreen() {
   const displayAvatar = initialAvatar || (isGroupConversation ? conversation?.avatar || 'https://ui-avatars.com/api/?name=Group&background=random' : otherParticipant?.avatar);
   const isOnline = isGroupConversation ? false : (conversation ? otherParticipant?.status === 'ACTIVE' : initialStatus === 'ACTIVE');
   const targetUserId = otherParticipant?._id;
+  const currentUserId = String(user?._id || '');
+  const creatorId = String(conversation?.creator?._id || conversation?.creator || '');
+  const isCreator = Boolean(currentUserId && creatorId && currentUserId === creatorId);
+  const onlyCreatorCanChat = Boolean(isGroupConversation && conversation?.settings?.onlyAdminCanChat);
+  const canCurrentUserCompose = !onlyCreatorCanChat || isCreator;
 
   useEffect(() => {
     if (!isGroupConversation || !displayAvatar) return;
@@ -371,7 +376,42 @@ export default function ChatDetailScreen() {
     };
   }, [conversationId, user?._id]);
 
+  useEffect(() => {
+    const handleSettingsUpdated = (data: any) => {
+      const incomingConversation = data?.conversation;
+      const incomingConversationId = String(incomingConversation?._id || data?.conversationId || '');
+
+      if (!incomingConversationId || incomingConversationId !== String(conversationId || '')) {
+        return;
+      }
+
+      if (incomingConversation) {
+        setConversation(incomingConversation);
+        return;
+      }
+
+      if (data?.settings && typeof data.settings === 'object') {
+        setConversation((prev: any) => ({
+          ...(prev || {}),
+          settings: {
+            ...(prev?.settings || {}),
+            ...data.settings,
+          },
+        }));
+      }
+    };
+
+    chatSocket.onConversationSettingsUpdated(handleSettingsUpdated);
+    return () => {
+      chatSocket.offConversationSettingsUpdated(handleSettingsUpdated);
+    };
+  }, [conversationId]);
+
   const handleSendMessage = () => {
+    if (!canCurrentUserCompose) {
+      return;
+    }
+
     if (messageText.trim() && conversationId) {
       const payload = {
         conversationId,
@@ -393,6 +433,10 @@ export default function ChatDetailScreen() {
   };
 
   const handlePickAndSendMedia = async () => {
+    if (!canCurrentUserCompose) {
+      return;
+    }
+
     if (!conversationId) {
       appAlert('Không thể gửi file', 'Thiếu thông tin cuộc trò chuyện.');
       return;
@@ -494,6 +538,10 @@ export default function ChatDetailScreen() {
   };
 
   const handleInputFocus = () => {
+    if (!canCurrentUserCompose) {
+      return;
+    }
+
     if (conversationId) {
       chatSocket.emitTypingStart(conversationId);
     }
@@ -694,59 +742,76 @@ export default function ChatDetailScreen() {
       )}
 
       {/* Message Input */}
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 20 : 0}
-      >
+      {canCurrentUserCompose ? (
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          keyboardVerticalOffset={Platform.OS === 'ios' ? 20 : 0}
+        >
+          <View
+            style={[
+              styles.inputContainer,
+              {
+                backgroundColor: isDark ? '#1a1a1a' : '#fff',
+                borderTopColor: isDark ? '#333' : '#e5e5e5',
+              },
+            ]}
+          >
+            <TouchableOpacity
+              style={styles.actionButton}
+              onPress={() => {
+                void handlePickAndSendMedia();
+              }}
+              disabled={isUploadingMedia}
+            >
+              {isUploadingMedia ? (
+                <ActivityIndicator size="small" color="#0084ff" />
+              ) : (
+                <Ionicons name="images" size={26} color="#0084ff" />
+              )}
+            </TouchableOpacity>
+
+            <TextInput
+              style={[
+                styles.messageInput,
+                {
+                  backgroundColor: isDark ? '#333' : '#f0f2f5',
+                  color: isDark ? '#fff' : '#000',
+                },
+              ]}
+              placeholder="Nhập tin nhắn..."
+              placeholderTextColor={isDark ? '#888' : '#999'}
+              value={messageText}
+              onChangeText={setMessageText}
+              onFocus={handleInputFocus}
+              onBlur={handleInputBlur}
+              multiline
+            />
+
+            <TouchableOpacity 
+              onPress={handleSendMessage} 
+              style={[styles.sendButton, (!messageText.trim() || isUploadingMedia) && { opacity: 0.5 }]}
+              disabled={!messageText.trim() || isUploadingMedia}
+            >
+              <Ionicons name="send" size={22} color="#0084ff" />
+            </TouchableOpacity>
+          </View>
+        </KeyboardAvoidingView>
+      ) : (
         <View
           style={[
-            styles.inputContainer,
+            styles.lockedInputContainer,
             {
               backgroundColor: isDark ? '#1a1a1a' : '#fff',
               borderTopColor: isDark ? '#333' : '#e5e5e5',
             },
           ]}
         >
-          <TouchableOpacity
-            style={styles.actionButton}
-            onPress={() => {
-              void handlePickAndSendMedia();
-            }}
-            disabled={isUploadingMedia}
-          >
-            {isUploadingMedia ? (
-              <ActivityIndicator size="small" color="#0084ff" />
-            ) : (
-              <Ionicons name="images" size={26} color="#0084ff" />
-            )}
-          </TouchableOpacity>
-
-          <TextInput
-            style={[
-              styles.messageInput,
-              {
-                backgroundColor: isDark ? '#333' : '#f0f2f5',
-                color: isDark ? '#fff' : '#000',
-              },
-            ]}
-            placeholder="Nhập tin nhắn..."
-            placeholderTextColor={isDark ? '#888' : '#999'}
-            value={messageText}
-            onChangeText={setMessageText}
-            onFocus={handleInputFocus}
-            onBlur={handleInputBlur}
-            multiline
-          />
-
-          <TouchableOpacity 
-            onPress={handleSendMessage} 
-            style={[styles.sendButton, (!messageText.trim() || isUploadingMedia) && { opacity: 0.5 }]}
-            disabled={!messageText.trim() || isUploadingMedia}
-          >
-            <Ionicons name="send" size={22} color="#0084ff" />
-          </TouchableOpacity>
+          <Ionicons name="lock-closed" size={16} color={isDark ? '#d1d5db' : '#4b5563'} />
+          <Text style={[styles.lockedInputText, { color: isDark ? '#d1d5db' : '#4b5563' }]}>
+            Nhóm đang bật chế độ chỉ trưởng nhóm được nhắn tin.
+          </Text>
         </View>
-      </KeyboardAvoidingView>
+      )}
 
       <Modal visible={viewerVisible} transparent animationType="fade" onRequestClose={closeImageViewer}>
         <View style={styles.viewerOverlay}>
@@ -835,6 +900,19 @@ const styles = StyleSheet.create({
   },
   videoAttachmentText: { fontSize: 13, flexShrink: 1 },
   inputContainer: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8, paddingVertical: 10, borderTopWidth: 1 },
+  lockedInputContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    borderTopWidth: 1,
+  },
+  lockedInputText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '500',
+  },
   actionButton: { padding: 8 },
   messageInput: { flex: 1, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20, fontSize: 15, maxHeight: 100, marginHorizontal: 4 },
   sendButton: { padding: 8 },
