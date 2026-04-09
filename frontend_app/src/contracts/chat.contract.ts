@@ -37,6 +37,7 @@ export const CHAT_SOCKET_EVENTS = {
     userOffline: 'user:offline',
     conversationRead: 'conversation:read',
     conversationUnreadReset: 'conversation:unread:reset',
+    conversationSettingsUpdated: 'conversation:settings:updated',
     conversationDeleted: 'conversation:deleted',
     conversationNicknameUpdated: 'conversation:nicknameUpdated',
     conversationQuickReactionUpdated: 'conversation:quick-reaction:updated',

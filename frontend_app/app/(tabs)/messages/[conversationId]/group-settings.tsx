@@ -3,20 +3,76 @@ import { chatSocket } from '@/src/socket/chat.socket';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-    ActivityIndicator,
-    Alert,
-    ScrollView,
-    StyleSheet,
-    Switch,
-    Text,
-    TouchableOpacity,
-    useColorScheme,
-    View,
+  ActivityIndicator,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TouchableOpacity,
+  useColorScheme,
+  View,
 } from 'react-native';
 import { appAlert } from '@/src/utils/appAlertAdapter';
 import { SafeAreaView } from 'react-native-safe-area-context';
+
+type GroupSettingsState = {
+  onlyAdminCanChat: boolean;
+  allowMembersToAdd: boolean;
+  allowMembersToChangeName: boolean;
+  allowMembersToPin: boolean;
+  requireApproval: boolean;
+};
+
+type GroupSettingKey = keyof GroupSettingsState;
+
+const DEFAULT_GROUP_SETTINGS: GroupSettingsState = {
+  onlyAdminCanChat: false,
+  allowMembersToAdd: true,
+  allowMembersToChangeName: true,
+  allowMembersToPin: true,
+  requireApproval: false,
+};
+
+const SETTINGS_ROWS: Array<{ key: GroupSettingKey; label: string; subLabel: string }> = [
+  {
+    key: 'onlyAdminCanChat',
+    label: 'Chỉ quản trị viên được nhắn tin',
+    subLabel: 'Khi bật, thành viên thường không gửi được tin nhắn trong nhóm.',
+  },
+  {
+    key: 'allowMembersToAdd',
+    label: 'Cho phép thành viên thêm người',
+    subLabel: 'Khi tắt, chỉ trưởng/phó nhóm mới có thể thêm thành viên.',
+  },
+  {
+    key: 'allowMembersToChangeName',
+    label: 'Cho phép đổi tên và ảnh nhóm',
+    subLabel: 'Khi tắt, chỉ trưởng/phó nhóm mới chỉnh sửa tên hoặc ảnh nhóm.',
+  },
+  {
+    key: 'allowMembersToPin',
+    label: 'Cho phép ghim tin nhắn',
+    subLabel: 'Khi tắt, chỉ trưởng/phó nhóm mới ghim hoặc bỏ ghim.',
+  },
+  {
+    key: 'requireApproval',
+    label: 'Duyệt thành viên trước khi vào nhóm',
+    subLabel: 'Thành viên mới cần được duyệt trước khi tham gia nhóm.',
+  },
+];
+
+function extractSettings(rawConversation: any): GroupSettingsState {
+  const source = rawConversation?.settings || {};
+  return {
+    onlyAdminCanChat: Boolean(source.onlyAdminCanChat),
+    allowMembersToAdd: source.allowMembersToAdd !== false,
+    allowMembersToChangeName: source.allowMembersToChangeName !== false,
+    allowMembersToPin: source.allowMembersToPin !== false,
+    requireApproval: Boolean(source.requireApproval),
+  };
+}
 
 export default function GroupSettingsScreen() {
   const router = useRouter();
@@ -27,25 +83,28 @@ export default function GroupSettingsScreen() {
 
   const [loading, setLoading] = useState(true);
   const [conversation, setConversation] = useState<any>(null);
-  const [highlightAdminMessages, setHighlightAdminMessages] = useState(true);
-  const [showRecentMessagesForNewMembers, setShowRecentMessagesForNewMembers] = useState(true);
-  const [approvalEnabled, setApprovalEnabled] = useState(false);
-  const approvalRequestSeqRef = useRef(0);
+  const [settings, setSettings] = useState<GroupSettingsState>(DEFAULT_GROUP_SETTINGS);
+  const [pendingByKey, setPendingByKey] = useState<Partial<Record<GroupSettingKey, boolean>>>({});
 
   const currentUserId = String(user?._id || '');
   const creatorId = String(conversation?.creator?._id || conversation?.creator || '');
   const me = conversation?.participants?.find(
-    (p: any) => String(p?.user?._id || p?.user || '') === currentUserId
+    (participant: any) => String(participant?.user?._id || participant?.user || '') === currentUserId
   );
+
   const isCreator = Boolean(currentUserId && creatorId && currentUserId === creatorId);
   const isDeputy = Boolean(me?.isAdmin) && !isCreator;
-  const canManageApproval = Boolean(conversation && (isCreator || isDeputy));
-  const requireApproval = Boolean(conversation?.settings?.requireApproval);
-  const joinRequestCount = Array.isArray(conversation?.joinRequests) ? conversation.joinRequests.length : 0;
+  const canManageSettings = Boolean(isCreator || isDeputy);
+  const canManageRequests = canManageSettings;
+  const canManageMembers = canManageSettings || settings.allowMembersToAdd;
 
-  useEffect(() => {
-    setApprovalEnabled(requireApproval);
-  }, [requireApproval, conversation?._id]);
+  const roleLabel = useMemo(() => {
+    if (isCreator) return 'Truong nhom';
+    if (isDeputy) return 'Pho nhom';
+    return 'Thanh vien';
+  }, [isCreator, isDeputy]);
+
+  const joinRequestCount = Array.isArray(conversation?.joinRequests) ? conversation.joinRequests.length : 0;
 
   const fetchConversation = async () => {
     if (!conversationId) return;
@@ -55,9 +114,11 @@ export default function GroupSettingsScreen() {
       const res = await conversationService.getById(String(conversationId));
       const actual = res?.data ? res.data : res;
       setConversation(actual || null);
+      setSettings(extractSettings(actual));
     } catch (error: any) {
-      appAlert('Lỗi', error?.message || 'Không thể tải cài đặt nhóm.');
+      appAlert('Loi', error?.message || 'Khong the tai cai dat nhom.');
       setConversation(null);
+      setSettings(DEFAULT_GROUP_SETTINGS);
     } finally {
       setLoading(false);
     }
@@ -67,57 +128,88 @@ export default function GroupSettingsScreen() {
     fetchConversation();
   }, [conversationId]);
 
-  const handleToggleRequireApproval = (nextValue: boolean) => {
+  useEffect(() => {
+    const handleSettingsUpdated = (data: any) => {
+      const incomingConversation = data?.conversation;
+      const incomingConversationId = String(incomingConversation?._id || data?.conversationId || '');
+
+      if (!incomingConversationId || incomingConversationId !== String(conversationId || '')) {
+        return;
+      }
+
+      if (incomingConversation) {
+        setConversation(incomingConversation);
+        setSettings(extractSettings(incomingConversation));
+      } else if (data?.settings && typeof data.settings === 'object') {
+        setSettings((prev) => ({ ...prev, ...data.settings }));
+      }
+    };
+
+    chatSocket.onConversationSettingsUpdated(handleSettingsUpdated);
+    return () => {
+      chatSocket.offConversationSettingsUpdated(handleSettingsUpdated);
+    };
+  }, [conversationId]);
+
+  const updatePending = (key: GroupSettingKey, value: boolean) => {
+    setPendingByKey((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const handleToggleSetting = (key: GroupSettingKey, nextValue: boolean) => {
     if (!conversationId) return;
 
-    if (!canManageApproval) {
-      appAlert('Không có quyền', 'Chỉ trưởng nhóm hoặc phó nhóm mới có thể đổi cài đặt duyệt thành viên.');
+    if (!canManageSettings) {
+      appAlert('Khong co quyen', 'Chi truong nhom hoac pho nhom moi co the thay doi cai dat nay.');
       return;
     }
 
-    const previousValue = approvalEnabled;
-    setApprovalEnabled(nextValue);
+    const previousValue = settings[key];
+    setSettings((prev) => ({ ...prev, [key]: nextValue }));
+    updatePending(key, true);
 
-    const requestSeq = ++approvalRequestSeqRef.current;
-    chatSocket.updateGroupSettings(String(conversationId), { requireApproval: nextValue }, (res: any) => {
-      if (requestSeq !== approvalRequestSeqRef.current) {
-        return;
-      }
+    chatSocket.updateGroupSettings(String(conversationId), { [key]: nextValue }, (res: any) => {
+      updatePending(key, false);
 
       if (!res || res.success === false) {
-        setApprovalEnabled(previousValue);
-        appAlert('Lỗi', res?.error || 'Cập nhật cài đặt thất bại.');
+        setSettings((prev) => ({ ...prev, [key]: previousValue }));
+        appAlert('Loi', res?.error || 'Cap nhat cai dat that bai.');
         return;
       }
 
-      setConversation((prev: any) => ({
-        ...(prev || {}),
-        ...(res?.conversation || {}),
-        settings: {
-          ...(prev?.settings || {}),
-          ...(res?.conversation?.settings || {}),
-          requireApproval: nextValue,
-        },
-      }));
-
-      setApprovalEnabled(nextValue);
+      if (res?.conversation) {
+        setConversation(res.conversation);
+        setSettings(extractSettings(res.conversation));
+      } else {
+        setSettings((prev) => ({ ...prev, [key]: nextValue }));
+      }
     });
   };
 
   const openMemberRequests = () => {
     if (!conversationId) return;
 
-    if (!approvalEnabled) {
-      appAlert('Duyệt thành viên', 'Nhóm đang tắt duyệt thành viên, không có danh sách chờ duyệt.');
+    if (!settings.requireApproval) {
+      appAlert('Duyet thanh vien', 'Nhom dang tat duyet thanh vien, khong co danh sach cho duyet.');
       return;
     }
 
-    if (!canManageApproval) {
-      appAlert('Không có quyền', 'Chỉ trưởng nhóm hoặc phó nhóm mới có thể duyệt thành viên.');
+    if (!canManageRequests) {
+      appAlert('Khong co quyen', 'Chi truong nhom hoac pho nhom moi co the duyet thanh vien.');
       return;
     }
 
     router.push(`/(tabs)/messages/${conversationId}/member-requests` as any);
+  };
+
+  const openManageMembers = () => {
+    if (!conversationId) return;
+
+    if (!canManageMembers) {
+      appAlert('Khong co quyen', 'Nhom dang tat quyen them thanh vien cho thanh vien thuong.');
+      return;
+    }
+
+    router.push(`/(tabs)/messages/${conversationId}/add-member` as any);
   };
 
   const bgColor = isDark ? '#000' : '#f4f5f7';
@@ -126,24 +218,44 @@ export default function GroupSettingsScreen() {
   const subTextColor = isDark ? '#9aa0a6' : '#89939a';
   const borderColor = isDark ? '#333' : '#e8e8e8';
 
-  const renderRow = (
+  const renderToggleRow = (key: GroupSettingKey, label: string, subLabel: string) => {
+    const isPending = Boolean(pendingByKey[key]);
+    return (
+      <View key={key} style={[styles.row, { backgroundColor: sectionBg, borderBottomColor: borderColor }]}> 
+        <View style={styles.rowTextWrap}>
+          <Text style={[styles.rowLabel, { color: textColor }]}>{label}</Text>
+          <Text style={[styles.rowSubLabel, { color: subTextColor }]}>{subLabel}</Text>
+        </View>
+        {isPending ? (
+          <ActivityIndicator size="small" color="#0084ff" />
+        ) : (
+          <Switch
+            value={settings[key]}
+            onValueChange={(next) => handleToggleSetting(key, next)}
+            disabled={!canManageSettings || isPending}
+          />
+        )}
+      </View>
+    );
+  };
+
+  const renderPressRow = (
     label: string,
-    subLabel?: string,
-    rightElement?: React.ReactNode,
-    isDanger: boolean = false,
+    subLabel: string,
     onPress?: () => void,
+    disabled: boolean = false
   ) => (
     <TouchableOpacity
       activeOpacity={0.75}
       style={[styles.row, { backgroundColor: sectionBg, borderBottomColor: borderColor }]}
-      disabled={!rightElement && !onPress}
       onPress={onPress}
+      disabled={disabled}
     >
       <View style={styles.rowTextWrap}>
-        <Text style={[styles.rowLabel, { color: isDanger ? '#f05f5f' : textColor }]}>{label}</Text>
-        {subLabel ? <Text style={[styles.rowSubLabel, { color: subTextColor }]}>{subLabel}</Text> : null}
+        <Text style={[styles.rowLabel, { color: textColor }]}>{label}</Text>
+        <Text style={[styles.rowSubLabel, { color: subTextColor }]}>{subLabel}</Text>
       </View>
-      {rightElement}
+      <Ionicons name="chevron-forward" size={18} color={subTextColor} />
     </TouchableOpacity>
   );
 
@@ -153,7 +265,7 @@ export default function GroupSettingsScreen() {
         <TouchableOpacity style={styles.headerBackButton} onPress={() => router.back()}>
           <Ionicons name="arrow-back" size={28} color="#fff" />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Cài đặt nhóm</Text>
+        <Text style={styles.headerTitle}>Cai dat nhom</Text>
         <View style={{ width: 44 }} />
       </View>
 
@@ -165,61 +277,52 @@ export default function GroupSettingsScreen() {
         ) : (
           <>
             <View style={styles.sectionTitleWrap}>
-              <Text style={styles.sectionTitle}>Thiết lập tin nhắn</Text>
+              <Text style={styles.sectionTitle}>Vai tro cua ban</Text>
             </View>
-            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
-              {renderRow(
-                'Làm nổi tin nhắn từ trưởng và phó nhóm',
-                undefined,
-                <Switch value={highlightAdminMessages} onValueChange={setHighlightAdminMessages} />,
-              )}
-              {renderRow(
-                'Thành viên mới xem được tin gửi gần đây',
-                undefined,
-                <Switch value={showRecentMessagesForNewMembers} onValueChange={setShowRecentMessagesForNewMembers} />,
-              )}
-              {canManageApproval
-                ? renderRow(
-                    'Duyệt thành viên trước khi vào nhóm',
-                    undefined,
-                    <Switch
-                      value={approvalEnabled}
-                      onValueChange={handleToggleRequireApproval}
-                      disabled={!canManageApproval}
-                    />,
-                  )
-                : null}
+            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}> 
+              <View style={[styles.row, { backgroundColor: sectionBg, borderBottomColor: borderColor }]}> 
+                <View style={styles.rowTextWrap}>
+                  <Text style={[styles.rowLabel, { color: textColor }]}>{roleLabel}</Text>
+                  <Text style={[styles.rowSubLabel, { color: subTextColor }]}> 
+                    {canManageSettings
+                      ? 'Co the thay doi tat ca cai dat nhom.'
+                      : 'Chi co the xem cai dat, khong the thay doi.'}
+                  </Text>
+                </View>
+                <Ionicons
+                  name={canManageSettings ? 'shield-checkmark-outline' : 'person-outline'}
+                  size={18}
+                  color={subTextColor}
+                />
+              </View>
             </View>
 
             <View style={styles.sectionTitleWrap}>
-              <Text style={styles.sectionTitle}>Thành viên</Text>
+              <Text style={styles.sectionTitle}>Thiet lap nhom</Text>
             </View>
-            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
-              {renderRow('Quản lý thành viên')}
-              {canManageApproval
-                ? renderRow(
-                    'Duyệt thành viên',
-                    approvalEnabled ? `Đang bật${joinRequestCount > 0 ? ` (${joinRequestCount} chờ duyệt)` : ''}` : 'Đã tắt',
-                    undefined,
-                    false,
-                    openMemberRequests
-                  )
-                : null}
+            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}> 
+              {SETTINGS_ROWS.map((row) => renderToggleRow(row.key, row.label, row.subLabel))}
             </View>
 
             <View style={styles.sectionTitleWrap}>
-              <Text style={styles.sectionTitle}>Quyền của thành viên</Text>
+              <Text style={styles.sectionTitle}>Thanh vien</Text>
             </View>
-            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
-              {renderRow('Quyền sửa thông tin nhóm', 'Tất cả mọi người')}
-              {renderRow('Quyền tạo ghi chú, nhắc hẹn', 'Tất cả mọi người')}
-              {renderRow('Quyền tạo bình chọn', 'Tất cả mọi người')}
-              {renderRow('Quyền ghim tin nhắn', 'Tất cả mọi người')}
-              {renderRow('Quyền gửi tin nhắn', 'Tất cả mọi người')}
-            </View>
-
-            <View style={[styles.sectionBlock, { backgroundColor: sectionBg, marginTop: 8, marginBottom: 40 }]}>
-              {renderRow('Giải tán nhóm', undefined, undefined, true)}
+            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}> 
+              {renderPressRow(
+                'Quan ly thanh vien',
+                canManageMembers
+                  ? 'Mo man hinh them thanh vien vao nhom.'
+                  : 'Nhom dang tat quyen them thanh vien cho ban.',
+                openManageMembers
+              )}
+              {renderPressRow(
+                'Duyet thanh vien',
+                settings.requireApproval
+                  ? `Dang bat${joinRequestCount > 0 ? ` (${joinRequestCount} cho duyet)` : ''}`
+                  : 'Dang tat',
+                openMemberRequests,
+                !settings.requireApproval
+              )}
             </View>
           </>
         )}
@@ -250,13 +353,14 @@ const styles = StyleSheet.create({
   },
   sectionTitleWrap: {
     paddingHorizontal: 16,
-    paddingTop: 10,
+    paddingTop: 12,
     paddingBottom: 6,
   },
   sectionTitle: {
-    fontSize: 37 / 3,
+    fontSize: 13,
     fontWeight: '700',
     color: '#2f84b7',
+    textTransform: 'uppercase',
   },
   sectionBlock: {
     paddingVertical: 0,

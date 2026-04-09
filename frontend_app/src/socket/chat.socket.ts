@@ -221,6 +221,14 @@ class ChatSocket {
     this.socket?.off(CHAT_SOCKET_EVENTS.listen.conversationNicknameUpdated, callback);
   }
 
+  onConversationSettingsUpdated(callback: (data: any) => void) {
+    this.socket?.on(CHAT_SOCKET_EVENTS.listen.conversationSettingsUpdated, callback);
+  }
+
+  offConversationSettingsUpdated(callback: (data: any) => void) {
+    this.socket?.off(CHAT_SOCKET_EVENTS.listen.conversationSettingsUpdated, callback);
+  }
+
   onQuickReactionUpdated(callback: (data: any) => void) {
     this.onDualEvent(
       CHAT_SOCKET_EVENTS.listen.conversationQuickReactionUpdated,
