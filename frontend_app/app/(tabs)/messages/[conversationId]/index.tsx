@@ -187,6 +187,7 @@ export default function ChatDetailScreen() {
   const isCreator = Boolean(currentUserId && creatorId && currentUserId === creatorId);
   const onlyCreatorCanChat = Boolean(isGroupConversation && conversation?.settings?.onlyAdminCanChat);
   const canCurrentUserCompose = !onlyCreatorCanChat || isCreator;
+  const activeQuickReaction = String(conversation?.quickReaction || '👍');
 
   useEffect(() => {
     if (!isGroupConversation || !displayAvatar) return;
@@ -407,6 +408,27 @@ export default function ChatDetailScreen() {
     };
   }, [conversationId]);
 
+  useEffect(() => {
+    const handleQuickReactionUpdated = (data: any) => {
+      if (String(data?.conversationId || '') !== String(conversationId || '')) {
+        return;
+      }
+
+      const quickReactionEmoji = data?.quickReactionEmoji;
+      if (!quickReactionEmoji) return;
+
+      setConversation((prev: any) => ({
+        ...(prev || {}),
+        quickReaction: quickReactionEmoji,
+      }));
+    };
+
+    chatSocket.onQuickReactionUpdated(handleQuickReactionUpdated);
+    return () => {
+      chatSocket.offQuickReactionUpdated(handleQuickReactionUpdated);
+    };
+  }, [conversationId]);
+
   const handleSendMessage = () => {
     if (!canCurrentUserCompose) {
       return;
@@ -430,6 +452,27 @@ export default function ChatDetailScreen() {
       setMessageText('');
       chatSocket.emitTypingStop(conversationId);
     }
+  };
+
+  const handleSendQuickReaction = () => {
+    if (!canCurrentUserCompose || !conversationId || isUploadingMedia) {
+      return;
+    }
+
+    const payload = {
+      conversationId,
+      content: activeQuickReaction,
+      type: 'TEXT',
+      senderId: user?._id,
+    };
+
+    chatSocket.sendMessage(payload, (res: any) => {
+      if (!res?.success) {
+        console.error('Failed to send quick reaction:', res?.error || res);
+      }
+    });
+
+    chatSocket.emitTypingStop(conversationId);
   };
 
   const handlePickAndSendMedia = async () => {
@@ -787,6 +830,14 @@ export default function ChatDetailScreen() {
               multiline
             />
 
+            <TouchableOpacity
+              onPress={handleSendQuickReaction}
+              style={[styles.quickReactionButton, isUploadingMedia && { opacity: 0.5 }]}
+              disabled={isUploadingMedia}
+            >
+              <Text style={styles.quickReactionButtonText}>{activeQuickReaction}</Text>
+            </TouchableOpacity>
+
             <TouchableOpacity 
               onPress={handleSendMessage} 
               style={[styles.sendButton, (!messageText.trim() || isUploadingMedia) && { opacity: 0.5 }]}
@@ -915,6 +966,14 @@ const styles = StyleSheet.create({
   },
   actionButton: { padding: 8 },
   messageInput: { flex: 1, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20, fontSize: 15, maxHeight: 100, marginHorizontal: 4 },
+  quickReactionButton: {
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+    marginRight: 2,
+  },
+  quickReactionButtonText: {
+    fontSize: 23,
+  },
   sendButton: { padding: 8 },
   centerContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   typingIndicator: { paddingHorizontal: 16, paddingVertical: 4 },
