@@ -128,7 +128,11 @@ const getInitialsFromName = (fullName?: string) => {
 
 export default function OtherProfileScreen() {
   const router = useRouter();
-  const { userId, from } = useLocalSearchParams<{ userId: string | string[]; from?: string | string[] }>();
+  const { userId, from, fromConversationId } = useLocalSearchParams<{
+    userId: string | string[];
+    from?: string | string[];
+    fromConversationId?: string | string[];
+  }>();
   const isProfileFocused = useIsFocused();
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
@@ -179,6 +183,13 @@ export default function OtherProfileScreen() {
     }
     return from || '';
   }, [from]);
+
+  const sourceConversationId = useMemo(() => {
+    if (Array.isArray(fromConversationId)) {
+      return fromConversationId[0] || '';
+    }
+    return fromConversationId || '';
+  }, [fromConversationId]);
 
   const currentUserId = currentUser?._id || '';
   const isSelfProfile = !!targetUserId && (targetUserId === 'me' || targetUserId === currentUserId);
@@ -511,6 +522,11 @@ export default function OtherProfileScreen() {
   const canViewFriendPosts = relationStatus === 'ACCEPTED';
 
   const handleBack = useCallback(() => {
+    if (source === 'member-list' && sourceConversationId) {
+      router.replace(`/(tabs)/messages/${sourceConversationId}/member-list` as any);
+      return;
+    }
+
     if (source === 'feed') {
       router.replace('/(tabs)/feed');
       return;
@@ -523,7 +539,7 @@ export default function OtherProfileScreen() {
     }
 
     router.replace('/(tabs)/feed');
-  }, [router, source]);
+  }, [router, source, sourceConversationId]);
 
   const visiblePosts = useMemo(() => {
     return posts.filter((post) => {
@@ -903,6 +919,7 @@ const styles = StyleSheet.create({
     height: 170,
     borderRadius: 16,
     marginBottom: 0,
+  },
   coverImageFallback: {
     width: '100%',
     height: 190,
@@ -916,7 +933,6 @@ const styles = StyleSheet.create({
     color: '#ffffff',
     fontSize: 13,
     fontWeight: '600',
-  },
   },
   backFloatingButton: {
     position: 'absolute',

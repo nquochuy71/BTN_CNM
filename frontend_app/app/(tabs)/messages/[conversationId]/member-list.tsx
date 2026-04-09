@@ -189,8 +189,12 @@ export default function MemberListScreen() {
     if (!targetUserId) return;
 
     router.push({
-      pathname: '/(tabs)/user/[userId]',
-      params: { userId: targetUserId },
+      pathname: '/(tabs)/profile/[userId]',
+      params: {
+        userId: targetUserId,
+        from: 'member-list',
+        fromConversationId: String(conversationId || ''),
+      },
     } as any);
   };
 
