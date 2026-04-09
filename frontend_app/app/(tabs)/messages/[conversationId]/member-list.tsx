@@ -185,6 +185,15 @@ export default function MemberListScreen() {
   const primaryText = isDark ? '#fff' : '#111';
   const secondaryText = isDark ? '#9aa0a6' : '#6f6f6f';
 
+  const openUserProfile = (targetUserId: string) => {
+    if (!targetUserId) return;
+
+    router.push({
+      pathname: '/(tabs)/user/[userId]',
+      params: { userId: targetUserId },
+    } as any);
+  };
+
   const renderMemberItem = ({ item }: { item: any }) => {
     const userId = String(item?.userId || item?.user?._id || '');
     const firstName = item?.user?.firstName || '';
@@ -205,14 +214,20 @@ export default function MemberListScreen() {
 
     return (
       <View style={[styles.memberRow, { borderBottomColor: cardBorder }]}> 
-        <Image source={{ uri: avatarUri }} style={styles.avatar} />
+        <TouchableOpacity
+          style={styles.memberMainTouchable}
+          activeOpacity={0.72}
+          onPress={() => openUserProfile(userId)}
+        >
+          <Image source={{ uri: avatarUri }} style={styles.avatar} />
 
-        <View style={styles.memberInfo}>
-          <Text style={[styles.memberName, { color: primaryText }]}>{fullName}</Text>
-          <Text style={[styles.memberRole, { color: secondaryText }]}>
-            {roleLabel}{isSelf ? ' • Bạn' : ''}
-          </Text>
-        </View>
+          <View style={styles.memberInfo}>
+            <Text style={[styles.memberName, { color: primaryText }]}>{fullName}</Text>
+            <Text style={[styles.memberRole, { color: secondaryText }]}>
+              {roleLabel}{isSelf ? ' • Bạn' : ''}
+            </Text>
+          </View>
+        </TouchableOpacity>
 
         <View style={styles.memberActions}>
           {isPending ? <ActivityIndicator size="small" color="#0084ff" /> : null}
@@ -301,6 +316,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 12,
     borderBottomWidth: 1,
+  },
+  memberMainTouchable: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   avatar: {
     width: 44,
