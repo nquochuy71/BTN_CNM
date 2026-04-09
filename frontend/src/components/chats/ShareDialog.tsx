@@ -144,18 +144,41 @@ export default function ShareDialog({
                 : shareLink;
 
             const messageType = isGroupLink ? "SHARE_GROUP" : "TEXT";
+            const sentConversationIds: string[] = [];
+            const failedConversationIds: string[] = [];
 
             for (const convId of selected) {
-                socketChat.emit("message", {
-                    conversationId: convId,
-                    senderId: userId,
-                    content,
-                    type: messageType,
+                const ack = await new Promise<{ success?: boolean; error?: string }>((resolve) => {
+                    socketChat.emit(
+                        "message",
+                        {
+                            conversationId: convId,
+                            senderId: userId,
+                            content,
+                            type: messageType,
+                        },
+                        (response?: { success?: boolean; error?: string }) => {
+                            resolve(response || { success: true });
+                        }
+                    );
                 });
+
+                if (ack.success === false) {
+                    failedConversationIds.push(convId);
+                    continue;
+                }
+
+                sentConversationIds.push(convId);
             }
 
-            toast.success(`Đã chia sẻ đến ${selected.size} cuộc trò chuyện`);
-            onClose();
+            if (sentConversationIds.length > 0) {
+                toast.success(`Đã chia sẻ đến ${sentConversationIds.length} cuộc trò chuyện`);
+                onClose();
+            }
+
+            if (failedConversationIds.length > 0) {
+                toast.error(`Không thể chia sẻ đến ${failedConversationIds.length} cuộc trò chuyện`);
+            }
         } catch {
             toast.error("Chia sẻ thất bại");
         } finally {
