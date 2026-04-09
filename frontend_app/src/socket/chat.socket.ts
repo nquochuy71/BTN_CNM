@@ -293,6 +293,14 @@ class ChatSocket {
     this.socket?.off(CHAT_SOCKET_EVENTS.listen.messageRecalled, callback);
   }
 
+  onMessageDeleted(callback: (data: any) => void) {
+    this.socket?.on(CHAT_SOCKET_EVENTS.listen.messageDeleted, callback);
+  }
+
+  offMessageDeleted(callback: (data: any) => void) {
+    this.socket?.off(CHAT_SOCKET_EVENTS.listen.messageDeleted, callback);
+  }
+
   onConversationMemberAdded(callback: (data: any) => void) {
     this.socket?.on(CHAT_SOCKET_EVENTS.listen.conversationMemberAdded, callback);
   }

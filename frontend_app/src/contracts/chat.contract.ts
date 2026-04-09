@@ -29,6 +29,7 @@ export const CHAT_SOCKET_EVENTS = {
     messageNew: 'message:new',
     messageEdited: 'message:edited',
     messageRecalled: 'message:recalled',
+    messageDeleted: 'message:deleted',
     messagePinned: 'message:pinned',
     messageUnpinned: 'message:unpinned',
     typingStart: 'typing:start',

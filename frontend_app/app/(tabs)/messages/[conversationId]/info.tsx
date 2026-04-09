@@ -162,16 +162,46 @@ export default function ChatInfoScreen() {
         }
       };
 
+      const handleMessagePinned = (data: any) => {
+        if (String(data?.conversationId || '') !== String(conversationId || '')) {
+          return;
+        }
+
+        setConversation((prev: any) => ({
+          ...(prev || {}),
+          pinnedMessage: data?.pinnedMessage || null,
+          pinnedBy: data?.pinnedBy,
+          pinnedAt: data?.pinnedAt,
+        }));
+      };
+
+      const handleMessageUnpinned = (data: any) => {
+        if (String(data?.conversationId || '') !== String(conversationId || '')) {
+          return;
+        }
+
+        setConversation((prev: any) => ({
+          ...(prev || {}),
+          pinnedMessage: null,
+          pinnedBy: null,
+          pinnedAt: null,
+        }));
+      };
+
       chatSocket.onConversationNicknameUpdated(handleNicknameUpdate);
       chatSocket.onQuickReactionUpdated(handleQuickReactionUpdated);
       chatSocket.onThemeUpdated(handleThemeUpdated);
       chatSocket.onConversationSettingsUpdated(handleSettingsUpdated);
+      chatSocket.onMessagePinned(handleMessagePinned);
+      chatSocket.onMessageUnpinned(handleMessageUnpinned);
 
       return () => {
          chatSocket.offConversationNicknameUpdated(handleNicknameUpdate);
          chatSocket.offQuickReactionUpdated(handleQuickReactionUpdated);
          chatSocket.offThemeUpdated(handleThemeUpdated);
          chatSocket.offConversationSettingsUpdated(handleSettingsUpdated);
+         chatSocket.offMessagePinned(handleMessagePinned);
+         chatSocket.offMessageUnpinned(handleMessageUnpinned);
       };
     }
   }, [conversationId, router, user?._id]);
