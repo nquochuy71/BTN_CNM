@@ -409,6 +409,72 @@ export default function ChatDetailScreen() {
   }, [conversationId]);
 
   useEffect(() => {
+    const sameConversation = (id: any) => String(id || '') === String(conversationId || '');
+
+    const applyIncomingConversation = (incomingConversation: any) => {
+      if (!incomingConversation) return;
+
+      const incomingConversationId = String(incomingConversation?._id || '');
+      if (!sameConversation(incomingConversationId)) {
+        return;
+      }
+
+      if (!isCurrentUserActiveMember(incomingConversation)) {
+        handleBlockedGroupAccess(incomingConversationId);
+        return;
+      }
+
+      setConversation(incomingConversation);
+    };
+
+    const handleMemberAdded = (data: any) => {
+      applyIncomingConversation(data?.conversation);
+    };
+
+    const handleMemberRemoved = (data: any) => {
+      const removedUserId = String(data?.removedUserId || '');
+      if (removedUserId && removedUserId === String(user?._id || '')) {
+        handleBlockedGroupAccess(String(conversationId || ''));
+        return;
+      }
+
+      applyIncomingConversation(data?.conversation);
+    };
+
+    const handleMemberLeft = (data: any) => {
+      const leftUserId = String(data?.leftUserId || '');
+      if (leftUserId && leftUserId === String(user?._id || '')) {
+        handleBlockedGroupAccess(String(conversationId || ''));
+        return;
+      }
+
+      applyIncomingConversation(data?.conversation);
+    };
+
+    const handleAdminUpdated = (data: any) => {
+      applyIncomingConversation(data);
+    };
+
+    const handleJoinApproved = (data: any) => {
+      applyIncomingConversation(data?.conversation);
+    };
+
+    chatSocket.onConversationMemberAdded(handleMemberAdded);
+    chatSocket.onConversationMemberRemoved(handleMemberRemoved);
+    chatSocket.onConversationMemberLeft(handleMemberLeft);
+    chatSocket.onConversationAdminUpdated(handleAdminUpdated);
+    chatSocket.onGroupJoinApproved(handleJoinApproved);
+
+    return () => {
+      chatSocket.offConversationMemberAdded(handleMemberAdded);
+      chatSocket.offConversationMemberRemoved(handleMemberRemoved);
+      chatSocket.offConversationMemberLeft(handleMemberLeft);
+      chatSocket.offConversationAdminUpdated(handleAdminUpdated);
+      chatSocket.offGroupJoinApproved(handleJoinApproved);
+    };
+  }, [conversationId, user?._id, isCurrentUserActiveMember, handleBlockedGroupAccess]);
+
+  useEffect(() => {
     const handleQuickReactionUpdated = (data: any) => {
       if (String(data?.conversationId || '') !== String(conversationId || '')) {
         return;

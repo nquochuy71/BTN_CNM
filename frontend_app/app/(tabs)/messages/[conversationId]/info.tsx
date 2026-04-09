@@ -695,7 +695,10 @@ export default function ChatInfoScreen() {
                   : 'Chỉ trưởng nhóm/phó nhóm mới được chỉnh sửa thiết lập.',
                 true
               )}
-              {renderOption('people-outline', `Xem thành viên (${memberCount})`, () => {})}
+              {renderOption('people-outline', `Xem thành viên (${memberCount})`, () => {
+                if (!conversationId) return;
+                router.push(`/(tabs)/messages/${conversationId}/member-list` as any);
+              })}
               {renderOption('link-outline', 'Link nhóm', () => {}, false, undefined, groupLink, false)}
               {renderOption('albums-outline', 'Mục hiển thị', () => {}, false, undefined, 'Ưu tiên')}
               {renderOption('eye-off-outline', 'Ẩn trò chuyện', undefined, false, <Switch value={isHidden} onValueChange={setIsHidden} />)}

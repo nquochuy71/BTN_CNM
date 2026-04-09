@@ -2,6 +2,7 @@ import { SearchHeader } from '@/src/components/common/SearchHeader';
 import { chatDB } from '@/src/db/database';
 import { useI18n } from '@/src/i18n/useI18n';
 import { conversationService } from '@/src/services/conversationService';
+import { chatSocket } from '@/src/socket/chat.socket';
 import { onConversationDeleted, onLocalConversationRead, onNewMessage, onUnreadReset } from '@/src/socket/message-emitter';
 import { useAuthStore } from '@/src/store/useAuthStore'; // Sửa từ AuthContext sang useAuthStore
 import { parseSystemMessage } from '@/src/utils/messageParser';
@@ -149,6 +150,30 @@ export default function MessagesScreen() {
     return !participant.leftAt && !participant.kickedAt;
   };
 
+  const applyRealtimeConversationUpdate = (incomingConversation: any) => {
+    const conversationId = String(incomingConversation?._id || '');
+    if (!conversationId) return;
+
+    if (!isConversationActiveForCurrentUser(incomingConversation)) {
+      setConversations((prev) => prev.filter((item) => item._id !== conversationId));
+      chatDB.deleteConversation(conversationId).catch(() => {});
+      return;
+    }
+
+    const normalizedConversation = {
+      ...incomingConversation,
+      isGroup: incomingConversation?.type === 'GROUP',
+      name: incomingConversation?.name || incomingConversation?.nickname || '',
+    };
+
+    setConversations((prev) => {
+      const withoutCurrent = prev.filter((item) => item._id !== conversationId);
+      return dedupeAndSortConversations([normalizedConversation, ...withoutCurrent]);
+    });
+
+    chatDB.cacheConversations([normalizedConversation]).catch(() => {});
+  };
+
   const fetchConversations = async () => {
     console.log('[MessageList] fetchConversations called');
     
@@ -260,6 +285,70 @@ export default function MessagesScreen() {
   useEffect(() => {
     fetchConversations();
   }, []);
+
+  useEffect(() => {
+    const handleMemberAdded = (data: any) => {
+      if (data?.conversation) {
+        applyRealtimeConversationUpdate(data.conversation);
+      }
+    };
+
+    const handleMemberRemoved = (data: any) => {
+      const removedUserId = String(data?.removedUserId || '');
+      const conversationId = String(data?.conversation?._id || '');
+
+      if (removedUserId && removedUserId === String(user?._id || '') && conversationId) {
+        setConversations((prev) => prev.filter((item) => item._id !== conversationId));
+        chatDB.deleteConversation(conversationId).catch(() => {});
+        return;
+      }
+
+      if (data?.conversation) {
+        applyRealtimeConversationUpdate(data.conversation);
+      }
+    };
+
+    const handleMemberLeft = (data: any) => {
+      const leftUserId = String(data?.leftUserId || '');
+      const conversationId = String(data?.conversation?._id || '');
+
+      if (leftUserId && leftUserId === String(user?._id || '') && conversationId) {
+        setConversations((prev) => prev.filter((item) => item._id !== conversationId));
+        chatDB.deleteConversation(conversationId).catch(() => {});
+        return;
+      }
+
+      if (data?.conversation) {
+        applyRealtimeConversationUpdate(data.conversation);
+      }
+    };
+
+    const handleAdminUpdated = (data: any) => {
+      if (data?._id) {
+        applyRealtimeConversationUpdate(data);
+      }
+    };
+
+    const handleJoinApproved = (data: any) => {
+      if (data?.conversation) {
+        applyRealtimeConversationUpdate(data.conversation);
+      }
+    };
+
+    chatSocket.onConversationMemberAdded(handleMemberAdded);
+    chatSocket.onConversationMemberRemoved(handleMemberRemoved);
+    chatSocket.onConversationMemberLeft(handleMemberLeft);
+    chatSocket.onConversationAdminUpdated(handleAdminUpdated);
+    chatSocket.onGroupJoinApproved(handleJoinApproved);
+
+    return () => {
+      chatSocket.offConversationMemberAdded(handleMemberAdded);
+      chatSocket.offConversationMemberRemoved(handleMemberRemoved);
+      chatSocket.offConversationMemberLeft(handleMemberLeft);
+      chatSocket.offConversationAdminUpdated(handleAdminUpdated);
+      chatSocket.offGroupJoinApproved(handleJoinApproved);
+    };
+  }, [user?._id]);
 
   useEffect(() => {
     // Setup event emitter listeners - these persist across screen transitions

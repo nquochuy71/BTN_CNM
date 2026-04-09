@@ -151,6 +151,96 @@ export default function GroupSettingsScreen() {
     };
   }, [conversationId]);
 
+  useEffect(() => {
+    const applyIncomingConversation = (incomingConversation: any) => {
+      const incomingConversationId = String(incomingConversation?._id || '');
+      if (!incomingConversationId || incomingConversationId !== String(conversationId || '')) {
+        return;
+      }
+
+      setConversation(incomingConversation);
+      setSettings(extractSettings(incomingConversation));
+    };
+
+    const handleJoinRequested = (data: any) => {
+      const dataConversationId = String(data?.conversationId || '');
+      if (!dataConversationId || dataConversationId !== String(conversationId || '')) {
+        return;
+      }
+
+      setConversation((prev: any) => {
+        if (!prev) return prev;
+
+        const requestUserId = String(data?.user?._id || '');
+        const currentRequests = Array.isArray(prev.joinRequests) ? prev.joinRequests : [];
+        if (requestUserId && currentRequests.some((item: any) => String(item?.user?._id || item?.user || '') === requestUserId)) {
+          return prev;
+        }
+
+        return {
+          ...prev,
+          joinRequests: [...currentRequests, {
+            user: data?.user,
+            description: data?.description || '',
+            requestedAt: data?.requestedAt || new Date().toISOString(),
+          }],
+        };
+      });
+    };
+
+    const handleJoinApproved = (data: any) => {
+      if (data?.conversation) {
+        applyIncomingConversation(data.conversation);
+        return;
+      }
+
+      const requestUserId = String(data?.requestUserId || '');
+      if (!requestUserId) return;
+
+      setConversation((prev: any) => {
+        if (!prev) return prev;
+        const currentRequests = Array.isArray(prev.joinRequests) ? prev.joinRequests : [];
+        return {
+          ...prev,
+          joinRequests: currentRequests.filter(
+            (item: any) => String(item?.user?._id || item?.user || '') !== requestUserId
+          ),
+        };
+      });
+    };
+
+    const handleJoinRejected = (data: any) => {
+      const dataConversationId = String(data?.conversationId || '');
+      if (!dataConversationId || dataConversationId !== String(conversationId || '')) {
+        return;
+      }
+
+      const requestUserId = String(data?.requestUserId || '');
+      if (!requestUserId) return;
+
+      setConversation((prev: any) => {
+        if (!prev) return prev;
+        const currentRequests = Array.isArray(prev.joinRequests) ? prev.joinRequests : [];
+        return {
+          ...prev,
+          joinRequests: currentRequests.filter(
+            (item: any) => String(item?.user?._id || item?.user || '') !== requestUserId
+          ),
+        };
+      });
+    };
+
+    chatSocket.onGroupJoinRequested(handleJoinRequested);
+    chatSocket.onGroupJoinApproved(handleJoinApproved);
+    chatSocket.onGroupJoinRejected(handleJoinRejected);
+
+    return () => {
+      chatSocket.offGroupJoinRequested(handleJoinRequested);
+      chatSocket.offGroupJoinApproved(handleJoinApproved);
+      chatSocket.offGroupJoinRejected(handleJoinRejected);
+    };
+  }, [conversationId]);
+
   const updatePending = (key: GroupSettingKey, value: boolean) => {
     setPendingByKey((prev) => ({ ...prev, [key]: value }));
   };
@@ -243,7 +333,8 @@ export default function GroupSettingsScreen() {
     label: string,
     subLabel: string,
     onPress?: () => void,
-    disabled: boolean = false
+    disabled: boolean = false,
+    badgeCount?: number
   ) => (
     <TouchableOpacity
       activeOpacity={0.75}
@@ -255,7 +346,14 @@ export default function GroupSettingsScreen() {
         <Text style={[styles.rowLabel, { color: textColor }]}>{label}</Text>
         <Text style={[styles.rowSubLabel, { color: subTextColor }]}>{subLabel}</Text>
       </View>
-      <Ionicons name="chevron-forward" size={18} color={subTextColor} />
+      <View style={styles.rowRightWrap}>
+        {badgeCount && badgeCount > 0 ? (
+          <View style={styles.requestBadge}>
+            <Text style={styles.requestBadgeText}>{badgeCount > 99 ? '99+' : badgeCount}</Text>
+          </View>
+        ) : null}
+        <Ionicons name="chevron-forward" size={18} color={subTextColor} />
+      </View>
     </TouchableOpacity>
   );
 
@@ -321,7 +419,8 @@ export default function GroupSettingsScreen() {
                   ? `Dang bat${joinRequestCount > 0 ? ` (${joinRequestCount} cho duyet)` : ''}`
                   : 'Dang tat',
                 openMemberRequests,
-                !settings.requireApproval
+                !settings.requireApproval,
+                joinRequestCount
               )}
             </View>
           </>
@@ -389,5 +488,24 @@ const styles = StyleSheet.create({
   rowSubLabel: {
     fontSize: 13,
     marginTop: 4,
+  },
+  rowRightWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  requestBadge: {
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#f44336',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 6,
+    marginRight: 8,
+  },
+  requestBadgeText: {
+    color: '#fff',
+    fontSize: 11,
+    fontWeight: '700',
   },
 });
