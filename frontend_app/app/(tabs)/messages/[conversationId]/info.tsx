@@ -7,12 +7,10 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Image,
   Modal,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   TouchableOpacity,
@@ -21,6 +19,32 @@ import {
 } from 'react-native';
 import { appAlert } from '@/src/utils/appAlertAdapter';
 import { SafeAreaView } from 'react-native-safe-area-context';
+
+type GroupSettingsState = {
+  allowMembersToAdd: boolean;
+};
+
+const DEFAULT_GROUP_SETTINGS: GroupSettingsState = {
+  allowMembersToAdd: true,
+};
+
+const QUICK_REACTION_OPTIONS = ['👍', '❤️', '😂', '😮', '😢', '😡', '🔥', '👏'];
+
+const THEME_OPTIONS = [
+  { id: 'default', name: 'Mặc định', color: '#0084ff' },
+  { id: 'sunset', name: 'Hoàng hôn', color: '#ff7a18' },
+  { id: 'forest', name: 'Rừng xanh', color: '#2e8b57' },
+  { id: 'rose', name: 'Hồng', color: '#d63384' },
+  { id: 'lavender', name: 'Lavender', color: '#7f5af0' },
+  { id: 'slate', name: 'Slate', color: '#475569' },
+];
+
+function extractGroupSettings(rawConversation: any): GroupSettingsState {
+  const source = rawConversation?.settings || {};
+  return {
+    allowMembersToAdd: source.allowMembersToAdd !== false,
+  };
+}
 
 export default function ChatInfoScreen() {
   const router = useRouter();
@@ -33,13 +57,15 @@ export default function ChatInfoScreen() {
 
   const [conversation, setConversation] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [groupSettings, setGroupSettings] = useState<GroupSettingsState>(DEFAULT_GROUP_SETTINGS);
   
   const [isNicknameModalVisible, setNicknameModalVisible] = useState(false);
   const [nicknameInput, setNicknameInput] = useState('');
+  const [isQuickReactionModalVisible, setQuickReactionModalVisible] = useState(false);
+  const [isThemeModalVisible, setThemeModalVisible] = useState(false);
+  const [isUpdatingQuickReaction, setUpdatingQuickReaction] = useState(false);
+  const [isUpdatingTheme, setUpdatingTheme] = useState(false);
 
-  const [isPinned, setIsPinned] = useState(false);
-  const [isHidden, setIsHidden] = useState(false);
-  const [isCallNotifEnabled, setIsCallNotifEnabled] = useState(true);
   const [isLeavingGroup, setIsLeavingGroup] = useState(false);
   const [isGroupAvatarLoaded, setIsGroupAvatarLoaded] = useState(Boolean(routeAvatar));
 
@@ -68,6 +94,7 @@ export default function ChatInfoScreen() {
         }
 
         setConversation(actualInfo);
+        setGroupSettings(extractGroupSettings(actualInfo));
       }).catch(err => console.error(err));
       
       // Listen to nickname changes
@@ -85,10 +112,96 @@ export default function ChatInfoScreen() {
         }
       };
 
+      const handleQuickReactionUpdated = (data: any) => {
+        if (String(data?.conversationId || '') !== String(conversationId || '')) {
+          return;
+        }
+
+        const quickReactionEmoji = data?.quickReactionEmoji;
+        if (!quickReactionEmoji) return;
+
+        setConversation((prev: any) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            quickReaction: quickReactionEmoji,
+          };
+        });
+      };
+
+      const handleThemeUpdated = (data: any) => {
+        if (String(data?.conversationId || '') !== String(conversationId || '')) {
+          return;
+        }
+
+        const themeId = data?.themeId;
+        if (!themeId) return;
+
+        setConversation((prev: any) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            theme: themeId,
+          };
+        });
+      };
+
+      const handleSettingsUpdated = (data: any) => {
+        const incomingConversation = data?.conversation;
+        const incomingConversationId = String(incomingConversation?._id || data?.conversationId || '');
+
+        if (!incomingConversationId || incomingConversationId !== String(conversationId || '')) {
+          return;
+        }
+
+        if (incomingConversation) {
+          setConversation(incomingConversation);
+          setGroupSettings(extractGroupSettings(incomingConversation));
+        } else if (data?.settings && typeof data.settings === 'object') {
+          setGroupSettings((prev) => ({ ...prev, ...data.settings }));
+        }
+      };
+
+      const handleMessagePinned = (data: any) => {
+        if (String(data?.conversationId || '') !== String(conversationId || '')) {
+          return;
+        }
+
+        setConversation((prev: any) => ({
+          ...(prev || {}),
+          pinnedMessage: data?.pinnedMessage || null,
+          pinnedBy: data?.pinnedBy,
+          pinnedAt: data?.pinnedAt,
+        }));
+      };
+
+      const handleMessageUnpinned = (data: any) => {
+        if (String(data?.conversationId || '') !== String(conversationId || '')) {
+          return;
+        }
+
+        setConversation((prev: any) => ({
+          ...(prev || {}),
+          pinnedMessage: null,
+          pinnedBy: null,
+          pinnedAt: null,
+        }));
+      };
+
       chatSocket.onConversationNicknameUpdated(handleNicknameUpdate);
+      chatSocket.onQuickReactionUpdated(handleQuickReactionUpdated);
+      chatSocket.onThemeUpdated(handleThemeUpdated);
+      chatSocket.onConversationSettingsUpdated(handleSettingsUpdated);
+      chatSocket.onMessagePinned(handleMessagePinned);
+      chatSocket.onMessageUnpinned(handleMessageUnpinned);
 
       return () => {
          chatSocket.offConversationNicknameUpdated(handleNicknameUpdate);
+         chatSocket.offQuickReactionUpdated(handleQuickReactionUpdated);
+         chatSocket.offThemeUpdated(handleThemeUpdated);
+         chatSocket.offConversationSettingsUpdated(handleSettingsUpdated);
+         chatSocket.offMessagePinned(handleMessagePinned);
+         chatSocket.offMessageUnpinned(handleMessageUnpinned);
       };
     }
   }, [conversationId, router, user?._id]);
@@ -107,6 +220,10 @@ export default function ChatInfoScreen() {
   const isCreator = Boolean(currentUserId && creatorId && currentUserId === creatorId);
   const isDeputy = Boolean(currentParticipant?.isAdmin) && !isCreator;
   const canManageGroupSettings = isGroupConversation && (isCreator || isDeputy);
+  const canAddMembers = !isGroupConversation
+    ? false
+    : (isCreator || isDeputy || groupSettings.allowMembersToAdd);
+  const canChangeThemeAndReaction = Boolean(isGroupConversation);
   const memberCount = conversation?.participants?.length || 1;
   const activeGroupParticipants = (conversation?.participants || []).filter(
     (p: any) => !p?.leftAt && !p?.kickedAt
@@ -130,6 +247,9 @@ export default function ChatInfoScreen() {
   const groupMemberTotal = activeGroupParticipants.length || memberCount;
   const groupCode = String(conversationId || '').slice(-8) || 'uajpwk203';
   const groupLink = `https://zalo.me/g/${groupCode}`;
+  const activeQuickReaction = conversation?.quickReaction || '👍';
+  const activeThemeId = String(conversation?.theme || 'default');
+  const activeTheme = THEME_OPTIONS.find((item) => item.id === activeThemeId);
 
   const defaultName = isGroupConversation
     ? (conversation?.name || conversation?.nickname || name || 'Nhóm mới')
@@ -183,6 +303,108 @@ export default function ChatInfoScreen() {
       if (res && !res.success) {
         appAlert('Lỗi', res.error || 'Cập nhật biệt danh thất bại.');
       }
+    });
+  };
+
+  const guardGroupAction = (
+    allowed: boolean,
+    blockedMessage: string = 'Bạn không có quyền thực hiện thao tác này.'
+  ) => {
+    if (!isGroupConversation) return true;
+    if (allowed) return true;
+    appAlert('Không có quyền', blockedMessage);
+    return false;
+  };
+
+  const openAddMember = () => {
+    if (!conversationId) return;
+    const canProceed = guardGroupAction(
+      canAddMembers,
+      'Nhóm đang giới hạn thêm thành viên. Chỉ trưởng/phó nhóm mới có thể thêm.'
+    );
+    if (!canProceed) return;
+    router.push(`/(tabs)/messages/${conversationId}/add-member` as any);
+  };
+
+  const openGroupSettings = () => {
+    if (!conversationId) return;
+    const canProceed = guardGroupAction(
+      canManageGroupSettings,
+      'Chỉ trưởng nhóm hoặc phó nhóm mới có thể mở cài đặt nhóm.'
+    );
+    if (!canProceed) return;
+    router.push(`/(tabs)/messages/${conversationId}/group-settings` as any);
+  };
+
+  const openThemePicker = () => {
+    const canProceed = guardGroupAction(
+      canChangeThemeAndReaction,
+      'Bạn không có quyền đổi chủ đề cuộc trò chuyện.'
+    );
+    if (!canProceed) return;
+    setThemeModalVisible(true);
+  };
+
+  const openQuickReactionPicker = () => {
+    const canProceed = guardGroupAction(
+      canChangeThemeAndReaction,
+      'Bạn không có quyền đổi biểu tượng cảm xúc nhanh.'
+    );
+    if (!canProceed) return;
+    setQuickReactionModalVisible(true);
+  };
+
+  const handleChangeQuickReaction = (emoji: string) => {
+    if (!conversationId || isUpdatingQuickReaction) return;
+
+    const canProceed = guardGroupAction(
+      canChangeThemeAndReaction,
+      'Bạn không có quyền đổi biểu tượng cảm xúc nhanh.'
+    );
+    if (!canProceed) return;
+
+    setUpdatingQuickReaction(true);
+    chatSocket.changeQuickReaction(String(conversationId), emoji, (res: any) => {
+      setUpdatingQuickReaction(false);
+
+      if (!res || res.success === false) {
+        appAlert('Lỗi', res?.error || 'Không thể cập nhật quick reaction.');
+        return;
+      }
+
+      setConversation((prev: any) => ({
+        ...(prev || {}),
+        quickReaction: emoji,
+        ...(res?.conversation || {}),
+      }));
+      setQuickReactionModalVisible(false);
+    });
+  };
+
+  const handleChangeTheme = (themeId: string) => {
+    if (!conversationId || isUpdatingTheme) return;
+
+    const canProceed = guardGroupAction(
+      canChangeThemeAndReaction,
+      'Bạn không có quyền đổi chủ đề cuộc trò chuyện.'
+    );
+    if (!canProceed) return;
+
+    setUpdatingTheme(true);
+    chatSocket.changeTheme(String(conversationId), themeId, (res: any) => {
+      setUpdatingTheme(false);
+
+      if (!res || res.success === false) {
+        appAlert('Lỗi', res?.error || 'Không thể cập nhật chủ đề.');
+        return;
+      }
+
+      setConversation((prev: any) => ({
+        ...(prev || {}),
+        theme: themeId,
+        ...(res?.conversation || {}),
+      }));
+      setThemeModalVisible(false);
     });
   };
 
@@ -352,123 +574,80 @@ export default function ChatInfoScreen() {
         <View style={[styles.profileSection, { backgroundColor: sectionBg }]}>
           <View style={styles.profileAvatarWrapper}>
             {isGroupConversation ? renderGroupProfileAvatar() : <Image source={{ uri: defaultAvatar }} style={styles.profileImage} />}
-            {isGroupConversation && (
-              <TouchableOpacity style={[styles.avatarActionButton, { backgroundColor: sectionBg }]}>
-                <Ionicons name="camera-outline" size={18} color={textColor} />
-              </TouchableOpacity>
-            )}
           </View>
 
           <View style={styles.profileNameRow}>
             <Text style={[styles.profileName, { color: textColor }]}>{defaultName}</Text>
-            {isGroupConversation && (
-              <TouchableOpacity style={[styles.nameEditButton, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
-                <Ionicons name="create-outline" size={17} color={textColor} />
+          </View>
+
+          {isGroupConversation ? (
+            <Text style={[styles.groupRoleText, { color: subTextColor }]}> 
+              Vai trò: {isCreator ? 'Trưởng nhóm' : isDeputy ? 'Phó nhóm' : 'Thành viên'}
+            </Text>
+          ) : null}
+
+          {isGroupConversation ? (
+            <View style={styles.quickActionsContainer}>
+              <TouchableOpacity style={styles.quickActionItem} onPress={openAddMember}>
+                <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
+                  <Ionicons name="person-add-outline" size={22} color={textColor} />
+                </View>
+                <Text style={[styles.quickActionText, { color: textColor }]}>Thêm{'\n'}thành viên</Text>
               </TouchableOpacity>
-            )}
-          </View>
 
-          {/* Quick Actions */}
-          <View style={styles.quickActionsContainer}>
-            <TouchableOpacity style={styles.quickActionItem}>
-              <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
-                <Ionicons name="search-outline" size={22} color={textColor} />
-              </View>
-              <Text style={[styles.quickActionText, { color: textColor }]}>Tìm{'\n'}tin nhắn</Text>
-            </TouchableOpacity>
+              <TouchableOpacity style={styles.quickActionItem} onPress={openQuickReactionPicker}>
+                <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
+                  <Text style={styles.quickReactionText}>{activeQuickReaction}</Text>
+                </View>
+                <Text style={[styles.quickActionText, { color: textColor }]}>Quick{'\n'}reaction</Text>
+              </TouchableOpacity>
 
-            <TouchableOpacity
-              style={styles.quickActionItem}
-              onPress={isGroupConversation
-                ? () => {
-                    if (!conversationId) return;
-                    router.push(`/(tabs)/messages/${conversationId}/add-member` as any);
-                  }
-                : undefined}
-            >
-              <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
-                <Ionicons name={isGroupConversation ? 'person-add-outline' : 'person-outline'} size={22} color={textColor} />
-              </View>
-              <Text style={[styles.quickActionText, { color: textColor }]}>
-                {isGroupConversation ? 'Thêm' : 'Trang'}{'\n'}{isGroupConversation ? 'thành viên' : 'cá nhân'}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.quickActionItem}>
-              <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
-                <Ionicons name="color-palette-outline" size={22} color={textColor} />
-              </View>
-              <Text style={[styles.quickActionText, { color: textColor }]}>Đổi{'\n'}hình nền</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.quickActionItem}>
-              <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
-                <Ionicons name="notifications-outline" size={22} color={textColor} />
-              </View>
-              <Text style={[styles.quickActionText, { color: textColor }]}>Tắt{'\n'}thông báo</Text>
-            </TouchableOpacity>
-          </View>
+              <TouchableOpacity style={styles.quickActionItem} onPress={openThemePicker}>
+                <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
+                  <Ionicons name="color-palette-outline" size={22} color={activeTheme?.color || textColor} />
+                </View>
+                <Text style={[styles.quickActionText, { color: textColor }]}>Đổi{'\n'}chủ đề</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
         </View>
 
         {isGroupConversation ? (
           <>
             <View style={styles.sectionSpacing} />
 
-            <View style={[styles.groupDescriptionRow, { backgroundColor: sectionBg, borderColor: separatorColor }]}>
-              <Ionicons name="information-circle-outline" size={28} color={subTextColor} style={styles.groupDescriptionIcon} />
-              <Text style={[styles.groupDescriptionText, { color: subTextColor }]}>Thêm mô tả nhóm</Text>
-            </View>
-
-            <View style={styles.sectionSpacing} />
-
             <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
-              <TouchableOpacity style={[styles.optionItem, { borderBottomWidth: 0, justifyContent: 'space-between' }]} onPress={() => {}}>
-                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                  <Ionicons name="folder-open-outline" size={24} color={isDark ? '#aaa' : '#666'} style={styles.optionIcon} />
-                  <Text style={[styles.optionLabel, { color: textColor }]}>Ảnh, file, link</Text>
-                </View>
-              </TouchableOpacity>
-
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.mediaPreviewContainer}>
-                <View style={[styles.mediaPlaceholder, { backgroundColor: '#243345' }]} />
-                <View style={[styles.mediaPlaceholder, { backgroundColor: '#6f7f97' }]} />
-                <TouchableOpacity style={[styles.mediaMoreButton, { backgroundColor: '#d8ebfb' }]}>
-                  <Ionicons name="arrow-forward" size={26} color="#1c99e6" />
-                </TouchableOpacity>
-              </ScrollView>
-            </View>
-
-            <View style={styles.sectionSpacing} />
-
-            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
-              {renderOption('calendar-outline', 'Lịch nhóm', () => {})}
-              {renderOption('attach-outline', 'Tin nhắn đã ghim', () => {})}
-              {renderOption('stats-chart-outline', 'Bình chọn', () => {})}
-            </View>
-
-            <View style={styles.sectionSpacing} />
-
-            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
-              {canManageGroupSettings
-                ? renderOption('settings-outline', 'Cài đặt nhóm', () => {
-                    if (conversationId) {
-                      router.push(`/(tabs)/messages/${conversationId}/group-settings` as any);
-                    }
-                  })
-                : null}
-              {renderOption('people-outline', `Xem thành viên (${memberCount})`, () => {})}
-              {renderOption('link-outline', 'Link nhóm', () => {}, false, undefined, groupLink, false)}
-              {renderOption('albums-outline', 'Mục hiển thị', () => {}, false, undefined, 'Ưu tiên')}
-              {renderOption('eye-off-outline', 'Ẩn trò chuyện', undefined, false, <Switch value={isHidden} onValueChange={setIsHidden} />)}
-              {renderOption('timer-outline', 'Tin nhắn tự xóa', () => {}, false, undefined, 'Không tự xóa')}
-              {renderOption('person-circle-outline', 'Cài đặt cá nhân', () => {})}
+              {renderOption(
+                'settings-outline',
+                'Cài đặt nhóm',
+                openGroupSettings,
+                false,
+                undefined,
+                canManageGroupSettings
+                  ? 'Bạn có thể chỉnh sửa tất cả thiết lập nhóm.'
+                  : 'Chỉ trưởng nhóm/phó nhóm mới được chỉnh sửa thiết lập.',
+                true
+              )}
+              {renderOption('people-outline', `Xem thành viên (${memberCount})`, () => {
+                if (!conversationId) return;
+                router.push(`/(tabs)/messages/${conversationId}/member-list` as any);
+              })}
+              {renderOption(
+                'link-outline',
+                'Link nhóm',
+                undefined,
+                false,
+                <Text style={[styles.optionSubLabel, { color: subTextColor }]} numberOfLines={1}>
+                  {groupLink}
+                </Text>,
+                undefined,
+                false
+              )}
             </View>
 
             <View style={styles.sectionSpacing} />
 
             <View style={[styles.sectionBlock, { backgroundColor: sectionBg, marginBottom: 40 }]}>
-              {renderOption('warning-outline', 'Báo xấu', () => {})}
-              {renderOption('pie-chart-outline', 'Dung lượng trò chuyện', () => {})}
               {renderOption('trash-outline', 'Xóa lịch sử trò chuyện', handleDeleteConversation, true)}
               {renderOption(
                 'log-out-outline',
@@ -485,75 +664,102 @@ export default function ChatInfoScreen() {
           <>
             <View style={styles.sectionSpacing} />
 
-            {/* Section 1: Naming & Diary */}
-            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
+            <View style={[styles.sectionBlock, { backgroundColor: sectionBg, marginBottom: 40 }]}>
               {renderOption('pencil-outline', 'Đổi tên gợi nhớ', () => {
                  setNicknameInput(activeNickname || '');
                  setNicknameModalVisible(true);
               })}
-              {renderOption('time-outline', 'Nhật ký chung', () => {})}
-            </View>
-
-            <View style={styles.sectionSpacing} />
-
-            {/* Section 2: Media & Files */}
-            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
-              <TouchableOpacity style={[styles.optionItem, { borderBottomWidth: 0, justifyContent: 'space-between' }]} onPress={() => {}}>
-                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                  <Ionicons name="image-outline" size={24} color={isDark ? '#aaa' : '#666'} style={styles.optionIcon} />
-                  <Text style={[styles.optionLabel, { color: textColor }]}>Ảnh, file, link</Text>
-                </View>
-                <Ionicons name="chevron-forward" size={20} color={subTextColor} />
-              </TouchableOpacity>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.mediaPreviewContainer}>
-                {[1, 2, 3, 4].map((item) => (
-                  <View key={item} style={[styles.mediaPlaceholder, { backgroundColor: isDark ? '#333' : '#e0e0e0' }]}>
-                    <Ionicons name="image" size={24} color={isDark ? '#666' : '#aaa'} />
-                  </View>
-                ))}
-                <TouchableOpacity style={[styles.mediaMoreButton, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
-                  <Ionicons name="arrow-forward" size={24} color="#0084ff" />
-                </TouchableOpacity>
-              </ScrollView>
-            </View>
-
-            <View style={styles.sectionSpacing} />
-
-            {/* Section 3: Groups */}
-            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
-              {renderOption('people-outline', `Tạo nhóm với ${defaultName}`, () => {})}
-              {renderOption('person-add-outline', `Thêm ${defaultName} vào nhóm`, () => {})}
-            </View>
-
-            <View style={styles.sectionSpacing} />
-
-            {/* Section 4: Settings & Preferences */}
-            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
-              {renderOption('albums-outline', 'Mục hiển thị', () => {}, false, undefined, 'Ưu tiên')}
-              {renderOption('pin-outline', 'Ghim trò chuyện', undefined, false,
-                <Switch value={isPinned} onValueChange={setIsPinned} />
-              )}
-              {renderOption('eye-off-outline', 'Ẩn trò chuyện', undefined, false,
-                <Switch value={isHidden} onValueChange={setIsHidden} />
-              )}
-              {renderOption('call-outline', 'Báo cuộc gọi đến', undefined, false,
-                <Switch value={isCallNotifEnabled} onValueChange={setIsCallNotifEnabled} />
-              )}
-              {renderOption('settings-outline', 'Cài đặt cá nhân', () => {})}
-            </View>
-
-            <View style={styles.sectionSpacing} />
-
-            {/* Section 5: Danger Zone */}
-            <View style={[styles.sectionBlock, { backgroundColor: sectionBg, marginBottom: 40 }]}>
-              {renderOption('warning-outline', 'Báo xấu', () => {})}
-              {renderOption('ban-outline', 'Quản lý chặn', () => {})}
-              {renderOption('pie-chart-outline', 'Dung lượng trò chuyện', () => {})}
               {renderOption('trash-outline', 'Xóa lịch sử trò chuyện', handleDeleteConversation, true)}
             </View>
           </>
         )}
       </ScrollView>
+
+      <Modal visible={isQuickReactionModalVisible} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { backgroundColor: sectionBg }]}>
+            <Text style={[styles.modalTitle, { color: textColor }]}>Chọn quick reaction</Text>
+            <Text style={[styles.modalSubtitle, { color: subTextColor }]}>Biểu tượng cảm xúc xuất hiện nhanh khi phản hồi tin nhắn.</Text>
+
+            <View style={styles.pickerGrid}>
+              {QUICK_REACTION_OPTIONS.map((emoji) => {
+                const isSelected = activeQuickReaction === emoji;
+
+                return (
+                  <TouchableOpacity
+                    key={emoji}
+                    style={[
+                      styles.emojiOption,
+                      {
+                        borderColor: isSelected ? '#0084ff' : (isDark ? '#444' : '#ddd'),
+                        backgroundColor: isSelected ? (isDark ? '#1f2b38' : '#eaf4ff') : 'transparent',
+                      },
+                    ]}
+                    onPress={() => handleChangeQuickReaction(emoji)}
+                    disabled={isUpdatingQuickReaction}
+                  >
+                    <Text style={styles.emojiOptionText}>{emoji}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <View style={styles.modalButtons}>
+              <TouchableOpacity
+                style={styles.modalButton}
+                onPress={() => setQuickReactionModalVisible(false)}
+                disabled={isUpdatingQuickReaction}
+              >
+                <Text style={styles.modalButtonCancel}>Đóng</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={isThemeModalVisible} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { backgroundColor: sectionBg }]}>
+            <Text style={[styles.modalTitle, { color: textColor }]}>Chọn chủ đề</Text>
+            <Text style={[styles.modalSubtitle, { color: subTextColor }]}>Chủ đề sẽ áp dụng cho cuộc trò chuyện hiện tại.</Text>
+
+            <View style={styles.themeListWrap}>
+              {THEME_OPTIONS.map((themeItem) => {
+                const isSelected = activeThemeId === themeItem.id;
+
+                return (
+                  <TouchableOpacity
+                    key={themeItem.id}
+                    style={[
+                      styles.themeOption,
+                      {
+                        borderColor: isSelected ? '#0084ff' : (isDark ? '#444' : '#ddd'),
+                        backgroundColor: isSelected ? (isDark ? '#1f2b38' : '#eaf4ff') : 'transparent',
+                      },
+                    ]}
+                    onPress={() => handleChangeTheme(themeItem.id)}
+                    disabled={isUpdatingTheme}
+                  >
+                    <View style={[styles.themeSwatch, { backgroundColor: themeItem.color }]} />
+                    <Text style={[styles.themeName, { color: textColor }]}>{themeItem.name}</Text>
+                    {isSelected ? <Ionicons name="checkmark" size={18} color="#0084ff" /> : null}
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <View style={styles.modalButtons}>
+              <TouchableOpacity
+                style={styles.modalButton}
+                onPress={() => setThemeModalVisible(false)}
+                disabled={isUpdatingTheme}
+              >
+                <Text style={styles.modalButtonCancel}>Đóng</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       {/* Nickname Modal */}
       <Modal visible={isNicknameModalVisible} transparent animationType="fade">
@@ -679,7 +885,12 @@ const styles = StyleSheet.create({
   profileNameRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 20,
+    marginBottom: 8,
+  },
+  groupRoleText: {
+    fontSize: 13,
+    marginBottom: 16,
+    fontWeight: '500',
   },
   profileName: {
     fontSize: 20,
@@ -715,6 +926,9 @@ const styles = StyleSheet.create({
     fontSize: 12,
     textAlign: 'center',
     fontWeight: '500',
+  },
+  quickReactionText: {
+    fontSize: 22,
   },
   sectionSpacing: {
     height: 8,
@@ -804,6 +1018,49 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     fontSize: 16,
     marginBottom: 20,
+  },
+  pickerGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    marginTop: 4,
+    marginBottom: 16,
+  },
+  emojiOption: {
+    width: '23%',
+    marginRight: '2%',
+    marginBottom: 10,
+    borderWidth: 1,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+  },
+  emojiOptionText: {
+    fontSize: 23,
+  },
+  themeListWrap: {
+    marginTop: 4,
+    marginBottom: 16,
+  },
+  themeOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    marginBottom: 8,
+  },
+  themeSwatch: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    marginRight: 10,
+  },
+  themeName: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '500',
   },
   modalButtons: {
     flexDirection: 'row',

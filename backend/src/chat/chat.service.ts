@@ -357,7 +357,7 @@ export class ChatService {
     if (messageId && Types.ObjectId.isValid(messageId)) {
       const messageExists = await this.messageModel.findOne({
         _id: new Types.ObjectId(messageId),
-        conversationId: convObjectId,
+        $or: [{ conversationId: convObjectId }, { conversationId: conversationId }],
         isDeleted: { $ne: true },
       });
       if (messageExists) {
@@ -368,7 +368,10 @@ export class ChatService {
     if (!targetMessageId) {
       // If no specific message, find the latest message in conversation
       const latestMsg = await this.messageModel
-        .findOne({ conversationId: convObjectId, isDeleted: { $ne: true } })
+        .findOne({
+          $or: [{ conversationId: convObjectId }, { conversationId: conversationId }],
+          isDeleted: { $ne: true },
+        })
         .sort({ createdAt: -1 })
         .lean();
       if (latestMsg) {
@@ -404,7 +407,7 @@ export class ChatService {
       .lean();
 
     return {
-      modifiedCount: 1,
+      modifiedCount: Number(updateResult.modifiedCount || 0),
       conversationId,
       readBy: userId,
       lastReadMessageId: targetMessageId,

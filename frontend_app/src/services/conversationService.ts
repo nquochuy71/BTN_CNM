@@ -1,25 +1,26 @@
 import axiosClient from '../api/axiosClient';
 import { BaseService } from './baseService';
+import { CHAT_REST_ENDPOINTS } from '../contracts/chat.contract';
 
 class ConversationService extends BaseService<any> {
     constructor() {
-        super('/conversation'); // Endpoint chính: /api/v1/conversation
+        super(CHAT_REST_ENDPOINTS.conversation.root);
     }
 
     /**
      * Lấy danh sách đoạn chat (Inbox) của User hiện tại (lấy từ token)
      */
     async getMyConversations() {
-        const response = await axiosClient.get(`${this.endpoint}`);
-        return response.data?.data || response.data;
+        const payload = await axiosClient.get(`${this.endpoint}`);
+        return payload?.data || payload;
     }
 
     /**
      * Lấy danh sách đoạn chat của một user cụ thể (nếu cần)
      */
     async getUserConversations(userId: string) {
-        const response = await axiosClient.get(`${this.endpoint}/${userId}`);
-        return response.data?.data || response.data;
+        const payload = await axiosClient.get(CHAT_REST_ENDPOINTS.conversation.byId(userId));
+        return payload?.data || payload;
     }
 
     /**
@@ -39,21 +40,55 @@ class ConversationService extends BaseService<any> {
      * Lấy hoặc tạo đoạn chat 1-1 với 1 user
      */
     async getOrCreateAloneConversation(userId: string) {
-        const response = await axiosClient.post(`${this.endpoint}/alone`, {
+        const payload = await axiosClient.post(CHAT_REST_ENDPOINTS.conversation.alone, {
             targetUserId: userId
         });
-        return response.data?.data || response.data;
+        return payload?.data || payload;
     }
 
     /**
      * Tạo nhóm chat mới
      */
     async createGroup(memberIds: string[], groupName?: string) {
-        const response = await axiosClient.post(`${this.endpoint}/group`, {
+        const payload = await axiosClient.post(CHAT_REST_ENDPOINTS.conversation.group, {
             memberIds,
             groupName
         });
-        return response.data?.data || response.data;
+        return payload?.data || payload;
+    }
+
+    async addMember(conversationId: string, userId: string) {
+        const payload = await axiosClient.post(CHAT_REST_ENDPOINTS.conversation.addMember(conversationId), {
+            userId,
+        });
+        return payload?.data || payload;
+    }
+
+    async updateGroupName(conversationId: string, name: string) {
+        const payload = await axiosClient.patch(CHAT_REST_ENDPOINTS.conversation.groupName(conversationId), {
+            name,
+        });
+        return payload?.data || payload;
+    }
+
+    async updateGroupAvatar(conversationId: string, avatarUrl: string) {
+        const payload = await axiosClient.patch(
+            CHAT_REST_ENDPOINTS.conversation.groupAvatar(conversationId),
+            { avatarUrl }
+        );
+        return payload?.data || payload;
+    }
+
+    async getGroupByInviteLink(shortId: string) {
+        const payload = await axiosClient.get(CHAT_REST_ENDPOINTS.conversation.joinByShortId(shortId));
+        return payload?.data || payload;
+    }
+
+    async joinGroupByInviteLink(shortId: string, description?: string) {
+        const payload = await axiosClient.post(CHAT_REST_ENDPOINTS.conversation.joinByShortId(shortId), {
+            description,
+        });
+        return payload?.data || payload;
     }
 }
 
