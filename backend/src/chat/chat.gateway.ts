@@ -115,6 +115,30 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
   }
 
+  private emitQuickReactionUpdated(conversationId: string, quickReactionEmoji: string) {
+    const payload = {
+      conversationId,
+      quickReactionEmoji,
+    };
+
+    this.server.to(`room:${conversationId}`).emit('conversation:quick-reaction:updated', payload);
+    this.server.to(`room:${conversationId}`).emit('conversation:quickReactionUpdated', payload);
+  }
+
+  private emitThemeUpdated(conversationId: string, themeId: string) {
+    const payload = {
+      conversationId,
+      themeId,
+    };
+
+    this.server.to(`room:${conversationId}`).emit('conversation:theme:updated', payload);
+    this.server.to(`room:${conversationId}`).emit('conversation:themeUpdated', payload);
+  }
+
+  private getParticipantUserId(participant: any): string {
+    return participant?.user?._id?.toString?.() || participant?.user?.toString?.() || '';
+  }
+
   async handleConnection(client: Socket) {
     try {
       const userId = client.handshake.query.userId as string;
@@ -276,6 +300,18 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
           error: 'Cuộc trò chuyện đã bị chặn, không thể gửi tin nhắn',
           isBlocked: true,
         };
+      }
+
+      if (conversation.type === 'GROUP' && conversation.settings?.onlyAdminCanChat) {
+        const isCreator = conversation.creator?.toString() === userId.toString();
+        const isAdmin = Boolean(senderParticipant?.isAdmin);
+        if (!isCreator && !isAdmin) {
+          return {
+            success: false,
+            error: 'Chỉ quản trị viên mới có thể gửi tin nhắn trong nhóm này',
+            onlyAdminCanChat: true,
+          };
+        }
       }
 
       const savedMessage = await this.chatService.sendMessage(data);
@@ -546,16 +582,14 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (!userId) {
       return { success: false, error: 'User not authenticated' };
     }
-    // Update in database
     try {
-      await this.conversationService.update(data.conversationId, {
-        quickReaction: data.quickReactionEmoji,
-      } as any);
+      const updated = await this.conversationService.updateQuickReaction(
+        data.conversationId,
+        userId,
+        data.quickReactionEmoji
+      );
 
-      this.server.to(`room:${data.conversationId}`).emit('conversation:quickReactionUpdated', {
-        conversationId: data.conversationId,
-        quickReactionEmoji: data.quickReactionEmoji,
-      });
+      this.emitQuickReactionUpdated(data.conversationId, data.quickReactionEmoji);
 
       // Get user info for system message
       const user = await this.accountModel.findById(userId);
@@ -567,6 +601,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         `${userName} đã thay đổi biểu tượng cảm xúc thành ${data.quickReactionEmoji}`
       );
       this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+      return { success: true, conversation: updated };
     } catch (err) {
       this.logger.error('Failed to change quick reaction', err);
       return { success: false, error: 'Failed to change quick reaction' };
@@ -706,7 +741,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
       this.server.to(`room:${data.conversationId}`).emit('conversation:unread:reset', {
         conversationId: data.conversationId,
-        unreadCount: conversationUpdated.unreadCount,
+        unreadCount: conversationUpdated?.unreadCount ?? {},
       });
 
       return { success: true, ...result };
@@ -796,16 +831,13 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
 
     try {
-      // Update theme in database
-      await this.conversationService.update(data.conversationId, {
-        theme: data.themeId,
-      } as any);
+      const updated = await this.conversationService.updateTheme(
+        data.conversationId,
+        userId,
+        data.themeId
+      );
 
-      // Broadcast theme update to all users in the room
-      this.server.to(`room:${data.conversationId}`).emit('conversation:themeUpdated', {
-        conversationId: data.conversationId,
-        themeId: data.themeId,
-      });
+      this.emitThemeUpdated(data.conversationId, data.themeId);
 
       // Get user info for system message
       const user = await this.accountModel.findById(userId);
@@ -818,7 +850,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       );
       this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
 
-      return { success: true };
+      return { success: true, conversation: updated };
     } catch (err: any) {
       this.logger.error('Failed to change theme', err);
       return { success: false, error: 'Failed to change theme' };
@@ -935,10 +967,23 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     try {
       // Kiểm tra requireApproval: nếu bật và người thêm không phải admin thì tạo yêu cầu
       const conversation = await this.conversationService.findById(data.conversationId);
+      const alreadyActiveMember = conversation?.participants?.some(
+        (p) => this.getParticipantUserId(p) === data.newUserId && !p.kickedAt && !p.leftAt
+      );
+
+      if (alreadyActiveMember) {
+        return {
+          success: true,
+          idempotent: true,
+          message: 'Người dùng đã là thành viên của nhóm',
+          conversation,
+        };
+      }
+
       if (conversation?.settings?.requireApproval) {
         const isCreator = conversation.creator?.toString() === userId;
-        const isAdmin = conversation.participants?.some(
-          (p) => p.user.toString() === userId && p.isAdmin && !p.kickedAt && !p.leftAt
+        const isAdmin = conversation.participants.some(
+          (p) => this.getParticipantUserId(p) === userId && p.isAdmin && !p.kickedAt && !p.leftAt
         );
         if (!isCreator && !isAdmin) {
           // Tạo yêu cầu thay vì thêm trực tiếp
@@ -1020,6 +1065,20 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
 
     try {
+      const conversationBefore = await this.conversationService.findById(data.conversationId);
+      const targetBefore = conversationBefore?.participants?.find(
+        (p) => this.getParticipantUserId(p) === data.targetUserId
+      );
+
+      if (!targetBefore || targetBefore.kickedAt || targetBefore.leftAt) {
+        return {
+          success: true,
+          idempotent: true,
+          message: 'Thành viên đã rời hoặc đã bị xóa trước đó',
+          conversation: conversationBefore,
+        };
+      }
+
       const kicker = await this.accountModel.findById(userId);
       const kicked = await this.accountModel.findById(data.targetUserId);
       const kickerName = kicker ? `${kicker.firstName} ${kicker.lastName}` : 'Ai đó';
@@ -1075,6 +1134,21 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
 
     try {
+      const conversationBefore = await this.conversationService.findById(data.conversationId);
+      const participantBefore = conversationBefore?.participants?.find(
+        (p) => this.getParticipantUserId(p) === userId
+      );
+
+      if (!participantBefore || participantBefore.leftAt || participantBefore.kickedAt) {
+        client.leave(`room:${data.conversationId}`);
+        return {
+          success: true,
+          idempotent: true,
+          message: 'Bạn đã rời hoặc không còn trong nhóm này',
+          conversation: conversationBefore,
+        };
+      }
+
       const user = await this.accountModel.findById(userId);
       const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
 
@@ -1518,7 +1592,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         userId,
         data.emoji
       );
-      this.server.to(`room:${data.conversationId}`).emit('conversation:updated', updated);
+      this.emitQuickReactionUpdated(data.conversationId, data.emoji);
 
       const userName = await this.getUserDisplayName(userId);
       await this.sendSystemMessage(
@@ -1548,7 +1622,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         userId,
         data.theme
       );
-      this.server.to(`room:${data.conversationId}`).emit('conversation:updated', updated);
+      this.emitThemeUpdated(data.conversationId, data.theme);
 
       const userName = await this.getUserDisplayName(userId);
       await this.sendSystemMessage(

@@ -102,7 +102,7 @@ export class ChatController {
 
       this.chatGateway.server.to(`room:${conversationId}`).emit('conversation:unread:reset', {
         conversationId: conversationId,
-        unreadCount: conversationUpdated.unreadCount,
+        unreadCount: conversationUpdated?.unreadCount ?? {},
       });
     }
 
