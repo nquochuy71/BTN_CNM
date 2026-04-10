@@ -17,13 +17,14 @@ import {
 import { authService } from "@/services/auth.service";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { toast } from "sonner";
-import { useRouter } from "next/navigation";
 import { CLIENT_PATH } from "@/constants/paths";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 
 const PHONE_REGEX = /^(0[3|5|7|8|9])+([0-9]{8})$/;
 
 export default function RegisterPage() {
+  const router = useRouter();
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [phone, setPhone] = useState("");
@@ -35,37 +36,37 @@ export default function RegisterPage() {
   const [phoneError, setPhoneError] = useState("");
   const [phoneChecking, setPhoneChecking] = useState(false);
   const phoneDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const { setUser, setAccessToken, setSessionId } = useAuthStore();
+  const { setUser, setAccessToken, setSessionId, setLoginNonce } = useAuthStore();
 
-  const router = useRouter();
 
-  // Real-time phone validation
+  // Real-time phone validation — only check when exactly 10 digits
   useEffect(() => {
     if (phoneDebounceRef.current) clearTimeout(phoneDebounceRef.current);
+    setPhoneChecking(false);
+
     if (!phone) { setPhoneError(""); return; }
+
+    // Only validate format once user types 10+ chars
+    if (phone.length < 10) { setPhoneError(""); return; }
     if (!PHONE_REGEX.test(phone)) {
-      setPhoneError(phone.length >= 10 ? "Số điện thoại không hợp lệ" : "");
+      setPhoneError("Số điện thoại không hợp lệ");
       return;
     }
+
+    // Phone is valid format (10 digits) — check existence with debounce
     setPhoneChecking(true);
     phoneDebounceRef.current = setTimeout(async () => {
       try {
         const result = await authService.checkPhone(phone);
-        if (result.exists) {
-          setPhoneError("Số điện thoại này đã tồn tại trong hệ thống");
-        } else {
-          setPhoneError("");
-        }
+        setPhoneError(result.exists ? "Số điện thoại này đã tồn tại trong hệ thống" : "");
       } catch {
         setPhoneError("");
       } finally {
         setPhoneChecking(false);
       }
-    }, 500);
+    }, 600);
     return () => { if (phoneDebounceRef.current) clearTimeout(phoneDebounceRef.current); };
   }, [phone]);
-
-  const router = useRouter();
 
   const handleSign = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -99,6 +100,7 @@ export default function RegisterPage() {
         });
         setAccessToken(data.access_token);
         setSessionId(data.sessionId);
+        setLoginNonce((data as any).loginNonce || null);
         setUser({
           id: data.payload?._id,
           username: data.payload?.username,
@@ -162,10 +164,14 @@ export default function RegisterPage() {
               <TextField
                 placeholder="Số điện thoại"
                 value={phone}
-                onChange={(e) => setPhone(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value.replace(/\D/g, '').slice(0, 10);
+                  setPhone(val);
+                }}
                 fullWidth variant="outlined" size="small" disabled={loading}
                 error={!!phoneError}
                 helperText={phoneChecking ? "Đang kiểm tra..." : phoneError || ""}
+                inputProps={{ maxLength: 10, inputMode: 'numeric' }}
                 InputProps={{
                   endAdornment: phoneChecking ? (
                     <InputAdornment position="end">

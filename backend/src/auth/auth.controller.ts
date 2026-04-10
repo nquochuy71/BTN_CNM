@@ -12,8 +12,13 @@ export class AuthController {
   @Public()
   @UseGuards(LocalAuthGuard)
   @Post('/login')
-  async login(@Req() req: Request, @Res({ passthrough: true }) response: Response) {
-    return this.authService.login(req.user as Account, response);
+  async login(
+    @Req() req: Request,
+    @Body() body: { platform?: string },
+    @Res({ passthrough: true }) response: Response
+  ) {
+    const platform = body?.platform || 'web';
+    return this.authService.login(req.user as Account, response, platform);
   }
 
   @Public()
@@ -26,10 +31,11 @@ export class AuthController {
       phone: string;
       password: string;
       confirmPassword: string;
+      platform?: string;
     },
     @Res({ passthrough: true }) response: Response
   ) {
-    return this.authService.signup(signupData, response);
+    return this.authService.signup(signupData, response, signupData.platform);
   }
 
   @Public()
@@ -186,12 +192,12 @@ export class AuthController {
 
   @Post('/logout')
   handleLogout(
-    @Body() body: { sessionId?: string },
+    @Body() body: { sessionId?: string; platform?: string },
     @UserInfo() user: any,
     @Res({ passthrough: true }) response: Response
   ) {
     const sessionId = body?.sessionId || user?._id?.toString();
-    return this.authService.logout(sessionId, response);
+    return this.authService.logout(sessionId, response, body?.platform);
   }
 
   // Unlock self-blocked account (requires phone + password verification)
@@ -200,18 +206,30 @@ export class AuthController {
   @Post('/unlock-account')
   async unlockSelfBlockedAccount(
     @Req() req: Request,
+    @Body() body: { platform?: string },
     @Res({ passthrough: true }) response: Response
   ) {
-    return this.authService.unlockAndLogin(req.user as Account, response);
+    const platform = body?.platform || 'web';
+    return this.authService.unlockAndLogin(req.user as Account, response, platform);
+  }
+
+  // Unlock self-blocked account by token (no re-login required)
+  @Public()
+  @Post('/unlock-by-token')
+  async unlockByToken(
+    @Body() body: { unlockToken: string },
+    @Res({ passthrough: true }) response: Response
+  ) {
+    return this.authService.unlockByToken(body.unlockToken, response);
   }
 
   @Public()
   @Post('/refresh-token')
   refreshToken(
     @Res({ passthrough: true }) response: Response,
-    @Body() body: { sessionId: string }
+    @Body() body: { sessionId: string; platform?: string }
   ) {
-    return this.authService.processNewToken(body.sessionId, response);
+    return this.authService.processNewToken(body.sessionId, response, body.platform);
   }
 
   @Get('/profile')

@@ -5,13 +5,10 @@ import {
     Box,
     Typography,
     Button,
-    TextField,
     Stack,
     CircularProgress,
-    IconButton,
-    InputAdornment,
 } from "@mui/material";
-import { Visibility, VisibilityOff, LockClock } from "@mui/icons-material";
+import { LockClock, LockOpen } from "@mui/icons-material";
 import { authService } from "@/services/auth.service";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { toast } from "sonner";
@@ -22,11 +19,9 @@ function AccountLockedContent() {
     const searchParams = useSearchParams();
     const router = useRouter();
     const expireAt = searchParams.get("expireAt");
-    const { setUser, setAccessToken, setSessionId } = useAuthStore();
+    const unlockToken = searchParams.get("unlockToken");
+    const { setUser, setAccessToken, setSessionId, setLoginNonce } = useAuthStore();
 
-    const [phone, setPhone] = useState("");
-    const [password, setPassword] = useState("");
-    const [showPassword, setShowPassword] = useState(false);
     const [loading, setLoading] = useState(false);
 
     const expireDate = expireAt ? new Date(decodeURIComponent(expireAt)) : null;
@@ -34,19 +29,27 @@ function AccountLockedContent() {
         ? Math.max(0, Math.ceil((expireDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24)))
         : null;
 
-    const handleUnlock = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!phone || !password) {
-            toast.error("Vui lòng nhập số điện thoại và mật khẩu");
+    const handleUnlock = async () => {
+        if (!unlockToken) {
+            toast.error("Phiên mở khóa không hợp lệ. Vui lòng đăng nhập lại.");
+            router.push(CLIENT_PATH.LOGIN);
             return;
         }
 
         setLoading(true);
         try {
-            const response = await authService.unlockAccount({ phone, password });
+            const response = await authService.unlockByToken(decodeURIComponent(unlockToken));
             const data = response.data;
 
             if (data) {
+                // Check MFA challenge
+                if ((data as any).requireMfa) {
+                    const mfaData = data as any;
+                    const methods = (mfaData.mfaMethods || []).join(",");
+                    router.push(`${CLIENT_PATH.MFA_VERIFY}?token=${encodeURIComponent(mfaData.tempToken)}&methods=${methods}`);
+                    return;
+                }
+
                 await fetch("/api/auth/session", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
@@ -68,35 +71,18 @@ function AccountLockedContent() {
 
                 setAccessToken(data.access_token);
                 setSessionId(data.sessionId);
+                setLoginNonce((data as any).loginNonce || null);
                 setUser(userData);
 
                 toast.success("Tài khoản đã được mở khóa thành công!");
                 router.push(CLIENT_PATH.HOME);
             }
         } catch {
-            toast.error("Mở khóa thất bại. Vui lòng kiểm tra lại thông tin đăng nhập.");
+            toast.error("Mở khóa thất bại. Phiên đã hết hạn, vui lòng đăng nhập lại.");
+            router.push(CLIENT_PATH.LOGIN);
         } finally {
             setLoading(false);
         }
-    };
-
-    const inputSx = {
-        "& .MuiOutlinedInput-root": {
-            bgcolor: "#f9fafb",
-            borderRadius: "10px",
-            transition: "all 0.2s ease-in-out",
-            "& fieldset": { borderColor: "#d1d5db" },
-            "&:hover fieldset": { borderColor: "#9ca3af" },
-            "&.Mui-focused fieldset": { borderColor: "#0068FF", borderWidth: "1.5px" },
-            "&.Mui-focused": { bgcolor: "#ffffff", boxShadow: "0 0 0 4px rgba(0,104,255,0.08)" },
-        },
-        "& .MuiInputBase-input": {
-            py: 1.5,
-            fontSize: "15px",
-            color: "#111827",
-            fontWeight: 500,
-            "&::placeholder": { color: "#6b7280", opacity: 1 },
-        },
     };
 
     return (
@@ -134,63 +120,33 @@ function AccountLockedContent() {
                     </Typography>
                 </Box>
 
-                {/* Unlock Form */}
-                <Box sx={{ flex: 1, px: 4, py: 3 }}>
-                    <Typography sx={{ fontSize: 14, fontWeight: 600, color: "#374151", mb: 2, textAlign: "center" }}>
-                        Nhập thông tin đăng nhập để mở khóa ngay
+                {/* Unlock Button */}
+                <Box sx={{ flex: 1, px: 4, py: 3, display: "flex", flexDirection: "column", alignItems: "center" }}>
+                    <Typography sx={{ fontSize: 14, color: "#6b7280", mb: 3, textAlign: "center" }}>
+                        Bạn đã xác thực thành công. Bấm nút bên dưới để mở khóa tài khoản ngay.
                     </Typography>
-                    <form onSubmit={handleUnlock} style={{ width: "100%" }}>
-                        <Stack spacing={2.5}>
-                            <TextField
-                                placeholder="Số điện thoại"
-                                value={phone}
-                                onChange={(e) => setPhone(e.target.value)}
-                                fullWidth
-                                variant="outlined"
-                                disabled={loading}
-                                sx={inputSx}
-                            />
-                            <TextField
-                                type={showPassword ? "text" : "password"}
-                                placeholder="Mật khẩu"
-                                value={password}
-                                onChange={(e) => setPassword(e.target.value)}
-                                fullWidth
-                                variant="outlined"
-                                disabled={loading}
-                                InputProps={{
-                                    endAdornment: (
-                                        <InputAdornment position="end">
-                                            <IconButton onClick={() => setShowPassword(!showPassword)} edge="end" size="small">
-                                                {showPassword ? <VisibilityOff sx={{ fontSize: 20 }} /> : <Visibility sx={{ fontSize: 20 }} />}
-                                            </IconButton>
-                                        </InputAdornment>
-                                    ),
-                                }}
-                                sx={inputSx}
-                            />
-
-                            <Button
-                                type="submit"
-                                variant="contained"
-                                fullWidth
-                                disabled={loading || !phone || !password}
-                                sx={{
-                                    py: 1.5,
-                                    fontSize: 15,
-                                    fontWeight: 600,
-                                    textTransform: "none",
-                                    borderRadius: "10px",
-                                    bgcolor: "#0068ff",
-                                    boxShadow: "0 4px 12px rgba(0,104,255,0.2)",
-                                    "&:hover": { bgcolor: "#0052cc", boxShadow: "0 6px 16px rgba(0,104,255,0.3)" },
-                                    "&:disabled": { bgcolor: "#e2e8f0", color: "#64748b" },
-                                }}
-                            >
-                                {loading ? <CircularProgress size={24} sx={{ color: "white" }} /> : "Mở khóa tài khoản"}
-                            </Button>
-                        </Stack>
-                    </form>
+                    <Stack spacing={2} sx={{ width: "100%" }}>
+                        <Button
+                            variant="contained"
+                            fullWidth
+                            disabled={loading || !unlockToken}
+                            onClick={handleUnlock}
+                            startIcon={loading ? undefined : <LockOpen />}
+                            sx={{
+                                py: 1.5,
+                                fontSize: 15,
+                                fontWeight: 600,
+                                textTransform: "none",
+                                borderRadius: "10px",
+                                bgcolor: "#0068ff",
+                                boxShadow: "0 4px 12px rgba(0,104,255,0.2)",
+                                "&:hover": { bgcolor: "#0052cc", boxShadow: "0 6px 16px rgba(0,104,255,0.3)" },
+                                "&:disabled": { bgcolor: "#e2e8f0", color: "#64748b" },
+                            }}
+                        >
+                            {loading ? <CircularProgress size={24} sx={{ color: "white" }} /> : "Mở khóa tài khoản"}
+                        </Button>
+                    </Stack>
                 </Box>
 
                 {/* Footer */}

@@ -16,7 +16,7 @@ class AuthService {
   }): Promise<APIResponse<LoginResponseData>> {
     const response = await axios.post<APIResponse<LoginResponseData>>(
       "/auth/login",
-      loginData,
+      { ...loginData, platform: "web" },
     );
     return response.data;
   }
@@ -30,7 +30,7 @@ class AuthService {
   }): Promise<APIResponse<LoginResponseData>> {
     const response = await axios.post<APIResponse<LoginResponseData>>(
       "/auth/signup",
-      signupData,
+      { ...signupData, platform: "web" },
     );
     return response.data;
   }
@@ -46,7 +46,10 @@ class AuthService {
 
   async logout(sessionId?: string) {
     try {
-      const response = await axios.post("/auth/logout", { sessionId });
+      const response = await axios.post("/auth/logout", {
+        sessionId,
+        platform: "web",
+      });
       return response.data;
     } catch (error) {
       console.error("Logout error:", error);
@@ -59,13 +62,26 @@ class AuthService {
   }): Promise<APIResponse<LoginResponseData>> {
     const response = await axios.post<APIResponse<LoginResponseData>>(
       "/auth/unlock-account",
-      loginData,
+      { ...loginData, platform: "web" },
+    );
+    return response.data;
+  }
+
+  async unlockByToken(
+    unlockToken: string,
+  ): Promise<APIResponse<LoginResponseData>> {
+    const response = await axios.post<APIResponse<LoginResponseData>>(
+      "/auth/unlock-by-token",
+      { unlockToken },
     );
     return response.data;
   }
 
   async refreshToken(sessionId: string) {
-    const response = await axios.post("/auth/refresh-token", { sessionId });
+    const response = await axios.post("/auth/refresh-token", {
+      sessionId,
+      platform: "web",
+    });
     return response.data;
   }
 

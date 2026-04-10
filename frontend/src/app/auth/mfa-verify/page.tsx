@@ -25,7 +25,7 @@ type MfaMethod = "email" | "totp" | "rsa";
 export default function MfaVerifyPage() {
     const router = useRouter();
     const searchParams = useSearchParams();
-    const { setUser, setAccessToken, setSessionId } = useAuthStore();
+    const { setUser, setAccessToken, setSessionId, setLoginNonce } = useAuthStore();
 
     const [tempToken, setTempToken] = useState("");
     const [methods, setMethods] = useState<MfaMethod[]>([]);
@@ -73,6 +73,7 @@ export default function MfaVerifyPage() {
         });
         setAccessToken(data.access_token);
         setSessionId(data.sessionId);
+        setLoginNonce((data as any).loginNonce || null);
         setUser({
             id: data.payload?._id,
             username: data.payload?.username,

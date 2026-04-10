@@ -22,6 +22,11 @@ import {
     Collapse,
     TextField,
     Chip,
+    Dialog,
+    DialogTitle,
+    DialogContent,
+    DialogContentText,
+    DialogActions,
 } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import SettingsIcon from "@mui/icons-material/Settings";
@@ -87,6 +92,7 @@ export default function SettingsPage() {
     const [accountSettings, setAccountSettings] = useState<UserSettings | null>(null);
     const [settingsLoading, setSettingsLoading] = useState(false);
     const [selfBlockLoading, setSelfBlockLoading] = useState(false);
+    const [selfBlockDialogOpen, setSelfBlockDialogOpen] = useState(false);
     const [profileBlockLoading, setProfileBlockLoading] = useState(false);
     const { logout } = useAuthStore();
 
@@ -474,15 +480,30 @@ export default function SettingsPage() {
                                     size="small"
                                     color="error"
                                     disabled={selfBlockLoading || settingsLoading}
-                                    onClick={() => {
-                                        if (window.confirm("Bạn có chắc muốn tạm khóa tài khoản trong 30 ngày? Bạn sẽ bị đăng xuất ngay lập tức.")) {
-                                            handleSelfBlock();
-                                        }
-                                    }}
+                                    onClick={() => setSelfBlockDialogOpen(true)}
                                     sx={{ textTransform: "none", borderRadius: 2, minWidth: 100 }}
                                 >
                                     {selfBlockLoading ? <CircularProgress size={18} sx={{ color: "white" }} /> : "Tạm khóa"}
                                 </Button>
+                                <Dialog open={selfBlockDialogOpen} onClose={() => setSelfBlockDialogOpen(false)}>
+                                    <DialogTitle sx={{ fontWeight: 600 }}>Tạm khóa tài khoản?</DialogTitle>
+                                    <DialogContent>
+                                        <DialogContentText>
+                                            Bạn có chắc muốn tạm khóa tài khoản trong 30 ngày? Bạn sẽ bị đăng xuất ngay lập tức.
+                                            Bạn có thể mở khóa sớm bằng cách đăng nhập lại và xác thực.
+                                        </DialogContentText>
+                                    </DialogContent>
+                                    <DialogActions>
+                                        <Button onClick={() => setSelfBlockDialogOpen(false)} sx={{ textTransform: "none" }}>Hủy</Button>
+                                        <Button
+                                            onClick={() => { setSelfBlockDialogOpen(false); handleSelfBlock(); }}
+                                            color="error" variant="contained"
+                                            sx={{ textTransform: "none" }}
+                                        >
+                                            Xác nhận tạm khóa
+                                        </Button>
+                                    </DialogActions>
+                                </Dialog>
                             </Box>
                         </Box>
                     </Box>

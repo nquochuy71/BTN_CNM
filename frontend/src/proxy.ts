@@ -7,6 +7,7 @@ const PUBLIC_PATHS = [
   "/auth/reset-password",
   "/auth/mfa-verify",
   "/auth/verify-setup",
+  "/auth/account-locked",
 ];
 const API_PREFIX = "/api/";
 

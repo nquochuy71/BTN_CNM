@@ -39,7 +39,7 @@ export default function LoginPage() {
   const [qrStatus, setQrStatus] = useState<string>("LOADING");
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const { setUser, setAccessToken, setSessionId } = useAuthStore();
+  const { setUser, setAccessToken, setSessionId, setLoginNonce } = useAuthStore();
   const router = useRouter();
 
   const generateQR = useCallback(async () => {
@@ -62,7 +62,8 @@ export default function LoginPage() {
     if ((data as any).selfBlocked) {
       const blockedData = data as any;
       const expireAt = blockedData.selfBlockExpireAt ? encodeURIComponent(blockedData.selfBlockExpireAt) : '';
-      router.push(`${CLIENT_PATH.ACCOUNT_LOCKED}?expireAt=${expireAt}`);
+      const unlockToken = blockedData.unlockToken ? encodeURIComponent(blockedData.unlockToken) : '';
+      router.push(`${CLIENT_PATH.ACCOUNT_LOCKED}?expireAt=${expireAt}&unlockToken=${unlockToken}`);
       return;
     }
 
@@ -95,6 +96,7 @@ export default function LoginPage() {
 
     setAccessToken(data.access_token);
     setSessionId(data.sessionId);
+    setLoginNonce((data as any).loginNonce || null);
     setUser(userData);
 
     toast.success(`Xin chào ${data.payload?.fullname}! Đăng nhập thành công!`);

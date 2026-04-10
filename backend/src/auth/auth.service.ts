@@ -17,6 +17,7 @@ const EMAIL_OTP_TTL_SECONDS = 10 * 60;
 const RATE_LIMIT_MAX_SEND = 5; // Max OTP gửi / window
 const RATE_LIMIT_MAX_VERIFY = 5; // Max lần thử OTP sai / window
 const RATE_LIMIT_WINDOW = 15 * 60; // 15 phút
+const SESSION_INACTIVITY_TIMEOUT = 24 * 60 * 60 * 1000; // 1 ngày (ms)
 
 @Injectable()
 export class AuthService {
@@ -67,7 +68,7 @@ export class AuthService {
     return null;
   }
 
-  async login(account: Account, response: Response) {
+  async login(account: Account, response: Response, platform: string = 'web') {
     if (!account) {
       throw new BadRequestException('Tài khoản không tồn tại');
     }
@@ -77,9 +78,20 @@ export class AuthService {
     // Check if account is self-blocked (locked for 30 days)
     const settings = await this.accountService.getSettings(sessionId);
     if (settings.isSelfBlocked) {
+      // Generate unlock token so user doesn't need to re-enter credentials
+      const unlockToken = this.jwtService.sign(
+        { _id: sessionId, purpose: 'unlock-account', platform },
+        {
+          secret: this.configService.get<string>('JWT_ACCESS_TOKEN_SECRET'),
+          expiresIn: 600, // 10 minutes
+        }
+      );
+      await this.redisService.setOtp(`unlock:${sessionId}`, unlockToken, 600);
+
       return {
         selfBlocked: true,
         selfBlockExpireAt: settings.selfBlockExpireAt,
+        unlockToken,
         userId: sessionId,
         message: 'Tài khoản đang bị tạm khóa',
       };
@@ -95,7 +107,7 @@ export class AuthService {
     if (enabledMethods.length > 0) {
       // Return MFA challenge instead of full login
       const tempToken = this.jwtService.sign(
-        { _id: sessionId, purpose: 'mfa-challenge' },
+        { _id: sessionId, purpose: 'mfa-challenge', platform },
         {
           secret: this.configService.get<string>('JWT_ACCESS_TOKEN_SECRET'),
           expiresIn: 300, // 5 minutes
@@ -111,11 +123,12 @@ export class AuthService {
       };
     }
 
-    return this.issueTokens(account, response);
+    return this.issueTokens(account, response, platform);
   }
 
-  async issueTokens(account: Account, response: Response) {
+  async issueTokens(account: Account, response: Response, platform: string = 'web') {
     const sessionId = account._id.toString();
+    const loginNonce = uuidv4();
 
     const payload = {
       fullname: account.firstName + ' ' + account.lastName,
@@ -127,6 +140,7 @@ export class AuthService {
       phone: account.phone,
       mfaSetupCompleted: account.mfaSetupCompleted || false,
       _id: sessionId,
+      platform,
     };
 
     const accessExpire = this.configService.get<string>('JWT_ACCESS_EXPIRE');
@@ -140,9 +154,23 @@ export class AuthService {
     });
 
     const refreshTTL = Math.floor(ms(refreshExpire) / 1000);
-    await this.redisService.setSession(sessionId, refresh_token, refreshTTL);
 
-    this.logger.log(`🔑 [LOGIN] user=${payload.username} sessionId=${sessionId}`);
+    // Store session per platform in Redis (kicks previous session on same platform)
+    await this.redisService.setPlatformSession(
+      sessionId,
+      platform,
+      {
+        refreshToken: refresh_token,
+        platform,
+        lastActivity: Date.now(),
+        loginNonce,
+      },
+      refreshTTL
+    );
+
+    this.logger.log(
+      `🔑 [LOGIN] user=${payload.username} sessionId=${sessionId} platform=${platform} nonce=${loginNonce}`
+    );
     this.logger.log(
       `🔑 [LOGIN] access_token TTL=${accessExpire}, refresh TTL=${refreshExpire} (${refreshTTL}s)`
     );
@@ -150,18 +178,47 @@ export class AuthService {
     return {
       access_token,
       sessionId,
+      platform,
+      loginNonce,
       payload,
     };
   }
 
-  async unlockAndLogin(account: Account, response: Response) {
+  async unlockAndLogin(account: Account, response: Response, platform: string = 'web') {
     if (!account) {
       throw new BadRequestException('Tài khoản không tồn tại');
     }
     // Unblock the account first
     await this.accountService.unblockSelfAccount(account._id.toString());
     // Then proceed with normal login
-    return this.login(account, response);
+    return this.login(account, response, platform);
+  }
+
+  async unlockByToken(unlockToken: string, response: Response) {
+    try {
+      const decoded = this.jwtService.verify(unlockToken, {
+        secret: this.configService.get<string>('JWT_ACCESS_TOKEN_SECRET'),
+      });
+      if (decoded.purpose !== 'unlock-account') {
+        throw new BadRequestException('Token không hợp lệ');
+      }
+      const cached = await this.redisService.getOtp(`unlock:${decoded._id}`);
+      if (!cached || cached !== unlockToken) {
+        throw new BadRequestException('Phiên mở khóa đã hết hạn. Vui lòng đăng nhập lại.');
+      }
+      await this.redisService.deleteOtp(`unlock:${decoded._id}`);
+
+      const account = (await this.accountService.findOne(decoded._id)) as unknown as Account;
+      if (!account) {
+        throw new BadRequestException('Tài khoản không tồn tại');
+      }
+      await this.accountService.unblockSelfAccount(decoded._id);
+      const platform = decoded.platform || 'web';
+      return this.login(account, response, platform);
+    } catch (e) {
+      if (e instanceof BadRequestException) throw e;
+      throw new BadRequestException('Phiên mở khóa đã hết hạn. Vui lòng đăng nhập lại.');
+    }
   }
 
   async checkPhoneExists(phone: string) {
@@ -180,7 +237,8 @@ export class AuthService {
       password: string;
       confirmPassword: string;
     },
-    response: Response
+    response: Response,
+    platform: string = 'web'
   ) {
     if (signupData.password !== signupData.confirmPassword) {
       throw new BadRequestException('Mật khẩu nhập lại không khớp');
@@ -194,7 +252,7 @@ export class AuthService {
         password: signupData.password,
       });
 
-      return this.login(newAccount, response);
+      return this.login(newAccount, response, platform);
     } catch (error: any) {
       // MongoDB duplicate key error
       if (error?.code === 11000) {
@@ -206,11 +264,36 @@ export class AuthService {
     }
   }
 
-  // Refresh token bằng sessionId (lấy refresh từ Redis)
-  processNewToken = async (sessionId: string, response: Response) => {
-    this.logger.log(`🔄 [REFRESH] Received refresh request for sessionId=${sessionId}`);
+  // Refresh token bằng sessionId + platform (lấy refresh từ Redis)
+  processNewToken = async (sessionId: string, response: Response, platform: string = 'web') => {
+    this.logger.log(
+      `🔄 [REFRESH] Received refresh request for sessionId=${sessionId} platform=${platform}`
+    );
     try {
-      const refreshToken = await this.redisService.getSession(sessionId);
+      // Try platform session first, fallback to legacy
+      const platformSession = await this.redisService.getPlatformSession(sessionId, platform);
+      let refreshToken: string | null = null;
+
+      if (platformSession) {
+        // Check 1-day inactivity timeout
+        const now = Date.now();
+        if (now - platformSession.lastActivity > SESSION_INACTIVITY_TIMEOUT) {
+          this.logger.warn(
+            `🔄 [REFRESH] ❌ Session inactive >1 day: ${sessionId} platform=${platform}`
+          );
+          await this.redisService.deletePlatformSession(sessionId, platform);
+          throw new BadRequestException(
+            'Phiên đã hết hạn do không hoạt động. Vui lòng đăng nhập lại.'
+          );
+        }
+        refreshToken = platformSession.refreshToken;
+        // Update lastActivity
+        await this.redisService.updateSessionActivity(sessionId, platform);
+      } else {
+        // Fallback to legacy session
+        refreshToken = await this.redisService.getSession(sessionId);
+      }
+
       if (!refreshToken) {
         this.logger.warn(`🔄 [REFRESH] ❌ Session not found in Redis: ${sessionId}`);
         throw new BadRequestException('Session không tồn tại hoặc đã hết hạn');
@@ -237,6 +320,7 @@ export class AuthService {
         phone: account.phone,
         mfaSetupCompleted: account.mfaSetupCompleted || false,
         _id: account._id.toString(),
+        platform,
       };
 
       const access_token = this.createAccessToken(payload);
@@ -246,6 +330,7 @@ export class AuthService {
       this.logger.error(
         `🔄 [REFRESH] ❌ Failed for sessionId=${sessionId}: ${err?.message || err}`
       );
+      if (err instanceof BadRequestException) throw err;
       throw new BadRequestException('Session không hợp lệ hoặc đã hết hạn');
     }
   };
@@ -270,12 +355,17 @@ export class AuthService {
     });
   };
 
-  async logout(sessionId: string, response: Response) {
-    this.logger.log(`🚪 [LOGOUT] sessionId=${sessionId}`);
-    // Xóa session trong Redis
+  async logout(sessionId: string, response: Response, platform?: string) {
+    this.logger.log(`🚪 [LOGOUT] sessionId=${sessionId} platform=${platform || 'all'}`);
     if (sessionId) {
-      await this.redisService.deleteSession(sessionId);
-      this.logger.log(`🚪 [LOGOUT] ✅ Redis session deleted: ${sessionId}`);
+      if (platform) {
+        await this.redisService.deletePlatformSession(sessionId, platform);
+        this.logger.log(`🚪 [LOGOUT] ✅ Platform session deleted: ${sessionId}:${platform}`);
+      } else {
+        // Delete all sessions including legacy
+        await this.redisService.deleteAllSessions(sessionId);
+        this.logger.log(`🚪 [LOGOUT] ✅ All sessions deleted: ${sessionId}`);
+      }
     }
     response.clearCookie('refresh_token');
     return { message: 'Đăng xuất thành công' };
@@ -635,6 +725,17 @@ export class AuthService {
     }
   }
 
+  private extractPlatformFromTempToken(tempToken: string): string {
+    try {
+      const decoded = this.jwtService.verify(tempToken, {
+        secret: this.configService.get<string>('JWT_ACCESS_TOKEN_SECRET'),
+      });
+      return decoded.platform || 'web';
+    } catch {
+      return 'web';
+    }
+  }
+
   async mfaChallengeEmail(tempToken: string, response: Response) {
     const userId = await this.verifyMfaTempToken(tempToken);
     const account = await this.accountService.getMfaStatus(userId);
@@ -657,6 +758,7 @@ export class AuthService {
 
   async mfaChallengeEmailVerify(tempToken: string, otp: string, response: Response) {
     const userId = await this.verifyMfaTempToken(tempToken);
+    const platform = this.extractPlatformFromTempToken(tempToken);
     const cached = await this.redisService.getOtp(`mfa-login-email:${userId}`);
     if (!cached || cached !== otp.trim()) {
       throw new BadRequestException('OTP không hợp lệ hoặc đã hết hạn');
@@ -664,11 +766,12 @@ export class AuthService {
     await this.redisService.deleteOtp(`mfa-login-email:${userId}`);
     await this.redisService.deleteOtp(`mfa-challenge:${userId}`);
     const account = (await this.accountService.findOne(userId)) as unknown as Account;
-    return this.issueTokens(account, response);
+    return this.issueTokens(account, response, platform);
   }
 
   async mfaChallengeTotp(tempToken: string, token: string, response: Response) {
     const userId = await this.verifyMfaTempToken(tempToken);
+    const platform = this.extractPlatformFromTempToken(tempToken);
     const dbAccount = await (this.accountService as any).accountModel?.findById(userId);
     if (!dbAccount?.totpSecret || !dbAccount?.mfaTotpEnabled) {
       throw new BadRequestException('Phương thức TOTP chưa được thiết lập');
@@ -677,7 +780,7 @@ export class AuthService {
     if (!result.valid) throw new BadRequestException('Mã xác thực không hợp lệ');
     await this.redisService.deleteOtp(`mfa-challenge:${userId}`);
     const account = (await this.accountService.findOne(userId)) as unknown as Account;
-    return this.issueTokens(account, response);
+    return this.issueTokens(account, response, platform);
   }
 
   async mfaChallengeRsa(
@@ -687,6 +790,7 @@ export class AuthService {
     response: Response
   ) {
     const userId = await this.verifyMfaTempToken(tempToken);
+    const platform = this.extractPlatformFromTempToken(tempToken);
     const dbAccount = await (this.accountService as any).accountModel?.findById(userId);
     if (!dbAccount?.rsaPublicKey || !dbAccount?.mfaRsaEnabled) {
       throw new BadRequestException('Phương thức RSA chưa được thiết lập');
@@ -703,7 +807,7 @@ export class AuthService {
     }
     await this.redisService.deleteOtp(`mfa-challenge:${userId}`);
     const account = (await this.accountService.findOne(userId)) as unknown as Account;
-    return this.issueTokens(account, response);
+    return this.issueTokens(account, response, platform);
   }
 
   async mfaSupportRequest(
@@ -1027,6 +1131,6 @@ export class AuthService {
     this.logger.log(`📱 [QR_LOGIN] ✅ Web successfully logged in. Deleting QR session ${uuid}.`);
     await this.redisService.deleteQRSession(uuid);
 
-    return this.login(account, response);
+    return this.login(account, response, 'web');
   }
 }
