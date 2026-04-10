@@ -533,7 +533,7 @@ export default function ChatDetailScreen() {
 
           const updated = [...prev, msg];
           setTimeout(() => {
-            flatListRef.current?.scrollToEnd({ animated: true });
+            flatListRef.current?.scrollToEnd({ animated: false });
           }, 50);
           return updated;
         });
@@ -1120,7 +1120,7 @@ export default function ChatDetailScreen() {
       setMessages(prev => [...prev, optimisticMsg]);
       setMessageText('');
       setReplyToMessage(null);
-      setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 50);
+      setTimeout(() => flatListRef.current?.scrollToEnd({ animated: false }), 50);
       chatSocket.emitTypingStop(conversationId);
 
       const payload: any = {

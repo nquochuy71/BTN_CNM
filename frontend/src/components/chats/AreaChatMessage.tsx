@@ -949,7 +949,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
 
             // Scroll to bottom to show placeholder
             setTimeout(() => {
-                virtuosoRef.current?.scrollToIndex({ index: 'LAST', behavior: 'smooth' });
+                virtuosoRef.current?.scrollToIndex({ index: 'LAST', behavior: 'auto' });
             }, 50);
 
             // Upload files to Cloudinary
@@ -1500,7 +1500,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                 }
             );
             setTimeout(() => {
-                virtuosoRef.current?.scrollToIndex({ index: 'LAST', behavior: 'smooth' });
+                virtuosoRef.current?.scrollToIndex({ index: 'LAST', behavior: 'auto' });
             }, 50);
 
             return tempId;
@@ -1859,7 +1859,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                 }
             );
             setTimeout(() => {
-                virtuosoRef.current?.scrollToIndex({ index: 'LAST', behavior: 'smooth' });
+                virtuosoRef.current?.scrollToIndex({ index: 'LAST', behavior: 'auto' });
             }, 50);
 
             emitMessageWithAck(payload, (errorMessage) => {
@@ -4681,7 +4681,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                         }
                     );
                     setTimeout(() => {
-                        virtuosoRef.current?.scrollToIndex({ index: 'LAST', behavior: 'smooth' });
+                        virtuosoRef.current?.scrollToIndex({ index: 'LAST', behavior: 'auto' });
                     }, 100);
                 }}
             />

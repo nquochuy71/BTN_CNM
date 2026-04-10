@@ -676,21 +676,27 @@ export default function MessagesScreen() {
             <Text style={[styles.time, { color: isDark ? '#999' : '#666' }]}>
               {item.lastMessage?.createdAt ? new Date(item.lastMessage.createdAt).toLocaleTimeString(language === 'vi' ? 'vi-VN' : 'en-US', { hour: '2-digit', minute: '2-digit' }) : ''}
             </Text>
-            {isPinned && <Ionicons name="pin" size={14} color={isDark ? '#aaa' : '#888'} style={{ marginLeft: 4 }} />}
           </View>
-          <Text
-            style={[
-              styles.message,
-              { color: isDark ? '#ccc' : '#666' },
-              unreadCountValue > 0 && !isMe && {
-                fontWeight: 'bold',
-                color: isDark ? '#fff' : '#000', // Bold + darker color for unread
-              }
-            ]}
-            numberOfLines={1}
-          >
-            {isSystemNicknameMsg ? lastMessageContentDisplay : (isMe ? `${t('messages.prefix.you')}: ${lastMessageContentDisplay}` : `${groupSenderPrefix}${lastMessageContentDisplay}`)}
-          </Text>
+          <View style={styles.messageRow}>
+            <Text
+              style={[
+                styles.message,
+                { color: isDark ? '#ccc' : '#666' },
+                unreadCountValue > 0 && !isMe && {
+                  fontWeight: 'bold',
+                  color: isDark ? '#fff' : '#000',
+                }
+              ]}
+              numberOfLines={1}
+            >
+              {isSystemNicknameMsg ? lastMessageContentDisplay : (isMe ? `${t('messages.prefix.you')}: ${lastMessageContentDisplay}` : `${groupSenderPrefix}${lastMessageContentDisplay}`)}
+            </Text>
+            {isPinned && (
+              <View style={[styles.pinBadge, { backgroundColor: isDark ? '#1e3a5f' : '#e5efff' }]}>
+                <Ionicons name="pin" size={14} color={isDark ? '#60a5fa' : '#2563eb'} style={{ transform: [{ rotate: '45deg' }] }} />
+              </View>
+            )}
+          </View>
         </View>
       </TouchableOpacity>
     );
@@ -844,7 +850,16 @@ const styles = StyleSheet.create({
   headerRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 },
   name: { fontSize: 16, fontWeight: '500', flex: 1 },
   nameUnread: { fontWeight: '700' },
-  message: { fontSize: 14 },
+  message: { fontSize: 14, flex: 1 },
+  messageRow: { flexDirection: 'row', alignItems: 'center' },
+  pinBadge: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 6,
+  },
   time: { fontSize: 12, marginLeft: 8 },
   centerContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   emptyContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingVertical: 100 },

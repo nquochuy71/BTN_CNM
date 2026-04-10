@@ -1,4 +1,5 @@
 import { conversationService } from '@/src/services/conversationService';
+import { messageService } from '@/src/services/messageService';
 import { chatSocket } from '@/src/socket/chat.socket';
 import { emitConversationDeleted } from '@/src/socket/message-emitter';
 import { useAuthStore } from '@/src/store/useAuthStore';
@@ -7,7 +8,9 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Dimensions,
   Image,
+  Linking,
   Modal,
   ScrollView,
   Share,
@@ -81,6 +84,53 @@ export default function ChatInfoScreen() {
   const [isGroupNameModalVisible, setGroupNameModalVisible] = useState(false);
   const [groupNameInput, setGroupNameInput] = useState('');
   const [isUpdatingGroupName, setUpdatingGroupName] = useState(false);
+
+  // Media/File/Link preview state
+  const [mediaPreview, setMediaPreview] = useState<any[]>([]);
+  const [filePreview, setFilePreview] = useState<any[]>([]);
+  const [linkPreview, setLinkPreview] = useState<any[]>([]);
+  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
+    media: true, file: true, link: true,
+  });
+
+  const MEDIA_THUMB_SIZE = Math.floor((Dimensions.get('window').width - 64) / 4);
+
+  useEffect(() => {
+    if (!conversationId) return;
+    messageService.getMediaMessages(conversationId, 1, 4).then(res => {
+      setMediaPreview(res?.data || res || []);
+    }).catch(() => { });
+    messageService.getFileMessages(conversationId, 1, 3).then(res => {
+      setFilePreview(res?.data || res || []);
+    }).catch(() => { });
+    messageService.getLinkMessages(conversationId, 1, 3).then(res => {
+      setLinkPreview(res?.data || res || []);
+    }).catch(() => { });
+  }, [conversationId]);
+
+  const toggleSection = (key: string) => {
+    setExpandedSections(prev => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const formatFileSize = (bytes?: number) => {
+    if (!bytes) return '';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  };
+
+  const getFileIconInfo = (fileName?: string) => {
+    const ext = fileName?.split('.').pop()?.toLowerCase() || '';
+    if (['pdf'].includes(ext)) return { label: 'PDF', color: '#e41e3f' };
+    if (['doc', 'docx'].includes(ext)) return { label: 'W', color: '#2b579a' };
+    if (['xls', 'xlsx'].includes(ext)) return { label: 'X', color: '#217346' };
+    return { label: 'FILE', color: '#65676b' };
+  };
+
+  const extractLinks = (content: string) => {
+    const urlRegex = /(https?:\/\/[^\s]+)/gi;
+    return content?.match(urlRegex) || [];
+  };
 
   useEffect(() => {
     if (conversationId) {
@@ -753,6 +803,158 @@ export default function ChatInfoScreen() {
           </View>
         </View>
 
+        {/* Ảnh/Video Section */}
+        <View style={styles.sectionSpacing} />
+        <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
+          <TouchableOpacity
+            style={[styles.sectionHeader, { borderBottomColor: separatorColor }]}
+            onPress={() => toggleSection('media')}
+            activeOpacity={0.7}
+          >
+            <Text style={[styles.sectionHeaderText, { color: textColor }]}>Ảnh/Video</Text>
+            <Ionicons name={expandedSections.media ? 'chevron-up' : 'chevron-down'} size={20} color={subTextColor} />
+          </TouchableOpacity>
+          {expandedSections.media && (
+            <View style={styles.sectionContent}>
+              {mediaPreview.length === 0 ? (
+                <Text style={[styles.sectionEmpty, { color: subTextColor }]}>Chưa có ảnh/video được chia sẻ</Text>
+              ) : (
+                <>
+                  <View style={styles.mediaPreviewGrid}>
+                    {mediaPreview.slice(0, 4).map((msg: any) => {
+                      const att = msg.attachments?.[0];
+                      if (!att) return null;
+                      return (
+                        <TouchableOpacity
+                          key={msg._id}
+                          style={[styles.mediaPreviewThumb, { width: MEDIA_THUMB_SIZE, height: MEDIA_THUMB_SIZE }]}
+                          activeOpacity={0.8}
+                          onPress={() => att.url && Linking.openURL(att.url)}
+                        >
+                          <Image source={{ uri: att.url }} style={styles.mediaPreviewImage} />
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                  <TouchableOpacity
+                    style={[styles.viewAllBtn, { borderColor: separatorColor }]}
+                    onPress={() => router.push(`/(tabs)/messages/${conversationId}/media-storage?initialTab=0` as any)}
+                  >
+                    <Text style={[styles.viewAllText, { color: textColor }]}>Xem tất cả</Text>
+                  </TouchableOpacity>
+                </>
+              )}
+            </View>
+          )}
+        </View>
+
+        {/* File Section */}
+        <View style={styles.sectionSpacing} />
+        <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
+          <TouchableOpacity
+            style={[styles.sectionHeader, { borderBottomColor: separatorColor }]}
+            onPress={() => toggleSection('file')}
+            activeOpacity={0.7}
+          >
+            <Text style={[styles.sectionHeaderText, { color: textColor }]}>File</Text>
+            <Ionicons name={expandedSections.file ? 'chevron-up' : 'chevron-down'} size={20} color={subTextColor} />
+          </TouchableOpacity>
+          {expandedSections.file && (
+            <View style={styles.sectionContent}>
+              {filePreview.length === 0 ? (
+                <Text style={[styles.sectionEmpty, { color: subTextColor }]}>Chưa có file được chia sẻ</Text>
+              ) : (
+                <>
+                  {filePreview.slice(0, 3).map((msg: any) => {
+                    const att = msg.attachments?.[0];
+                    if (!att) return null;
+                    const icon = getFileIconInfo(att.fileName);
+                    return (
+                      <TouchableOpacity
+                        key={msg._id}
+                        style={[styles.filePreviewRow, { borderBottomColor: separatorColor }]}
+                        activeOpacity={0.7}
+                        onPress={() => att.url && Linking.openURL(att.url)}
+                      >
+                        <View style={[styles.filePreviewIcon, { backgroundColor: icon.color + '18' }]}>
+                          <Text style={[styles.filePreviewIconText, { color: icon.color }]}>{icon.label}</Text>
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={[{ fontSize: 14, fontWeight: '500', color: textColor }]} numberOfLines={1}>
+                            {att.fileName || 'Không có tên'}
+                          </Text>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 2 }}>
+                            <Text style={{ fontSize: 12, color: subTextColor }}>{formatFileSize(att.fileSize)}</Text>
+                            <Ionicons name="time-outline" size={11} color={subTextColor} style={{ marginLeft: 8, marginRight: 2 }} />
+                            <Text style={{ fontSize: 12, color: subTextColor }}>
+                              {new Date(msg.createdAt).toLocaleDateString('vi-VN')}
+                            </Text>
+                          </View>
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })}
+                  <TouchableOpacity
+                    style={[styles.viewAllBtn, { borderColor: separatorColor }]}
+                    onPress={() => router.push(`/(tabs)/messages/${conversationId}/media-storage?initialTab=1` as any)}
+                  >
+                    <Text style={[styles.viewAllText, { color: textColor }]}>Xem tất cả</Text>
+                  </TouchableOpacity>
+                </>
+              )}
+            </View>
+          )}
+        </View>
+
+        {/* Link Section */}
+        <View style={styles.sectionSpacing} />
+        <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
+          <TouchableOpacity
+            style={[styles.sectionHeader, { borderBottomColor: separatorColor }]}
+            onPress={() => toggleSection('link')}
+            activeOpacity={0.7}
+          >
+            <Text style={[styles.sectionHeaderText, { color: textColor }]}>Link</Text>
+            <Ionicons name={expandedSections.link ? 'chevron-up' : 'chevron-down'} size={20} color={subTextColor} />
+          </TouchableOpacity>
+          {expandedSections.link && (
+            <View style={styles.sectionContent}>
+              {linkPreview.length === 0 ? (
+                <Text style={[styles.sectionEmpty, { color: subTextColor }]}>Chưa có link được chia sẻ</Text>
+              ) : (
+                <>
+                  {linkPreview.slice(0, 3).map((msg: any) => {
+                    const links = extractLinks(msg.content || '');
+                    if (links.length === 0) return null;
+                    return (
+                      <TouchableOpacity
+                        key={msg._id}
+                        style={[styles.filePreviewRow, { borderBottomColor: separatorColor }]}
+                        activeOpacity={0.7}
+                        onPress={() => Linking.openURL(links[0])}
+                      >
+                        <Ionicons name="link-outline" size={20} color="#0084ff" style={{ marginRight: 12 }} />
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ fontSize: 14, color: '#0084ff' }} numberOfLines={1}>{links[0]}</Text>
+                          <Text style={{ fontSize: 12, color: subTextColor, marginTop: 2 }}>
+                            {new Date(msg.createdAt).toLocaleDateString('vi-VN')}
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })}
+                  <TouchableOpacity
+                    style={[styles.viewAllBtn, { borderColor: separatorColor }]}
+                    onPress={() => router.push(`/(tabs)/messages/${conversationId}/media-storage?initialTab=2` as any)}
+                  >
+                    <Text style={[styles.viewAllText, { color: textColor }]}>Xem tất cả</Text>
+                  </TouchableOpacity>
+                </>
+              )}
+            </View>
+          )}
+        </View>
+
         {isGroupConversation ? (
           <>
             <View style={styles.sectionSpacing} />
@@ -1179,6 +1381,71 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  sectionHeaderText: {
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  sectionContent: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+  },
+  sectionEmpty: {
+    fontSize: 13,
+    textAlign: 'center',
+    paddingVertical: 16,
+  },
+  mediaPreviewGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 8,
+  },
+  mediaPreviewThumb: {
+    borderRadius: 6,
+    overflow: 'hidden',
+  },
+  mediaPreviewImage: {
+    width: '100%',
+    height: '100%',
+    backgroundColor: '#e5e7eb',
+  },
+  filePreviewRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  filePreviewIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  filePreviewIconText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  viewAllBtn: {
+    alignItems: 'center',
+    paddingVertical: 12,
+    marginTop: 4,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  viewAllText: {
+    fontSize: 14,
+    fontWeight: '600',
   },
   modalContent: {
     width: '100%',

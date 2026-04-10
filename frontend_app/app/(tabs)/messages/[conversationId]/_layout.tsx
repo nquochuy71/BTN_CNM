@@ -14,6 +14,7 @@ export default function ConversationLayout() {
       <Stack.Screen name="add-member" />
       <Stack.Screen name="member-list" />
       <Stack.Screen name="member-requests" />
+      <Stack.Screen name="media-storage" />
     </Stack>
   );
 }
