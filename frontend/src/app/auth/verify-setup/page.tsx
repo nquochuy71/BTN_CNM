@@ -58,7 +58,7 @@ export default function VerifySetupPage() {
             const data = res.data || res;
             setStatus(data);
         } catch {
-            toast.error("Khong the tai trang thai xac thuc");
+            toast.error("Không thể tải trạng thái xác thực");
         } finally {
             setLoading(false);
         }
@@ -80,7 +80,7 @@ export default function VerifySetupPage() {
 
     const handleToggle = (method: string) => {
         if (!canExpandMethod(method)) {
-            toast.warning("Vui long hoan thanh phuong thuc dang thiet lap truoc");
+            toast.warning("Vui lòng hoàn thành phương thức đang thiết lập trước");
             return;
         }
         if (method === "email") setEmailExpanded(!emailExpanded);
@@ -91,21 +91,21 @@ export default function VerifySetupPage() {
     const handleSkip = async () => {
         try {
             await authService.skipMfaVerification();
-            toast.info("Da bo qua. Ban co the thiet lap sau trong Cai dat.");
+            toast.info("Đã bỏ qua. Bạn có thể thiết lập sau trong Cài đặt.");
             router.push(CLIENT_PATH.CHAT);
-        } catch { toast.error("Khong the bo qua"); }
+        } catch { toast.error("Không thể bỏ qua"); }
     };
 
     const handleContinue = () => { router.push(CLIENT_PATH.CHAT); };
 
     const handleEmailSendOtp = async () => {
-        if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast.error("Email khong hop le"); return; }
+        if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast.error("Email không hợp lệ"); return; }
         setEmailLoading(true);
         try {
             await authService.mfaEmailSendOtp(email);
             setEmailOtpSent(true);
-            toast.success("Da gui ma OTP");
-        } catch { toast.error("Gui OTP that bai"); }
+            toast.success("Đã gửi mã OTP");
+        } catch { toast.error("Gửi OTP thất bại"); }
         finally { setEmailLoading(false); }
     };
 
@@ -113,10 +113,10 @@ export default function VerifySetupPage() {
         setEmailLoading(true);
         try {
             await authService.mfaEmailVerify(emailOtp);
-            toast.success("Xac thuc email thanh cong!");
+            toast.success("Xác thực email thành công!");
             await fetchStatus();
             setEmailExpanded(false);
-        } catch { toast.error("OTP khong hop le"); }
+        } catch { toast.error("OTP không hợp lệ"); }
         finally { setEmailLoading(false); }
     };
 
@@ -127,7 +127,7 @@ export default function VerifySetupPage() {
             const data = res.data || res;
             setTotpSecret(data.secret);
             setTotpGenerated(true);
-        } catch { toast.error("Tao TOTP that bai"); }
+        } catch { toast.error("Tạo TOTP thất bại"); }
         finally { setTotpLoading(false); }
     };
 
@@ -135,10 +135,10 @@ export default function VerifySetupPage() {
         setTotpLoading(true);
         try {
             await authService.mfaTotpVerify(totpToken);
-            toast.success("Xac thuc TOTP thanh cong!");
+            toast.success("Xác thực TOTP thành công!");
             await fetchStatus();
             setTotpExpanded(false);
-        } catch { toast.error("Ma xac thuc khong hop le"); }
+        } catch { toast.error("Mã xác thực không hợp lệ"); }
         finally { setTotpLoading(false); }
     };
 
@@ -154,10 +154,10 @@ export default function VerifySetupPage() {
             a.download = `${data.username || "socialchat"}_private_key.pem`;
             a.click();
             URL.revokeObjectURL(url);
-            toast.success("Da tai file khoa bao mat!");
+            toast.success("Đã tải file khóa bảo mật!");
             await fetchStatus();
             setRsaExpanded(false);
-        } catch { toast.error("Tao RSA that bai"); }
+        } catch { toast.error("Tạo RSA thất bại"); }
         finally { setRsaLoading(false); }
     };
 
@@ -215,7 +215,7 @@ export default function VerifySetupPage() {
                         {title}
                     </Typography>
                     <Typography sx={{ fontSize: 13, color: completed ? "#b0b7c3" : "#6b7280" }}>
-                        {completed ? "Da thiet lap" : desc}
+                        {completed ? "Đã thiết lập" : desc}
                     </Typography>
                 </Box>
                 {!completed && (
@@ -263,10 +263,10 @@ export default function VerifySetupPage() {
                         <LockIcon sx={{ color: "#6b7280", fontSize: 30 }} />
                     </Box>
                     <Typography sx={{ fontSize: 28, fontWeight: 700, color: "#111827", mb: 1, letterSpacing: "-0.02em" }}>
-                        Thiet lap bao mat
+                        Thiết lập bảo mật
                     </Typography>
                     <Typography sx={{ fontSize: 15, color: "#6b7280", lineHeight: 1.5 }}>
-                        Bao ve tai khoan cua ban voi xac thuc da yeu to
+                        Bảo vệ tài khoản của bạn với xác thực đa yếu tố
                     </Typography>
                     <Box sx={{ display: "flex", justifyContent: "center", gap: 1, mt: 2.5 }}>
                         {[0, 1, 2].map((i) => (
@@ -278,48 +278,48 @@ export default function VerifySetupPage() {
                         ))}
                     </Box>
                     <Typography sx={{ fontSize: 13, color: "#9ca3af", mt: 1 }}>
-                        {completedCount}/3 phuong thuc da thiet lap
+                        {completedCount}/3 phương thức đã thiết lập
                     </Typography>
                 </Box>
 
                 <Box sx={{ flex: 1, px: 3, py: 1 }}>
                     <Stack spacing={1.5}>
-                        {methodCard("email", "Xac thuc qua Email", "Nhan ma OTP gui qua email cua ban", !!status?.mfaEmailVerified, emailExpanded, (
+                        {methodCard("email", "Xác thực qua Email", "Nhận mã OTP gửi qua email của bạn", !!status?.mfaEmailVerified, emailExpanded, (
                             <>
                                 {!emailOtpSent ? (
                                     <Stack spacing={2}>
                                         <Typography sx={{ fontSize: 14, color: "#374151" }}>
-                                            Nhap email ban muon su dung de nhan ma xac thuc
+                                            Nhập email bạn muốn sử dụng để nhận mã xác thực
                                         </Typography>
                                         <TextField placeholder="email@example.com" value={email} onChange={(e) => setEmail(e.target.value)} fullWidth size="small" sx={inputSx} />
                                         <Button onClick={handleEmailSendOtp} disabled={emailLoading} variant="contained" fullWidth sx={btnSx}>
-                                            {emailLoading ? <CircularProgress size={20} sx={{ color: "white" }} /> : "Gui ma xac thuc"}
+                                            {emailLoading ? <CircularProgress size={20} sx={{ color: "white" }} /> : "Gửi mã xác thực"}
                                         </Button>
                                     </Stack>
                                 ) : (
                                     <Stack spacing={2}>
                                         <Typography sx={{ fontSize: 14, color: "#374151" }}>
-                                            Ma OTP da gui den <strong>{email}</strong>
+                                            Mã OTP đã gửi đến <strong>{email}</strong>
                                         </Typography>
-                                        <TextField placeholder="Nhap ma 6 so" value={emailOtp} onChange={(e) => setEmailOtp(e.target.value)} fullWidth size="small" sx={inputSx}
+                                        <TextField placeholder="Nhập mã 6 số" value={emailOtp} onChange={(e) => setEmailOtp(e.target.value)} fullWidth size="small" sx={inputSx}
                                             inputProps={{ maxLength: 6, style: { letterSpacing: "0.3em", textAlign: "center", fontSize: "18px", fontWeight: 600 } }} />
                                         <Button onClick={handleEmailVerify} disabled={emailLoading || emailOtp.length < 6} variant="contained" fullWidth sx={btnSx}>
-                                            {emailLoading ? <CircularProgress size={20} sx={{ color: "white" }} /> : "Xac nhan"}
+                                            {emailLoading ? <CircularProgress size={20} sx={{ color: "white" }} /> : "Xác nhận"}
                                         </Button>
                                     </Stack>
                                 )}
                             </>
                         ))}
 
-                        {methodCard("totp", "Authenticator (2FA)", "Dung Microsoft/Google Authenticator", !!status?.mfaTotpEnabled, totpExpanded, (
+                        {methodCard("totp", "Authenticator (2FA)", "Dùng Microsoft/Google Authenticator", !!status?.mfaTotpEnabled, totpExpanded, (
                             <>
                                 {!totpGenerated ? (
                                     <Stack spacing={2}>
                                         <Typography sx={{ fontSize: 14, color: "#374151" }}>
-                                            Tao khoa bi mat de them vao ung dung Authenticator
+                                            Tạo khóa bí mật để thêm vào ứng dụng Authenticator
                                         </Typography>
                                         <Button onClick={handleTotpGenerate} disabled={totpLoading} variant="contained" fullWidth sx={btnSx}>
-                                            {totpLoading ? <CircularProgress size={20} sx={{ color: "white" }} /> : "Tao khoa bi mat"}
+                                            {totpLoading ? <CircularProgress size={20} sx={{ color: "white" }} /> : "Tạo khóa bí mật"}
                                         </Button>
                                     </Stack>
                                 ) : (
@@ -332,39 +332,39 @@ export default function VerifySetupPage() {
                                                 <Typography sx={{ fontSize: 14, fontFamily: "monospace", fontWeight: 600, color: "#111827", wordBreak: "break-all", flex: 1 }}>
                                                     {totpSecret}
                                                 </Typography>
-                                                <IconButton size="small" onClick={() => { navigator.clipboard.writeText(totpSecret); toast.success("Da sao chep"); }}
+                                                <IconButton size="small" onClick={() => { navigator.clipboard.writeText(totpSecret); toast.success("Đã sao chép"); }}
                                                     sx={{ bgcolor: "#e5e7eb", "&:hover": { bgcolor: "#d1d5db" } }}>
                                                     <CopyIcon sx={{ fontSize: 16, color: "#374151" }} />
                                                 </IconButton>
                                             </Box>
                                         </Box>
                                         <Typography sx={{ fontSize: 13, color: "#6b7280", lineHeight: 1.5 }}>
-                                            {"Mo ung dung Authenticator -> Them tai khoan -> Nhap key -> Nhap ma 6 so ben duoi"}
+                                            {"Mở ứng dụng Authenticator -> Thêm tài khoản -> Nhập key -> Nhập mã 6 số bên dưới"}
                                         </Typography>
-                                        <TextField placeholder="Nhap ma 6 so" value={totpToken} onChange={(e) => setTotpToken(e.target.value)} fullWidth size="small" sx={inputSx}
+                                        <TextField placeholder="Nhập mã 6 số" value={totpToken} onChange={(e) => setTotpToken(e.target.value)} fullWidth size="small" sx={inputSx}
                                             inputProps={{ maxLength: 6, style: { letterSpacing: "0.3em", textAlign: "center", fontSize: "18px", fontWeight: 600 } }} />
                                         <Button onClick={handleTotpVerify} disabled={totpLoading || totpToken.length < 6} variant="contained" fullWidth sx={btnSx}>
-                                            {totpLoading ? <CircularProgress size={20} sx={{ color: "white" }} /> : "Xac nhan ma"}
+                                            {totpLoading ? <CircularProgress size={20} sx={{ color: "white" }} /> : "Xác nhận mã"}
                                         </Button>
                                     </Stack>
                                 )}
                             </>
                         ))}
 
-                        {methodCard("rsa", "Khoa bao mat RSA", "Tai file .pem de xac thuc khi dang nhap", !!status?.mfaRsaEnabled, rsaExpanded, (
+                        {methodCard("rsa", "Khóa bảo mật RSA", "Tải file .pem để xác thực khi đăng nhập", !!status?.mfaRsaEnabled, rsaExpanded, (
                             <Stack spacing={2}>
                                 <Box sx={{ bgcolor: "#f9fafb", border: "1px solid #e5e7eb", borderRadius: "8px", p: 2 }}>
                                     <Typography sx={{ fontSize: 14, color: "#374151", lineHeight: 1.6 }}>
-                                        {"He thong se tao cap khoa RSA 2048-bit. File "}<strong>.pem</strong>{" (khoa rieng tu) se duoc tai ve may ban."}
+                                        {"Hệ thống sẽ tạo cặp khóa RSA 2048-bit. File "}<strong>.pem</strong>{" (khóa riêng tư) sẽ được tải về máy bạn."}
                                     </Typography>
                                     <Typography sx={{ fontSize: 13, color: "#ef4444", fontWeight: 500, mt: 1 }}>
-                                        Luu y: File nay chi duoc tao mot lan. Hay giu no o noi an toan.
+                                        Lưu ý: File này chỉ được tạo một lần. Hãy giữ nó ở nơi an toàn.
                                     </Typography>
                                 </Box>
                                 <Button onClick={handleRsaGenerate} disabled={rsaLoading} variant="contained" fullWidth
                                     startIcon={rsaLoading ? <CircularProgress size={18} sx={{ color: "white" }} /> : <DownloadIcon sx={{ fontSize: 18 }} />}
                                     sx={btnSx}>
-                                    {rsaLoading ? "Dang tao khoa..." : "Tao & Tai khoa bao mat"}
+                                    {rsaLoading ? "Đang tạo khóa..." : "Tạo & Tải khóa bảo mật"}
                                 </Button>
                             </Stack>
                         ))}
@@ -380,7 +380,7 @@ export default function VerifySetupPage() {
                                     bgcolor: completedCount === 3 ? "#111827" : "#374151",
                                     "&:hover": { bgcolor: completedCount === 3 ? "#000" : "#1f2937" },
                                 }}>
-                                {completedCount === 3 ? "Hoan tat" : "Tiep tuc su dung"}
+                                {completedCount === 3 ? "Hoàn tất" : "Tiếp tục sử dụng"}
                             </Button>
                         )}
                         {status?.canSkip && (
@@ -389,12 +389,12 @@ export default function VerifySetupPage() {
                                     py: 1, fontSize: 14, fontWeight: 500, textTransform: "none",
                                     color: "#9ca3af", "&:hover": { bgcolor: "#f9fafb", color: "#6b7280" },
                                 }}>
-                                Bo qua ({5 - (status?.skipVerifyCount || 0)} luot con lai)
+                                Bỏ qua ({5 - (status?.skipVerifyCount || 0)} lượt còn lại)
                             </Button>
                         )}
                         {!status?.canSkip && completedCount === 0 && (
                             <Typography sx={{ textAlign: "center", fontSize: 13, color: "#ef4444", fontWeight: 500 }}>
-                                Ban da het luot bo qua. Vui long thiet lap it nhat 1 phuong thuc.
+                                Bạn đã hết lượt bỏ qua. Vui lòng thiết lập ít nhất 1 phương thức.
                             </Typography>
                         )}
                     </Stack>

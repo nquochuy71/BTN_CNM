@@ -314,7 +314,6 @@ export class AccountService {
       'firstName',
       'lastName',
       'email',
-      'phone',
       'avatar',
       'background',
       'gender',

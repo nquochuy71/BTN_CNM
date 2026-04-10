@@ -19,7 +19,7 @@ import { toast } from "sonner";
 import { useRouter, useSearchParams } from "next/navigation";
 import { CLIENT_PATH } from "@/constants/paths";
 import Link from "next/link";
-
+import forge from "node-forge";
 type MfaMethod = "email" | "totp" | "rsa";
 
 export default function MfaVerifyPage() {
@@ -65,7 +65,7 @@ export default function MfaVerifyPage() {
         setReady(true);
     }, [searchParams, router]);
 
-    const handleLoginSuccess = async (data: any) => {
+    const handleLoginSuccess = async (data: { sessionId: string; access_token: string; payload: { username: string; _id: string; fullname: string; role: string; gender: string; email: string; avatar: string } }) => {
         await fetch("/api/auth/session", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -82,7 +82,7 @@ export default function MfaVerifyPage() {
             email: data.payload?.email,
             avatar: data.payload?.avatar,
         });
-        toast.success("Xac thuc thanh cong!");
+        toast.success("Xác thực thành công!");
         router.push(CLIENT_PATH.HOME);
     };
 
@@ -94,8 +94,8 @@ export default function MfaVerifyPage() {
             const data = res.data || res;
             setMaskedEmail(data.maskedEmail || "***");
             setEmailSent(true);
-            toast.success("Da gui ma OTP");
-        } catch { toast.error("Gui OTP that bai. Vui long thu lai."); }
+            toast.success("Đã gửi mã OTP");
+        } catch { toast.error("Gửi OTP thất bại. Vui lòng thử lại."); }
         finally { setLoading(false); }
     };
 
@@ -105,7 +105,7 @@ export default function MfaVerifyPage() {
             const res = await authService.mfaChallengeEmailVerify(tempToken, emailOtp);
             const data = res.data || res;
             await handleLoginSuccess(data);
-        } catch { toast.error("OTP khong hop le hoac da het han"); }
+        } catch { toast.error("OTP không hợp lệ hoặc đã hết hạn"); }
         finally { setLoading(false); }
     };
 
@@ -116,17 +116,16 @@ export default function MfaVerifyPage() {
             const res = await authService.mfaChallengeTotp(tempToken, totpToken);
             const data = res.data || res;
             await handleLoginSuccess(data);
-        } catch { toast.error("Ma xac thuc khong hop le"); }
+        } catch { toast.error("Mã xác thực không hợp lệ"); }
         finally { setLoading(false); }
     };
 
     // RSA
     const handleRsaVerify = async () => {
-        if (!rsaFile) { toast.error("Vui long chon file .pem"); return; }
+        if (!rsaFile) { toast.error("Vui lòng chọn file .pem"); return; }
         setLoading(true);
         try {
             const pemContent = await rsaFile.text();
-            const forge = (await import("node-forge")).default;
             const privateKey = forge.pki.privateKeyFromPem(pemContent);
             const md = forge.md.sha256.create();
             md.update(challenge, "utf8");
@@ -135,19 +134,19 @@ export default function MfaVerifyPage() {
             const res = await authService.mfaChallengeRsa(tempToken, signature, challenge);
             const data = res.data || res;
             await handleLoginSuccess(data);
-        } catch { toast.error("Xac thuc RSA that bai. Kiem tra lai file .pem"); }
+        } catch { toast.error("Xác thực RSA thất bại. Kiểm tra lại file .pem"); }
         finally { setLoading(false); }
     };
 
     // Support
     const handleSupportSubmit = async () => {
-        if (!supportReason.trim() || !supportEmail.trim()) { toast.error("Vui long dien day du thong tin"); return; }
+        if (!supportReason.trim() || !supportEmail.trim()) { toast.error("Vui lòng điền đầy đủ thông tin"); return; }
         setSupportLoading(true);
         try {
             await authService.mfaSupportRequest(tempToken, supportReason, supportEmail);
-            toast.success("Yeu cau ho tro da duoc gui!");
+            toast.success("Yêu cầu hỗ trợ đã được gửi!");
             setShowSupport(false);
-        } catch { toast.error("Gui yeu cau that bai"); }
+        } catch { toast.error("Gửi yêu cầu thất bại"); }
         finally { setSupportLoading(false); }
     };
 
@@ -156,7 +155,7 @@ export default function MfaVerifyPage() {
     const methodLabel: Record<MfaMethod, string> = {
         email: "Email OTP",
         totp: "Authenticator (2FA)",
-        rsa: "Khoa RSA (.pem)",
+        rsa: "Khoá RSA (.pem)",
     };
 
     const inputSx = {
@@ -198,10 +197,10 @@ export default function MfaVerifyPage() {
                         <LockIcon sx={{ color: "#6b7280", fontSize: 26 }} />
                     </Box>
                     <Typography sx={{ fontSize: 24, fontWeight: 700, color: "#111827", mb: 0.5 }}>
-                        Xac thuc dang nhap
+                        Xác thực đăng nhập
                     </Typography>
                     <Typography sx={{ fontSize: 14, color: "#6b7280" }}>
-                        Xac thuc danh tinh de tiep tuc
+                        Xác thực danh tính để tiếp tục
                     </Typography>
                 </Box>
 
@@ -212,7 +211,7 @@ export default function MfaVerifyPage() {
                             {/* Active method label */}
                             <Box sx={{ textAlign: "center" }}>
                                 <Typography sx={{ fontSize: 13, color: "#9ca3af", fontWeight: 500, textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                                    Phuong thuc: {methodLabel[activeMethod]}
+                                    Phương thức: {methodLabel[activeMethod]}
                                 </Typography>
                             </Box>
 
@@ -222,21 +221,21 @@ export default function MfaVerifyPage() {
                                     {!emailSent ? (
                                         <Stack spacing={2}>
                                             <Typography sx={{ fontSize: 15, color: "#374151", textAlign: "center" }}>
-                                                Gui ma OTP den email da dang ky cua ban
+                                                Gửi mã OTP đến email đã đăng ký của bạn
                                             </Typography>
                                             <Button onClick={handleEmailSend} disabled={loading} variant="contained" fullWidth sx={btnSx}>
-                                                {loading ? <CircularProgress size={20} sx={{ color: "white" }} /> : "Gui ma OTP"}
+                                                {loading ? <CircularProgress size={20} sx={{ color: "white" }} /> : "Gửi mã OTP"}
                                             </Button>
                                         </Stack>
                                     ) : (
                                         <Stack spacing={2}>
                                             <Typography sx={{ fontSize: 15, color: "#374151", textAlign: "center" }}>
-                                                Ma OTP da gui den <strong>{maskedEmail}</strong>
+                                                Mã OTP đã gửi đến <strong>{maskedEmail}</strong>
                                             </Typography>
-                                            <TextField placeholder="Nhap ma 6 so" value={emailOtp} onChange={(e) => setEmailOtp(e.target.value)} fullWidth size="small" sx={inputSx}
+                                            <TextField placeholder="Nhập mã 6 số" value={emailOtp} onChange={(e) => setEmailOtp(e.target.value)} fullWidth size="small" sx={inputSx}
                                                 inputProps={{ maxLength: 6, style: { letterSpacing: "0.3em", textAlign: "center", fontSize: "20px", fontWeight: 600 } }} />
                                             <Button onClick={handleEmailVerify} disabled={loading || emailOtp.length < 6} variant="contained" fullWidth sx={btnSx}>
-                                                {loading ? <CircularProgress size={20} sx={{ color: "white" }} /> : "Xac nhan"}
+                                                {loading ? <CircularProgress size={20} sx={{ color: "white" }} /> : "Xác nhận"}
                                             </Button>
                                         </Stack>
                                     )}
@@ -247,12 +246,12 @@ export default function MfaVerifyPage() {
                             {activeMethod === "totp" && (
                                 <Stack spacing={2}>
                                     <Typography sx={{ fontSize: 15, color: "#374151", textAlign: "center" }}>
-                                        Mo ung dung Authenticator va nhap ma 6 so
+                                        Mở ứng dụng Authenticator và nhập mã 6 số
                                     </Typography>
-                                    <TextField placeholder="Nhap ma 6 so" value={totpToken} onChange={(e) => setTotpToken(e.target.value)} fullWidth size="small" sx={inputSx}
+                                    <TextField placeholder="Nhập mã 6 số" value={totpToken} onChange={(e) => setTotpToken(e.target.value)} fullWidth size="small" sx={inputSx}
                                         inputProps={{ maxLength: 6, style: { letterSpacing: "0.3em", textAlign: "center", fontSize: "20px", fontWeight: 600 } }} />
                                     <Button onClick={handleTotpVerify} disabled={loading || totpToken.length < 6} variant="contained" fullWidth sx={btnSx}>
-                                        {loading ? <CircularProgress size={20} sx={{ color: "white" }} /> : "Xac thuc"}
+                                        {loading ? <CircularProgress size={20} sx={{ color: "white" }} /> : "Xác thực"}
                                     </Button>
                                 </Stack>
                             )}
@@ -261,15 +260,15 @@ export default function MfaVerifyPage() {
                             {activeMethod === "rsa" && (
                                 <Stack spacing={2}>
                                     <Typography sx={{ fontSize: 15, color: "#374151", textAlign: "center" }}>
-                                        Chon file <strong>.pem</strong> (khoa rieng tu) cua ban
+                                        Chọn file <strong>.pem</strong> (khóa riêng tư) của bạn
                                     </Typography>
                                     <Button variant="outlined" component="label" fullWidth
                                         sx={{ textTransform: "none", borderRadius: "8px", py: 1.5, fontSize: 14, fontWeight: 500, borderColor: "#d1d5db", color: "#374151" }}>
-                                        {rsaFile ? rsaFile.name : "Chon file .pem"}
+                                        {rsaFile ? rsaFile.name : "Chọn file .pem"}
                                         <input type="file" hidden accept=".pem" onChange={(e) => setRsaFile(e.target.files?.[0] || null)} />
                                     </Button>
                                     <Button onClick={handleRsaVerify} disabled={loading || !rsaFile} variant="contained" fullWidth sx={btnSx}>
-                                        {loading ? <CircularProgress size={20} sx={{ color: "white" }} /> : "Xac thuc"}
+                                        {loading ? <CircularProgress size={20} sx={{ color: "white" }} /> : "Xác thực"}
                                     </Button>
                                 </Stack>
                             )}
@@ -278,7 +277,7 @@ export default function MfaVerifyPage() {
                             {otherMethods.length > 0 && (
                                 <Box sx={{ textAlign: "center", pt: 1 }}>
                                     <Typography sx={{ fontSize: 13, color: "#9ca3af", mb: 1 }}>
-                                        Dung phuong thuc khac
+                                        Sử dụng phương thức khác
                                     </Typography>
                                     <Stack direction="row" spacing={1} justifyContent="center">
                                         {otherMethods.map((m) => (
@@ -296,7 +295,7 @@ export default function MfaVerifyPage() {
                             <Box sx={{ textAlign: "center", pt: 1 }}>
                                 <Button variant="text" size="small" onClick={() => setShowSupport(true)}
                                     sx={{ textTransform: "none", fontSize: 13, color: "#9ca3af", "&:hover": { color: "#ef4444" } }}>
-                                    Mat khoa hoac khong the xac thuc? Yeu cau ho tro
+                                    Mất khóa hoặc không thể xác thực? Yêu cầu hỗ trợ
                                 </Button>
                             </Box>
                         </Stack>
@@ -304,22 +303,22 @@ export default function MfaVerifyPage() {
                         /* Support Form */
                         <Stack spacing={2.5}>
                             <Typography sx={{ fontSize: 18, fontWeight: 600, color: "#111827" }}>
-                                Yeu cau ho tro
+                                Yêu cầu hỗ trợ
                             </Typography>
                             <Typography sx={{ fontSize: 14, color: "#6b7280" }}>
-                                Mo ta van de cua ban. Chung toi se lien he trong 24h.
+                                Mô tả vấn đề của bạn. Chúng tôi sẽ liên hệ trong 24h.
                             </Typography>
-                            <TextField placeholder="Mo ta van de (mat key, khong truy cap duoc...)" value={supportReason}
+                            <TextField placeholder="Mô tả vấn đề (mất key, không truy cập được...)" value={supportReason}
                                 onChange={(e) => setSupportReason(e.target.value)} fullWidth multiline rows={3} size="small" sx={inputSx} />
-                            <TextField placeholder="Email lien he" value={supportEmail}
+                            <TextField placeholder="Email liên hệ" value={supportEmail}
                                 onChange={(e) => setSupportEmail(e.target.value)} fullWidth size="small" sx={inputSx} />
                             <Stack direction="row" spacing={1.5}>
                                 <Button onClick={() => setShowSupport(false)} variant="outlined" fullWidth
                                     sx={{ textTransform: "none", borderRadius: "8px", py: 1.25, fontSize: 14, borderColor: "#d1d5db", color: "#374151" }}>
-                                    Quay lai
+                                    Quay lại
                                 </Button>
                                 <Button onClick={handleSupportSubmit} disabled={supportLoading} variant="contained" fullWidth sx={btnSx}>
-                                    {supportLoading ? <CircularProgress size={20} sx={{ color: "white" }} /> : "Gui yeu cau"}
+                                    {supportLoading ? <CircularProgress size={20} sx={{ color: "white" }} /> : "Gửi yêu cầu"}
                                 </Button>
                             </Stack>
                         </Stack>
@@ -330,7 +329,7 @@ export default function MfaVerifyPage() {
                 <Box sx={{ py: 3, textAlign: "center", borderTop: "1px solid #f3f4f6" }}>
                     <Link href={CLIENT_PATH.LOGIN} style={{ textDecoration: "none" }}>
                         <Typography sx={{ fontSize: 14, color: "#6b7280", "&:hover": { color: "#111827" } }}>
-                            Quay lai dang nhap
+                            Quay lại đăng nhập
                         </Typography>
                     </Link>
                 </Box>
