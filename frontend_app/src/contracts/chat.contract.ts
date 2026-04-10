@@ -66,6 +66,7 @@ export const CHAT_SOCKET_EVENTS = {
     groupJoinRequested: "group:joinRequested",
     groupJoinApproved: "group:joinApproved",
     groupJoinRejected: "group:joinRejected",
+    conversationCreated: "conversation:created",
   },
 } as const;
 

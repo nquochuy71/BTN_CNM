@@ -2243,7 +2243,10 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                 data={allMessages}
                                 firstItemIndex={firstItemIndex}
                                 initialTopMostItemIndex={allMessages.length - 1}
-                                followOutput={hasNextPage ? false : "smooth"}
+                                followOutput={(isAtBottom) => {
+                                    if (hasNextPage) return false;
+                                    return isAtBottom ? 'auto' : false;
+                                }}
                                 alignToBottom={!hasNextPage}
                                 overscan={100}
                                 increaseViewportBy={{ top: 200, bottom: 200 }}

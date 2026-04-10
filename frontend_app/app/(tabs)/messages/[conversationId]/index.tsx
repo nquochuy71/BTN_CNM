@@ -1669,183 +1669,186 @@ export default function ChatDetailScreen() {
       ) : null}
 
       {/* Messages List */}
-      {loading ? (
-        <View style={styles.centerContainer}>
-          <ActivityIndicator size="small" color="#0084ff" />
-        </View>
-      ) : (
-        <FlatList
-          ref={flatListRef}
-          data={messages}
-          renderItem={renderMessageItem}
-          keyExtractor={(item) => item._id}
-          contentContainerStyle={styles.messagesList}
-          maintainVisibleContentPosition={{ minIndexForVisible: 1 }}
-          windowSize={11}
-          maxToRenderPerBatch={10}
-          initialNumToRender={20}
-          removeClippedSubviews={Platform.OS === 'android'}
-          ListHeaderComponent={
-            isLoadingOlder ? (
-              <View style={styles.loadOlderWrap}>
-                <ActivityIndicator size="small" color="#0084ff" />
-                <Text style={[styles.loadOlderText, { color: isDark ? '#9ca3af' : '#6b7280' }]}>Đang tải tin nhắn cũ...</Text>
-              </View>
-            ) : hasMoreOlderMessages && messages.length > 0 ? (
-              <TouchableOpacity style={styles.loadOlderButton} onPress={() => void loadOlderMessages()}>
-                <Text style={styles.loadOlderButtonText}>Tải thêm tin nhắn cũ</Text>
-              </TouchableOpacity>
-            ) : null
-          }
-          onContentSizeChange={() => {
-            if (!hasInitialAutoScrolledRef.current && messages.length > 0) {
-              hasInitialAutoScrolledRef.current = true;
-              requestAnimationFrame(() => {
-                flatListRef.current?.scrollToEnd({ animated: false });
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
+      >
+        {loading ? (
+          <View style={styles.centerContainer}>
+            <ActivityIndicator size="small" color="#0084ff" />
+          </View>
+        ) : (
+          <FlatList
+            ref={flatListRef}
+            data={messages}
+            renderItem={renderMessageItem}
+            keyExtractor={(item) => item._id}
+            contentContainerStyle={styles.messagesList}
+            maintainVisibleContentPosition={{ minIndexForVisible: 1 }}
+            windowSize={11}
+            maxToRenderPerBatch={10}
+            initialNumToRender={20}
+            removeClippedSubviews={Platform.OS === 'android'}
+            ListHeaderComponent={
+              isLoadingOlder ? (
+                <View style={styles.loadOlderWrap}>
+                  <ActivityIndicator size="small" color="#0084ff" />
+                  <Text style={[styles.loadOlderText, { color: isDark ? '#9ca3af' : '#6b7280' }]}>Đang tải tin nhắn cũ...</Text>
+                </View>
+              ) : hasMoreOlderMessages && messages.length > 0 ? (
+                <TouchableOpacity style={styles.loadOlderButton} onPress={() => void loadOlderMessages()}>
+                  <Text style={styles.loadOlderButtonText}>Tải thêm tin nhắn cũ</Text>
+                </TouchableOpacity>
+              ) : null
+            }
+            onContentSizeChange={() => {
+              if (!hasInitialAutoScrolledRef.current && messages.length > 0) {
+                hasInitialAutoScrolledRef.current = true;
+                requestAnimationFrame(() => {
+                  flatListRef.current?.scrollToEnd({ animated: false });
+                });
+              }
+            }}
+            onScroll={({ nativeEvent }) => {
+              if (nativeEvent.contentOffset.y <= 24) {
+                void loadOlderMessages();
+              }
+            }}
+            scrollEventThrottle={120}
+            onScrollToIndexFailed={(info) => {
+              // Fallback when target item has not been measured yet.
+              flatListRef.current?.scrollToOffset({
+                offset: Math.max(0, info.averageItemLength * info.index),
+                animated: true,
               });
-            }
-          }}
-          onScroll={({ nativeEvent }) => {
-            if (nativeEvent.contentOffset.y <= 24) {
-              void loadOlderMessages();
-            }
-          }}
-          scrollEventThrottle={120}
-          onScrollToIndexFailed={(info) => {
-            // Fallback when target item has not been measured yet.
-            flatListRef.current?.scrollToOffset({
-              offset: Math.max(0, info.averageItemLength * info.index),
-              animated: true,
-            });
-          }}
-        />
-      )}
+            }}
+          />
+        )}
 
-      {/* Typing Indicator */}
-      {isTyping && (
-        <View style={styles.typingIndicator}>
-          <TypingIndicator />
-        </View>
-      )}
+        {/* Typing Indicator */}
+        {isTyping && (
+          <View style={styles.typingIndicator}>
+            <TypingIndicator />
+          </View>
+        )}
 
-      {/* Message Input */}
-      {canCurrentUserCompose ? (
-        <KeyboardAvoidingView
-          behavior="padding"
-          keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
-        >
-          {/* Reply preview bar */}
-          {replyToMessage && (
+        {/* Message Input */}
+        {canCurrentUserCompose ? (
+          <>
+            {/* Reply preview bar */}
+            {replyToMessage && (
+              <View
+                style={[
+                  styles.replyBar,
+                  {
+                    backgroundColor: isDark ? '#1f1f1f' : '#f0f2f5',
+                    borderTopColor: isDark ? '#333' : '#e5e5e5',
+                  },
+                ]}
+              >
+                <View style={styles.replyBarAccent} />
+                <View style={styles.replyBarContent}>
+                  <Text style={[styles.replyBarLabel, { color: '#0084ff' }]} numberOfLines={1}>
+                    Trả lời{' '}
+                    {isCurrentUserMessage(replyToMessage)
+                      ? 'chính mình'
+                      : replyToMessage.sender
+                        ? `${replyToMessage.sender.firstName} ${replyToMessage.sender.lastName}`
+                        : ''}
+                  </Text>
+                  <Text style={[styles.replyBarText, { color: isDark ? '#ccc' : '#666' }]} numberOfLines={1}>
+                    {replyToMessage.content || 'Tin nhắn đính kèm'}
+                  </Text>
+                </View>
+                <TouchableOpacity onPress={() => setReplyToMessage(null)} style={styles.replyBarClose}>
+                  <Ionicons name="close" size={20} color={isDark ? '#ccc' : '#666'} />
+                </TouchableOpacity>
+              </View>
+            )}
+
             <View
               style={[
-                styles.replyBar,
+                styles.inputContainer,
                 {
-                  backgroundColor: isDark ? '#1f1f1f' : '#f0f2f5',
+                  backgroundColor: isDark ? '#1a1a1a' : '#fff',
                   borderTopColor: isDark ? '#333' : '#e5e5e5',
                 },
               ]}
             >
-              <View style={styles.replyBarAccent} />
-              <View style={styles.replyBarContent}>
-                <Text style={[styles.replyBarLabel, { color: '#0084ff' }]} numberOfLines={1}>
-                  Trả lời{' '}
-                  {isCurrentUserMessage(replyToMessage)
-                    ? 'chính mình'
-                    : replyToMessage.sender
-                      ? `${replyToMessage.sender.firstName} ${replyToMessage.sender.lastName}`
-                      : ''}
-                </Text>
-                <Text style={[styles.replyBarText, { color: isDark ? '#ccc' : '#666' }]} numberOfLines={1}>
-                  {replyToMessage.content || 'Tin nhắn đính kèm'}
-                </Text>
-              </View>
-              <TouchableOpacity onPress={() => setReplyToMessage(null)} style={styles.replyBarClose}>
-                <Ionicons name="close" size={20} color={isDark ? '#ccc' : '#666'} />
+              <TouchableOpacity
+                style={styles.actionButton}
+                onPress={() => { void handlePickAndSendMedia(); }}
+                disabled={isUploadingMedia}
+              >
+                {isUploadingMedia ? (
+                  <ActivityIndicator size="small" color="#0084ff" />
+                ) : (
+                  <Ionicons name="images" size={24} color="#0084ff" />
+                )}
               </TouchableOpacity>
-            </View>
-          )}
 
+              <TouchableOpacity
+                style={styles.actionButton}
+                onPress={() => { void handlePickAndSendDocument(); }}
+                disabled={isUploadingMedia}
+              >
+                <Ionicons name="document-attach" size={24} color="#0084ff" />
+              </TouchableOpacity>
+
+              <TextInput
+                style={[
+                  styles.messageInput,
+                  {
+                    backgroundColor: isDark ? '#333' : '#f0f2f5',
+                    color: isDark ? '#fff' : '#000',
+                  },
+                ]}
+                placeholder="Nhập tin nhắn..."
+                placeholderTextColor={isDark ? '#888' : '#999'}
+                value={messageText}
+                onChangeText={setMessageText}
+                onFocus={handleInputFocus}
+                onBlur={handleInputBlur}
+                multiline
+              />
+
+              {messageText.trim() ? (
+                <TouchableOpacity
+                  onPress={handleSendMessage}
+                  style={[styles.sendButton, isUploadingMedia && { opacity: 0.5 }]}
+                  disabled={isUploadingMedia}
+                >
+                  <Ionicons name="send" size={22} color="#0084ff" />
+                </TouchableOpacity>
+              ) : (
+                <TouchableOpacity
+                  onPress={handleSendQuickReaction}
+                  style={[styles.quickReactionButton, isUploadingMedia && { opacity: 0.5 }]}
+                  disabled={isUploadingMedia}
+                >
+                  <Text style={styles.quickReactionButtonText}>{activeQuickReaction}</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          </>
+        ) : (
           <View
             style={[
-              styles.inputContainer,
+              styles.lockedInputContainer,
               {
                 backgroundColor: isDark ? '#1a1a1a' : '#fff',
                 borderTopColor: isDark ? '#333' : '#e5e5e5',
               },
             ]}
           >
-            <TouchableOpacity
-              style={styles.actionButton}
-              onPress={() => { void handlePickAndSendMedia(); }}
-              disabled={isUploadingMedia}
-            >
-              {isUploadingMedia ? (
-                <ActivityIndicator size="small" color="#0084ff" />
-              ) : (
-                <Ionicons name="images" size={24} color="#0084ff" />
-              )}
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.actionButton}
-              onPress={() => { void handlePickAndSendDocument(); }}
-              disabled={isUploadingMedia}
-            >
-              <Ionicons name="document-attach" size={24} color="#0084ff" />
-            </TouchableOpacity>
-
-            <TextInput
-              style={[
-                styles.messageInput,
-                {
-                  backgroundColor: isDark ? '#333' : '#f0f2f5',
-                  color: isDark ? '#fff' : '#000',
-                },
-              ]}
-              placeholder="Nhập tin nhắn..."
-              placeholderTextColor={isDark ? '#888' : '#999'}
-              value={messageText}
-              onChangeText={setMessageText}
-              onFocus={handleInputFocus}
-              onBlur={handleInputBlur}
-              multiline
-            />
-
-            {messageText.trim() ? (
-              <TouchableOpacity
-                onPress={handleSendMessage}
-                style={[styles.sendButton, isUploadingMedia && { opacity: 0.5 }]}
-                disabled={isUploadingMedia}
-              >
-                <Ionicons name="send" size={22} color="#0084ff" />
-              </TouchableOpacity>
-            ) : (
-              <TouchableOpacity
-                onPress={handleSendQuickReaction}
-                style={[styles.quickReactionButton, isUploadingMedia && { opacity: 0.5 }]}
-                disabled={isUploadingMedia}
-              >
-                <Text style={styles.quickReactionButtonText}>{activeQuickReaction}</Text>
-              </TouchableOpacity>
-            )}
+            <Ionicons name="lock-closed" size={16} color={isDark ? '#d1d5db' : '#4b5563'} />
+            <Text style={[styles.lockedInputText, { color: isDark ? '#d1d5db' : '#4b5563' }]}>
+              Nhóm đang bật chế độ chỉ trưởng nhóm được nhắn tin.
+            </Text>
           </View>
-        </KeyboardAvoidingView>
-      ) : (
-        <View
-          style={[
-            styles.lockedInputContainer,
-            {
-              backgroundColor: isDark ? '#1a1a1a' : '#fff',
-              borderTopColor: isDark ? '#333' : '#e5e5e5',
-            },
-          ]}
-        >
-          <Ionicons name="lock-closed" size={16} color={isDark ? '#d1d5db' : '#4b5563'} />
-          <Text style={[styles.lockedInputText, { color: isDark ? '#d1d5db' : '#4b5563' }]}>
-            Nhóm đang bật chế độ chỉ trưởng nhóm được nhắn tin.
-          </Text>
-        </View>
-      )}
+        )}
+      </KeyboardAvoidingView>
 
       <Modal
         visible={isMessageActionVisible}

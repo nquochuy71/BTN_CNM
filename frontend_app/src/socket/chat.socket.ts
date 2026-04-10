@@ -7,6 +7,7 @@ import {
   type SocketAckRaw,
 } from "../contracts/chat.contract";
 import {
+  emitConversationCreated,
   emitConversationDeleted,
   emitNewMessage,
   emitUnreadReset,
@@ -173,6 +174,14 @@ class ChatSocket {
       (data: any) => {
         console.log("[ChatSocket] Received conversation:deleted from server");
         emitConversationDeleted(data);
+      },
+    );
+
+    this.socket.on(
+      CHAT_SOCKET_EVENTS.listen.conversationCreated,
+      (data: any) => {
+        console.log("[ChatSocket] Received conversation:created from server");
+        emitConversationCreated(data);
       },
     );
 
