@@ -10,6 +10,7 @@ import {
   Image,
   Modal,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -17,6 +18,7 @@ import {
   useColorScheme,
   View
 } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import { appAlert } from '@/src/utils/appAlertAdapter';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -58,7 +60,7 @@ export default function ChatInfoScreen() {
   const [conversation, setConversation] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [groupSettings, setGroupSettings] = useState<GroupSettingsState>(DEFAULT_GROUP_SETTINGS);
-  
+
   const [isNicknameModalVisible, setNicknameModalVisible] = useState(false);
   const [nicknameInput, setNicknameInput] = useState('');
   const [isQuickReactionModalVisible, setQuickReactionModalVisible] = useState(false);
@@ -69,6 +71,17 @@ export default function ChatInfoScreen() {
   const [isLeavingGroup, setIsLeavingGroup] = useState(false);
   const [isGroupAvatarLoaded, setIsGroupAvatarLoaded] = useState(Boolean(routeAvatar));
 
+  // Mute / Pin conversation
+  const [isMuted, setIsMuted] = useState(false);
+  const [isPinnedConversation, setIsPinnedConversation] = useState(false);
+  const [isTogglingMute, setIsTogglingMute] = useState(false);
+  const [isTogglingPin, setIsTogglingPin] = useState(false);
+
+  // Group name edit
+  const [isGroupNameModalVisible, setGroupNameModalVisible] = useState(false);
+  const [groupNameInput, setGroupNameInput] = useState('');
+  const [isUpdatingGroupName, setUpdatingGroupName] = useState(false);
+
   useEffect(() => {
     if (conversationId) {
       conversationService.getById(conversationId).then(info => {
@@ -78,6 +91,12 @@ export default function ChatInfoScreen() {
           (p: any) => String(p?.user?._id || p?.user || '') === String(user?._id || '')
         );
         const isGroup = Boolean(actualInfo?.isGroup || actualInfo?.type === 'GROUP');
+
+        // Initialize mute/pin state from participant data
+        if (myParticipant) {
+          setIsMuted(Boolean(myParticipant.isMuted));
+          setIsPinnedConversation(Boolean(myParticipant.isPinned));
+        }
 
         if (isGroup && myParticipant && (myParticipant.leftAt || myParticipant.kickedAt)) {
           emitConversationDeleted({ conversationId: String(conversationId) });
@@ -96,17 +115,17 @@ export default function ChatInfoScreen() {
         setConversation(actualInfo);
         setGroupSettings(extractGroupSettings(actualInfo));
       }).catch(err => console.error(err));
-      
+
       // Listen to nickname changes
       const handleNicknameUpdate = (data: any) => {
         if (data.conversationId === conversationId) {
           setConversation((prev: any) => {
             if (!prev) return prev;
             return {
-               ...prev,
-               participants: prev.participants.map((p: any) => 
-                 p.user._id === data.targetUserId ? { ...p, nickname: data.nickname } : p
-               )
+              ...prev,
+              participants: prev.participants.map((p: any) =>
+                p.user._id === data.targetUserId ? { ...p, nickname: data.nickname } : p
+              )
             };
           });
         }
@@ -188,20 +207,52 @@ export default function ChatInfoScreen() {
         }));
       };
 
+      const handleMuteUpdated = (data: any) => {
+        if (String(data?.conversationId || '') !== String(conversationId || '')) return;
+        setIsMuted(Boolean(data?.isMuted));
+      };
+
+      const handleConversationPinned = (data: any) => {
+        if (String(data?.conversationId || '') !== String(conversationId || '')) return;
+        setIsPinnedConversation(Boolean(data?.isPinned));
+      };
+
+      const handleNameUpdated = (data: any) => {
+        const conv = data?.conversation;
+        if (!conv) return;
+        if (String(conv?._id || data?.conversationId || '') !== String(conversationId || '')) return;
+        setConversation((prev: any) => prev ? { ...prev, name: data?.name || conv?.name } : prev);
+      };
+
+      const handleAvatarUpdated = (data: any) => {
+        const conv = data?.conversation;
+        if (!conv) return;
+        if (String(conv?._id || data?.conversationId || '') !== String(conversationId || '')) return;
+        setConversation((prev: any) => prev ? { ...prev, avatar: conv?.avatar } : prev);
+      };
+
       chatSocket.onConversationNicknameUpdated(handleNicknameUpdate);
       chatSocket.onQuickReactionUpdated(handleQuickReactionUpdated);
       chatSocket.onThemeUpdated(handleThemeUpdated);
       chatSocket.onConversationSettingsUpdated(handleSettingsUpdated);
       chatSocket.onMessagePinned(handleMessagePinned);
       chatSocket.onMessageUnpinned(handleMessageUnpinned);
+      chatSocket.onConversationMuteUpdated(handleMuteUpdated);
+      chatSocket.onConversationPinned(handleConversationPinned);
+      chatSocket.onConversationNameUpdated(handleNameUpdated);
+      chatSocket.onConversationAvatarUpdated(handleAvatarUpdated);
 
       return () => {
-         chatSocket.offConversationNicknameUpdated(handleNicknameUpdate);
-         chatSocket.offQuickReactionUpdated(handleQuickReactionUpdated);
-         chatSocket.offThemeUpdated(handleThemeUpdated);
-         chatSocket.offConversationSettingsUpdated(handleSettingsUpdated);
-         chatSocket.offMessagePinned(handleMessagePinned);
-         chatSocket.offMessageUnpinned(handleMessageUnpinned);
+        chatSocket.offConversationNicknameUpdated(handleNicknameUpdate);
+        chatSocket.offQuickReactionUpdated(handleQuickReactionUpdated);
+        chatSocket.offThemeUpdated(handleThemeUpdated);
+        chatSocket.offConversationSettingsUpdated(handleSettingsUpdated);
+        chatSocket.offMessagePinned(handleMessagePinned);
+        chatSocket.offMessageUnpinned(handleMessageUnpinned);
+        chatSocket.offConversationMuteUpdated(handleMuteUpdated);
+        chatSocket.offConversationPinned(handleConversationPinned);
+        chatSocket.offConversationNameUpdated(handleNameUpdated);
+        chatSocket.offConversationAvatarUpdated(handleAvatarUpdated);
       };
     }
   }, [conversationId, router, user?._id]);
@@ -223,7 +274,7 @@ export default function ChatInfoScreen() {
   const canAddMembers = !isGroupConversation
     ? false
     : (isCreator || isDeputy || groupSettings.allowMembersToAdd);
-  const canChangeThemeAndReaction = Boolean(isGroupConversation);
+  const canChangeThemeAndReaction = true; // Both DM and group can change theme/reaction
   const memberCount = conversation?.participants?.length || 1;
   const activeGroupParticipants = (conversation?.participants || []).filter(
     (p: any) => !p?.leftAt && !p?.kickedAt
@@ -414,8 +465,8 @@ export default function ChatInfoScreen() {
       'Bạn có chắc chắn muốn xóa toàn bộ lịch sử trò chuyện này không? Hành động này không thể hoàn tác.',
       [
         { text: 'Hủy', style: 'cancel' },
-        { 
-          text: 'Xóa', 
+        {
+          text: 'Xóa',
           style: 'destructive',
           onPress: () => {
             chatSocket.deleteConversation(conversationId, (res: any) => {
@@ -472,6 +523,69 @@ export default function ChatInfoScreen() {
     );
   };
 
+  // --- Mute / Pin / Group Name / Invite Link ---
+
+  const handleToggleMute = () => {
+    if (!conversationId || isTogglingMute) return;
+    setIsTogglingMute(true);
+    chatSocket.toggleMuteConversation(String(conversationId), (res: any) => {
+      setIsTogglingMute(false);
+      if (res && !res.success) {
+        appAlert('Lỗi', res.error || 'Không thể thay đổi trạng thái thông báo.');
+        return;
+      }
+      setIsMuted(Boolean(res?.isMuted));
+    });
+  };
+
+  const handleTogglePinConversation = () => {
+    if (!conversationId || isTogglingPin) return;
+    setIsTogglingPin(true);
+    const action = isPinnedConversation ? chatSocket.unpinConversation : chatSocket.pinConversation;
+    action.call(chatSocket, String(conversationId), (res: any) => {
+      setIsTogglingPin(false);
+      if (res && !res.success) {
+        appAlert('Lỗi', res.error || 'Không thể thay đổi ghim hội thoại.');
+        return;
+      }
+      setIsPinnedConversation(!isPinnedConversation);
+    });
+  };
+
+  const handleChangeGroupName = () => {
+    if (!conversationId || !groupNameInput.trim() || isUpdatingGroupName) return;
+    setUpdatingGroupName(true);
+    chatSocket.changeGroupName(String(conversationId), groupNameInput.trim(), (res: any) => {
+      setUpdatingGroupName(false);
+      if (res && !res.success) {
+        appAlert('Lỗi', res.error || 'Không thể đổi tên nhóm.');
+        return;
+      }
+      setConversation((prev: any) => prev ? { ...prev, name: groupNameInput.trim() } : prev);
+      setGroupNameModalVisible(false);
+    });
+  };
+
+  const handleCopyGroupLink = async () => {
+    try {
+      await Clipboard.setStringAsync(groupLink);
+      appAlert('Đã sao chép', 'Link nhóm đã được sao chép vào clipboard.');
+    } catch {
+      appAlert('Lỗi', 'Không thể sao chép link.');
+    }
+  };
+
+  const handleShareGroupLink = async () => {
+    try {
+      await Share.share({
+        message: `Tham gia nhóm "${defaultName}": ${groupLink}`,
+        url: groupLink,
+      });
+    } catch {
+      // User cancelled share
+    }
+  };
+
   // Colors
   const bgColor = isDark ? '#000' : '#f4f5f7';
   const sectionBg = isDark ? '#1a1a1a' : '#fff';
@@ -480,16 +594,16 @@ export default function ChatInfoScreen() {
   const separatorColor = isDark ? '#333' : '#e5e5e5';
 
   const renderOption = (
-    icon: string, 
-    label: string, 
-    onPress?: () => void, 
-    isDanger: boolean = false, 
+    icon: string,
+    label: string,
+    onPress?: () => void,
+    isDanger: boolean = false,
     rightElement?: React.ReactNode,
     subLabel?: string,
     showChevron: boolean = true
   ) => (
-    <TouchableOpacity 
-      style={[styles.optionItem, { backgroundColor: sectionBg, borderBottomColor: separatorColor }]} 
+    <TouchableOpacity
+      style={[styles.optionItem, { backgroundColor: sectionBg, borderBottomColor: separatorColor }]}
       onPress={onPress}
       disabled={!onPress && !rightElement}
       activeOpacity={0.7}
@@ -578,38 +692,65 @@ export default function ChatInfoScreen() {
 
           <View style={styles.profileNameRow}>
             <Text style={[styles.profileName, { color: textColor }]}>{defaultName}</Text>
+            {isGroupConversation && (isCreator || isDeputy || conversation?.settings?.allowMembersToChangeName !== false) ? (
+              <TouchableOpacity
+                style={[styles.nameEditButton, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}
+                onPress={() => {
+                  setGroupNameInput(conversation?.name || '');
+                  setGroupNameModalVisible(true);
+                }}
+              >
+                <Ionicons name="pencil" size={14} color={subTextColor} />
+              </TouchableOpacity>
+            ) : null}
           </View>
 
           {isGroupConversation ? (
-            <Text style={[styles.groupRoleText, { color: subTextColor }]}> 
+            <Text style={[styles.groupRoleText, { color: subTextColor }]}>
               Vai trò: {isCreator ? 'Trưởng nhóm' : isDeputy ? 'Phó nhóm' : 'Thành viên'}
             </Text>
           ) : null}
 
-          {isGroupConversation ? (
-            <View style={styles.quickActionsContainer}>
+          {/* Quick Actions - both DM and Group */}
+          <View style={styles.quickActionsContainer}>
+            {isGroupConversation ? (
               <TouchableOpacity style={styles.quickActionItem} onPress={openAddMember}>
                 <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
                   <Ionicons name="person-add-outline" size={22} color={textColor} />
                 </View>
                 <Text style={[styles.quickActionText, { color: textColor }]}>Thêm{'\n'}thành viên</Text>
               </TouchableOpacity>
+            ) : null}
 
-              <TouchableOpacity style={styles.quickActionItem} onPress={openQuickReactionPicker}>
-                <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
-                  <Text style={styles.quickReactionText}>{activeQuickReaction}</Text>
-                </View>
-                <Text style={[styles.quickActionText, { color: textColor }]}>Quick{'\n'}reaction</Text>
-              </TouchableOpacity>
+            <TouchableOpacity style={styles.quickActionItem} onPress={handleToggleMute}>
+              <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
+                {isTogglingMute ? (
+                  <ActivityIndicator size="small" color={textColor} />
+                ) : (
+                  <Ionicons name={isMuted ? 'notifications-off-outline' : 'notifications-outline'} size={22} color={textColor} />
+                )}
+              </View>
+              <Text style={[styles.quickActionText, { color: textColor }]}>{isMuted ? 'Bật\nthông báo' : 'Tắt\nthông báo'}</Text>
+            </TouchableOpacity>
 
-              <TouchableOpacity style={styles.quickActionItem} onPress={openThemePicker}>
-                <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
-                  <Ionicons name="color-palette-outline" size={22} color={activeTheme?.color || textColor} />
-                </View>
-                <Text style={[styles.quickActionText, { color: textColor }]}>Đổi{'\n'}chủ đề</Text>
-              </TouchableOpacity>
-            </View>
-          ) : null}
+            <TouchableOpacity style={styles.quickActionItem} onPress={handleTogglePinConversation}>
+              <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
+                {isTogglingPin ? (
+                  <ActivityIndicator size="small" color={textColor} />
+                ) : (
+                  <Ionicons name={isPinnedConversation ? 'pin' : 'pin-outline'} size={22} color={textColor} />
+                )}
+              </View>
+              <Text style={[styles.quickActionText, { color: textColor }]}>{isPinnedConversation ? 'Bỏ ghim\nhội thoại' : 'Ghim\nhội thoại'}</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity style={styles.quickActionItem} onPress={openQuickReactionPicker}>
+              <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
+                <Text style={styles.quickReactionText}>{activeQuickReaction}</Text>
+              </View>
+              <Text style={[styles.quickActionText, { color: textColor }]}>Quick{'\n'}reaction</Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
         {isGroupConversation ? (
@@ -632,17 +773,30 @@ export default function ChatInfoScreen() {
                 if (!conversationId) return;
                 router.push(`/(tabs)/messages/${conversationId}/member-list` as any);
               })}
-              {renderOption(
-                'link-outline',
-                'Link nhóm',
-                undefined,
-                false,
-                <Text style={[styles.optionSubLabel, { color: subTextColor }]} numberOfLines={1}>
-                  {groupLink}
-                </Text>,
-                undefined,
-                false
-              )}
+              {renderOption('color-palette-outline', 'Đổi chủ đề', openThemePicker)}
+            </View>
+
+            <View style={styles.sectionSpacing} />
+
+            {/* Group Invite Link */}
+            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
+              <View style={[styles.optionItem, { backgroundColor: sectionBg, borderBottomColor: separatorColor }]}>
+                <Ionicons name="link-outline" size={24} color={isDark ? '#aaa' : '#666'} style={styles.optionIcon} />
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.optionLabel, { color: textColor }]}>Link nhóm</Text>
+                  <Text style={[styles.optionSubLabel, { color: subTextColor }]} numberOfLines={1}>{groupLink}</Text>
+                </View>
+              </View>
+              <View style={styles.inviteLinkActions}>
+                <TouchableOpacity style={[styles.inviteLinkBtn, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]} onPress={handleCopyGroupLink}>
+                  <Ionicons name="copy-outline" size={18} color={textColor} />
+                  <Text style={[styles.inviteLinkBtnText, { color: textColor }]}>Sao chép</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={[styles.inviteLinkBtn, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]} onPress={handleShareGroupLink}>
+                  <Ionicons name="share-outline" size={18} color={textColor} />
+                  <Text style={[styles.inviteLinkBtnText, { color: textColor }]}>Chia sẻ</Text>
+                </TouchableOpacity>
+              </View>
             </View>
 
             <View style={styles.sectionSpacing} />
@@ -666,9 +820,10 @@ export default function ChatInfoScreen() {
 
             <View style={[styles.sectionBlock, { backgroundColor: sectionBg, marginBottom: 40 }]}>
               {renderOption('pencil-outline', 'Đổi tên gợi nhớ', () => {
-                 setNicknameInput(activeNickname || '');
-                 setNicknameModalVisible(true);
+                setNicknameInput(activeNickname || '');
+                setNicknameModalVisible(true);
               })}
+              {renderOption('color-palette-outline', 'Đổi chủ đề', openThemePicker)}
               {renderOption('trash-outline', 'Xóa lịch sử trò chuyện', handleDeleteConversation, true)}
             </View>
           </>
@@ -781,6 +936,32 @@ export default function ChatInfoScreen() {
               </TouchableOpacity>
               <TouchableOpacity style={styles.modalButton} onPress={handleChangeNickname} disabled={isLoading}>
                 {isLoading ? <ActivityIndicator size="small" color="#0084ff" /> : <Text style={styles.modalButtonSave}>Lưu</Text>}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Group Name Edit Modal */}
+      <Modal visible={isGroupNameModalVisible} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { backgroundColor: sectionBg }]}>
+            <Text style={[styles.modalTitle, { color: textColor }]}>Đổi tên nhóm</Text>
+            <Text style={[styles.modalSubtitle, { color: subTextColor }]}>Tên nhóm sẽ được hiển thị cho tất cả thành viên.</Text>
+            <TextInput
+              style={[styles.modalInput, { backgroundColor: isDark ? '#333' : '#f0f0f0', color: textColor }]}
+              value={groupNameInput}
+              onChangeText={setGroupNameInput}
+              placeholder="Nhập tên nhóm mới"
+              placeholderTextColor={subTextColor}
+              autoFocus
+            />
+            <View style={styles.modalButtons}>
+              <TouchableOpacity style={styles.modalButton} onPress={() => setGroupNameModalVisible(false)} disabled={isUpdatingGroupName}>
+                <Text style={styles.modalButtonCancel}>Hủy</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.modalButton} onPress={handleChangeGroupName} disabled={isUpdatingGroupName || !groupNameInput.trim()}>
+                {isUpdatingGroupName ? <ActivityIndicator size="small" color="#0084ff" /> : <Text style={styles.modalButtonSave}>Lưu</Text>}
               </TouchableOpacity>
             </View>
           </View>
@@ -1080,5 +1261,24 @@ const styles = StyleSheet.create({
     color: '#0084ff',
     fontSize: 16,
     fontWeight: '600',
+  },
+  inviteLinkActions: {
+    flexDirection: 'row',
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+    gap: 10,
+  },
+  inviteLinkBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    borderRadius: 8,
+    gap: 6,
+  },
+  inviteLinkBtnText: {
+    fontSize: 14,
+    fontWeight: '500',
   },
 });

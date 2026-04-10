@@ -557,6 +557,8 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
     const isHoldingQuickReactionRef = useRef(false); // Ref to avoid stale closure
     const quickReactionIntervalRef = useRef<NodeJS.Timeout | null>(null);
     const quickReactionStartTimeRef = useRef<number>(0);
+    // FIFO queue of pending optimistic temp IDs for own messages
+    const pendingOptimisticIdsRef = useRef<string[]>([]);
     const MIN_EMOJI_SIZE = 24;
     const MAX_EMOJI_SIZE = 64;
 
@@ -842,6 +844,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
     // Reset scroll flag when conversation changes
     useEffect(() => {
         hasScrolledRef.current = false;
+        pendingOptimisticIdsRef.current = [];
     }, [selectedConversation._id]);
 
     type MessageEmitAck = {
@@ -852,6 +855,8 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
     };
 
     const removeOptimisticMessageById = useCallback((tempId: string) => {
+        // Remove from FIFO queue as well
+        pendingOptimisticIdsRef.current = pendingOptimisticIdsRef.current.filter(id => id !== tempId);
         queryClient.setQueryData<InfiniteData<MessagesResponse>>(
             [QUERY_KEYS.CHATS, selectedConversation._id],
             (oldData) => {
@@ -1184,21 +1189,19 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                     // Mark conversation as read because user is viewing the latest messages
                     socketChat.emit("conversation:markRead", { conversationId: selectedConversation._id });
 
-                    // If this is our own message, remove matching optimistic (temp_*) message
+                    // If this is our own message, remove the oldest pending optimistic (temp_*) message (FIFO)
                     const isSelf = msg.senderId?.toString() === userId;
                     let pages = oldData.pages;
                     if (isSelf) {
-                        let removed = false;
-                        pages = pages.map(page => ({
-                            ...page,
-                            data: page.data.filter(m => {
-                                if (!removed && typeof m._id === 'string' && m._id.startsWith('temp_') && m.content === msg.content) {
-                                    removed = true;
-                                    return false;
-                                }
-                                return true;
-                            }),
-                        }));
+                        const nextTempId = pendingOptimisticIdsRef.current.length > 0
+                            ? pendingOptimisticIdsRef.current.shift()
+                            : undefined;
+                        if (nextTempId) {
+                            pages = pages.map(page => ({
+                                ...page,
+                                data: page.data.filter(m => m._id !== nextTempId),
+                            }));
+                        }
                     }
 
                     // Add real message to the LAST page
@@ -1467,7 +1470,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         }
 
         const addOptimisticMessage = (content: string, replyToMsg?: MessageResponse | null) => {
-            const tempId = `temp_${Date.now()}`;
+            const tempId = `temp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
             const tempMsg: MessageResponse = {
                 _id: tempId,
                 conversationId: selectedConversation._id,
@@ -1477,6 +1480,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                 createdAt: new Date(),
                 ...(replyToMsg ? { replyTo: replyToMsg } : {}),
             };
+            pendingOptimisticIdsRef.current.push(tempId);
             queryClient.setQueryData<InfiniteData<MessagesResponse>>(
                 [QUERY_KEYS.CHATS, selectedConversation._id],
                 (oldData) => {
@@ -1825,7 +1829,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
             };
 
             // Optimistic update: show emoji immediately
-            const tempId = `temp_${Date.now()}`;
+            const tempId = `temp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
             const tempMsg: MessageResponse = {
                 _id: tempId,
                 conversationId: selectedConversation._id,
@@ -1835,6 +1839,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                 emojiSize: finalSize,
                 createdAt: new Date(),
             };
+            pendingOptimisticIdsRef.current.push(tempId);
             queryClient.setQueryData<InfiniteData<MessagesResponse>>(
                 [QUERY_KEYS.CHATS, selectedConversation._id],
                 (oldData) => {

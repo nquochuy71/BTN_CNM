@@ -1,5 +1,5 @@
 "use client";
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, Suspense } from "react";
 import {
     Box,
     Typography,
@@ -23,6 +23,18 @@ import forge from "node-forge";
 type MfaMethod = "email" | "totp" | "rsa";
 
 export default function MfaVerifyPage() {
+    return (
+        <Suspense fallback={
+            <Box sx={{ width: "100%", flex: 1, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                <CircularProgress />
+            </Box>
+        }>
+            <MfaVerifyContent />
+        </Suspense>
+    );
+}
+
+function MfaVerifyContent() {
     const router = useRouter();
     const searchParams = useSearchParams();
     const { setUser, setAccessToken, setSessionId, setLoginNonce } = useAuthStore();

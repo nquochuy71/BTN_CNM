@@ -733,6 +733,120 @@ class ChatSocket {
   offMessageReacted(callback: (data: any) => void) {
     this.socket?.off(CHAT_SOCKET_EVENTS.listen.messageReacted, callback);
   }
+
+  // --- Mute / Pin Conversation ---
+
+  toggleMuteConversation(conversationId: string, callback?: SocketAckCallback) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.conversationToggleMute,
+      { conversationId },
+      callback,
+    );
+  }
+
+  muteConversation(
+    conversationId: string,
+    isMuted: boolean,
+    callback?: SocketAckCallback,
+  ) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.conversationMute,
+      { conversationId, isMuted },
+      callback,
+    );
+  }
+
+  pinConversation(conversationId: string, callback?: SocketAckCallback) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.conversationPin,
+      { conversationId },
+      callback,
+    );
+  }
+
+  unpinConversation(conversationId: string, callback?: SocketAckCallback) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.conversationUnpin,
+      { conversationId },
+      callback,
+    );
+  }
+
+  onConversationMuteUpdated(callback: (data: any) => void) {
+    this.socket?.on(
+      CHAT_SOCKET_EVENTS.listen.conversationMuteUpdated,
+      callback,
+    );
+  }
+
+  offConversationMuteUpdated(callback: (data: any) => void) {
+    this.socket?.off(
+      CHAT_SOCKET_EVENTS.listen.conversationMuteUpdated,
+      callback,
+    );
+  }
+
+  onConversationPinned(callback: (data: any) => void) {
+    this.socket?.on(CHAT_SOCKET_EVENTS.listen.conversationPinned, callback);
+  }
+
+  offConversationPinned(callback: (data: any) => void) {
+    this.socket?.off(CHAT_SOCKET_EVENTS.listen.conversationPinned, callback);
+  }
+
+  // --- Group Name / Avatar ---
+
+  changeGroupName(
+    conversationId: string,
+    name: string,
+    callback?: SocketAckCallback,
+  ) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.conversationName,
+      { conversationId, name },
+      callback,
+    );
+  }
+
+  changeGroupAvatar(
+    conversationId: string,
+    avatar: string,
+    callback?: SocketAckCallback,
+  ) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.conversationAvatar,
+      { conversationId, avatar },
+      callback,
+    );
+  }
+
+  onConversationNameUpdated(callback: (data: any) => void) {
+    this.socket?.on(
+      CHAT_SOCKET_EVENTS.listen.conversationNameUpdated,
+      callback,
+    );
+  }
+
+  offConversationNameUpdated(callback: (data: any) => void) {
+    this.socket?.off(
+      CHAT_SOCKET_EVENTS.listen.conversationNameUpdated,
+      callback,
+    );
+  }
+
+  onConversationAvatarUpdated(callback: (data: any) => void) {
+    this.socket?.on(
+      CHAT_SOCKET_EVENTS.listen.conversationAvatarUpdated,
+      callback,
+    );
+  }
+
+  offConversationAvatarUpdated(callback: (data: any) => void) {
+    this.socket?.off(
+      CHAT_SOCKET_EVENTS.listen.conversationAvatarUpdated,
+      callback,
+    );
+  }
 }
 
 export const chatSocket = new ChatSocket();

@@ -1413,13 +1413,13 @@ export default function ChatDetailScreen() {
             <View style={[styles.replyPreviewAccent, { backgroundColor: isMe ? 'rgba(255,255,255,0.5)' : '#0084ff' }]} />
             <View style={{ flex: 1 }}>
               <Text style={[styles.replyPreviewLabel, { color: isMe ? 'rgba(255,255,255,0.8)' : '#0084ff' }]} numberOfLines={1}>
-                {getReplyToSenderName()}
+                Trả lời {getReplyToSenderName()}
               </Text>
               <Text
                 style={[styles.replyPreviewText, { color: isMe ? 'rgba(255,255,255,0.7)' : isDark ? '#aaa' : '#666' }]}
                 numberOfLines={1}
               >
-                {item.replyTo.content || 'Tin nhắn đính kèm'}
+                {item.replyTo.type === 'IMAGE' ? '📷 Hình ảnh' : item.replyTo.type === 'VIDEO' ? '🎬 Video' : item.replyTo.type === 'FILE' ? '📎 File đính kèm' : item.replyTo.content || 'Tin nhắn đính kèm'}
               </Text>
             </View>
           </View>
@@ -1491,21 +1491,48 @@ export default function ChatDetailScreen() {
 
         {fileAttachments.length > 0 && (
           <View style={styles.mediaListContainer}>
-            {fileAttachments.map((attachment, index) => (
-              <TouchableOpacity
-                key={`${item._id}-file-${index}`}
-                style={[styles.videoAttachmentCard, { backgroundColor: 'rgba(37, 99, 235, 0.12)' }]}
-                onPress={() => { void handleOpenMediaLink(attachment.url); }}
-              >
-                <Ionicons name="document" size={18} color={isMe ? '#fff' : '#2563eb'} />
-                <Text
-                  style={[styles.videoAttachmentText, { color: isMe ? '#fff' : isDark ? '#fff' : '#000' }]}
-                  numberOfLines={1}
+            {fileAttachments.map((attachment, index) => {
+              const fileName = attachment.fileName || 'File đính kèm';
+              const ext = fileName.includes('.') ? fileName.split('.').pop()?.toUpperCase() || '' : '';
+              const fileSizeStr = attachment.fileSize
+                ? attachment.fileSize > 1024 * 1024
+                  ? `${(attachment.fileSize / (1024 * 1024)).toFixed(1)} MB`
+                  : `${Math.round(attachment.fileSize / 1024)} KB`
+                : '';
+              return (
+                <TouchableOpacity
+                  key={`${item._id}-file-${index}`}
+                  style={[
+                    styles.fileAttachmentCard,
+                    {
+                      backgroundColor: isMe ? 'rgba(255,255,255,0.15)' : isDark ? '#2a2a2a' : '#f5f5f5',
+                      borderColor: isMe ? 'rgba(255,255,255,0.2)' : isDark ? '#444' : '#e0e0e0',
+                    },
+                  ]}
+                  onPress={() => { void handleOpenMediaLink(attachment.url); }}
+                  activeOpacity={0.7}
                 >
-                  {attachment.fileName || 'File đính kèm'}
-                </Text>
-              </TouchableOpacity>
-            ))}
+                  <View style={[
+                    styles.fileAttachmentIcon,
+                    { backgroundColor: isMe ? 'rgba(255,255,255,0.2)' : isDark ? '#374151' : '#e5e7eb' },
+                  ]}>
+                    <Ionicons name="document-text" size={20} color={isMe ? '#fff' : '#2563eb'} />
+                  </View>
+                  <View style={styles.fileAttachmentInfo}>
+                    <Text
+                      style={[styles.fileAttachmentName, { color: isMe ? '#fff' : isDark ? '#fff' : '#111' }]}
+                      numberOfLines={1}
+                    >
+                      {fileName}
+                    </Text>
+                    <Text style={[styles.fileAttachmentMeta, { color: isMe ? 'rgba(255,255,255,0.6)' : isDark ? '#888' : '#999' }]}>
+                      {[ext, fileSizeStr].filter(Boolean).join(' · ')}
+                    </Text>
+                  </View>
+                  <Ionicons name="download-outline" size={18} color={isMe ? 'rgba(255,255,255,0.6)' : isDark ? '#888' : '#999'} />
+                </TouchableOpacity>
+              );
+            })}
           </View>
         )}
 
@@ -1784,21 +1811,23 @@ export default function ChatDetailScreen() {
               multiline
             />
 
-            <TouchableOpacity
-              onPress={handleSendQuickReaction}
-              style={[styles.quickReactionButton, isUploadingMedia && { opacity: 0.5 }]}
-              disabled={isUploadingMedia}
-            >
-              <Text style={styles.quickReactionButtonText}>{activeQuickReaction}</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={handleSendMessage}
-              style={[styles.sendButton, (!messageText.trim() || isUploadingMedia) && { opacity: 0.5 }]}
-              disabled={!messageText.trim() || isUploadingMedia}
-            >
-              <Ionicons name="send" size={22} color="#0084ff" />
-            </TouchableOpacity>
+            {messageText.trim() ? (
+              <TouchableOpacity
+                onPress={handleSendMessage}
+                style={[styles.sendButton, isUploadingMedia && { opacity: 0.5 }]}
+                disabled={isUploadingMedia}
+              >
+                <Ionicons name="send" size={22} color="#0084ff" />
+              </TouchableOpacity>
+            ) : (
+              <TouchableOpacity
+                onPress={handleSendQuickReaction}
+                style={[styles.quickReactionButton, isUploadingMedia && { opacity: 0.5 }]}
+                disabled={isUploadingMedia}
+              >
+                <Text style={styles.quickReactionButtonText}>{activeQuickReaction}</Text>
+              </TouchableOpacity>
+            )}
           </View>
         </KeyboardAvoidingView>
       ) : (
@@ -2100,7 +2129,7 @@ const styles = StyleSheet.create({
     maxWidth: 220,
   },
   videoAttachmentText: { fontSize: 13, flexShrink: 1 },
-  inputContainer: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8, paddingVertical: 10, borderTopWidth: 1 },
+  inputContainer: { flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: 8, paddingVertical: 6, borderTopWidth: 1 },
   lockedInputContainer: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2114,17 +2143,18 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '500',
   },
-  actionButton: { padding: 8 },
-  messageInput: { flex: 1, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20, fontSize: 15, maxHeight: 100, marginHorizontal: 4 },
+  actionButton: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center' },
+  messageInput: { flex: 1, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20, fontSize: 15, maxHeight: 100, marginHorizontal: 6, minHeight: 36 },
   quickReactionButton: {
-    paddingHorizontal: 6,
-    paddingVertical: 4,
-    marginRight: 2,
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   quickReactionButtonText: {
     fontSize: 23,
   },
-  sendButton: { padding: 8 },
+  sendButton: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center' },
   centerContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   typingIndicator: { paddingHorizontal: 16, paddingVertical: 4 },
   typingText: { fontSize: 13, fontStyle: 'italic', fontWeight: '500' },
@@ -2284,27 +2314,57 @@ const styles = StyleSheet.create({
   },
   // Reply preview in message bubble
   replyPreview: {
-    maxWidth: '75%',
+    maxWidth: '80%',
     flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 10,
-    paddingHorizontal: 8,
-    paddingVertical: 6,
+    alignItems: 'stretch',
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
     marginBottom: 4,
   },
   replyPreviewAccent: {
     width: 3,
-    minHeight: 24,
     borderRadius: 2,
-    marginRight: 6,
+    marginRight: 8,
   },
   replyPreviewLabel: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
+    marginBottom: 2,
   },
   replyPreviewText: {
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  // File attachment card
+  fileAttachmentCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    maxWidth: 260,
+    gap: 10,
+  },
+  fileAttachmentIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fileAttachmentInfo: {
+    flex: 1,
+    minWidth: 0,
+  },
+  fileAttachmentName: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  fileAttachmentMeta: {
     fontSize: 11,
-    marginTop: 1,
+    marginTop: 2,
   },
   // Emoji reactions row
   reactionsRow: {
