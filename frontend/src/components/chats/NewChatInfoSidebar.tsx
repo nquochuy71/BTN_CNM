@@ -58,6 +58,7 @@ import Lightbox from "yet-another-react-lightbox";
 import "yet-another-react-lightbox/styles.css";
 import LightboxZoom from "yet-another-react-lightbox/plugins/zoom";
 import LightboxDownload from "yet-another-react-lightbox/plugins/download";
+import { normalizeAvatarUrl, getAvatarFallback } from "@/utils/avatarFallback";
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || (typeof window !== "undefined" ? window.location.origin : "");
 
@@ -107,6 +108,27 @@ const GroupAvatarComposite = ({ participants, size = 80 }: {
 }) => {
   const itemSize = size / 2 - 2;
 
+  const renderParticipantAvatar = (p: ConversationParticipant, posStyle: object) => {
+    const avatarUrl = normalizeAvatarUrl(p.user.avatar);
+    const fallbackName = `${p.user.firstName || ''} ${p.user.lastName || ''}`.trim() || p.user.username || 'User';
+    const fb = getAvatarFallback({ fullName: fallbackName });
+    return (
+      <Avatar
+        key={p.user._id}
+        src={avatarUrl || undefined}
+        sx={{
+          width: itemSize, height: itemSize,
+          position: 'absolute', ...posStyle,
+          border: '2px solid white', boxSizing: 'content-box',
+          bgcolor: !avatarUrl ? fb.backgroundColor : undefined,
+          fontSize: itemSize * 0.4, fontWeight: 700,
+        }}
+      >
+        {!avatarUrl ? fb.initials : null}
+      </Avatar>
+    );
+  };
+
   if (participants.length === 2) {
     const positions = [
       { top: 0, left: 0 },
@@ -114,17 +136,7 @@ const GroupAvatarComposite = ({ participants, size = 80 }: {
     ];
     return (
       <Box sx={{ position: 'relative', width: size, height: size }}>
-        {participants.map((p, idx) => (
-          <Avatar
-            key={p.user._id}
-            src={p.user.avatar}
-            sx={{
-              width: itemSize, height: itemSize,
-              position: 'absolute', ...positions[idx],
-              border: '2px solid white', boxSizing: 'content-box',
-            }}
-          />
-        ))}
+        {participants.map((p, idx) => renderParticipantAvatar(p, positions[idx]))}
       </Box>
     );
   }
@@ -137,17 +149,7 @@ const GroupAvatarComposite = ({ participants, size = 80 }: {
     ];
     return (
       <Box sx={{ position: 'relative', width: size, height: size }}>
-        {participants.map((p, idx) => (
-          <Avatar
-            key={p.user._id}
-            src={p.user.avatar}
-            sx={{
-              width: itemSize, height: itemSize,
-              position: 'absolute', ...positions[idx],
-              border: '2px solid white', boxSizing: 'content-box',
-            }}
-          />
-        ))}
+        {participants.map((p, idx) => renderParticipantAvatar(p, positions[idx]))}
       </Box>
     );
   }
@@ -161,17 +163,7 @@ const GroupAvatarComposite = ({ participants, size = 80 }: {
     ];
     return (
       <Box sx={{ position: 'relative', width: size, height: size }}>
-        {participants.map((p, idx) => (
-          <Avatar
-            key={p.user._id}
-            src={p.user.avatar}
-            sx={{
-              width: itemSize, height: itemSize,
-              position: 'absolute', ...positions[idx],
-              border: '2px solid white', boxSizing: 'content-box',
-            }}
-          />
-        ))}
+        {participants.map((p, idx) => renderParticipantAvatar(p, positions[idx]))}
       </Box>
     );
   }
@@ -186,17 +178,7 @@ const GroupAvatarComposite = ({ participants, size = 80 }: {
   const remaining = participants.length - 3;
   return (
     <Box sx={{ position: 'relative', width: size, height: size }}>
-      {participants.slice(0, 3).map((p, idx) => (
-        <Avatar
-          key={p.user._id}
-          src={p.user.avatar}
-          sx={{
-            width: itemSize, height: itemSize,
-            position: 'absolute', ...positions[idx],
-            border: '2px solid white', boxSizing: 'content-box',
-          }}
-        />
-      ))}
+      {participants.slice(0, 3).map((p, idx) => renderParticipantAvatar(p, positions[idx]))}
       <Box
         sx={{
           position: 'absolute', ...positions[3],
@@ -315,6 +297,30 @@ export default function NewChatInfoSidebar({
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [localJoinRequests, setLocalJoinRequests] = useState(conversation.joinRequests || []);
 
+  // Nickname (biệt danh) for DM
+  const [nicknameDialogOpen, setNicknameDialogOpen] = useState(false);
+  const [nicknameTargetId, setNicknameTargetId] = useState<string | null>(null);
+  const [nicknameInput, setNicknameInput] = useState("");
+
+  const isGroup = conversation.type === "GROUP";
+
+  const otherParticipant = useMemo(() => {
+    if (isGroup) return null;
+    return conversation.participants?.find(p => p.user._id !== userId)?.user || null;
+  }, [conversation.participants, userId, isGroup]);
+
+  const handleSaveNicknameDM = () => {
+    if (!socketChat || !nicknameTargetId) return;
+    socketChat.emit("conversation:changeNickname", {
+      conversationId: conversation._id,
+      targetUserId: nicknameTargetId,
+      nickname: nicknameInput.trim(),
+    });
+    setNicknameDialogOpen(false);
+    setNicknameTargetId(null);
+    setNicknameInput("");
+  };
+
   // Sync join requests from prop
   useEffect(() => {
     setLocalJoinRequests(conversation.joinRequests || []);
@@ -407,7 +413,6 @@ export default function NewChatInfoSidebar({
   const [memberMenuAnchor, setMemberMenuAnchor] = useState<HTMLElement | null>(null);
   const [selectedMember, setSelectedMember] = useState<ConversationParticipant | null>(null);
 
-  const isGroup = conversation.type === "GROUP";
   const isAlone = conversation.type === 'ALONE';
   const isCreator = conversation.creator === userId;
   // Check if current user is admin (deputy)
@@ -866,7 +871,16 @@ export default function NewChatInfoSidebar({
                 }}
               >
                 <Box sx={{ position: "relative" }}>
-                  <Avatar src={p.user.avatar} sx={{ width: 40, height: 40 }} />
+                  {(() => {
+                    const avatarUrl = normalizeAvatarUrl(p.user.avatar);
+                    const fallbackName = `${p.user.firstName || ''} ${p.user.lastName || ''}`.trim() || p.user.username || 'User';
+                    const fb = getAvatarFallback({ fullName: fallbackName });
+                    return (
+                      <Avatar src={avatarUrl || undefined} sx={{ width: 40, height: 40, bgcolor: !avatarUrl ? fb.backgroundColor : undefined, fontSize: 16, fontWeight: 700 }}>
+                        {!avatarUrl ? fb.initials : null}
+                      </Avatar>
+                    );
+                  })()}
                   {isMemberCreator && (
                     <Box
                       sx={{
@@ -1041,19 +1055,26 @@ export default function NewChatInfoSidebar({
                 onChange={handleAvatarChange}
               />
             </Box>
-          ) : (
-            <Avatar
-              src={localAvatar}
-              sx={{ width: 80, height: 80, bgcolor: "#e4e6eb", mb: 2, cursor: localAvatar ? "pointer" : "default" }}
-              onClick={() => {
-                if (localAvatar) {
-                  setLbSlides([{ src: localAvatar }]);
-                  setLbIndex(0);
-                  setLbOpen(true);
-                }
-              }}
-            />
-          )}
+          ) : (() => {
+            const dmAvatarUrl = normalizeAvatarUrl(localAvatar);
+            const dmFallbackName = conversation.nickname || 'User';
+            const dmFb = getAvatarFallback({ fullName: dmFallbackName });
+            return (
+              <Avatar
+                src={dmAvatarUrl || undefined}
+                sx={{ width: 80, height: 80, bgcolor: !dmAvatarUrl ? dmFb.backgroundColor : "#e4e6eb", mb: 2, cursor: dmAvatarUrl ? "pointer" : "default", fontSize: 32, fontWeight: 700 }}
+                onClick={() => {
+                  if (dmAvatarUrl) {
+                    setLbSlides([{ src: dmAvatarUrl }]);
+                    setLbIndex(0);
+                    setLbOpen(true);
+                  }
+                }}
+              >
+                {!dmAvatarUrl ? dmFb.initials : null}
+              </Avatar>
+            );
+          })()}
 
           {/* Name with Edit */}
           <Box
@@ -1329,6 +1350,28 @@ export default function NewChatInfoSidebar({
                     Tạo nhóm trò chuyện
                   </Typography>
                 </Box>
+                <Box
+                  sx={{
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "center",
+                    gap: 0.5,
+                  }}
+                >
+                  <IconButton
+                    onClick={() => {
+                      setNicknameTargetId(null);
+                      setNicknameInput("");
+                      setNicknameDialogOpen(true);
+                    }}
+                    sx={{ width: 36, height: 36, color: "#65676b" }}
+                  >
+                    <EditIcon sx={{ fontSize: 20 }} />
+                  </IconButton>
+                  <Typography fontSize={11} color="#65676b" textAlign="center">
+                    Đổi biệt danh
+                  </Typography>
+                </Box>
               </>
             )}
           </Box>
@@ -1513,65 +1556,59 @@ export default function NewChatInfoSidebar({
                       mb: 1.5,
                     }}
                   >
-                    {mediaMessages.slice(0, 9).map((msg, msgIdx) => {
-                      const attachment = msg.attachments?.[0];
-                      if (!attachment) return null;
-                      return (
-                        <Box
-                          key={msg._id}
-                          onClick={() => {
-                            if (attachment.mediaType === 'IMAGE') {
-                              // Build slides from all image attachments in mediaMessages
-                              const imageSlides = mediaMessages
-                                .flatMap(m => m.attachments || [])
-                                .filter(a => a.mediaType === 'IMAGE')
-                                .map(a => ({ src: a.url, download: a.url }));
-                              const clickedIdx = mediaMessages
-                                .flatMap(m => m.attachments || [])
-                                .filter(a => a.mediaType === 'IMAGE')
-                                .findIndex((_, i) => {
-                                  const total = mediaMessages.slice(0, msgIdx).reduce((s, m2) => s + (m2.attachments?.filter(a => a.mediaType === 'IMAGE').length || 0), 0);
-                                  return i === total;
-                                });
-                              setLbSlides(imageSlides);
-                              setLbIndex(Math.max(0, clickedIdx));
-                              setLbOpen(true);
-                            }
-                          }}
-                          sx={{
-                            aspectRatio: "1",
-                            borderRadius: 1,
-                            overflow: "hidden",
-                            cursor: attachment.mediaType === 'IMAGE' ? "pointer" : "default",
-                            bgcolor: "#e4e6eb",
-                            '&:hover': attachment.mediaType === 'IMAGE' ? { opacity: 0.85 } : {},
-                            transition: 'opacity 0.15s',
-                          }}
-                        >
-                          {attachment.mediaType === "VIDEO" ? (
-                            <video
-                              src={attachment.url}
-                              style={{
-                                width: "100%",
-                                height: "100%",
-                                objectFit: "cover",
-                              }}
-                            />
-                          ) : (
-                            <img
-                              src={attachment.url}
-                              alt={attachment.fileName}
-                              style={{
-                                width: "100%",
-                                height: "100%",
-                                objectFit: "cover",
-                              }}
-                              loading="lazy"
-                            />
-                          )}
-                        </Box>
-                      );
-                    })}
+                    {mediaMessages
+                      .flatMap((msg, msgIdx) => (msg.attachments || []).map((att, attIdx) => ({ ...att, msgId: msg._id, msgIdx, attIdx })))
+                      .slice(0, 9)
+                      .map((attachment, flatIdx) => {
+                        if (!attachment) return null;
+                        return (
+                          <Box
+                            key={`${attachment.msgId}-${attachment.attIdx}`}
+                            onClick={() => {
+                              if (attachment.mediaType === 'IMAGE') {
+                                const imageSlides = mediaMessages
+                                  .flatMap(m => m.attachments || [])
+                                  .filter(a => a.mediaType === 'IMAGE')
+                                  .map(a => ({ src: a.url, download: a.url }));
+                                setLbSlides(imageSlides);
+                                setLbIndex(Math.min(flatIdx, imageSlides.length - 1));
+                                setLbOpen(true);
+                              }
+                            }}
+                            sx={{
+                              aspectRatio: "1",
+                              borderRadius: 1,
+                              overflow: "hidden",
+                              cursor: attachment.mediaType === 'IMAGE' ? "pointer" : "default",
+                              bgcolor: "#e4e6eb",
+                              '&:hover': attachment.mediaType === 'IMAGE' ? { opacity: 0.85 } : {},
+                              transition: 'opacity 0.15s',
+                            }}
+                          >
+                            {attachment.mediaType === "VIDEO" ? (
+                              <video
+                                src={attachment.url}
+                                style={{
+                                  width: "100%",
+                                  height: "100%",
+                                  objectFit: "cover",
+                                }}
+                              />
+                            ) : (
+                              <img
+                                src={attachment.url}
+                                alt={attachment.fileName}
+                                style={{
+                                  width: "100%",
+                                  height: "100%",
+                                  objectFit: "cover",
+                                }}
+                                loading="lazy"
+                              />
+                            )}
+                          </Box>
+                        );
+                      })}
                   </Box>
                   <Button
                     fullWidth
@@ -1635,66 +1672,68 @@ export default function NewChatInfoSidebar({
                 </Box>
               ) : fileMessages.length > 0 ? (
                 <>
-                  {fileMessages.slice(0, 5).map((msg) => {
-                    const att = msg.attachments?.[0];
-                    if (!att) return null;
-                    const ext = att.fileName?.split(".").pop()?.toUpperCase() || "FILE";
-                    return (
-                      <Box
-                        key={msg._id}
-                        component="a"
-                        href={att.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        sx={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 1.5,
-                          py: 1,
-                          textDecoration: "none",
-                          borderRadius: 1,
-                          px: 0.5,
-                          "&:hover": { bgcolor: "#f0f2f5" },
-                        }}
-                      >
+                  {fileMessages
+                    .flatMap((msg) => (msg.attachments || []).map((att, attIdx) => ({ ...att, msgId: msg._id, attIdx, createdAt: msg.createdAt })))
+                    .slice(0, 5)
+                    .map((att) => {
+                      if (!att) return null;
+                      const ext = att.fileName?.split(".").pop()?.toUpperCase() || "FILE";
+                      return (
                         <Box
+                          key={`${att.msgId}-file-${att.attIdx}`}
+                          component="a"
+                          href={att.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
                           sx={{
-                            width: 40,
-                            height: 40,
-                            borderRadius: 1.5,
-                            bgcolor: getFileIconColor(att.fileName) + "18",
                             display: "flex",
                             alignItems: "center",
-                            justifyContent: "center",
-                            flexShrink: 0,
+                            gap: 1.5,
+                            py: 1,
+                            textDecoration: "none",
+                            borderRadius: 1,
+                            px: 0.5,
+                            "&:hover": { bgcolor: "#f0f2f5" },
                           }}
                         >
-                          <Typography fontSize={10} fontWeight={700} color={getFileIconColor(att.fileName)}>
-                            {ext.length > 4 ? ext.substring(0, 4) : ext}
-                          </Typography>
-                        </Box>
-                        <Box sx={{ flex: 1, minWidth: 0 }}>
-                          <Typography
-                            fontSize={13}
-                            fontWeight={500}
-                            color="#050505"
-                            noWrap
+                          <Box
+                            sx={{
+                              width: 40,
+                              height: 40,
+                              borderRadius: 1.5,
+                              bgcolor: getFileIconColor(att.fileName) + "18",
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              flexShrink: 0,
+                            }}
                           >
-                            {att.fileName || "File"}
-                          </Typography>
-                          <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-                            <Typography fontSize={11} color="#65676b">
-                              {formatFileSize(att.fileSize)}
-                            </Typography>
-                            <AccessTimeIcon sx={{ fontSize: 12, color: "#65676b" }} />
-                            <Typography fontSize={11} color="#65676b">
-                              {new Date(msg.createdAt).toLocaleDateString("vi-VN")}
+                            <Typography fontSize={10} fontWeight={700} color={getFileIconColor(att.fileName)}>
+                              {ext.length > 4 ? ext.substring(0, 4) : ext}
                             </Typography>
                           </Box>
+                          <Box sx={{ flex: 1, minWidth: 0 }}>
+                            <Typography
+                              fontSize={13}
+                              fontWeight={500}
+                              color="#050505"
+                              noWrap
+                            >
+                              {att.fileName || "File"}
+                            </Typography>
+                            <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                              <Typography fontSize={11} color="#65676b">
+                                {formatFileSize(att.fileSize)}
+                              </Typography>
+                              <AccessTimeIcon sx={{ fontSize: 12, color: "#65676b" }} />
+                              <Typography fontSize={11} color="#65676b">
+                                {new Date(att.createdAt).toLocaleDateString("vi-VN")}
+                              </Typography>
+                            </Box>
+                          </Box>
                         </Box>
-                      </Box>
-                    );
-                  })}
+                      );
+                    })}
                   <Button
                     fullWidth
                     variant="outlined"
@@ -2259,6 +2298,72 @@ export default function NewChatInfoSidebar({
         on={{ view: ({ index }) => setLbIndex(index) }}
         styles={{ container: { backgroundColor: "rgba(0,0,0,0.92)" } }}
       />
+
+      {/* Nickname (biệt danh) Dialog for DM */}
+      <Dialog
+        open={nicknameDialogOpen}
+        onClose={() => setNicknameDialogOpen(false)}
+        maxWidth={false}
+        PaperProps={{ sx: { width: 380, borderRadius: 2, p: 2.5 } }}
+      >
+        <Typography fontSize={16} fontWeight={600} mb={2}>
+          Đổi biệt danh
+        </Typography>
+        {/* Target selection */}
+        {[
+          { id: otherParticipant?._id || "", label: otherParticipant ? `${otherParticipant.firstName || ""} ${otherParticipant.lastName || ""}`.trim() || otherParticipant.username || "Đối phương" : "Đối phương" },
+          { id: userId, label: "Chính mình" },
+        ].map((opt) => (
+          <Box
+            key={opt.id}
+            onClick={() => {
+              setNicknameTargetId(opt.id);
+              setNicknameInput("");
+            }}
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              gap: 1,
+              px: 1.5,
+              py: 1,
+              mb: 0.5,
+              borderRadius: 1.5,
+              cursor: "pointer",
+              border: nicknameTargetId === opt.id ? "1.5px solid #1d4ed8" : "1.5px solid transparent",
+              bgcolor: nicknameTargetId === opt.id ? "#e5efff" : "#f5f5f5",
+              "&:hover": { bgcolor: nicknameTargetId === opt.id ? "#e5efff" : "#eee" },
+            }}
+          >
+            <Box sx={{ width: 18, height: 18, borderRadius: "50%", border: nicknameTargetId === opt.id ? "5px solid #1d4ed8" : "2px solid #999" }} />
+            <Typography fontSize={14}>{opt.label}</Typography>
+          </Box>
+        ))}
+        {nicknameTargetId && (
+          <TextField
+            fullWidth
+            size="small"
+            placeholder="Nhập biệt danh"
+            value={nicknameInput}
+            onChange={(e) => setNicknameInput(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") handleSaveNicknameDM(); }}
+            sx={{ mt: 1.5 }}
+            autoFocus
+          />
+        )}
+        <Box sx={{ display: "flex", justifyContent: "flex-end", gap: 1, mt: 2 }}>
+          <Button onClick={() => setNicknameDialogOpen(false)} sx={{ color: "#65676b" }}>
+            Hủy
+          </Button>
+          <Button
+            variant="contained"
+            disabled={!nicknameTargetId}
+            onClick={handleSaveNicknameDM}
+            sx={{ bgcolor: "#0084ff", "&:hover": { bgcolor: "#006fd6" } }}
+          >
+            Lưu
+          </Button>
+        </Box>
+      </Dialog>
     </Box>
   );
 }

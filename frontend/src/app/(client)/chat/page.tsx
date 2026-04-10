@@ -1,5 +1,5 @@
 "use client";
-import React, { useState, useEffect, useMemo } from "react";
+import React, { Suspense, useState, useEffect, useMemo } from "react";
 import { Box } from "@mui/material";
 import { toast } from "sonner";
 import { useAuthStore } from "@/stores/useAuthStore";
@@ -17,12 +17,22 @@ import IncomingCallModal from "@/components/call/IncomingCallModal";
 import VideoCallDialog from "@/components/call/VideoCallDialog";
 import GroupCallDialog from "@/components/call/GroupCallDialog";
 import { useRouter } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import LeftNavigationSidebar, { SidebarMode } from "@/components/chats/LeftNavigationSidebar";
 import ContactsSidebar from "@/components/chats/ContactsSidebar";
 
 export default function ChatPage() {
+    return (
+        <Suspense fallback={<Box sx={{ display: 'flex', height: '100vh', width: '100vw', alignItems: 'center', justifyContent: 'center' }}>Đang tải...</Box>}>
+            <ChatPageContent />
+        </Suspense>
+    );
+}
+
+function ChatPageContent() {
     const user = useAuthStore((state) => state.user);
     const router = useRouter();
+    const searchParams = useSearchParams();
     const [selectedConversation, setSelectConversation] = useState<ConversationResponseData | null>(null);
     const [sidebarMode, setSidebarMode] = useState<SidebarMode>("chat");
     const { socketChat, socketCall } = useSocket();
@@ -156,6 +166,18 @@ export default function ChatPage() {
         endCall();
         setCallDialogOpen(false);
     };
+
+    // Auto-select conversation from query param
+    useEffect(() => {
+        const conversationId = searchParams.get('conversationId');
+        if (conversationId && listConversation?.data) {
+            const conv = listConversation.data.find(c => c._id === conversationId);
+            if (conv) {
+                setSelectConversation(conv);
+            }
+        }
+    }, [searchParams, listConversation?.data]);
+
     useEffect(() => {
         if (!socketCall) return;
         // Có cuộc gọi đến

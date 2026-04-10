@@ -1,4 +1,6 @@
 import { conversationService } from '@/src/services/conversationService';
+import { messageService } from '@/src/services/messageService';
+import { relationshipService } from '@/src/services/relationshipService';
 import { chatSocket } from '@/src/socket/chat.socket';
 import { emitConversationDeleted } from '@/src/socket/message-emitter';
 import { useAuthStore } from '@/src/store/useAuthStore';
@@ -7,9 +9,13 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Dimensions,
+  FlatList,
   Image,
+  Linking,
   Modal,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -17,6 +23,7 @@ import {
   useColorScheme,
   View
 } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import { appAlert } from '@/src/utils/appAlertAdapter';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -58,9 +65,10 @@ export default function ChatInfoScreen() {
   const [conversation, setConversation] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [groupSettings, setGroupSettings] = useState<GroupSettingsState>(DEFAULT_GROUP_SETTINGS);
-  
+
   const [isNicknameModalVisible, setNicknameModalVisible] = useState(false);
   const [nicknameInput, setNicknameInput] = useState('');
+  const [nicknameTargetId, setNicknameTargetId] = useState<string | null>(null);
   const [isQuickReactionModalVisible, setQuickReactionModalVisible] = useState(false);
   const [isThemeModalVisible, setThemeModalVisible] = useState(false);
   const [isUpdatingQuickReaction, setUpdatingQuickReaction] = useState(false);
@@ -68,6 +76,80 @@ export default function ChatInfoScreen() {
 
   const [isLeavingGroup, setIsLeavingGroup] = useState(false);
   const [isGroupAvatarLoaded, setIsGroupAvatarLoaded] = useState(Boolean(routeAvatar));
+
+  // Mute / Pin conversation
+  const [isMuted, setIsMuted] = useState(false);
+  const [isPinnedConversation, setIsPinnedConversation] = useState(false);
+  const [isTogglingMute, setIsTogglingMute] = useState(false);
+  const [isTogglingPin, setIsTogglingPin] = useState(false);
+
+  // Group name edit
+  const [isGroupNameModalVisible, setGroupNameModalVisible] = useState(false);
+  const [groupNameInput, setGroupNameInput] = useState('');
+  const [isUpdatingGroupName, setUpdatingGroupName] = useState(false);
+
+  // Media/File/Link preview state
+  const [mediaPreview, setMediaPreview] = useState<any[]>([]);
+  const [filePreview, setFilePreview] = useState<any[]>([]);
+  const [linkPreview, setLinkPreview] = useState<any[]>([]);
+  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
+    media: true, file: true, link: true,
+  });
+
+  // Create group modal state
+  const [isCreateGroupModalVisible, setCreateGroupModalVisible] = useState(false);
+  const [createGroupFriends, setCreateGroupFriends] = useState<any[]>([]);
+  const [createGroupSelected, setCreateGroupSelected] = useState<string[]>([]);
+  const [createGroupSearch, setCreateGroupSearch] = useState('');
+  const [createGroupLoading, setCreateGroupLoading] = useState(false);
+  const [createGroupSubmitting, setCreateGroupSubmitting] = useState(false);
+
+  // Share group link to conversations modal
+  const [isShareLinkModalVisible, setShareLinkModalVisible] = useState(false);
+  const [shareLinkConversations, setShareLinkConversations] = useState<any[]>([]);
+  const [shareLinkSelected, setShareLinkSelected] = useState<string[]>([]);
+  const [shareLinkSearch, setShareLinkSearch] = useState('');
+  const [shareLinkLoading, setShareLinkLoading] = useState(false);
+  const [shareLinkSending, setShareLinkSending] = useState(false);
+
+  const MEDIA_THUMB_SIZE = Math.floor((Dimensions.get('window').width - 64) / 4);
+
+  useEffect(() => {
+    if (!conversationId) return;
+    messageService.getMediaMessages(conversationId, 1, 4).then(res => {
+      setMediaPreview(res?.data || res || []);
+    }).catch(() => { });
+    messageService.getFileMessages(conversationId, 1, 3).then(res => {
+      setFilePreview(res?.data || res || []);
+    }).catch(() => { });
+    messageService.getLinkMessages(conversationId, 1, 3).then(res => {
+      setLinkPreview(res?.data || res || []);
+    }).catch(() => { });
+  }, [conversationId]);
+
+  const toggleSection = (key: string) => {
+    setExpandedSections(prev => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const formatFileSize = (bytes?: number) => {
+    if (!bytes) return '';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  };
+
+  const getFileIconInfo = (fileName?: string) => {
+    const ext = fileName?.split('.').pop()?.toLowerCase() || '';
+    if (['pdf'].includes(ext)) return { label: 'PDF', color: '#e41e3f' };
+    if (['doc', 'docx'].includes(ext)) return { label: 'W', color: '#2b579a' };
+    if (['xls', 'xlsx'].includes(ext)) return { label: 'X', color: '#217346' };
+    return { label: 'FILE', color: '#65676b' };
+  };
+
+  const extractLinks = (content: string) => {
+    const urlRegex = /(https?:\/\/[^\s]+)/gi;
+    return content?.match(urlRegex) || [];
+  };
 
   useEffect(() => {
     if (conversationId) {
@@ -78,6 +160,12 @@ export default function ChatInfoScreen() {
           (p: any) => String(p?.user?._id || p?.user || '') === String(user?._id || '')
         );
         const isGroup = Boolean(actualInfo?.isGroup || actualInfo?.type === 'GROUP');
+
+        // Initialize mute/pin state from participant data
+        if (myParticipant) {
+          setIsMuted(Boolean(myParticipant.isMuted));
+          setIsPinnedConversation(Boolean(myParticipant.isPinned));
+        }
 
         if (isGroup && myParticipant && (myParticipant.leftAt || myParticipant.kickedAt)) {
           emitConversationDeleted({ conversationId: String(conversationId) });
@@ -96,17 +184,17 @@ export default function ChatInfoScreen() {
         setConversation(actualInfo);
         setGroupSettings(extractGroupSettings(actualInfo));
       }).catch(err => console.error(err));
-      
+
       // Listen to nickname changes
       const handleNicknameUpdate = (data: any) => {
         if (data.conversationId === conversationId) {
           setConversation((prev: any) => {
             if (!prev) return prev;
             return {
-               ...prev,
-               participants: prev.participants.map((p: any) => 
-                 p.user._id === data.targetUserId ? { ...p, nickname: data.nickname } : p
-               )
+              ...prev,
+              participants: prev.participants.map((p: any) =>
+                p.user._id === data.targetUserId ? { ...p, nickname: data.nickname } : p
+              )
             };
           });
         }
@@ -188,20 +276,52 @@ export default function ChatInfoScreen() {
         }));
       };
 
+      const handleMuteUpdated = (data: any) => {
+        if (String(data?.conversationId || '') !== String(conversationId || '')) return;
+        setIsMuted(Boolean(data?.isMuted));
+      };
+
+      const handleConversationPinned = (data: any) => {
+        if (String(data?.conversationId || '') !== String(conversationId || '')) return;
+        setIsPinnedConversation(Boolean(data?.isPinned));
+      };
+
+      const handleNameUpdated = (data: any) => {
+        const conv = data?.conversation;
+        if (!conv) return;
+        if (String(conv?._id || data?.conversationId || '') !== String(conversationId || '')) return;
+        setConversation((prev: any) => prev ? { ...prev, name: data?.name || conv?.name } : prev);
+      };
+
+      const handleAvatarUpdated = (data: any) => {
+        const conv = data?.conversation;
+        if (!conv) return;
+        if (String(conv?._id || data?.conversationId || '') !== String(conversationId || '')) return;
+        setConversation((prev: any) => prev ? { ...prev, avatar: conv?.avatar } : prev);
+      };
+
       chatSocket.onConversationNicknameUpdated(handleNicknameUpdate);
       chatSocket.onQuickReactionUpdated(handleQuickReactionUpdated);
       chatSocket.onThemeUpdated(handleThemeUpdated);
       chatSocket.onConversationSettingsUpdated(handleSettingsUpdated);
       chatSocket.onMessagePinned(handleMessagePinned);
       chatSocket.onMessageUnpinned(handleMessageUnpinned);
+      chatSocket.onConversationMuteUpdated(handleMuteUpdated);
+      chatSocket.onConversationPinned(handleConversationPinned);
+      chatSocket.onConversationNameUpdated(handleNameUpdated);
+      chatSocket.onConversationAvatarUpdated(handleAvatarUpdated);
 
       return () => {
-         chatSocket.offConversationNicknameUpdated(handleNicknameUpdate);
-         chatSocket.offQuickReactionUpdated(handleQuickReactionUpdated);
-         chatSocket.offThemeUpdated(handleThemeUpdated);
-         chatSocket.offConversationSettingsUpdated(handleSettingsUpdated);
-         chatSocket.offMessagePinned(handleMessagePinned);
-         chatSocket.offMessageUnpinned(handleMessageUnpinned);
+        chatSocket.offConversationNicknameUpdated(handleNicknameUpdate);
+        chatSocket.offQuickReactionUpdated(handleQuickReactionUpdated);
+        chatSocket.offThemeUpdated(handleThemeUpdated);
+        chatSocket.offConversationSettingsUpdated(handleSettingsUpdated);
+        chatSocket.offMessagePinned(handleMessagePinned);
+        chatSocket.offMessageUnpinned(handleMessageUnpinned);
+        chatSocket.offConversationMuteUpdated(handleMuteUpdated);
+        chatSocket.offConversationPinned(handleConversationPinned);
+        chatSocket.offConversationNameUpdated(handleNameUpdated);
+        chatSocket.offConversationAvatarUpdated(handleAvatarUpdated);
       };
     }
   }, [conversationId, router, user?._id]);
@@ -223,7 +343,7 @@ export default function ChatInfoScreen() {
   const canAddMembers = !isGroupConversation
     ? false
     : (isCreator || isDeputy || groupSettings.allowMembersToAdd);
-  const canChangeThemeAndReaction = Boolean(isGroupConversation);
+  const canChangeThemeAndReaction = true; // Both DM and group can change theme/reaction
   const memberCount = conversation?.participants?.length || 1;
   const activeGroupParticipants = (conversation?.participants || []).filter(
     (p: any) => !p?.leftAt && !p?.kickedAt
@@ -257,7 +377,8 @@ export default function ChatInfoScreen() {
   const groupAvatar = conversation?.avatar || routeAvatar || '';
   const defaultAvatar = isGroupConversation
     ? groupAvatar
-    : (routeAvatar || otherParticipant?.avatar || 'https://api.dicebear.com/7.x/avataaars/svg?seed=default');
+    : (routeAvatar || otherParticipant?.avatar || null);
+  const profileInitial = (defaultName || 'U').charAt(0).toUpperCase();
 
   useEffect(() => {
     if (!isGroupConversation || !defaultAvatar) {
@@ -288,14 +409,15 @@ export default function ChatInfoScreen() {
   }, [isGroupConversation, defaultAvatar, routeAvatar]);
 
   const handleChangeNickname = () => {
-    if (!targetUserId) {
+    const theTargetId = nicknameTargetId || targetUserId;
+    if (!theTargetId) {
       appAlert('Lỗi', 'Không tìm thấy thông tin người dùng.');
       return;
     }
     setIsLoading(true);
     chatSocket.changeNickname({
       conversationId,
-      targetUserId,
+      targetUserId: theTargetId,
       nickname: nicknameInput.trim(),
     }, (res: any) => {
       setIsLoading(false);
@@ -414,8 +536,8 @@ export default function ChatInfoScreen() {
       'Bạn có chắc chắn muốn xóa toàn bộ lịch sử trò chuyện này không? Hành động này không thể hoàn tác.',
       [
         { text: 'Hủy', style: 'cancel' },
-        { 
-          text: 'Xóa', 
+        {
+          text: 'Xóa',
           style: 'destructive',
           onPress: () => {
             chatSocket.deleteConversation(conversationId, (res: any) => {
@@ -472,6 +594,120 @@ export default function ChatInfoScreen() {
     );
   };
 
+  // --- Mute / Pin / Group Name / Invite Link ---
+
+  const handleToggleMute = () => {
+    if (!conversationId || isTogglingMute) return;
+    setIsTogglingMute(true);
+    chatSocket.toggleMuteConversation(String(conversationId), (res: any) => {
+      setIsTogglingMute(false);
+      if (res && !res.success) {
+        appAlert('Lỗi', res.error || 'Không thể thay đổi trạng thái thông báo.');
+        return;
+      }
+      setIsMuted(Boolean(res?.isMuted));
+    });
+  };
+
+  const handleTogglePinConversation = () => {
+    if (!conversationId || isTogglingPin) return;
+    setIsTogglingPin(true);
+    const action = isPinnedConversation ? chatSocket.unpinConversation : chatSocket.pinConversation;
+    action.call(chatSocket, String(conversationId), (res: any) => {
+      setIsTogglingPin(false);
+      if (res && !res.success) {
+        appAlert('Lỗi', res.error || 'Không thể thay đổi ghim hội thoại.');
+        return;
+      }
+      setIsPinnedConversation(!isPinnedConversation);
+    });
+  };
+
+  const handleChangeGroupName = () => {
+    if (!conversationId || !groupNameInput.trim() || isUpdatingGroupName) return;
+    setUpdatingGroupName(true);
+    chatSocket.changeGroupName(String(conversationId), groupNameInput.trim(), (res: any) => {
+      setUpdatingGroupName(false);
+      if (res && !res.success) {
+        appAlert('Lỗi', res.error || 'Không thể đổi tên nhóm.');
+        return;
+      }
+      setConversation((prev: any) => prev ? { ...prev, name: groupNameInput.trim() } : prev);
+      setGroupNameModalVisible(false);
+    });
+  };
+
+  const handleCopyGroupLink = async () => {
+    try {
+      await Clipboard.setStringAsync(groupLink);
+      appAlert('Đã sao chép', 'Link nhóm đã được sao chép vào clipboard.');
+    } catch {
+      appAlert('Lỗi', 'Không thể sao chép link.');
+    }
+  };
+
+  const handleShareGroupLink = async () => {
+    try {
+      await Share.share({
+        message: `Tham gia nhóm "${defaultName}": ${groupLink}`,
+        url: groupLink,
+      });
+    } catch {
+      // User cancelled share
+    }
+  };
+
+  const openShareLinkModal = async () => {
+    setShareLinkSelected([]);
+    setShareLinkSearch('');
+    setShareLinkModalVisible(true);
+    setShareLinkLoading(true);
+    try {
+      const res = await conversationService.getMyConversations();
+      const convs = (res?.data || res || []).filter((c: any) => c._id !== conversationId);
+      setShareLinkConversations(convs);
+    } catch {
+      setShareLinkConversations([]);
+    } finally {
+      setShareLinkLoading(false);
+    }
+  };
+
+  const handleShareLinkToConversations = async () => {
+    if (shareLinkSelected.length === 0) return;
+    setShareLinkSending(true);
+    const content = `${defaultName}\nBấm vào đây để tham gia nhóm\n${groupLink}`;
+    let sent = 0;
+    for (const convId of shareLinkSelected) {
+      try {
+        await new Promise<void>((resolve, reject) => {
+          chatSocket.sendMessage({
+            conversationId: convId,
+            senderId: user?._id || '',
+            content,
+            type: 'SHARE_GROUP',
+          }, (res: any) => {
+            if (res && res.success === false) reject(new Error(res.error));
+            else resolve();
+          });
+        });
+        sent++;
+      } catch {
+        // skip failed
+      }
+    }
+    setShareLinkSending(false);
+    setShareLinkModalVisible(false);
+    if (sent > 0) appAlert('Thành công', `Đã chia sẻ đến ${sent} cuộc trò chuyện`);
+  };
+
+  const getConversationDisplayName = (conv: any) => {
+    if (conv.isGroup || conv.type === 'GROUP') return conv.name || conv.nickname || 'Nhóm chat';
+    const other = conv.participants?.find((p: any) => String(p?.user?._id || p?.user || '') !== user?._id);
+    if (other?.user) return `${other.user.firstName || ''} ${other.user.lastName || ''}`.trim() || 'Chat';
+    return conv.nickname || 'Chat';
+  };
+
   // Colors
   const bgColor = isDark ? '#000' : '#f4f5f7';
   const sectionBg = isDark ? '#1a1a1a' : '#fff';
@@ -480,16 +716,16 @@ export default function ChatInfoScreen() {
   const separatorColor = isDark ? '#333' : '#e5e5e5';
 
   const renderOption = (
-    icon: string, 
-    label: string, 
-    onPress?: () => void, 
-    isDanger: boolean = false, 
+    icon: string,
+    label: string,
+    onPress?: () => void,
+    isDanger: boolean = false,
     rightElement?: React.ReactNode,
     subLabel?: string,
     showChevron: boolean = true
   ) => (
-    <TouchableOpacity 
-      style={[styles.optionItem, { backgroundColor: sectionBg, borderBottomColor: separatorColor }]} 
+    <TouchableOpacity
+      style={[styles.optionItem, { backgroundColor: sectionBg, borderBottomColor: separatorColor }]}
       onPress={onPress}
       disabled={!onPress && !rightElement}
       activeOpacity={0.7}
@@ -573,43 +809,270 @@ export default function ChatInfoScreen() {
         {/* Profile Section */}
         <View style={[styles.profileSection, { backgroundColor: sectionBg }]}>
           <View style={styles.profileAvatarWrapper}>
-            {isGroupConversation ? renderGroupProfileAvatar() : <Image source={{ uri: defaultAvatar }} style={styles.profileImage} />}
+            {isGroupConversation ? renderGroupProfileAvatar() : (
+              defaultAvatar ? (
+                <Image source={{ uri: defaultAvatar }} style={styles.profileImage} />
+              ) : (
+                <View style={[styles.profileImage, styles.profileImageInitials]}>
+                  <Text style={styles.profileImageInitialsText}>{profileInitial}</Text>
+                </View>
+              )
+            )}
           </View>
 
           <View style={styles.profileNameRow}>
             <Text style={[styles.profileName, { color: textColor }]}>{defaultName}</Text>
+            {isGroupConversation && (isCreator || isDeputy || conversation?.settings?.allowMembersToChangeName !== false) ? (
+              <TouchableOpacity
+                style={[styles.nameEditButton, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}
+                onPress={() => {
+                  setGroupNameInput(conversation?.name || '');
+                  setGroupNameModalVisible(true);
+                }}
+              >
+                <Ionicons name="pencil" size={14} color={subTextColor} />
+              </TouchableOpacity>
+            ) : null}
           </View>
 
           {isGroupConversation ? (
-            <Text style={[styles.groupRoleText, { color: subTextColor }]}> 
+            <Text style={[styles.groupRoleText, { color: subTextColor }]}>
               Vai trò: {isCreator ? 'Trưởng nhóm' : isDeputy ? 'Phó nhóm' : 'Thành viên'}
             </Text>
           ) : null}
 
-          {isGroupConversation ? (
-            <View style={styles.quickActionsContainer}>
+          {/* Quick Actions - both DM and Group */}
+          <View style={styles.quickActionsContainer}>
+            {isGroupConversation ? (
               <TouchableOpacity style={styles.quickActionItem} onPress={openAddMember}>
                 <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
                   <Ionicons name="person-add-outline" size={22} color={textColor} />
                 </View>
                 <Text style={[styles.quickActionText, { color: textColor }]}>Thêm{'\n'}thành viên</Text>
               </TouchableOpacity>
+            ) : null}
 
-              <TouchableOpacity style={styles.quickActionItem} onPress={openQuickReactionPicker}>
-                <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
-                  <Text style={styles.quickReactionText}>{activeQuickReaction}</Text>
-                </View>
-                <Text style={[styles.quickActionText, { color: textColor }]}>Quick{'\n'}reaction</Text>
-              </TouchableOpacity>
+            <TouchableOpacity style={styles.quickActionItem} onPress={handleToggleMute}>
+              <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
+                {isTogglingMute ? (
+                  <ActivityIndicator size="small" color={textColor} />
+                ) : (
+                  <Ionicons name={isMuted ? 'notifications-off-outline' : 'notifications-outline'} size={22} color={textColor} />
+                )}
+              </View>
+              <Text style={[styles.quickActionText, { color: textColor }]}>{isMuted ? 'Bật\nthông báo' : 'Tắt\nthông báo'}</Text>
+            </TouchableOpacity>
 
-              <TouchableOpacity style={styles.quickActionItem} onPress={openThemePicker}>
-                <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
-                  <Ionicons name="color-palette-outline" size={22} color={activeTheme?.color || textColor} />
-                </View>
-                <Text style={[styles.quickActionText, { color: textColor }]}>Đổi{'\n'}chủ đề</Text>
-              </TouchableOpacity>
+            <TouchableOpacity style={styles.quickActionItem} onPress={handleTogglePinConversation}>
+              <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
+                {isTogglingPin ? (
+                  <ActivityIndicator size="small" color={textColor} />
+                ) : (
+                  <Ionicons name={isPinnedConversation ? 'pin' : 'pin-outline'} size={22} color={textColor} />
+                )}
+              </View>
+              <Text style={[styles.quickActionText, { color: textColor }]}>{isPinnedConversation ? 'Bỏ ghim\nhội thoại' : 'Ghim\nhội thoại'}</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity style={styles.quickActionItem} onPress={openQuickReactionPicker}>
+              <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
+                <Text style={styles.quickReactionText}>{activeQuickReaction}</Text>
+              </View>
+              <Text style={[styles.quickActionText, { color: textColor }]}>Quick{'\n'}reaction</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* DM-only actions: Create group, Rename, Theme - shown ABOVE media sections */}
+        {!isGroupConversation && (
+          <>
+            <View style={styles.sectionSpacing} />
+            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
+              {renderOption('people-outline', 'Tạo nhóm với người này', () => {
+                if (!targetUserId || !user?._id) return;
+                setCreateGroupSelected([]);
+                setCreateGroupSearch('');
+                setCreateGroupModalVisible(true);
+                setCreateGroupLoading(true);
+                relationshipService.getFriends().then((data: any) => {
+                  const friends = (Array.isArray(data) ? data : [])
+                    .map((f: any) => ({
+                      id: String(f._id),
+                      name: `${f.firstName || ''} ${f.lastName || ''}`.trim() || f.username || 'Người dùng',
+                      avatar: f.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(f.firstName || 'U')}&background=random&size=80`,
+                    }))
+                    .filter((f: any) => f.id !== targetUserId && f.id !== user?._id);
+                  setCreateGroupFriends(friends);
+                }).catch(() => {
+                  setCreateGroupFriends([]);
+                }).finally(() => setCreateGroupLoading(false));
+              })}
             </View>
-          ) : null}
+
+            <View style={styles.sectionSpacing} />
+            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
+              {renderOption('pencil-outline', 'Đổi biệt danh', () => {
+                setNicknameTargetId(null);
+                setNicknameInput('');
+                setNicknameModalVisible(true);
+              })}
+              {renderOption('color-palette-outline', 'Đổi chủ đề', openThemePicker)}
+            </View>
+          </>
+        )}
+
+        {/* Ảnh/Video Section */}
+        <View style={styles.sectionSpacing} />
+        <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
+          <TouchableOpacity
+            style={[styles.sectionHeader, { borderBottomColor: separatorColor }]}
+            onPress={() => toggleSection('media')}
+            activeOpacity={0.7}
+          >
+            <Text style={[styles.sectionHeaderText, { color: textColor }]}>Ảnh/Video</Text>
+            <Ionicons name={expandedSections.media ? 'chevron-up' : 'chevron-down'} size={20} color={subTextColor} />
+          </TouchableOpacity>
+          {expandedSections.media && (
+            <View style={styles.sectionContent}>
+              {mediaPreview.length === 0 ? (
+                <Text style={[styles.sectionEmpty, { color: subTextColor }]}>Chưa có ảnh/video được chia sẻ</Text>
+              ) : (
+                <>
+                  <View style={styles.mediaPreviewGrid}>
+                    {mediaPreview
+                      .flatMap((msg: any) => (msg.attachments || []).map((att: any) => ({ ...att, msgId: msg._id })))
+                      .slice(0, 4)
+                      .map((att: any, idx: number) => {
+                        if (!att?.url) return null;
+                        return (
+                          <TouchableOpacity
+                            key={`${att.msgId}-${idx}`}
+                            style={[styles.mediaPreviewThumb, { width: MEDIA_THUMB_SIZE, height: MEDIA_THUMB_SIZE }]}
+                            activeOpacity={0.8}
+                            onPress={() => att.url && Linking.openURL(att.url)}
+                          >
+                            <Image source={{ uri: att.url }} style={styles.mediaPreviewImage} />
+                          </TouchableOpacity>
+                        );
+                      })}
+                  </View>
+                  <TouchableOpacity
+                    style={[styles.viewAllBtn, { borderColor: separatorColor }]}
+                    onPress={() => router.push(`/(tabs)/messages/${conversationId}/media-storage?initialTab=0` as any)}
+                  >
+                    <Text style={[styles.viewAllText, { color: textColor }]}>Xem tất cả</Text>
+                  </TouchableOpacity>
+                </>
+              )}
+            </View>
+          )}
+        </View>
+
+        {/* File Section */}
+        <View style={styles.sectionSpacing} />
+        <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
+          <TouchableOpacity
+            style={[styles.sectionHeader, { borderBottomColor: separatorColor }]}
+            onPress={() => toggleSection('file')}
+            activeOpacity={0.7}
+          >
+            <Text style={[styles.sectionHeaderText, { color: textColor }]}>File</Text>
+            <Ionicons name={expandedSections.file ? 'chevron-up' : 'chevron-down'} size={20} color={subTextColor} />
+          </TouchableOpacity>
+          {expandedSections.file && (
+            <View style={styles.sectionContent}>
+              {filePreview.length === 0 ? (
+                <Text style={[styles.sectionEmpty, { color: subTextColor }]}>Chưa có file được chia sẻ</Text>
+              ) : (
+                <>
+                  {filePreview.slice(0, 3).map((msg: any) => {
+                    const att = msg.attachments?.[0];
+                    if (!att) return null;
+                    const icon = getFileIconInfo(att.fileName);
+                    return (
+                      <TouchableOpacity
+                        key={msg._id}
+                        style={[styles.filePreviewRow, { borderBottomColor: separatorColor }]}
+                        activeOpacity={0.7}
+                        onPress={() => att.url && Linking.openURL(att.url)}
+                      >
+                        <View style={[styles.filePreviewIcon, { backgroundColor: icon.color + '18' }]}>
+                          <Text style={[styles.filePreviewIconText, { color: icon.color }]}>{icon.label}</Text>
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={[{ fontSize: 14, fontWeight: '500', color: textColor }]} numberOfLines={1}>
+                            {att.fileName || 'Không có tên'}
+                          </Text>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 2 }}>
+                            <Text style={{ fontSize: 12, color: subTextColor }}>{formatFileSize(att.fileSize)}</Text>
+                            <Ionicons name="time-outline" size={11} color={subTextColor} style={{ marginLeft: 8, marginRight: 2 }} />
+                            <Text style={{ fontSize: 12, color: subTextColor }}>
+                              {new Date(msg.createdAt).toLocaleDateString('vi-VN')}
+                            </Text>
+                          </View>
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })}
+                  <TouchableOpacity
+                    style={[styles.viewAllBtn, { borderColor: separatorColor }]}
+                    onPress={() => router.push(`/(tabs)/messages/${conversationId}/media-storage?initialTab=1` as any)}
+                  >
+                    <Text style={[styles.viewAllText, { color: textColor }]}>Xem tất cả</Text>
+                  </TouchableOpacity>
+                </>
+              )}
+            </View>
+          )}
+        </View>
+
+        {/* Link Section */}
+        <View style={styles.sectionSpacing} />
+        <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
+          <TouchableOpacity
+            style={[styles.sectionHeader, { borderBottomColor: separatorColor }]}
+            onPress={() => toggleSection('link')}
+            activeOpacity={0.7}
+          >
+            <Text style={[styles.sectionHeaderText, { color: textColor }]}>Link</Text>
+            <Ionicons name={expandedSections.link ? 'chevron-up' : 'chevron-down'} size={20} color={subTextColor} />
+          </TouchableOpacity>
+          {expandedSections.link && (
+            <View style={styles.sectionContent}>
+              {linkPreview.length === 0 ? (
+                <Text style={[styles.sectionEmpty, { color: subTextColor }]}>Chưa có link được chia sẻ</Text>
+              ) : (
+                <>
+                  {linkPreview.slice(0, 3).map((msg: any) => {
+                    const links = extractLinks(msg.content || '');
+                    if (links.length === 0) return null;
+                    return (
+                      <TouchableOpacity
+                        key={msg._id}
+                        style={[styles.filePreviewRow, { borderBottomColor: separatorColor }]}
+                        activeOpacity={0.7}
+                        onPress={() => Linking.openURL(links[0])}
+                      >
+                        <Ionicons name="link-outline" size={20} color="#0084ff" style={{ marginRight: 12 }} />
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ fontSize: 14, color: '#0084ff' }} numberOfLines={1}>{links[0]}</Text>
+                          <Text style={{ fontSize: 12, color: subTextColor, marginTop: 2 }}>
+                            {new Date(msg.createdAt).toLocaleDateString('vi-VN')}
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })}
+                  <TouchableOpacity
+                    style={[styles.viewAllBtn, { borderColor: separatorColor }]}
+                    onPress={() => router.push(`/(tabs)/messages/${conversationId}/media-storage?initialTab=2` as any)}
+                  >
+                    <Text style={[styles.viewAllText, { color: textColor }]}>Xem tất cả</Text>
+                  </TouchableOpacity>
+                </>
+              )}
+            </View>
+          )}
         </View>
 
         {isGroupConversation ? (
@@ -632,17 +1095,34 @@ export default function ChatInfoScreen() {
                 if (!conversationId) return;
                 router.push(`/(tabs)/messages/${conversationId}/member-list` as any);
               })}
-              {renderOption(
-                'link-outline',
-                'Link nhóm',
-                undefined,
-                false,
-                <Text style={[styles.optionSubLabel, { color: subTextColor }]} numberOfLines={1}>
-                  {groupLink}
-                </Text>,
-                undefined,
-                false
-              )}
+              {renderOption('color-palette-outline', 'Đổi chủ đề', openThemePicker)}
+            </View>
+
+            <View style={styles.sectionSpacing} />
+
+            {/* Group Invite Link */}
+            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
+              <View style={[styles.optionItem, { backgroundColor: sectionBg, borderBottomColor: separatorColor }]}>
+                <Ionicons name="link-outline" size={24} color={isDark ? '#aaa' : '#666'} style={styles.optionIcon} />
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.optionLabel, { color: textColor }]}>Link nhóm</Text>
+                  <Text style={[styles.optionSubLabel, { color: subTextColor }]} numberOfLines={1}>{groupLink}</Text>
+                </View>
+              </View>
+              <View style={styles.inviteLinkActions}>
+                <TouchableOpacity style={[styles.inviteLinkBtn, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]} onPress={handleCopyGroupLink}>
+                  <Ionicons name="copy-outline" size={18} color={textColor} />
+                  <Text style={[styles.inviteLinkBtnText, { color: textColor }]}>Sao chép</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={[styles.inviteLinkBtn, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]} onPress={handleShareGroupLink}>
+                  <Ionicons name="share-outline" size={18} color={textColor} />
+                  <Text style={[styles.inviteLinkBtnText, { color: textColor }]}>Chia sẻ</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={[styles.inviteLinkBtn, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]} onPress={openShareLinkModal}>
+                  <Ionicons name="chatbubbles-outline" size={18} color={textColor} />
+                  <Text style={[styles.inviteLinkBtnText, { color: textColor }]}>Gửi tin</Text>
+                </TouchableOpacity>
+              </View>
             </View>
 
             <View style={styles.sectionSpacing} />
@@ -665,10 +1145,6 @@ export default function ChatInfoScreen() {
             <View style={styles.sectionSpacing} />
 
             <View style={[styles.sectionBlock, { backgroundColor: sectionBg, marginBottom: 40 }]}>
-              {renderOption('pencil-outline', 'Đổi tên gợi nhớ', () => {
-                 setNicknameInput(activeNickname || '');
-                 setNicknameModalVisible(true);
-              })}
               {renderOption('trash-outline', 'Xóa lịch sử trò chuyện', handleDeleteConversation, true)}
             </View>
           </>
@@ -765,22 +1241,275 @@ export default function ChatInfoScreen() {
       <Modal visible={isNicknameModalVisible} transparent animationType="fade">
         <View style={styles.modalOverlay}>
           <View style={[styles.modalContent, { backgroundColor: sectionBg }]}>
-            <Text style={[styles.modalTitle, { color: textColor }]}>Đổi tên gợi nhớ</Text>
-            <Text style={[styles.modalSubtitle, { color: subTextColor }]}>Bạn chỉ có thể đổi tên gợi nhớ người này ở phía bạn. (Tên gợi nhớ cũng là biệt danh của họ đối chiếu trên thiết bị của bạn)</Text>
-            <TextInput
-              style={[styles.modalInput, { backgroundColor: isDark ? '#333' : '#f0f0f0', color: textColor }]}
-              value={nicknameInput}
-              onChangeText={setNicknameInput}
-              placeholder="Nhập tên gợi nhớ/biệt danh"
-              placeholderTextColor={subTextColor}
-              autoFocus
-            />
+            <Text style={[styles.modalTitle, { color: textColor }]}>Đổi biệt danh</Text>
+
+            {/* Target selector */}
+            <View style={{ marginBottom: 12 }}>
+              <TouchableOpacity
+                style={[styles.nicknameTargetRow, {
+                  backgroundColor: nicknameTargetId === targetUserId ? '#e5efff' : (isDark ? '#333' : '#f5f5f5'),
+                  borderColor: nicknameTargetId === targetUserId ? '#1d4ed8' : 'transparent',
+                }]}
+                onPress={() => {
+                  setNicknameTargetId(targetUserId);
+                  setNicknameInput(activeNickname || '');
+                }}
+              >
+                <Ionicons name={nicknameTargetId === targetUserId ? 'radio-button-on' : 'radio-button-off'} size={20} color={nicknameTargetId === targetUserId ? '#1d4ed8' : subTextColor} />
+                <Text style={[{ marginLeft: 8, fontSize: 14 }, { color: textColor }]}>
+                  {otherParticipant ? `${otherParticipant.firstName || ''} ${otherParticipant.lastName || ''}`.trim() : name || 'Đối phương'}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.nicknameTargetRow, {
+                  backgroundColor: nicknameTargetId === user?._id ? '#e5efff' : (isDark ? '#333' : '#f5f5f5'),
+                  borderColor: nicknameTargetId === user?._id ? '#1d4ed8' : 'transparent',
+                  marginTop: 6,
+                }]}
+                onPress={() => {
+                  setNicknameTargetId(user?._id || null);
+                  setNicknameInput('');
+                }}
+              >
+                <Ionicons name={nicknameTargetId === user?._id ? 'radio-button-on' : 'radio-button-off'} size={20} color={nicknameTargetId === user?._id ? '#1d4ed8' : subTextColor} />
+                <Text style={[{ marginLeft: 8, fontSize: 14 }, { color: textColor }]}>Chính mình</Text>
+              </TouchableOpacity>
+            </View>
+
+            {nicknameTargetId && (
+              <TextInput
+                style={[styles.modalInput, { backgroundColor: isDark ? '#333' : '#f0f0f0', color: textColor }]}
+                value={nicknameInput}
+                onChangeText={setNicknameInput}
+                placeholder="Nhập biệt danh"
+                placeholderTextColor={subTextColor}
+                autoFocus
+              />
+            )}
             <View style={styles.modalButtons}>
               <TouchableOpacity style={styles.modalButton} onPress={() => setNicknameModalVisible(false)} disabled={isLoading}>
                 <Text style={styles.modalButtonCancel}>Hủy</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.modalButton} onPress={handleChangeNickname} disabled={isLoading}>
-                {isLoading ? <ActivityIndicator size="small" color="#0084ff" /> : <Text style={styles.modalButtonSave}>Lưu</Text>}
+              <TouchableOpacity style={styles.modalButton} onPress={handleChangeNickname} disabled={isLoading || !nicknameTargetId}>
+                {isLoading ? <ActivityIndicator size="small" color="#0084ff" /> : <Text style={[styles.modalButtonSave, !nicknameTargetId && { opacity: 0.4 }]}>Lưu</Text>}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Group Name Edit Modal */}
+      <Modal visible={isGroupNameModalVisible} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { backgroundColor: sectionBg }]}>
+            <Text style={[styles.modalTitle, { color: textColor }]}>Đổi tên nhóm</Text>
+            <Text style={[styles.modalSubtitle, { color: subTextColor }]}>Tên nhóm sẽ được hiển thị cho tất cả thành viên.</Text>
+            <TextInput
+              style={[styles.modalInput, { backgroundColor: isDark ? '#333' : '#f0f0f0', color: textColor }]}
+              value={groupNameInput}
+              onChangeText={setGroupNameInput}
+              placeholder="Nhập tên nhóm mới"
+              placeholderTextColor={subTextColor}
+              autoFocus
+            />
+            <View style={styles.modalButtons}>
+              <TouchableOpacity style={styles.modalButton} onPress={() => setGroupNameModalVisible(false)} disabled={isUpdatingGroupName}>
+                <Text style={styles.modalButtonCancel}>Hủy</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.modalButton} onPress={handleChangeGroupName} disabled={isUpdatingGroupName || !groupNameInput.trim()}>
+                {isUpdatingGroupName ? <ActivityIndicator size="small" color="#0084ff" /> : <Text style={styles.modalButtonSave}>Lưu</Text>}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Create Group Member Picker Modal */}
+      <Modal visible={isCreateGroupModalVisible} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.createGroupModal, { backgroundColor: sectionBg }]}>
+            <Text style={[styles.modalTitle, { color: textColor }]}>Tạo nhóm mới</Text>
+            <Text style={[styles.modalSubtitle, { color: subTextColor }]}>
+              Nhóm sẽ có bạn, {otherParticipant ? `${otherParticipant.firstName || ''} ${otherParticipant.lastName || ''}`.trim() : name || 'người này'} và những người bạn chọn thêm.
+            </Text>
+
+            <TextInput
+              style={[styles.modalInput, { backgroundColor: isDark ? '#333' : '#f0f0f0', color: textColor, marginBottom: 8 }]}
+              placeholder="Tìm kiếm bạn bè..."
+              placeholderTextColor={subTextColor}
+              value={createGroupSearch}
+              onChangeText={setCreateGroupSearch}
+            />
+
+            {createGroupSelected.length > 0 && (
+              <Text style={[{ fontSize: 12, color: subTextColor, marginBottom: 8 }]}>
+                Đã chọn thêm: {createGroupSelected.length} người
+              </Text>
+            )}
+
+            {createGroupLoading ? (
+              <ActivityIndicator size="small" color="#0084ff" style={{ marginVertical: 20 }} />
+            ) : (
+              <FlatList
+                data={createGroupFriends.filter((f: any) => {
+                  const q = createGroupSearch.trim().toLowerCase();
+                  return !q || f.name.toLowerCase().includes(q);
+                })}
+                keyExtractor={(item: any) => item.id}
+                style={{ maxHeight: 300 }}
+                renderItem={({ item: friend }: any) => {
+                  const isSelected = createGroupSelected.includes(friend.id);
+                  return (
+                    <TouchableOpacity
+                      style={[styles.friendPickerRow, { borderBottomColor: separatorColor }]}
+                      onPress={() => {
+                        setCreateGroupSelected((prev: string[]) =>
+                          isSelected ? prev.filter((id: string) => id !== friend.id) : [...prev, friend.id]
+                        );
+                      }}
+                      activeOpacity={0.7}
+                    >
+                      <Image source={{ uri: friend.avatar }} style={styles.friendPickerAvatar} />
+                      <Text style={[styles.friendPickerName, { color: textColor }]}>{friend.name}</Text>
+                      <Ionicons
+                        name={isSelected ? 'checkmark-circle' : 'ellipse-outline'}
+                        size={24}
+                        color={isSelected ? '#0084ff' : subTextColor}
+                      />
+                    </TouchableOpacity>
+                  );
+                }}
+                ListEmptyComponent={
+                  <Text style={[{ textAlign: 'center', color: subTextColor, marginVertical: 20, fontSize: 13 }]}>
+                    Không có bạn bè nào để thêm
+                  </Text>
+                }
+              />
+            )}
+
+            <View style={styles.modalButtons}>
+              <TouchableOpacity style={styles.modalButton} onPress={() => setCreateGroupModalVisible(false)} disabled={createGroupSubmitting}>
+                <Text style={styles.modalButtonCancel}>Hủy</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.modalButton}
+                disabled={createGroupSubmitting}
+                onPress={async () => {
+                  if (!targetUserId || !user?._id) return;
+                  setCreateGroupSubmitting(true);
+                  try {
+                    const memberIds = [targetUserId, ...createGroupSelected];
+                    const otherName = otherParticipant
+                      ? `${otherParticipant.firstName || ''} ${otherParticipant.lastName || ''}`.trim()
+                      : name || 'User';
+                    const groupName = `${user.firstName || ''} ${user.lastName || ''}, ${otherName}`.trim();
+                    const result = await conversationService.createGroup(memberIds, groupName);
+                    const newConvId = result?._id || result?.conversation?._id;
+                    setCreateGroupModalVisible(false);
+                    if (newConvId) {
+                      router.replace(`/(tabs)/messages/${newConvId}` as any);
+                    }
+                  } catch (err: any) {
+                    appAlert('Lỗi', err?.message || 'Không thể tạo nhóm. Vui lòng thử lại.');
+                  } finally {
+                    setCreateGroupSubmitting(false);
+                  }
+                }}
+              >
+                {createGroupSubmitting ? <ActivityIndicator size="small" color="#0084ff" /> : <Text style={styles.modalButtonSave}>Tạo nhóm</Text>}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Share Link to Conversations Modal */}
+      <Modal visible={isShareLinkModalVisible} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.createGroupModal, { backgroundColor: sectionBg }]}>
+            <Text style={[styles.modalTitle, { color: textColor }]}>Chia sẻ link nhóm</Text>
+            <Text style={[styles.modalSubtitle, { color: subTextColor }]}>
+              Chọn cuộc trò chuyện để gửi link mời vào nhóm
+            </Text>
+
+            <TextInput
+              style={[styles.modalInput, { backgroundColor: isDark ? '#333' : '#f0f0f0', color: textColor, marginBottom: 8 }]}
+              placeholder="Tìm kiếm..."
+              placeholderTextColor={subTextColor}
+              value={shareLinkSearch}
+              onChangeText={setShareLinkSearch}
+            />
+
+            {shareLinkSelected.length > 0 && (
+              <Text style={[{ fontSize: 12, color: subTextColor, marginBottom: 8 }]}>
+                Đã chọn: {shareLinkSelected.length} cuộc trò chuyện
+              </Text>
+            )}
+
+            {shareLinkLoading ? (
+              <ActivityIndicator size="small" color="#0084ff" style={{ marginVertical: 20 }} />
+            ) : (
+              <FlatList
+                data={shareLinkConversations.filter((c: any) => {
+                  const q = shareLinkSearch.trim().toLowerCase();
+                  if (!q) return true;
+                  const cName = getConversationDisplayName(c).toLowerCase();
+                  return cName.includes(q);
+                })}
+                keyExtractor={(item: any) => item._id}
+                style={{ maxHeight: 300 }}
+                renderItem={({ item: conv }: any) => {
+                  const isSelected = shareLinkSelected.includes(conv._id);
+                  const cName = getConversationDisplayName(conv);
+                  const cAvatar = conv.avatar || conv.participants?.find((p: any) => String(p?.user?._id || '') !== user?._id)?.user?.avatar;
+                  return (
+                    <TouchableOpacity
+                      style={[styles.friendPickerRow, { borderBottomColor: separatorColor }]}
+                      onPress={() => {
+                        setShareLinkSelected((prev: string[]) =>
+                          isSelected ? prev.filter((id: string) => id !== conv._id) : [...prev, conv._id]
+                        );
+                      }}
+                      activeOpacity={0.7}
+                    >
+                      {cAvatar ? (
+                        <Image source={{ uri: cAvatar }} style={styles.friendPickerAvatar} />
+                      ) : (
+                        <View style={[styles.friendPickerAvatar, { backgroundColor: '#e5efff', alignItems: 'center', justifyContent: 'center' }]}>
+                          <Text style={{ fontSize: 16, fontWeight: '700', color: '#1d4ed8' }}>{(cName || 'C').charAt(0).toUpperCase()}</Text>
+                        </View>
+                      )}
+                      <Text style={[styles.friendPickerName, { color: textColor }]}>{cName}</Text>
+                      <Ionicons
+                        name={isSelected ? 'checkmark-circle' : 'ellipse-outline'}
+                        size={24}
+                        color={isSelected ? '#0084ff' : subTextColor}
+                      />
+                    </TouchableOpacity>
+                  );
+                }}
+                ListEmptyComponent={
+                  <Text style={[{ textAlign: 'center', color: subTextColor, marginVertical: 20, fontSize: 13 }]}>
+                    Không có cuộc trò chuyện nào
+                  </Text>
+                }
+              />
+            )}
+
+            <View style={styles.modalButtons}>
+              <TouchableOpacity style={styles.modalButton} onPress={() => setShareLinkModalVisible(false)} disabled={shareLinkSending}>
+                <Text style={styles.modalButtonCancel}>Hủy</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.modalButton}
+                onPress={handleShareLinkToConversations}
+                disabled={shareLinkSending || shareLinkSelected.length === 0}
+              >
+                {shareLinkSending ? <ActivityIndicator size="small" color="#0084ff" /> : (
+                  <Text style={[styles.modalButtonSave, shareLinkSelected.length === 0 && { opacity: 0.4 }]}>
+                    Gửi ({shareLinkSelected.length})
+                  </Text>
+                )}
               </TouchableOpacity>
             </View>
           </View>
@@ -829,6 +1558,16 @@ const styles = StyleSheet.create({
     width: 90,
     height: 90,
     borderRadius: 45,
+  },
+  profileImageInitials: {
+    backgroundColor: '#e5efff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  profileImageInitialsText: {
+    fontSize: 36,
+    fontWeight: '700',
+    color: '#1d4ed8',
   },
   groupAvatarFallbackLarge: {
     width: 90,
@@ -999,6 +1738,71 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 20,
   },
+  sectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  sectionHeaderText: {
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  sectionContent: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+  },
+  sectionEmpty: {
+    fontSize: 13,
+    textAlign: 'center',
+    paddingVertical: 16,
+  },
+  mediaPreviewGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 8,
+  },
+  mediaPreviewThumb: {
+    borderRadius: 6,
+    overflow: 'hidden',
+  },
+  mediaPreviewImage: {
+    width: '100%',
+    height: '100%',
+    backgroundColor: '#e5e7eb',
+  },
+  filePreviewRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  filePreviewIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  filePreviewIconText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  viewAllBtn: {
+    alignItems: 'center',
+    paddingVertical: 12,
+    marginTop: 4,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  viewAllText: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
   modalContent: {
     width: '100%',
     borderRadius: 12,
@@ -1080,5 +1884,56 @@ const styles = StyleSheet.create({
     color: '#0084ff',
     fontSize: 16,
     fontWeight: '600',
+  },
+  nicknameTargetRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    borderWidth: 1.5,
+  },
+  inviteLinkActions: {
+    flexDirection: 'row',
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+    gap: 10,
+  },
+  inviteLinkBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    borderRadius: 8,
+    gap: 6,
+  },
+  inviteLinkBtnText: {
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  createGroupModal: {
+    width: '90%',
+    maxHeight: '80%',
+    borderRadius: 16,
+    padding: 20,
+  },
+  friendPickerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  friendPickerAvatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    marginRight: 12,
+    backgroundColor: '#e5e7eb',
+  },
+  friendPickerName: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '500',
   },
 });

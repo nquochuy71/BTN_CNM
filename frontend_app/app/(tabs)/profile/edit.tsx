@@ -2,10 +2,11 @@ import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/dat
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import * as ImageManipulator from 'expo-image-manipulator';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  FlatList,
   Image,
   Modal,
   Platform,
@@ -20,6 +21,7 @@ import {
 import { appAlert } from '@/src/utils/appAlertAdapter';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { accountService, type AccountAddress, type AccountGender } from '@/src/services/accountService';
+import { addressService, type Province, type District, type Ward } from '@/src/services/addressService';
 import { type LocalUploadFile, uploadService } from '@/src/services/uploadService';
 import { useAuthStore } from '@/src/store/useAuthStore';
 
@@ -53,10 +55,8 @@ type EditableUser = {
   addresses?: AccountAddress[];
 };
 
-const DEFAULT_AVATAR =
-  'https://images.unsplash.com/photo-1545996124-0501ebae84d0?w=400&h=400&fit=crop';
-const DEFAULT_BACKGROUND =
-  'https://images.unsplash.com/photo-1519125323398-675f0ddb6308?w=1200&h=600&fit=crop';
+const DEFAULT_AVATAR = '';
+const DEFAULT_BACKGROUND = '';
 
 const GENDER_OPTIONS: Array<{ label: string; value: AccountGender }> = [
   { label: 'Nam', value: 'MALE' },
@@ -91,26 +91,30 @@ const getInitialAddressText = (user: EditableUser) => {
   return firstAddress?.detailAddress || '';
 };
 
-const buildAddressPayload = (addressText: string, existingAddresses: AccountAddress[] | undefined) => {
-  const trimmed = addressText.trim();
-  if (!trimmed) return undefined;
+const getInitialAddressFields = (user: EditableUser) => {
+  const firstAddress = Array.isArray(user.addresses) ? user.addresses[0] : undefined;
+  return {
+    province: firstAddress?.province?.code && firstAddress.province.code !== 0 ? firstAddress.province : null,
+    district: firstAddress?.district?.code && firstAddress.district.code !== 0 ? firstAddress.district : null,
+    ward: firstAddress?.ward?.code && firstAddress.ward.code !== 0 ? firstAddress.ward : null,
+  };
+};
 
-  if (Array.isArray(existingAddresses) && existingAddresses.length > 0) {
-    return existingAddresses.map((address, index) => {
-      if (index !== 0) return address;
-      return {
-        ...address,
-        detailAddress: trimmed,
-      };
-    });
-  }
+const buildAddressPayload = (
+  addressText: string,
+  selectedProvince: { code: number; name: string } | null,
+  selectedDistrict: { code: number; name: string } | null,
+  selectedWard: { code: number; name: string } | null,
+) => {
+  const trimmed = addressText.trim();
+  if (!trimmed && !selectedProvince) return undefined;
 
   return [
     {
       label: 'Khác',
-      province: { code: 0, name: 'N/A' },
-      district: { code: 0, name: 'N/A' },
-      ward: { code: 0, name: 'N/A' },
+      province: selectedProvince || { code: 0, name: 'N/A' },
+      district: selectedDistrict || { code: 0, name: 'N/A' },
+      ward: selectedWard || { code: 0, name: 'N/A' },
       detailAddress: trimmed,
       isDefault: true,
     },
@@ -146,6 +150,42 @@ export default function EditProfileScreen() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
+  // Address picker state
+  const initialFields = getInitialAddressFields(editableUser);
+  const [provinces, setProvinces] = useState<Province[]>([]);
+  const [districts, setDistricts] = useState<District[]>([]);
+  const [wards, setWards] = useState<Ward[]>([]);
+  const [selectedProvince, setSelectedProvince] = useState<{ code: number; name: string } | null>(initialFields.province);
+  const [selectedDistrict, setSelectedDistrict] = useState<{ code: number; name: string } | null>(initialFields.district);
+  const [selectedWard, setSelectedWard] = useState<{ code: number; name: string } | null>(initialFields.ward);
+  const [showProvinceModal, setShowProvinceModal] = useState(false);
+  const [showDistrictModal, setShowDistrictModal] = useState(false);
+  const [showWardModal, setShowWardModal] = useState(false);
+  const [addressSearchText, setAddressSearchText] = useState('');
+
+  // Load provinces on mount
+  useEffect(() => {
+    addressService.getProvinces().then(setProvinces).catch(() => { });
+  }, []);
+
+  // Load districts when province changes
+  useEffect(() => {
+    if (selectedProvince?.code) {
+      addressService.getDistrictsByProvince(selectedProvince.code).then(setDistricts).catch(() => { });
+    } else {
+      setDistricts([]);
+    }
+  }, [selectedProvince?.code]);
+
+  // Load wards when district changes
+  useEffect(() => {
+    if (selectedDistrict?.code) {
+      addressService.getWardsByDistrict(selectedDistrict.code).then(setWards).catch(() => { });
+    } else {
+      setWards([]);
+    }
+  }, [selectedDistrict?.code]);
+
   const isUploading = uploadingTarget !== null;
   const isBusy = saving || isUploading;
 
@@ -178,17 +218,17 @@ export default function EditProfileScreen() {
       const pickerResult =
         source === 'camera'
           ? await ImagePicker.launchCameraAsync({
-              mediaTypes: ['images'],
-              allowsEditing: true,
-              aspect: target === 'avatar' ? [1, 1] : [16, 9],
-              quality: 0.92,
-            })
+            mediaTypes: ['images'],
+            allowsEditing: true,
+            aspect: target === 'avatar' ? [1, 1] : [16, 9],
+            quality: 0.92,
+          })
           : await ImagePicker.launchImageLibraryAsync({
-              mediaTypes: ['images'],
-              allowsEditing: true,
-              aspect: target === 'avatar' ? [1, 1] : [16, 9],
-              quality: 0.92,
-            });
+            mediaTypes: ['images'],
+            allowsEditing: true,
+            aspect: target === 'avatar' ? [1, 1] : [16, 9],
+            quality: 0.92,
+          });
 
       if (pickerResult.canceled) return;
 
@@ -275,12 +315,11 @@ export default function EditProfileScreen() {
         firstName,
         lastName,
         email: form.email.trim() || undefined,
-        phone: form.phone.trim() || undefined,
-        avatar: form.avatar,
-        background: form.background,
+        avatar: form.avatar || undefined,
+        background: form.background || undefined,
         gender: form.gender,
         birthday: toBirthdayDto(form.birthday),
-        addresses: buildAddressPayload(form.addressText, editableUser.addresses),
+        addresses: buildAddressPayload(form.addressText, selectedProvince, selectedDistrict, selectedWard),
         bio: form.bio.trim() || undefined,
       };
 
@@ -336,7 +375,11 @@ export default function EditProfileScreen() {
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.mediaSection}>
-          <Image source={{ uri: form.background || DEFAULT_BACKGROUND }} style={styles.backgroundImage} />
+          {form.background ? (
+            <Image source={{ uri: form.background }} style={styles.backgroundImage} />
+          ) : (
+            <View style={[styles.backgroundImage, styles.backgroundGradient]} />
+          )}
           <TouchableOpacity
             style={styles.changeBackgroundBtn}
             onPress={() => openImageSourcePicker('background')}
@@ -353,7 +396,15 @@ export default function EditProfileScreen() {
           </TouchableOpacity>
 
           <View style={styles.avatarWrap}>
-            <Image source={{ uri: form.avatar || DEFAULT_AVATAR }} style={styles.avatarImage} />
+            {form.avatar ? (
+              <Image source={{ uri: form.avatar }} style={styles.avatarImage} />
+            ) : (
+              <View style={[styles.avatarImage, styles.avatarInitialsFallback]}>
+                <Text style={styles.avatarInitialsText}>
+                  {(form.firstName?.charAt(0) || '').toUpperCase()}{(form.lastName?.charAt(0) || '').toUpperCase()}
+                </Text>
+              </View>
+            )}
             <TouchableOpacity
               style={styles.changeAvatarBtn}
               onPress={() => openImageSourcePicker('avatar')}
@@ -447,15 +498,16 @@ export default function EditProfileScreen() {
           <Text style={[styles.label, { color: isDark ? '#9ca3af' : '#64748b' }]}>Số điện thoại</Text>
           <TextInput
             value={form.phone}
-            onChangeText={(value) => setField('phone', value)}
-            placeholder="Nhập số điện thoại"
+            editable={false}
+            placeholder="Số điện thoại"
             keyboardType="phone-pad"
             placeholderTextColor={isDark ? '#6b7280' : '#94a3b8'}
             style={[
               styles.input,
+              styles.readOnlyInput,
               {
-                backgroundColor: isDark ? '#1f2937' : '#f1f5f9',
-                color: isDark ? '#f8fafc' : '#0f172a',
+                backgroundColor: isDark ? '#0f172a' : '#e2e8f0',
+                color: isDark ? '#94a3b8' : '#475569',
               },
             ]}
           />
@@ -463,10 +515,11 @@ export default function EditProfileScreen() {
           <Text style={[styles.label, { color: isDark ? '#9ca3af' : '#64748b' }]}>Tiểu sử</Text>
           <TextInput
             value={form.bio}
-            onChangeText={(value) => setField('bio', value)}
+            onChangeText={(value) => setField('bio', value.slice(0, 101))}
             placeholder="Chia sẻ một chút về bạn"
             placeholderTextColor={isDark ? '#6b7280' : '#94a3b8'}
             multiline
+            maxLength={101}
             style={[
               styles.input,
               styles.bioInput,
@@ -476,6 +529,9 @@ export default function EditProfileScreen() {
               },
             ]}
           />
+          <Text style={{ fontSize: 11, color: isDark ? '#6b7280' : '#94a3b8', textAlign: 'right', marginTop: -4, marginBottom: 4 }}>
+            {form.bio.length}/101
+          </Text>
 
           <Text style={[styles.label, { color: isDark ? '#9ca3af' : '#64748b' }]}>Giới tính</Text>
           <TouchableOpacity
@@ -504,11 +560,47 @@ export default function EditProfileScreen() {
             <Ionicons name="calendar-outline" size={18} color={isDark ? '#cbd5e1' : '#475569'} />
           </TouchableOpacity>
 
-          <Text style={[styles.label, { color: isDark ? '#9ca3af' : '#64748b' }]}>Địa chỉ</Text>
+          <Text style={[styles.label, { color: isDark ? '#9ca3af' : '#64748b' }]}>Tỉnh/Thành phố</Text>
+          <TouchableOpacity
+            style={[styles.selectInput, { backgroundColor: isDark ? '#1f2937' : '#f1f5f9' }]}
+            onPress={() => { setAddressSearchText(''); setShowProvinceModal(true); }}
+            disabled={isBusy}
+          >
+            <Text style={[styles.selectValue, { color: selectedProvince ? (isDark ? '#f8fafc' : '#0f172a') : (isDark ? '#6b7280' : '#94a3b8') }]}>
+              {selectedProvince?.name || 'Chọn tỉnh/thành phố'}
+            </Text>
+            <Ionicons name="chevron-down" size={18} color={isDark ? '#cbd5e1' : '#475569'} />
+          </TouchableOpacity>
+
+          <Text style={[styles.label, { color: isDark ? '#9ca3af' : '#64748b' }]}>Quận/Huyện</Text>
+          <TouchableOpacity
+            style={[styles.selectInput, { backgroundColor: isDark ? '#1f2937' : '#f1f5f9' }]}
+            onPress={() => { setAddressSearchText(''); setShowDistrictModal(true); }}
+            disabled={isBusy || !selectedProvince}
+          >
+            <Text style={[styles.selectValue, { color: selectedDistrict ? (isDark ? '#f8fafc' : '#0f172a') : (isDark ? '#6b7280' : '#94a3b8') }]}>
+              {selectedDistrict?.name || 'Chọn quận/huyện'}
+            </Text>
+            <Ionicons name="chevron-down" size={18} color={isDark ? '#cbd5e1' : '#475569'} />
+          </TouchableOpacity>
+
+          <Text style={[styles.label, { color: isDark ? '#9ca3af' : '#64748b' }]}>Phường/Xã</Text>
+          <TouchableOpacity
+            style={[styles.selectInput, { backgroundColor: isDark ? '#1f2937' : '#f1f5f9' }]}
+            onPress={() => { setAddressSearchText(''); setShowWardModal(true); }}
+            disabled={isBusy || !selectedDistrict}
+          >
+            <Text style={[styles.selectValue, { color: selectedWard ? (isDark ? '#f8fafc' : '#0f172a') : (isDark ? '#6b7280' : '#94a3b8') }]}>
+              {selectedWard?.name || 'Chọn phường/xã'}
+            </Text>
+            <Ionicons name="chevron-down" size={18} color={isDark ? '#cbd5e1' : '#475569'} />
+          </TouchableOpacity>
+
+          <Text style={[styles.label, { color: isDark ? '#9ca3af' : '#64748b' }]}>Địa chỉ chi tiết</Text>
           <TextInput
             value={form.addressText}
             onChangeText={(value) => setField('addressText', value)}
-            placeholder="Nhập địa chỉ hiện tại"
+            placeholder="Số nhà, tên đường..."
             placeholderTextColor={isDark ? '#6b7280' : '#94a3b8'}
             style={[
               styles.input,
@@ -557,6 +649,121 @@ export default function EditProfileScreen() {
           </View>
         </View>
       </Modal>
+
+      {/* Province Picker Modal */}
+      <Modal visible={showProvinceModal} transparent animationType="slide" onRequestClose={() => setShowProvinceModal(false)}>
+        <View style={styles.addressModalOverlay}>
+          <View style={[styles.addressModalCard, { backgroundColor: isDark ? '#1f2937' : '#ffffff' }]}>
+            <Text style={[styles.modalTitle, { color: isDark ? '#f8fafc' : '#0f172a' }]}>Chọn Tỉnh/Thành phố</Text>
+            <TextInput
+              style={[styles.addressSearchInput, { backgroundColor: isDark ? '#374151' : '#f1f5f9', color: isDark ? '#f8fafc' : '#0f172a' }]}
+              placeholder="Tìm kiếm..."
+              placeholderTextColor={isDark ? '#6b7280' : '#94a3b8'}
+              value={addressSearchText}
+              onChangeText={setAddressSearchText}
+              autoFocus
+            />
+            <FlatList
+              data={provinces.filter(p => p.name.toLowerCase().includes(addressSearchText.toLowerCase()))}
+              keyExtractor={(item) => String(item.code)}
+              style={{ maxHeight: 400 }}
+              renderItem={({ item }) => (
+                <TouchableOpacity
+                  style={[styles.modalOption, selectedProvince?.code === item.code && { backgroundColor: isDark ? '#1e3a5f' : '#e5efff' }]}
+                  onPress={() => {
+                    setSelectedProvince({ code: item.code, name: item.name });
+                    setSelectedDistrict(null);
+                    setSelectedWard(null);
+                    setShowProvinceModal(false);
+                  }}
+                >
+                  <Text style={[styles.modalOptionText, { color: isDark ? '#e2e8f0' : '#1e293b' }]}>{item.name}</Text>
+                  {selectedProvince?.code === item.code && <Ionicons name="checkmark" size={18} color="#0ea5e9" />}
+                </TouchableOpacity>
+              )}
+            />
+            <TouchableOpacity style={styles.modalCloseBtn} onPress={() => setShowProvinceModal(false)}>
+              <Text style={styles.modalCloseText}>Đóng</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* District Picker Modal */}
+      <Modal visible={showDistrictModal} transparent animationType="slide" onRequestClose={() => setShowDistrictModal(false)}>
+        <View style={styles.addressModalOverlay}>
+          <View style={[styles.addressModalCard, { backgroundColor: isDark ? '#1f2937' : '#ffffff' }]}>
+            <Text style={[styles.modalTitle, { color: isDark ? '#f8fafc' : '#0f172a' }]}>Chọn Quận/Huyện</Text>
+            <TextInput
+              style={[styles.addressSearchInput, { backgroundColor: isDark ? '#374151' : '#f1f5f9', color: isDark ? '#f8fafc' : '#0f172a' }]}
+              placeholder="Tìm kiếm..."
+              placeholderTextColor={isDark ? '#6b7280' : '#94a3b8'}
+              value={addressSearchText}
+              onChangeText={setAddressSearchText}
+              autoFocus
+            />
+            <FlatList
+              data={districts.filter(d => d.name.toLowerCase().includes(addressSearchText.toLowerCase()))}
+              keyExtractor={(item) => String(item.code)}
+              style={{ maxHeight: 400 }}
+              renderItem={({ item }) => (
+                <TouchableOpacity
+                  style={[styles.modalOption, selectedDistrict?.code === item.code && { backgroundColor: isDark ? '#1e3a5f' : '#e5efff' }]}
+                  onPress={() => {
+                    setSelectedDistrict({ code: item.code, name: item.name });
+                    setSelectedWard(null);
+                    setShowDistrictModal(false);
+                  }}
+                >
+                  <Text style={[styles.modalOptionText, { color: isDark ? '#e2e8f0' : '#1e293b' }]}>{item.name}</Text>
+                  {selectedDistrict?.code === item.code && <Ionicons name="checkmark" size={18} color="#0ea5e9" />}
+                </TouchableOpacity>
+              )}
+            />
+            <TouchableOpacity style={styles.modalCloseBtn} onPress={() => setShowDistrictModal(false)}>
+              <Text style={styles.modalCloseText}>Đóng</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Ward Picker Modal */}
+      <Modal visible={showWardModal} transparent animationType="slide" onRequestClose={() => setShowWardModal(false)}>
+        <View style={styles.addressModalOverlay}>
+          <View style={[styles.addressModalCard, { backgroundColor: isDark ? '#1f2937' : '#ffffff' }]}>
+            <Text style={[styles.modalTitle, { color: isDark ? '#f8fafc' : '#0f172a' }]}>Chọn Phường/Xã</Text>
+            <TextInput
+              style={[styles.addressSearchInput, { backgroundColor: isDark ? '#374151' : '#f1f5f9', color: isDark ? '#f8fafc' : '#0f172a' }]}
+              placeholder="Tìm kiếm..."
+              placeholderTextColor={isDark ? '#6b7280' : '#94a3b8'}
+              value={addressSearchText}
+              onChangeText={setAddressSearchText}
+              autoFocus
+            />
+            <FlatList
+              data={wards.filter(w => w.name.toLowerCase().includes(addressSearchText.toLowerCase()))}
+              keyExtractor={(item) => String(item.code)}
+              style={{ maxHeight: 400 }}
+              renderItem={({ item }) => (
+                <TouchableOpacity
+                  style={[styles.modalOption, selectedWard?.code === item.code && { backgroundColor: isDark ? '#1e3a5f' : '#e5efff' }]}
+                  onPress={() => {
+                    setSelectedWard({ code: item.code, name: item.name });
+                    setShowWardModal(false);
+                  }}
+                >
+                  <Text style={[styles.modalOptionText, { color: isDark ? '#e2e8f0' : '#1e293b' }]}>{item.name}</Text>
+                  {selectedWard?.code === item.code && <Ionicons name="checkmark" size={18} color="#0ea5e9" />}
+                </TouchableOpacity>
+              )}
+            />
+            <TouchableOpacity style={styles.modalCloseBtn} onPress={() => setShowWardModal(false)}>
+              <Text style={styles.modalCloseText}>Đóng</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
     </SafeAreaView>
   );
 }
@@ -613,6 +820,9 @@ const styles = StyleSheet.create({
     width: '100%',
     height: 150,
   },
+  backgroundGradient: {
+    backgroundColor: '#0068ff',
+  },
   changeBackgroundBtn: {
     position: 'absolute',
     top: 10,
@@ -642,6 +852,16 @@ const styles = StyleSheet.create({
     borderWidth: 3,
     borderColor: '#ffffff',
     backgroundColor: '#cbd5e1',
+  },
+  avatarInitialsFallback: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#0284c7',
+  },
+  avatarInitialsText: {
+    color: '#ffffff',
+    fontSize: 32,
+    fontWeight: '700',
   },
   changeAvatarBtn: {
     position: 'absolute',
@@ -765,5 +985,23 @@ const styles = StyleSheet.create({
   modalCloseText: {
     color: '#0f172a',
     fontWeight: '600',
+  },
+  addressModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'flex-end',
+  },
+  addressModalCard: {
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    padding: 16,
+    maxHeight: '80%',
+  },
+  addressSearchInput: {
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    marginBottom: 8,
   },
 });

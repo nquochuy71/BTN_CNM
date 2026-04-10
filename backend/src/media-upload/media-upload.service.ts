@@ -1,15 +1,11 @@
 import { PutObjectCommand, S3Client, S3ClientConfig } from '@aws-sdk/client-s3';
-import {
-  BadRequestException,
-  Injectable,
-  InternalServerErrorException,
-} from '@nestjs/common';
+import { BadRequestException, Injectable, InternalServerErrorException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'crypto';
 import { extname } from 'path';
 
 export type MediaUploadPurpose = 'chat' | 'avatar' | 'background' | 'post';
-export type MediaUploadMediaType = 'IMAGE' | 'VIDEO';
+export type MediaUploadMediaType = 'IMAGE' | 'VIDEO' | 'RAW';
 
 export interface MediaUploadResult {
   url: string;
@@ -22,6 +18,7 @@ export interface MediaUploadResult {
 
 interface PurposeUploadPolicy {
   allowVideo: boolean;
+  allowRaw: boolean;
   maxFileSize: number;
   maxFiles: number;
   defaultPrefix: string;
@@ -32,24 +29,28 @@ const MEDIA_UPLOAD_PURPOSES: MediaUploadPurpose[] = ['chat', 'avatar', 'backgrou
 const PURPOSE_UPLOAD_POLICY: Record<MediaUploadPurpose, PurposeUploadPolicy> = {
   chat: {
     allowVideo: true,
+    allowRaw: true,
     maxFileSize: 50 * 1024 * 1024,
     maxFiles: 10,
     defaultPrefix: 'chat_attachments',
   },
   avatar: {
     allowVideo: false,
+    allowRaw: false,
     maxFileSize: 50 * 1024 * 1024,
     maxFiles: 1,
     defaultPrefix: 'avatars',
   },
   background: {
     allowVideo: false,
+    allowRaw: false,
     maxFileSize: 50 * 1024 * 1024,
     maxFiles: 1,
     defaultPrefix: 'profile_backgrounds',
   },
   post: {
     allowVideo: true,
+    allowRaw: true,
     maxFileSize: 50 * 1024 * 1024,
     maxFiles: 10,
     defaultPrefix: 'post_attachments',
@@ -142,7 +143,10 @@ export class MediaUploadService {
     this.s3Client = new S3Client(s3Config);
 
     this.prefixByPurpose = {
-      chat: this.resolvePurposePrefix('AWS_S3_CHAT_PREFIX', PURPOSE_UPLOAD_POLICY.chat.defaultPrefix),
+      chat: this.resolvePurposePrefix(
+        'AWS_S3_CHAT_PREFIX',
+        PURPOSE_UPLOAD_POLICY.chat.defaultPrefix
+      ),
       avatar: this.resolvePurposePrefix(
         'AWS_S3_AVATAR_PREFIX',
         PURPOSE_UPLOAD_POLICY.avatar.defaultPrefix
@@ -151,7 +155,10 @@ export class MediaUploadService {
         'AWS_S3_BACKGROUND_PREFIX',
         PURPOSE_UPLOAD_POLICY.background.defaultPrefix
       ),
-      post: this.resolvePurposePrefix('AWS_S3_POST_PREFIX', PURPOSE_UPLOAD_POLICY.post.defaultPrefix),
+      post: this.resolvePurposePrefix(
+        'AWS_S3_POST_PREFIX',
+        PURPOSE_UPLOAD_POLICY.post.defaultPrefix
+      ),
     };
   }
 
@@ -193,7 +200,7 @@ export class MediaUploadService {
       );
     }
 
-    const mediaType = this.detectMediaType(file.mimetype, policy.allowVideo);
+    const mediaType = this.detectMediaType(file.mimetype, policy.allowVideo, policy.allowRaw);
     if (!mediaType) {
       throw new BadRequestException(
         `Unsupported file type "${file.mimetype}" for purpose "${purpose}".`
@@ -257,7 +264,11 @@ export class MediaUploadService {
     }
   }
 
-  private detectMediaType(mimetype: string, allowVideo: boolean): MediaUploadMediaType | null {
+  private detectMediaType(
+    mimetype: string,
+    allowVideo: boolean,
+    allowRaw: boolean
+  ): MediaUploadMediaType | null {
     const normalizedMimeType = (mimetype || '').toLowerCase();
 
     if (ALLOWED_IMAGE_MIME_TYPES.has(normalizedMimeType)) {
@@ -266,6 +277,10 @@ export class MediaUploadService {
 
     if (allowVideo && ALLOWED_VIDEO_MIME_TYPES.has(normalizedMimeType)) {
       return 'VIDEO';
+    }
+
+    if (allowRaw && normalizedMimeType) {
+      return 'RAW';
     }
 
     return null;
@@ -297,7 +312,9 @@ export class MediaUploadService {
       return mappedExtension;
     }
 
-    return mediaType === 'VIDEO' ? '.mp4' : '.jpg';
+    if (mediaType === 'VIDEO') return '.mp4';
+    if (mediaType === 'RAW') return '.bin';
+    return '.jpg';
   }
 
   private buildPublicUrl(objectKey: string): string {

@@ -41,7 +41,7 @@ export class ConversationService {
   async findConversationByUserId(userId: string) {
     const conversations = await this.conversationModel
       .find({
-        'participants.user': new Types.ObjectId(userId)
+        'participants.user': new Types.ObjectId(userId),
       })
       .populate('participants.user', 'firstName lastName username avatar status lastActive')
       .populate('lastMessage', 'content type createdAt senderId')
@@ -61,7 +61,10 @@ export class ConversationService {
 
       if (participant.deletedAt) {
         // Tình huống: Người dùng xóa lúc T1. Nếu `lastMessageAt` <= T1 thì hội thoại đang trống với họ.
-        if (!conv.lastMessageAt || new Date(conv.lastMessageAt) <= new Date(participant.deletedAt)) {
+        if (
+          !conv.lastMessageAt ||
+          new Date(conv.lastMessageAt) <= new Date(participant.deletedAt)
+        ) {
           return false;
         }
       }
@@ -242,8 +245,8 @@ export class ConversationService {
   }
 
   async createGroup(creatorId: string, memberIds: string[], groupName?: string, avatar?: string) {
-    if (!memberIds || memberIds.length < 2) {
-      throw new BadRequestException('Nhóm cần ít nhất 3 thành viên (bao gồm bạn)');
+    if (!memberIds || memberIds.length < 1) {
+      throw new BadRequestException('Nhóm cần ít nhất 2 thành viên (bao gồm bạn)');
     }
 
     const participants = [
@@ -875,10 +878,10 @@ export class ConversationService {
     conversation.participants
       .filter((p) => this.isParticipantActive(p))
       .forEach((p) => {
-      const participantId = p.user.toString();
-      if (participantId !== senderId) {
-        updateObj[`unreadCount.${participantId}`] = 1;
-      }
+        const participantId = p.user.toString();
+        if (participantId !== senderId) {
+          updateObj[`unreadCount.${participantId}`] = 1;
+        }
       });
 
     if (Object.keys(updateObj).length > 0) {
@@ -1047,8 +1050,10 @@ export class ConversationService {
       // Find 1-1 conversation (DIRECT) between the two users
       const existing = await this.conversationModel.findOne({
         type: 'DIRECT',
-        'participants.user': { $all: [new Types.ObjectId(userId), new Types.ObjectId(targetUserId)] },
-        participants: { $size: 2 }
+        'participants.user': {
+          $all: [new Types.ObjectId(userId), new Types.ObjectId(targetUserId)],
+        },
+        participants: { $size: 2 },
       });
 
       if (existing) {

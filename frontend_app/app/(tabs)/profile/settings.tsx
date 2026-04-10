@@ -3,10 +3,12 @@ import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   ScrollView,
   StyleSheet,
   Switch,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -89,6 +91,13 @@ export default function SettingsScreen() {
   const [mfaTotpLoading, setMfaTotpLoading] = useState(false);
   const [mfaRsaLoading, setMfaRsaLoading] = useState(false);
 
+  // MFA reset state
+  const [mfaEmailResetPhase, setMfaEmailResetPhase] = useState<'idle' | 'verify' | 'setup'>('idle');
+  const [mfaEmailResetOtp, setMfaEmailResetOtp] = useState('');
+  const [mfaEmailResetMasked, setMfaEmailResetMasked] = useState('');
+  const [mfaTotpResetPhase, setMfaTotpResetPhase] = useState<'idle' | 'verify' | 'setup'>('idle');
+  const [mfaTotpResetToken, setMfaTotpResetToken] = useState('');
+
   const loadSettings = useCallback(async () => {
     try {
       setIsInitializing(true);
@@ -151,6 +160,7 @@ export default function SettingsScreen() {
       setMfaExpanded(null);
       setMfaEmailOtpSent(false);
       setMfaEmailOtp('');
+      setMfaEmailResetPhase('idle');
     } catch { showAlert({ title: 'Lỗi', message: 'Mã OTP không hợp lệ', type: 'error' }); }
     finally { setMfaEmailLoading(false); }
   }, [mfaEmailOtp, fetchMfaStatus, showAlert]);
@@ -175,6 +185,7 @@ export default function SettingsScreen() {
       setMfaExpanded(null);
       setMfaTotpGenerated(false);
       setMfaTotpToken('');
+      setMfaTotpResetPhase('idle');
     } catch { showAlert({ title: 'Lỗi', message: 'Mã xác thực không hợp lệ', type: 'error' }); }
     finally { setMfaTotpLoading(false); }
   }, [mfaTotpToken, fetchMfaStatus, showAlert]);
@@ -195,6 +206,47 @@ export default function SettingsScreen() {
     } catch { showAlert({ title: 'Lỗi', message: 'Tạo RSA thất bại', type: 'error' }); }
     finally { setMfaRsaLoading(false); }
   }, [fetchMfaStatus, showAlert]);
+
+  // MFA Email Reset handlers
+  const handleMfaEmailResetSend = useCallback(async () => {
+    setMfaEmailLoading(true);
+    try {
+      const data = await authService.mfaEmailResetSendOtp();
+      setMfaEmailResetMasked(data.maskedEmail || '***');
+      setMfaEmailResetPhase('verify');
+      showAlert({ title: 'Thành công', message: 'Đã gửi mã xác thực đến email hiện tại', type: 'success' });
+    } catch { showAlert({ title: 'Lỗi', message: 'Gửi OTP thất bại', type: 'error' }); }
+    finally { setMfaEmailLoading(false); }
+  }, [showAlert]);
+
+  const handleMfaEmailResetVerify = useCallback(async () => {
+    if (!mfaEmailResetOtp) return;
+    setMfaEmailLoading(true);
+    try {
+      await authService.mfaEmailResetVerify(mfaEmailResetOtp);
+      showAlert({ title: 'Thành công', message: 'Xác thực thành công. Thiết lập email mới.', type: 'success' });
+      setMfaEmailResetPhase('setup');
+      setMfaEmailResetOtp('');
+      await fetchMfaStatus();
+    } catch { showAlert({ title: 'Lỗi', message: 'Mã OTP không hợp lệ', type: 'error' }); }
+    finally { setMfaEmailLoading(false); }
+  }, [mfaEmailResetOtp, fetchMfaStatus, showAlert]);
+
+  // MFA TOTP Reset handler
+  const handleMfaTotpResetVerify = useCallback(async () => {
+    if (!mfaTotpResetToken) return;
+    setMfaTotpLoading(true);
+    try {
+      const data = await authService.mfaTotpReset(mfaTotpResetToken);
+      setMfaTotpSecret(data.secret);
+      setMfaTotpGenerated(true);
+      setMfaTotpResetPhase('setup');
+      setMfaTotpResetToken('');
+      showAlert({ title: 'Thành công', message: 'Đã tạo mã TOTP mới. Xác nhận mã từ Authenticator.', type: 'success' });
+      await fetchMfaStatus();
+    } catch { showAlert({ title: 'Lỗi', message: 'Mã xác thực hiện tại không hợp lệ', type: 'error' }); }
+    finally { setMfaTotpLoading(false); }
+  }, [mfaTotpResetToken, fetchMfaStatus, showAlert]);
 
   useEffect(() => {
     if (!successMessage) {
@@ -594,8 +646,7 @@ export default function SettingsScreen() {
               {/* Email MFA */}
               <TouchableOpacity
                 style={[styles.settingRow, { borderBottomWidth: 1, borderBottomColor: isDark ? '#243142' : '#e5eaf1' }]}
-                onPress={() => !mfaStatus?.mfaEmailVerified && setMfaExpanded(mfaExpanded === 'email' ? null : 'email')}
-                disabled={mfaStatus?.mfaEmailVerified}
+                onPress={() => setMfaExpanded(mfaExpanded === 'email' ? null : 'email')}
                 activeOpacity={0.82}
               >
                 <View style={styles.settingLeft}>
@@ -605,38 +656,111 @@ export default function SettingsScreen() {
                     <Text style={{ fontSize: 11, color: isDark ? '#64748b' : '#94a3b8' }}>Nhận mã OTP qua email</Text>
                   </View>
                 </View>
-                {mfaStatus?.mfaEmailVerified ? (
-                  <View style={{ backgroundColor: '#dcfce7', borderRadius: 12, paddingHorizontal: 8, paddingVertical: 3 }}>
-                    <Text style={{ fontSize: 11, color: '#15803d', fontWeight: '700' }}>Đã bật</Text>
-                  </View>
-                ) : (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  {mfaStatus?.mfaEmailVerified ? (
+                    <View style={{ backgroundColor: '#dcfce7', borderRadius: 12, paddingHorizontal: 8, paddingVertical: 3 }}>
+                      <Text style={{ fontSize: 11, color: '#15803d', fontWeight: '700' }}>Đã bật</Text>
+                    </View>
+                  ) : null}
                   <Ionicons name={mfaExpanded === 'email' ? 'chevron-up' : 'chevron-down'} size={17} color={isDark ? '#64748b' : '#94a3b8'} />
-                )}
+                </View>
               </TouchableOpacity>
-              {mfaExpanded === 'email' && !mfaStatus?.mfaEmailVerified && (
+              {mfaExpanded === 'email' && (
                 <View style={{ padding: 12, gap: 8 }}>
-                  {!mfaEmailOtpSent ? (
-                    <>
-                      <TextInput
-                        style={[styles.mfaInput, { borderColor: isDark ? '#334155' : '#e2e8f0', color: isDark ? '#e5edf6' : '#0f172a', backgroundColor: isDark ? '#1e293b' : '#f8fafc' }]}
-                        placeholder="Nhập email" placeholderTextColor={isDark ? '#64748b' : '#94a3b8'}
-                        value={mfaEmail} onChangeText={setMfaEmail} keyboardType="email-address" autoCapitalize="none"
-                      />
-                      <TouchableOpacity style={[styles.mfaButton, (!mfaEmail || mfaEmailLoading) && { opacity: 0.5 }]} disabled={!mfaEmail || mfaEmailLoading} onPress={() => void handleMfaEmailSendOtp()}>
-                        {mfaEmailLoading ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.mfaButtonText}>Gửi mã OTP</Text>}
+                  {mfaStatus?.mfaEmailVerified ? (
+                    /* Reset email flow */
+                    mfaEmailResetPhase === 'idle' ? (
+                      <TouchableOpacity
+                        style={[styles.mfaButton, { backgroundColor: '#f59e0b' }, mfaEmailLoading && { opacity: 0.5 }]}
+                        disabled={mfaEmailLoading}
+                        onPress={() => void handleMfaEmailResetSend()}
+                      >
+                        {mfaEmailLoading ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.mfaButtonText}>Thay đổi email xác thực</Text>}
                       </TouchableOpacity>
-                    </>
+                    ) : mfaEmailResetPhase === 'verify' ? (
+                      <>
+                        <Text style={{ fontSize: 12, color: isDark ? '#94a3b8' : '#64748b' }}>
+                          Đã gửi OTP đến {mfaEmailResetMasked}. Nhập mã để xác nhận.
+                        </Text>
+                        <TextInput
+                          style={[styles.mfaInput, { borderColor: isDark ? '#334155' : '#e2e8f0', color: isDark ? '#e5edf6' : '#0f172a', backgroundColor: isDark ? '#1e293b' : '#f8fafc' }]}
+                          placeholder="Nhập mã OTP" placeholderTextColor={isDark ? '#64748b' : '#94a3b8'}
+                          value={mfaEmailResetOtp} onChangeText={setMfaEmailResetOtp} keyboardType="number-pad"
+                        />
+                        <TouchableOpacity
+                          style={[styles.mfaButton, (!mfaEmailResetOtp || mfaEmailLoading) && { opacity: 0.5 }]}
+                          disabled={!mfaEmailResetOtp || mfaEmailLoading}
+                          onPress={() => void handleMfaEmailResetVerify()}
+                        >
+                          {mfaEmailLoading ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.mfaButtonText}>Xác nhận</Text>}
+                        </TouchableOpacity>
+                        <TouchableOpacity onPress={() => { setMfaEmailResetPhase('idle'); setMfaEmailResetOtp(''); }}>
+                          <Text style={{ fontSize: 12, color: '#1e7bfd', textAlign: 'center' }}>Hủy</Text>
+                        </TouchableOpacity>
+                      </>
+                    ) : (
+                      /* setup phase - enter new email */
+                      <>
+                        <Text style={{ fontSize: 12, color: isDark ? '#94a3b8' : '#64748b' }}>Nhập email mới để thiết lập lại.</Text>
+                        <TextInput
+                          style={[styles.mfaInput, { borderColor: isDark ? '#334155' : '#e2e8f0', color: isDark ? '#e5edf6' : '#0f172a', backgroundColor: isDark ? '#1e293b' : '#f8fafc' }]}
+                          placeholder="Nhập email mới" placeholderTextColor={isDark ? '#64748b' : '#94a3b8'}
+                          value={mfaEmail} onChangeText={setMfaEmail} keyboardType="email-address" autoCapitalize="none"
+                        />
+                        {!mfaEmailOtpSent ? (
+                          <TouchableOpacity
+                            style={[styles.mfaButton, (!mfaEmail || mfaEmailLoading) && { opacity: 0.5 }]}
+                            disabled={!mfaEmail || mfaEmailLoading}
+                            onPress={() => void handleMfaEmailSendOtp()}
+                          >
+                            {mfaEmailLoading ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.mfaButtonText}>Gửi mã OTP</Text>}
+                          </TouchableOpacity>
+                        ) : (
+                          <>
+                            <TextInput
+                              style={[styles.mfaInput, { borderColor: isDark ? '#334155' : '#e2e8f0', color: isDark ? '#e5edf6' : '#0f172a', backgroundColor: isDark ? '#1e293b' : '#f8fafc' }]}
+                              placeholder="Nhập mã OTP" placeholderTextColor={isDark ? '#64748b' : '#94a3b8'}
+                              value={mfaEmailOtp} onChangeText={setMfaEmailOtp} keyboardType="number-pad"
+                            />
+                            <TouchableOpacity
+                              style={[styles.mfaButton, (!mfaEmailOtp || mfaEmailLoading) && { opacity: 0.5 }]}
+                              disabled={!mfaEmailOtp || mfaEmailLoading}
+                              onPress={() => void handleMfaEmailVerify()}
+                            >
+                              {mfaEmailLoading ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.mfaButtonText}>Xác nhận</Text>}
+                            </TouchableOpacity>
+                          </>
+                        )}
+                        <TouchableOpacity onPress={() => { setMfaEmailResetPhase('idle'); setMfaEmailOtpSent(false); setMfaEmail(''); setMfaEmailOtp(''); }}>
+                          <Text style={{ fontSize: 12, color: '#1e7bfd', textAlign: 'center' }}>Hủy</Text>
+                        </TouchableOpacity>
+                      </>
+                    )
                   ) : (
-                    <>
-                      <TextInput
-                        style={[styles.mfaInput, { borderColor: isDark ? '#334155' : '#e2e8f0', color: isDark ? '#e5edf6' : '#0f172a', backgroundColor: isDark ? '#1e293b' : '#f8fafc' }]}
-                        placeholder="Nhập mã OTP" placeholderTextColor={isDark ? '#64748b' : '#94a3b8'}
-                        value={mfaEmailOtp} onChangeText={setMfaEmailOtp} keyboardType="number-pad"
-                      />
-                      <TouchableOpacity style={[styles.mfaButton, (!mfaEmailOtp || mfaEmailLoading) && { opacity: 0.5 }]} disabled={!mfaEmailOtp || mfaEmailLoading} onPress={() => void handleMfaEmailVerify()}>
-                        {mfaEmailLoading ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.mfaButtonText}>Xác nhận</Text>}
-                      </TouchableOpacity>
-                    </>
+                    /* Initial setup flow (unchanged) */
+                    !mfaEmailOtpSent ? (
+                      <>
+                        <TextInput
+                          style={[styles.mfaInput, { borderColor: isDark ? '#334155' : '#e2e8f0', color: isDark ? '#e5edf6' : '#0f172a', backgroundColor: isDark ? '#1e293b' : '#f8fafc' }]}
+                          placeholder="Nhập email" placeholderTextColor={isDark ? '#64748b' : '#94a3b8'}
+                          value={mfaEmail} onChangeText={setMfaEmail} keyboardType="email-address" autoCapitalize="none"
+                        />
+                        <TouchableOpacity style={[styles.mfaButton, (!mfaEmail || mfaEmailLoading) && { opacity: 0.5 }]} disabled={!mfaEmail || mfaEmailLoading} onPress={() => void handleMfaEmailSendOtp()}>
+                          {mfaEmailLoading ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.mfaButtonText}>Gửi mã OTP</Text>}
+                        </TouchableOpacity>
+                      </>
+                    ) : (
+                      <>
+                        <TextInput
+                          style={[styles.mfaInput, { borderColor: isDark ? '#334155' : '#e2e8f0', color: isDark ? '#e5edf6' : '#0f172a', backgroundColor: isDark ? '#1e293b' : '#f8fafc' }]}
+                          placeholder="Nhập mã OTP" placeholderTextColor={isDark ? '#64748b' : '#94a3b8'}
+                          value={mfaEmailOtp} onChangeText={setMfaEmailOtp} keyboardType="number-pad"
+                        />
+                        <TouchableOpacity style={[styles.mfaButton, (!mfaEmailOtp || mfaEmailLoading) && { opacity: 0.5 }]} disabled={!mfaEmailOtp || mfaEmailLoading} onPress={() => void handleMfaEmailVerify()}>
+                          {mfaEmailLoading ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.mfaButtonText}>Xác nhận</Text>}
+                        </TouchableOpacity>
+                      </>
+                    )
                   )}
                 </View>
               )}
@@ -644,8 +768,7 @@ export default function SettingsScreen() {
               {/* TOTP MFA */}
               <TouchableOpacity
                 style={[styles.settingRow, { borderBottomWidth: 1, borderBottomColor: isDark ? '#243142' : '#e5eaf1' }]}
-                onPress={() => !mfaStatus?.mfaTotpEnabled && setMfaExpanded(mfaExpanded === 'totp' ? null : 'totp')}
-                disabled={mfaStatus?.mfaTotpEnabled}
+                onPress={() => setMfaExpanded(mfaExpanded === 'totp' ? null : 'totp')}
                 activeOpacity={0.82}
               >
                 <View style={styles.settingLeft}>
@@ -655,35 +778,82 @@ export default function SettingsScreen() {
                     <Text style={{ fontSize: 11, color: isDark ? '#64748b' : '#94a3b8' }}>Microsoft / Google Authenticator</Text>
                   </View>
                 </View>
-                {mfaStatus?.mfaTotpEnabled ? (
-                  <View style={{ backgroundColor: '#dcfce7', borderRadius: 12, paddingHorizontal: 8, paddingVertical: 3 }}>
-                    <Text style={{ fontSize: 11, color: '#15803d', fontWeight: '700' }}>Đã bật</Text>
-                  </View>
-                ) : (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  {mfaStatus?.mfaTotpEnabled ? (
+                    <View style={{ backgroundColor: '#dcfce7', borderRadius: 12, paddingHorizontal: 8, paddingVertical: 3 }}>
+                      <Text style={{ fontSize: 11, color: '#15803d', fontWeight: '700' }}>Đã bật</Text>
+                    </View>
+                  ) : null}
                   <Ionicons name={mfaExpanded === 'totp' ? 'chevron-up' : 'chevron-down'} size={17} color={isDark ? '#64748b' : '#94a3b8'} />
-                )}
+                </View>
               </TouchableOpacity>
-              {mfaExpanded === 'totp' && !mfaStatus?.mfaTotpEnabled && (
+              {mfaExpanded === 'totp' && (
                 <View style={{ padding: 12, gap: 8 }}>
-                  {!mfaTotpGenerated ? (
-                    <TouchableOpacity style={[styles.mfaButton, mfaTotpLoading && { opacity: 0.5 }]} disabled={mfaTotpLoading} onPress={() => void handleMfaTotpGenerate()}>
-                      {mfaTotpLoading ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.mfaButtonText}>Tạo mã bí mật</Text>}
-                    </TouchableOpacity>
+                  {mfaStatus?.mfaTotpEnabled ? (
+                    /* Reset TOTP flow */
+                    mfaTotpResetPhase === 'idle' ? (
+                      <>
+                        <Text style={{ fontSize: 12, color: isDark ? '#94a3b8' : '#64748b' }}>Nhập mã hiện tại từ Authenticator để tạo mã bí mật mới.</Text>
+                        <TextInput
+                          style={[styles.mfaInput, { borderColor: isDark ? '#334155' : '#e2e8f0', color: isDark ? '#e5edf6' : '#0f172a', backgroundColor: isDark ? '#1e293b' : '#f8fafc' }]}
+                          placeholder="Nhập mã 6 số hiện tại" placeholderTextColor={isDark ? '#64748b' : '#94a3b8'}
+                          value={mfaTotpResetToken} onChangeText={setMfaTotpResetToken} keyboardType="number-pad"
+                        />
+                        <TouchableOpacity
+                          style={[styles.mfaButton, { backgroundColor: '#f59e0b' }, (!mfaTotpResetToken || mfaTotpLoading) && { opacity: 0.5 }]}
+                          disabled={!mfaTotpResetToken || mfaTotpLoading}
+                          onPress={() => void handleMfaTotpResetVerify()}
+                        >
+                          {mfaTotpLoading ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.mfaButtonText}>Thay đổi Authenticator</Text>}
+                        </TouchableOpacity>
+                      </>
+                    ) : (
+                      /* setup phase - show new secret and verify */
+                      <>
+                        <View style={{ backgroundColor: isDark ? '#1e293b' : '#f1f5f9', borderRadius: 8, padding: 10 }}>
+                          <Text style={{ fontSize: 11, color: isDark ? '#94a3b8' : '#64748b', marginBottom: 4 }}>Mã bí mật mới:</Text>
+                          <Text style={{ fontSize: 13, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontWeight: '700', color: isDark ? '#e5edf6' : '#0f172a' }} selectable>{mfaTotpSecret}</Text>
+                        </View>
+                        <Text style={{ fontSize: 12, color: isDark ? '#94a3b8' : '#64748b' }}>Thêm mã bí mật mới vào Authenticator rồi nhập mã 6 số.</Text>
+                        <TextInput
+                          style={[styles.mfaInput, { borderColor: isDark ? '#334155' : '#e2e8f0', color: isDark ? '#e5edf6' : '#0f172a', backgroundColor: isDark ? '#1e293b' : '#f8fafc' }]}
+                          placeholder="Nhập mã 6 số" placeholderTextColor={isDark ? '#64748b' : '#94a3b8'}
+                          value={mfaTotpToken} onChangeText={setMfaTotpToken} keyboardType="number-pad"
+                        />
+                        <TouchableOpacity
+                          style={[styles.mfaButton, (!mfaTotpToken || mfaTotpLoading) && { opacity: 0.5 }]}
+                          disabled={!mfaTotpToken || mfaTotpLoading}
+                          onPress={() => void handleMfaTotpVerify()}
+                        >
+                          {mfaTotpLoading ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.mfaButtonText}>Xác nhận</Text>}
+                        </TouchableOpacity>
+                        <TouchableOpacity onPress={() => { setMfaTotpResetPhase('idle'); setMfaTotpGenerated(false); setMfaTotpToken(''); }}>
+                          <Text style={{ fontSize: 12, color: '#1e7bfd', textAlign: 'center' }}>Hủy</Text>
+                        </TouchableOpacity>
+                      </>
+                    )
                   ) : (
-                    <>
-                      <View style={{ backgroundColor: isDark ? '#1e293b' : '#f1f5f9', borderRadius: 8, padding: 10 }}>
-                        <Text style={{ fontSize: 11, color: isDark ? '#94a3b8' : '#64748b', marginBottom: 4 }}>Mã bí mật:</Text>
-                        <Text style={{ fontSize: 13, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontWeight: '700', color: isDark ? '#e5edf6' : '#0f172a' }} selectable>{mfaTotpSecret}</Text>
-                      </View>
-                      <TextInput
-                        style={[styles.mfaInput, { borderColor: isDark ? '#334155' : '#e2e8f0', color: isDark ? '#e5edf6' : '#0f172a', backgroundColor: isDark ? '#1e293b' : '#f8fafc' }]}
-                        placeholder="Nhập mã 6 số" placeholderTextColor={isDark ? '#64748b' : '#94a3b8'}
-                        value={mfaTotpToken} onChangeText={setMfaTotpToken} keyboardType="number-pad"
-                      />
-                      <TouchableOpacity style={[styles.mfaButton, (!mfaTotpToken || mfaTotpLoading) && { opacity: 0.5 }]} disabled={!mfaTotpToken || mfaTotpLoading} onPress={() => void handleMfaTotpVerify()}>
-                        {mfaTotpLoading ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.mfaButtonText}>Xác nhận</Text>}
+                    /* Initial setup flow (unchanged) */
+                    !mfaTotpGenerated ? (
+                      <TouchableOpacity style={[styles.mfaButton, mfaTotpLoading && { opacity: 0.5 }]} disabled={mfaTotpLoading} onPress={() => void handleMfaTotpGenerate()}>
+                        {mfaTotpLoading ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.mfaButtonText}>Tạo mã bí mật</Text>}
                       </TouchableOpacity>
-                    </>
+                    ) : (
+                      <>
+                        <View style={{ backgroundColor: isDark ? '#1e293b' : '#f1f5f9', borderRadius: 8, padding: 10 }}>
+                          <Text style={{ fontSize: 11, color: isDark ? '#94a3b8' : '#64748b', marginBottom: 4 }}>Mã bí mật:</Text>
+                          <Text style={{ fontSize: 13, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontWeight: '700', color: isDark ? '#e5edf6' : '#0f172a' }} selectable>{mfaTotpSecret}</Text>
+                        </View>
+                        <TextInput
+                          style={[styles.mfaInput, { borderColor: isDark ? '#334155' : '#e2e8f0', color: isDark ? '#e5edf6' : '#0f172a', backgroundColor: isDark ? '#1e293b' : '#f8fafc' }]}
+                          placeholder="Nhập mã 6 số" placeholderTextColor={isDark ? '#64748b' : '#94a3b8'}
+                          value={mfaTotpToken} onChangeText={setMfaTotpToken} keyboardType="number-pad"
+                        />
+                        <TouchableOpacity style={[styles.mfaButton, (!mfaTotpToken || mfaTotpLoading) && { opacity: 0.5 }]} disabled={!mfaTotpToken || mfaTotpLoading} onPress={() => void handleMfaTotpVerify()}>
+                          {mfaTotpLoading ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.mfaButtonText}>Xác nhận</Text>}
+                        </TouchableOpacity>
+                      </>
+                    )
                   )}
                 </View>
               )}
@@ -691,8 +861,7 @@ export default function SettingsScreen() {
               {/* RSA MFA */}
               <TouchableOpacity
                 style={[styles.settingRow, { borderBottomWidth: 0 }]}
-                onPress={() => !mfaStatus?.mfaRsaEnabled && setMfaExpanded(mfaExpanded === 'rsa' ? null : 'rsa')}
-                disabled={mfaStatus?.mfaRsaEnabled}
+                onPress={() => setMfaExpanded(mfaExpanded === 'rsa' ? null : 'rsa')}
                 activeOpacity={0.82}
               >
                 <View style={styles.settingLeft}>
@@ -702,20 +871,36 @@ export default function SettingsScreen() {
                     <Text style={{ fontSize: 11, color: isDark ? '#64748b' : '#94a3b8' }}>Tải file .pem để đăng nhập</Text>
                   </View>
                 </View>
-                {mfaStatus?.mfaRsaEnabled ? (
-                  <View style={{ backgroundColor: '#dcfce7', borderRadius: 12, paddingHorizontal: 8, paddingVertical: 3 }}>
-                    <Text style={{ fontSize: 11, color: '#15803d', fontWeight: '700' }}>Đã bật</Text>
-                  </View>
-                ) : (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  {mfaStatus?.mfaRsaEnabled ? (
+                    <View style={{ backgroundColor: '#dcfce7', borderRadius: 12, paddingHorizontal: 8, paddingVertical: 3 }}>
+                      <Text style={{ fontSize: 11, color: '#15803d', fontWeight: '700' }}>Đã bật</Text>
+                    </View>
+                  ) : null}
                   <Ionicons name={mfaExpanded === 'rsa' ? 'chevron-up' : 'chevron-down'} size={17} color={isDark ? '#64748b' : '#94a3b8'} />
-                )}
+                </View>
               </TouchableOpacity>
-              {mfaExpanded === 'rsa' && !mfaStatus?.mfaRsaEnabled && (
+              {mfaExpanded === 'rsa' && (
                 <View style={{ padding: 12, gap: 8 }}>
-                  <Text style={{ fontSize: 12, color: isDark ? '#94a3b8' : '#64748b' }}>Hệ thống tạo cặp khóa RSA 2048-bit. File .pem sẽ được chia sẻ — hãy giữ an toàn.</Text>
-                  <TouchableOpacity style={[styles.mfaButton, mfaRsaLoading && { opacity: 0.5 }]} disabled={mfaRsaLoading} onPress={() => void handleMfaRsaGenerate()}>
-                    {mfaRsaLoading ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.mfaButtonText}>Tạo & tải khóa RSA</Text>}
-                  </TouchableOpacity>
+                  {mfaStatus?.mfaRsaEnabled ? (
+                    <>
+                      <Text style={{ fontSize: 12, color: isDark ? '#94a3b8' : '#64748b' }}>Tạo lại cặp khóa RSA mới. File .pem cũ sẽ không còn hoạt động.</Text>
+                      <TouchableOpacity
+                        style={[styles.mfaButton, { backgroundColor: '#f59e0b' }, mfaRsaLoading && { opacity: 0.5 }]}
+                        disabled={mfaRsaLoading}
+                        onPress={() => void handleMfaRsaGenerate()}
+                      >
+                        {mfaRsaLoading ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.mfaButtonText}>Tạo lại khóa RSA</Text>}
+                      </TouchableOpacity>
+                    </>
+                  ) : (
+                    <>
+                      <Text style={{ fontSize: 12, color: isDark ? '#94a3b8' : '#64748b' }}>Hệ thống tạo cặp khóa RSA 2048-bit. File .pem sẽ được chia sẻ — hãy giữ an toàn.</Text>
+                      <TouchableOpacity style={[styles.mfaButton, mfaRsaLoading && { opacity: 0.5 }]} disabled={mfaRsaLoading} onPress={() => void handleMfaRsaGenerate()}>
+                        {mfaRsaLoading ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.mfaButtonText}>Tạo & tải khóa RSA</Text>}
+                      </TouchableOpacity>
+                    </>
+                  )}
                 </View>
               )}
             </>

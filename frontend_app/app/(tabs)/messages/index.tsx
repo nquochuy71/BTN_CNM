@@ -3,7 +3,7 @@ import { chatDB } from '@/src/db/database';
 import { useI18n } from '@/src/i18n/useI18n';
 import { conversationService } from '@/src/services/conversationService';
 import { chatSocket } from '@/src/socket/chat.socket';
-import { onConversationDeleted, onLocalConversationRead, onNewMessage, onUnreadReset } from '@/src/socket/message-emitter';
+import { onConversationCreated, onConversationDeleted, onLocalConversationRead, onNewMessage, onUnreadReset } from '@/src/socket/message-emitter';
 import { useAuthStore } from '@/src/store/useAuthStore'; // Sửa từ AuthContext sang useAuthStore
 import { parseSystemMessage } from '@/src/utils/messageParser';
 import { unreadCountCache } from '@/src/utils/unreadCountCache';
@@ -11,14 +11,14 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-    ActivityIndicator,
-    FlatList,
-    Image,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    useColorScheme,
-    View,
+  ActivityIndicator,
+  FlatList,
+  Image,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  useColorScheme,
+  View,
 } from 'react-native';
 
 interface Participant {
@@ -59,7 +59,7 @@ export default function MessagesScreen() {
   const [selectedTab, setSelectedTab] = useState<'all' | 'unread'>('all');
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [loading, setLoading] = useState(true);
-  
+
   // Track conversations that were marked as read by current user
   // to prevent message:new from resetting unreadCount back
   const readConversationsRef = useRef<Set<string>>(new Set());
@@ -135,6 +135,13 @@ export default function MessagesScreen() {
     }
 
     return Array.from(byId.values()).sort((a, b) => {
+      // Pinned conversations go first
+      const aParticipant = a?.participants?.find((p: any) => String(p?.user?._id || p?.user || '') === String(user?._id || ''));
+      const bParticipant = b?.participants?.find((p: any) => String(p?.user?._id || p?.user || '') === String(user?._id || ''));
+      const aPinned = aParticipant?.isPinned ? 1 : 0;
+      const bPinned = bParticipant?.isPinned ? 1 : 0;
+      if (bPinned !== aPinned) return bPinned - aPinned;
+
       const timeDiff = getConversationActivityTimestamp(b) - getConversationActivityTimestamp(a);
       if (timeDiff !== 0) return timeDiff;
       return String(b?._id || '').localeCompare(String(a?._id || ''));
@@ -156,7 +163,7 @@ export default function MessagesScreen() {
 
     if (!isConversationActiveForCurrentUser(incomingConversation)) {
       setConversations((prev) => prev.filter((item) => item._id !== conversationId));
-      chatDB.deleteConversation(conversationId).catch(() => {});
+      chatDB.deleteConversation(conversationId).catch(() => { });
       return;
     }
 
@@ -171,21 +178,21 @@ export default function MessagesScreen() {
       return dedupeAndSortConversations([normalizedConversation, ...withoutCurrent]);
     });
 
-    chatDB.cacheConversations([normalizedConversation]).catch(() => {});
+    chatDB.cacheConversations([normalizedConversation]).catch(() => { });
   };
 
   const fetchConversations = async () => {
     console.log('[MessageList] fetchConversations called');
-    
+
     try {
       // 1. LOAD FROM CACHE (SQLite) - for offline support
       console.log('[MessageList] Loading conversations from cache...');
-      
+
       // Retry logic for DB initialization race condition
       let cachedConversations = [];
       let retries = 0;
       const maxRetries = 5;
-      
+
       while (retries < maxRetries) {
         try {
           cachedConversations = await chatDB.getConversations();
@@ -201,7 +208,7 @@ export default function MessagesScreen() {
           }
         }
       }
-      
+
       const activeCachedConversations = dedupeAndSortConversations(
         cachedConversations.filter(isConversationActiveForCurrentUser)
       );
@@ -210,14 +217,14 @@ export default function MessagesScreen() {
         console.log('[MessageList] Displaying', activeCachedConversations.length, 'cached conversations');
         setConversations(activeCachedConversations);
       }
-      
+
       // 2. FETCH FROM API (in background)
       console.log('[MessageList] Fetching fresh data from API...');
       const apiConversations = await conversationService.getMyConversations();
       const activeApiConversations = dedupeAndSortConversations(
         (Array.isArray(apiConversations) ? apiConversations : []).filter(isConversationActiveForCurrentUser)
       );
-      
+
       // 4. MERGE WITH SMART LOGIC (before caching to DB)
       console.log('[MessageList] Merging with current state');
       const mergedConversations = activeApiConversations.map((apiConversation: any) => {
@@ -226,26 +233,26 @@ export default function MessagesScreen() {
         apiConversation.name = apiConversation.name || apiConversation.nickname || '';
 
         const prevConversation = activeCachedConversations.find(c => c._id === apiConversation._id);
-        
+
         // Check cache - nếu server đã confirm unreadCount = 0 nhưng API còn trả về data cũ
         if (unreadCountCache.shouldUseCacheSync(apiConversation._id, apiConversation.unreadCount, user?._id)) {
           console.log(`[MessageList] Sử dụng cached unreadCount cho conversation ${apiConversation._id}`);
           const cached = unreadCountCache.getCacheSync(apiConversation._id);
           return { ...apiConversation, unreadCount: cached };
         }
-        
+
         // If this conversation was marked as read by user AND current state shows 0
         if (readConversationsRef.current.has(apiConversation._id) && prevConversation) {
           const prevUnread = typeof prevConversation.unreadCount === 'object'
             ? (prevConversation.unreadCount as any)[user?._id || ''] || 0
             : (prevConversation.unreadCount || 0);
-          
+
           if (prevUnread === 0) {
             console.log(`[MessageList] Sử dụng local state unreadCount=0 cho conversation ${apiConversation._id}`);
             return { ...apiConversation, unreadCount: 0 };
           }
         }
-        
+
         return apiConversation;
       });
 
@@ -254,22 +261,22 @@ export default function MessagesScreen() {
       // 3. CACHE MERGED DATA TO DATABASE (after applying cache logic)
       console.log('[MessageList] Caching merged data to database...');
       try {
-          await chatDB.cacheConversations(preparedMergedConversations);
+        await chatDB.cacheConversations(preparedMergedConversations);
 
-          const validIds = new Set(preparedMergedConversations.map((c: any) => c._id));
-          for (const cc of cachedConversations) {
-            if (!validIds.has(cc._id)) {
-               await chatDB.deleteConversation(cc._id).catch(() => {});
-            }
+        const validIds = new Set(preparedMergedConversations.map((c: any) => c._id));
+        for (const cc of cachedConversations) {
+          if (!validIds.has(cc._id)) {
+            await chatDB.deleteConversation(cc._id).catch(() => { });
           }
-        } catch (cacheError: any) {
+        }
+      } catch (cacheError: any) {
         if (cacheError?.message?.includes('not initialized')) {
           console.warn('[MessageList] DB not ready for caching yet, will retry on next load');
         } else {
           console.error('[MessageList] Failed to cache conversations:', cacheError);
         }
       }
-      
+
       // 5. UPDATE STATE WITH MERGED DATA
       console.log('[MessageList] Updating state with merged data');
       setConversations(preparedMergedConversations);
@@ -299,7 +306,7 @@ export default function MessagesScreen() {
 
       if (removedUserId && removedUserId === String(user?._id || '') && conversationId) {
         setConversations((prev) => prev.filter((item) => item._id !== conversationId));
-        chatDB.deleteConversation(conversationId).catch(() => {});
+        chatDB.deleteConversation(conversationId).catch(() => { });
         return;
       }
 
@@ -314,7 +321,7 @@ export default function MessagesScreen() {
 
       if (leftUserId && leftUserId === String(user?._id || '') && conversationId) {
         setConversations((prev) => prev.filter((item) => item._id !== conversationId));
-        chatDB.deleteConversation(conversationId).catch(() => {});
+        chatDB.deleteConversation(conversationId).catch(() => { });
         return;
       }
 
@@ -353,70 +360,51 @@ export default function MessagesScreen() {
   useEffect(() => {
     // Setup event emitter listeners - these persist across screen transitions
     console.log('[MessageList] Setting up message emitter listeners');
-    
+
     // Inline callbacks
     const handleNewMessage = (msg: any) => {
-      console.log('[MessageList] Received message:new event', msg);
-      console.log('[MessageList] Current user ID:', user?._id);
-      console.log('[MessageList] Message sender ID:', msg.senderId);
-      
-      if (!msg?.conversationId) {
-        console.log('[MessageList] No conversationId in message, skipping');
-        return;
-      }
-      
+      if (!msg?.conversationId) return;
+
+      // Resolve senderId - can be string or object {_id, firstName, ...}
+      const msgSenderId = typeof msg.senderId === 'object' && msg.senderId?._id
+        ? String(msg.senderId._id)
+        : String(msg.senderId || '');
+      const currentUserId = String(user?._id || '');
+      const isFromSelf = msgSenderId === currentUserId;
+
       setConversations(prev => {
         const index = prev.findIndex(c => c._id === msg.conversationId);
-        console.log('[MessageList] Found conversation index:', index);
-        
+
         if (index !== -1) {
           const conversation = { ...prev[index] };
-          
+
           conversation.lastMessage = {
             content: msg.content || '',
             createdAt: msg.createdAt || new Date().toISOString(),
-            senderId: msg.senderId
+            senderId: msgSenderId,
           };
-          
-          // Backend sends unreadCount as object with user IDs as keys
-          // Extract the current user's unreadCount value
-          let currentUnreadCount = 0;
-          if (typeof conversation.unreadCount === 'object' && conversation.unreadCount !== null) {
-            currentUnreadCount = (conversation.unreadCount as any)[user?._id || ''] || 0;
+
+          // Use backend's _unreadCount if available (most accurate)
+          if (msg._unreadCount && typeof msg._unreadCount === 'object') {
+            conversation.unreadCount = msg._unreadCount[currentUserId] || 0;
+          } else if (isFromSelf) {
+            // Sender's own message — keep unreadCount as-is (0)
+            const currentUnread = typeof conversation.unreadCount === 'object' && conversation.unreadCount !== null
+              ? (conversation.unreadCount as any)[currentUserId] || 0
+              : (conversation.unreadCount || 0);
+            conversation.unreadCount = currentUnread;
           } else {
-            currentUnreadCount = conversation.unreadCount || 0;
+            // From others — increment
+            const currentUnread = typeof conversation.unreadCount === 'object' && conversation.unreadCount !== null
+              ? (conversation.unreadCount as any)[currentUserId] || 0
+              : (conversation.unreadCount || 0);
+            conversation.unreadCount = currentUnread + 1;
           }
-          
-          console.log('[MessageList] Extracted unreadCount for current user:', currentUnreadCount);
-          
-          // Only increment unreadCount if message is from others, not from current user
-          console.log('[MessageList] Is message from current user?', msg.senderId === user?._id);
-          console.log('[MessageList] Current unreadCount before:', currentUnreadCount);
-          
-          if (msg.senderId !== user?._id) {
-            // Check if this conversation was marked as read by current user
-            const wasMarkedAsRead = readConversationsRef.current.has(msg.conversationId);
-            
-            if (wasMarkedAsRead && currentUnreadCount === 0) {
-              // Still 0 - user viewed but didn't reply
-              console.log('[MessageList] Conversation was marked as read, not incrementing unreadCount');
-              conversation.unreadCount = 1;
-            } else {
-              // Increment normally
-              conversation.unreadCount = currentUnreadCount + 1;
-            }
-          } else {
-            // Keep as number for current user's messages
-            conversation.unreadCount = currentUnreadCount;
-          }
-          
-          console.log('[MessageList] Current unreadCount after:', conversation.unreadCount);
-          console.log('[MessageList] Updated conversation:', conversation);
-          
+
           const remaining = prev.filter(c => c._id !== msg.conversationId);
           return [conversation, ...remaining];
         }
-        
+
         // NẾU INDEX === -1 (ĐOẠN CHAT MỚI HOẶC VỪA NHẮN LẠI SAU KHI XÓA)
         console.log('[MessageList] Đoạn chat mới chưa có mặt trong List, đang fetch bổ sung từ API...');
         setTimeout(() => {
@@ -431,7 +419,7 @@ export default function MessagesScreen() {
                 return dedupeAndSortConversations([newConv, ...curr]);
               });
             } else if (newConv?._id) {
-              chatDB.deleteConversation(newConv._id).catch(() => {});
+              chatDB.deleteConversation(newConv._id).catch(() => { });
             }
           }).catch(err => {
             console.error('[MessageList] Lỗi fetch bổ sung đoạn chat mới:', err);
@@ -444,25 +432,25 @@ export default function MessagesScreen() {
 
     const handleUnreadReset = (data: { conversationId: string; unreadCount: any }) => {
       console.log('[MessageList] Nhận unread:reset event từ server', data);
-      
+
       // 1. Lưu unreadCount từ server vào cache (async, fire-and-forget)
       if (typeof data.unreadCount === 'object' && data.unreadCount !== null) {
         unreadCountCache.setCacheFromServer(data.conversationId, data.unreadCount).catch((error) => {
           console.warn('[MessageList] Failed to cache unread data:', error);
         });
       }
-      
+
       // 2. Update SQLite database to persist correct unreadCount
       const unreadCountForUser = typeof data.unreadCount === 'object' && data.unreadCount !== null
         ? ((data.unreadCount as any)[user?._id || ''] || 0)
         : (data.unreadCount || 0);
-      
+
       chatDB.updateUnreadCount(data.conversationId, data.unreadCount).catch((error) => {
         console.warn('[MessageList] Failed to update unreadCount in database:', error);
       });
-      
+
       console.log('[MessageList] Extracted unreadCount cho user hiện tại:', unreadCountForUser);
-      
+
       // 3. Update local state
       setConversations(prev => {
         const index = prev.findIndex(c => c._id === data.conversationId);
@@ -477,10 +465,10 @@ export default function MessagesScreen() {
 
     const handleLocalConversationRead = (conversationId: string) => {
       console.log('[MessageList] Local conversation read event cho:', conversationId);
-      
+
       // Track this conversation as marked-as-read
       readConversationsRef.current.add(conversationId);
-      
+
       // Immediately set unreadCount to 0 in UI
       setConversations(prev => {
         const index = prev.findIndex(c => c._id === conversationId);
@@ -492,20 +480,42 @@ export default function MessagesScreen() {
         }
         return prev;
       });
-      
+
       // DON'T fetch from API - backend API returns stale data
       // Trust the server-sent unread:reset event instead
     };
 
     const handleConversationDeleted = (data: { conversationId: string }) => {
       console.log('[MessageList] Received conversation:deleted event', data);
-      
+
       setConversations(prev => prev.filter(c => c._id !== data.conversationId));
-      
+
       // Remove from local database
       chatDB.deleteConversation(data.conversationId).catch((error) => {
         console.warn('[MessageList] Failed to delete conversation from database:', error);
       });
+    };
+
+    const handleConversationCreated = (data: any) => {
+      console.log('[MessageList] Received conversation:created event', data);
+      if (!data?._id) return;
+
+      // Check if already exists
+      setConversations(prev => {
+        if (prev.some(c => c._id === data._id)) return prev;
+
+        const normalized = {
+          ...data,
+          isGroup: data.type === 'GROUP',
+          name: data.name || data.nickname || '',
+        };
+
+        return dedupeAndSortConversations([normalized, ...prev]);
+      });
+
+      // Cache to SQLite
+      const normalized = { ...data, isGroup: data.type === 'GROUP', name: data.name || data.nickname || '' };
+      chatDB.cacheConversations([normalized]).catch(() => { });
     };
 
     // Subscribe to emitter events - these return cleanup functions that work reliably
@@ -513,13 +523,15 @@ export default function MessagesScreen() {
     const unsubscribeUnread = onUnreadReset(handleUnreadReset);
     const unsubscribeLocalRead = onLocalConversationRead(handleLocalConversationRead);
     const unsubscribeConversationDeleted = onConversationDeleted(handleConversationDeleted);
-    
+    const unsubscribeConversationCreated = onConversationCreated(handleConversationCreated);
+
     return () => {
       console.log('[MessageList] Cleaning up message emitter listeners');
       unsubscribeMessage();
       unsubscribeUnread();
       unsubscribeLocalRead();
       unsubscribeConversationDeleted();
+      unsubscribeConversationCreated();
     };
   }, []);
 
@@ -527,10 +539,10 @@ export default function MessagesScreen() {
     let list = conversations.filter(isConversationActiveForCurrentUser);
     if (selectedTab === 'unread') {
       list = list.filter(c => {
-         const uc = typeof c.unreadCount === 'object' && c.unreadCount !== null
-            ? (c.unreadCount as any)[user?._id || ''] || 0
-            : (c.unreadCount || 0);
-         return uc > 0;
+        const uc = typeof c.unreadCount === 'object' && c.unreadCount !== null
+          ? (c.unreadCount as any)[user?._id || ''] || 0
+          : (c.unreadCount || 0);
+        return uc > 0;
       });
     }
     if (searchText.trim()) {
@@ -546,9 +558,11 @@ export default function MessagesScreen() {
   }, [conversations, selectedTab, searchText, t, user?._id]);
 
   const renderConversationItem = ({ item }: { item: Conversation }) => {
+    const myParticipant = item.participants.find(p => p.user._id === user?._id);
     const otherParticipantParams = item.participants.find(p => p.user._id !== user?._id);
     const otherUser = otherParticipantParams?.user;
     const activeNickname = otherParticipantParams?.nickname;
+    const isPinned = Boolean((myParticipant as any)?.isPinned);
     const activeGroupParticipants = (item.participants || []).filter((p: any) => !p?.leftAt && !p?.kickedAt);
     const groupMemberTotal = activeGroupParticipants.length || (item.participants || []).length;
     const groupAvatarUris = activeGroupParticipants
@@ -557,12 +571,15 @@ export default function MessagesScreen() {
     const hasGroupAvatar = Boolean(item.isGroup && item.avatar && String(item.avatar).trim());
 
     const displayName = item.isGroup ? (item.name || (item as any).nickname || t('messages.defaultGroupName')) : (activeNickname || `${otherUser?.firstName} ${otherUser?.lastName}`);
-    const displayAvatar = item.isGroup 
+    const displayAvatar = item.isGroup
       ? (hasGroupAvatar ? item.avatar : undefined)
-      : (otherUser?.avatar || 'https://api.dicebear.com/7.x/avataaars/svg?seed=default');
+      : (otherUser?.avatar || undefined);
     const isOnline = !item.isGroup && otherUser?.status === 'ACTIVE';
 
-    const isMe = item.lastMessage?.senderId === user?._id;
+    const lastMsgSenderId = typeof item.lastMessage?.senderId === 'object' && (item.lastMessage?.senderId as any)?._id
+      ? String((item.lastMessage.senderId as any)._id)
+      : String(item.lastMessage?.senderId || '');
+    const isMe = lastMsgSenderId === String(user?._id || '');
     let lastMessageContentRaw = item.lastMessage?.content || t('messages.defaultStartConversation');
     let lastMessageContentDisplay = parseSystemMessage(lastMessageContentRaw, item.participants || [], user?._id);
     let isSystemNicknameMsg = lastMessageContentRaw !== lastMessageContentDisplay;
@@ -580,7 +597,7 @@ export default function MessagesScreen() {
     const unreadCountValue = typeof item.unreadCount === 'object' && item.unreadCount !== null
       ? (item.unreadCount as any)[user?._id || ''] || 0
       : (item.unreadCount || 0);
-    
+
     // Debug logging
     console.log(`[Render] ${displayName} - unreadCount raw: ${JSON.stringify(item.unreadCount)}, extracted: ${unreadCountValue}, isMe: ${isMe}, should bold: ${unreadCountValue > 0 && !isMe}`);
 
@@ -595,7 +612,7 @@ export default function MessagesScreen() {
           pathname: `/(tabs)/messages/${item._id}`,
           params: {
             name: displayName,
-            avatar: item.isGroup ? (item.avatar || '') : displayAvatar,
+            avatar: item.isGroup ? (item.avatar || '') : (displayAvatar || ''),
             status: isOnline ? 'ACTIVE' : 'OFFLINE',
             isGroup: item.isGroup ? 'true' : 'false',
             memberCount: item.isGroup ? String(groupMemberTotal) : undefined,
@@ -622,11 +639,17 @@ export default function MessagesScreen() {
                 </View>
               )}
             </View>
-          ) : (
+          ) : displayAvatar ? (
             <Image
-              source={{ uri: displayAvatar || 'https://api.dicebear.com/7.x/avataaars/svg?seed=default' }}
+              source={{ uri: displayAvatar }}
               style={styles.avatar}
             />
+          ) : (
+            <View style={[styles.avatar, styles.avatarInitials, { backgroundColor: isDark ? '#2a4a7f' : '#e5efff' }]}>
+              <Text style={[styles.avatarInitialsText, { color: isDark ? '#fff' : '#1d4ed8' }]}>
+                {(displayName || 'U').charAt(0).toUpperCase()}
+              </Text>
+            </View>
           )}
           {isOnline && <View style={styles.onlineBadge} />}
           {unreadCountValue > 0 && (
@@ -637,7 +660,7 @@ export default function MessagesScreen() {
             </View>
           )}
         </View>
- 
+
         <View style={styles.contentContainer}>
           <View style={styles.headerRow}>
             <Text
@@ -654,19 +677,26 @@ export default function MessagesScreen() {
               {item.lastMessage?.createdAt ? new Date(item.lastMessage.createdAt).toLocaleTimeString(language === 'vi' ? 'vi-VN' : 'en-US', { hour: '2-digit', minute: '2-digit' }) : ''}
             </Text>
           </View>
-            <Text 
+          <View style={styles.messageRow}>
+            <Text
               style={[
-                styles.message, 
+                styles.message,
                 { color: isDark ? '#ccc' : '#666' },
                 unreadCountValue > 0 && !isMe && {
                   fontWeight: 'bold',
-                  color: isDark ? '#fff' : '#000', // Bold + darker color for unread
+                  color: isDark ? '#fff' : '#000',
                 }
-              ]} 
+              ]}
               numberOfLines={1}
             >
               {isSystemNicknameMsg ? lastMessageContentDisplay : (isMe ? `${t('messages.prefix.you')}: ${lastMessageContentDisplay}` : `${groupSenderPrefix}${lastMessageContentDisplay}`)}
             </Text>
+            {isPinned && (
+              <View style={[styles.pinBadge, { backgroundColor: isDark ? '#1e3a5f' : '#e5efff' }]}>
+                <Ionicons name="pin" size={14} color={isDark ? '#60a5fa' : '#2563eb'} style={{ transform: [{ rotate: '45deg' }] }} />
+              </View>
+            )}
+          </View>
         </View>
       </TouchableOpacity>
     );
@@ -755,6 +785,8 @@ const styles = StyleSheet.create({
   conversationItem: { flexDirection: 'row', paddingHorizontal: 12, paddingVertical: 12 },
   avatarContainer: { position: 'relative', marginRight: 12 },
   avatar: { width: 56, height: 56, borderRadius: 28 },
+  avatarInitials: { alignItems: 'center', justifyContent: 'center' },
+  avatarInitialsText: { fontSize: 22, fontWeight: '700' },
   groupCompositeAvatar: {
     width: 56,
     height: 56,
@@ -818,7 +850,16 @@ const styles = StyleSheet.create({
   headerRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 },
   name: { fontSize: 16, fontWeight: '500', flex: 1 },
   nameUnread: { fontWeight: '700' },
-  message: { fontSize: 14 },
+  message: { fontSize: 14, flex: 1 },
+  messageRow: { flexDirection: 'row', alignItems: 'center' },
+  pinBadge: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 6,
+  },
   time: { fontSize: 12, marginLeft: 8 },
   centerContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   emptyContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingVertical: 100 },

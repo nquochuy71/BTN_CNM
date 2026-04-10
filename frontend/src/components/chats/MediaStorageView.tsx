@@ -309,12 +309,11 @@ export default function MediaStorageView({
                                         {group.label}
                                     </Typography>
                                     <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 0.5 }}>
-                                        {group.items.map((msg) => {
-                                            const att = msg.attachments?.[0];
+                                        {group.items.flatMap((msg) => (msg.attachments || []).map((att, attIdx) => ({ ...att, msgId: msg._id, attIdx }))).map((att) => {
                                             if (!att) return null;
                                             return (
                                                 <Box
-                                                    key={msg._id}
+                                                    key={`${att.msgId}-${att.attIdx}`}
                                                     sx={{
                                                         aspectRatio: "1",
                                                         borderRadius: 1,
@@ -326,7 +325,6 @@ export default function MediaStorageView({
                                                     }}
                                                     onClick={() => {
                                                         if (att.mediaType === 'IMAGE') {
-                                                            // Build all image slides from the flat data
                                                             const allImages = data
                                                                 .flatMap(m => (m.attachments || []).filter(a => a.mediaType === 'IMAGE').map(a => ({ src: a.url, download: a.url })));
                                                             const clickedSrc = att.url;
@@ -365,13 +363,12 @@ export default function MediaStorageView({
                                     <Typography fontSize={13} fontWeight={600} color="#050505" sx={{ mb: 1 }}>
                                         {group.label}
                                     </Typography>
-                                    {group.items.map((msg) => {
-                                        const att = msg.attachments?.[0];
+                                    {group.items.flatMap((msg) => (msg.attachments || []).map((att, attIdx) => ({ ...att, msgId: msg._id, attIdx, createdAt: msg.createdAt }))).map((att) => {
                                         if (!att) return null;
                                         const ext = getFileIcon(att.fileName);
                                         return (
                                             <Box
-                                                key={msg._id}
+                                                key={`${att.msgId}-file-${att.attIdx}`}
                                                 component="a"
                                                 href={att.url}
                                                 target="_blank"
@@ -417,7 +414,7 @@ export default function MediaStorageView({
                                                     </Box>
                                                 </Box>
                                                 <Typography fontSize={11} color="#65676b" flexShrink={0}>
-                                                    {new Date(msg.createdAt).toLocaleDateString("vi-VN")}
+                                                    {new Date(att.createdAt).toLocaleDateString("vi-VN")}
                                                 </Typography>
                                             </Box>
                                         );

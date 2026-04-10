@@ -368,6 +368,38 @@ class AuthService extends BaseService<any> {
     return response?.data || response;
   }
 
+  // ==================== MFA RESET ====================
+
+  async mfaTotpReset(
+    currentToken: string,
+  ): Promise<{ success: boolean; secret: string; otpauthUrl: string }> {
+    const response = await axiosClient.post(`${this.endpoint}/mfa/totp/reset`, {
+      currentToken,
+    });
+    return response?.data || response;
+  }
+
+  async mfaEmailResetSendOtp(): Promise<{
+    success: boolean;
+    maskedEmail: string;
+    message: string;
+  }> {
+    const response = await axiosClient.post(
+      `${this.endpoint}/mfa/email/reset/send-otp`,
+    );
+    return response?.data || response;
+  }
+
+  async mfaEmailResetVerify(
+    otp: string,
+  ): Promise<{ success: boolean; message: string }> {
+    const response = await axiosClient.post(
+      `${this.endpoint}/mfa/email/reset/verify`,
+      { otp },
+    );
+    return response?.data || response;
+  }
+
   // ==================== MFA LOGIN CHALLENGE ====================
 
   async mfaChallengeEmailSend(
