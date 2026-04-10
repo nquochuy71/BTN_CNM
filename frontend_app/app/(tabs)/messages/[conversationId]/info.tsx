@@ -821,20 +821,22 @@ export default function ChatInfoScreen() {
               ) : (
                 <>
                   <View style={styles.mediaPreviewGrid}>
-                    {mediaPreview.slice(0, 4).map((msg: any) => {
-                      const att = msg.attachments?.[0];
-                      if (!att) return null;
-                      return (
-                        <TouchableOpacity
-                          key={msg._id}
-                          style={[styles.mediaPreviewThumb, { width: MEDIA_THUMB_SIZE, height: MEDIA_THUMB_SIZE }]}
-                          activeOpacity={0.8}
-                          onPress={() => att.url && Linking.openURL(att.url)}
-                        >
-                          <Image source={{ uri: att.url }} style={styles.mediaPreviewImage} />
-                        </TouchableOpacity>
-                      );
-                    })}
+                    {mediaPreview
+                      .flatMap((msg: any) => (msg.attachments || []).map((att: any) => ({ ...att, msgId: msg._id })))
+                      .slice(0, 4)
+                      .map((att: any, idx: number) => {
+                        if (!att?.url) return null;
+                        return (
+                          <TouchableOpacity
+                            key={`${att.msgId}-${idx}`}
+                            style={[styles.mediaPreviewThumb, { width: MEDIA_THUMB_SIZE, height: MEDIA_THUMB_SIZE }]}
+                            activeOpacity={0.8}
+                            onPress={() => att.url && Linking.openURL(att.url)}
+                          >
+                            <Image source={{ uri: att.url }} style={styles.mediaPreviewImage} />
+                          </TouchableOpacity>
+                        );
+                      })}
                   </View>
                   <TouchableOpacity
                     style={[styles.viewAllBtn, { borderColor: separatorColor }]}
@@ -1020,12 +1022,40 @@ export default function ChatInfoScreen() {
           <>
             <View style={styles.sectionSpacing} />
 
-            <View style={[styles.sectionBlock, { backgroundColor: sectionBg, marginBottom: 40 }]}>
+            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
+              {renderOption('people-outline', 'Tạo nhóm với người này', async () => {
+                if (!targetUserId || !user?._id) return;
+                try {
+                  const otherName = otherParticipant
+                    ? `${otherParticipant.firstName || ''} ${otherParticipant.lastName || ''}`.trim()
+                    : name || 'User';
+                  const result = await conversationService.createGroup(
+                    [targetUserId],
+                    `${user.firstName || ''} ${user.lastName || ''}, ${otherName}`.trim()
+                  );
+                  const newConvId = result?._id || result?.conversation?._id;
+                  if (newConvId) {
+                    router.replace(`/(tabs)/messages/${newConvId}` as any);
+                  }
+                } catch (err: any) {
+                  appAlert('Lỗi', err?.message || 'Không thể tạo nhóm. Vui lòng thử lại.');
+                }
+              })}
+            </View>
+
+            <View style={styles.sectionSpacing} />
+
+            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
               {renderOption('pencil-outline', 'Đổi tên gợi nhớ', () => {
                 setNicknameInput(activeNickname || '');
                 setNicknameModalVisible(true);
               })}
               {renderOption('color-palette-outline', 'Đổi chủ đề', openThemePicker)}
+            </View>
+
+            <View style={styles.sectionSpacing} />
+
+            <View style={[styles.sectionBlock, { backgroundColor: sectionBg, marginBottom: 40 }]}>
               {renderOption('trash-outline', 'Xóa lịch sử trò chuyện', handleDeleteConversation, true)}
             </View>
           </>

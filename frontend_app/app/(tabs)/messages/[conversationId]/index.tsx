@@ -18,10 +18,12 @@ import {
   Dimensions,
   FlatList,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   Linking,
   Modal,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -77,6 +79,17 @@ interface Message {
     avatar: string;
   };
 }
+
+
+const EMOJI_CATEGORIES = [
+  { name: 'Mặt cười', icon: '😀', emojis: ['😀', '😃', '😄', '😁', '😆', '😅', '🤣', '😂', '🙂', '😊', '😇', '🥰', '😍', '🤩', '😘', '😗', '😚', '😙', '🥲', '😋', '😛', '😜', '🤪', '😝', '🤑', '🤗', '🤭', '🤫', '🤔', '🫡', '🤐', '🤨', '😐', '😑', '😶', '🫥', '😏', '😒', '🙄', '😬', '😮‍💨', '🤥', '😌', '😔', '😪', '🤤', '😴', '😷', '🤒', '🤕', '🤢', '🤮', '🥵', '🥶', '🥴', '😵', '🤯', '🤠', '🥳', '🥸', '😎', '🤓', '🧐'] },
+  { name: 'Cử chỉ', icon: '👋', emojis: ['👋', '🤚', '🖐️', '✋', '🖖', '🫱', '🫲', '🫳', '🫴', '👌', '🤌', '🤏', '✌️', '🤞', '🫰', '🤟', '🤘', '🤙', '👈', '👉', '👆', '🖕', '👇', '☝️', '🫵', '👍', '👎', '✊', '👊', '🤛', '🤜', '👏', '🙌', '🫶', '👐', '🤲', '🤝', '🙏', '💪', '🦾', '🦿', '🦵', '🦶', '💅', '🤳'] },
+  { name: 'Trái tim', icon: '❤️', emojis: ['❤️', '🧡', '💛', '💚', '💙', '💜', '🖤', '🤍', '🤎', '💔', '❤️‍🔥', '❤️‍🩹', '❣️', '💕', '💞', '💓', '💗', '💖', '💘', '💝', '💟', '♥️', '🫀', '💋', '💌', '💐', '🌹', '🥀', '🌺', '🌸', '🌼', '🌻'] },
+  { name: 'Động vật', icon: '🐶', emojis: ['🐶', '🐱', '🐭', '🐹', '🐰', '🦊', '🐻', '🐼', '🐻‍❄️', '🐨', '🐯', '🦁', '🐮', '🐷', '🐸', '🐵', '🙈', '🙉', '🙊', '🐒', '🐔', '🐧', '🐦', '🐤', '🦆', '🦅', '🦉', '🦇', '🐺', '🐗', '🐴', '🦄', '🐝', '🪱', '🐛', '🦋', '🐌', '🐞', '🐜'] },
+  { name: 'Đồ ăn', icon: '🍔', emojis: ['🍏', '🍎', '🍐', '🍊', '🍋', '🍌', '🍉', '🍇', '🍓', '🫐', '🍈', '🍒', '🍑', '🥭', '🍍', '🥥', '🥝', '🍅', '🍆', '🥑', '🥦', '🥬', '🥒', '🌶️', '🫑', '🌽', '🥕', '🧄', '🧅', '🥔', '🍠', '🥐', '🥯', '🍞', '🥖', '🥨', '🧀', '🥚', '🍳', '🧈', '🥞', '🧇', '🥓', '🥩', '🍗', '🍖', '🌭', '🍔', '🍟', '🍕', '🫔', '🌮', '🌯', '🥙'] },
+  { name: 'Hoạt động', icon: '⚽', emojis: ['⚽', '🏀', '🏈', '⚾', '🥎', '🎾', '🏐', '🏉', '🥏', '🎱', '🪀', '🏓', '🏸', '🏒', '🥅', '⛳', '🪁', '🏹', '🎣', '🤿', '🥊', '🥋', '🎽', '🛹', '🛼', '🛷', '⛸️', '🥌', '🎿', '⛷️', '🏂', '🪂', '🏋️', '🤼', '🤸', '⛹️', '🤺', '🏊', '🚣', '🧗', '🚴', '🏆', '🥇', '🥈', '🥉', '🏅', '🎖️', '🎗️'] },
+  { name: 'Đồ vật', icon: '💡', emojis: ['⌚', '📱', '💻', '⌨️', '🖥️', '🖨️', '🖱️', '🖲️', '💽', '💾', '💿', '📀', '📷', '📹', '🎥', '📽️', '📞', '☎️', '📺', '📻', '🎙️', '🎚️', '🎛️', '🧭', '⏱️', '⏲️', '⏰', '🕰️', '💡', '🔦', '🕯️', '💰', '💳', '💎', '⚖️', '🔧', '🔨', '⚒️', '🛠️', '⛏️', '🪚', '🔩', '🪛', '🔑', '🗝️'] },
+];
 
 const TypingIndicator = () => {
   const [dots, setDots] = React.useState('');
@@ -135,6 +148,8 @@ export default function ChatDetailScreen() {
   const [replyToMessage, setReplyToMessage] = useState<Message | null>(null);
   const [showReactionPicker, setShowReactionPicker] = useState(false);
   const [reactionTargetMessageId, setReactionTargetMessageId] = useState<string | null>(null);
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [emojiCategoryIndex, setEmojiCategoryIndex] = useState(0);
   const flatListRef = useRef<FlatList>(null);
   const handledBlockedAccessRef = useRef(false);
   const hasInitialAutoScrolledRef = useRef(false);
@@ -1226,21 +1241,44 @@ export default function ChatDetailScreen() {
       const hasVideo = uploadResults.some((item) => item.mediaType === 'VIDEO');
       const messageType = hasVideo ? 'VIDEO' : 'IMAGE';
 
+      const attachments = uploadResults.map((item) => ({
+        url: item.url,
+        fileName: item.fileName,
+        fileSize: item.fileSize,
+        mediaType: item.mediaType,
+      }));
+
+      // Optimistic: add media message to UI immediately
+      const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const optimisticMsg: Message = {
+        _id: tempId,
+        conversationId,
+        content: messageText.trim(),
+        senderId: user?._id || '',
+        type: messageType,
+        createdAt: new Date().toISOString(),
+        attachments,
+        sender: {
+          firstName: user?.firstName || '',
+          lastName: user?.lastName || '',
+          avatar: user?.avatar || '',
+        },
+      };
+      setMessages(prev => [...prev, optimisticMsg]);
+      setTimeout(() => flatListRef.current?.scrollToEnd({ animated: false }), 50);
+
       const payload = {
         conversationId,
         senderId: user?._id,
         type: messageType,
         content: messageText.trim(),
-        attachments: uploadResults.map((item) => ({
-          url: item.url,
-          fileName: item.fileName,
-          fileSize: item.fileSize,
-          mediaType: item.mediaType,
-        })),
+        attachments,
       };
 
       chatSocket.sendMessage(payload, (res: any) => {
         if (!res?.success) {
+          // Remove optimistic message on failure
+          setMessages(prev => prev.filter(m => m._id !== tempId));
           console.error('Failed to send media message:', res?.error || res);
           appAlert('Không thể gửi', 'Gửi tin nhắn media thất bại. Vui lòng thử lại.');
         }
@@ -1300,21 +1338,43 @@ export default function ChatDetailScreen() {
         return;
       }
 
+      const attachments = uploadResults.map((item) => ({
+        url: item.url,
+        fileName: item.fileName,
+        fileSize: item.fileSize,
+        mediaType: item.mediaType || 'RAW',
+      }));
+
+      // Optimistic: add file message to UI immediately
+      const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const optimisticMsg: Message = {
+        _id: tempId,
+        conversationId,
+        content: '',
+        senderId: user?._id || '',
+        type: 'FILE',
+        createdAt: new Date().toISOString(),
+        attachments,
+        sender: {
+          firstName: user?.firstName || '',
+          lastName: user?.lastName || '',
+          avatar: user?.avatar || '',
+        },
+      };
+      setMessages(prev => [...prev, optimisticMsg]);
+      setTimeout(() => flatListRef.current?.scrollToEnd({ animated: false }), 50);
+
       const payload = {
         conversationId,
         senderId: user?._id,
         type: 'FILE',
         content: '',
-        attachments: uploadResults.map((item) => ({
-          url: item.url,
-          fileName: item.fileName,
-          fileSize: item.fileSize,
-          mediaType: item.mediaType || 'RAW',
-        })),
+        attachments,
       };
 
       chatSocket.sendMessage(payload, (res: any) => {
         if (!res?.success) {
+          setMessages(prev => prev.filter(m => m._id !== tempId));
           appAlert('Không thể gửi', 'Gửi file thất bại. Vui lòng thử lại.');
         }
       });
@@ -1671,7 +1731,7 @@ export default function ChatDetailScreen() {
       {/* Messages List */}
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
       >
         {loading ? (
@@ -1796,6 +1856,16 @@ export default function ChatDetailScreen() {
                 <Ionicons name="document-attach" size={24} color="#0084ff" />
               </TouchableOpacity>
 
+              <TouchableOpacity
+                style={styles.actionButton}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  setShowEmojiPicker(prev => !prev);
+                }}
+              >
+                <Ionicons name={showEmojiPicker ? 'keypad' : 'happy-outline'} size={24} color="#0084ff" />
+              </TouchableOpacity>
+
               <TextInput
                 style={[
                   styles.messageInput,
@@ -1808,7 +1878,10 @@ export default function ChatDetailScreen() {
                 placeholderTextColor={isDark ? '#888' : '#999'}
                 value={messageText}
                 onChangeText={setMessageText}
-                onFocus={handleInputFocus}
+                onFocus={() => {
+                  setShowEmojiPicker(false);
+                  handleInputFocus();
+                }}
                 onBlur={handleInputBlur}
                 multiline
               />
@@ -1831,6 +1904,41 @@ export default function ChatDetailScreen() {
                 </TouchableOpacity>
               )}
             </View>
+
+            {/* Emoji Picker Panel */}
+            {showEmojiPicker && (
+              <View style={[styles.emojiPickerContainer, { backgroundColor: isDark ? '#1a1a1a' : '#fff', borderTopColor: isDark ? '#333' : '#e5e5e5' }]}>
+                <View style={styles.emojiCategoryTabs}>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                    {EMOJI_CATEGORIES.map((cat, idx) => (
+                      <TouchableOpacity
+                        key={cat.name}
+                        style={[
+                          styles.emojiCategoryTab,
+                          emojiCategoryIndex === idx && styles.emojiCategoryTabActive,
+                        ]}
+                        onPress={() => setEmojiCategoryIndex(idx)}
+                      >
+                        <Text style={styles.emojiCategoryIcon}>{cat.icon}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </ScrollView>
+                </View>
+                <ScrollView style={styles.emojiGrid} keyboardShouldPersistTaps="always">
+                  <View style={styles.emojiGridInner}>
+                    {EMOJI_CATEGORIES[emojiCategoryIndex].emojis.map((emoji, idx) => (
+                      <TouchableOpacity
+                        key={`${emoji}-${idx}`}
+                        style={styles.emojiItem}
+                        onPress={() => setMessageText(prev => prev + emoji)}
+                      >
+                        <Text style={styles.emojiItemText}>{emoji}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </ScrollView>
+              </View>
+            )}
           </>
         ) : (
           <View
@@ -2412,5 +2520,47 @@ const styles = StyleSheet.create({
   },
   quickReactionEmoji: {
     fontSize: 22,
+  },
+  // Emoji Picker
+  emojiPickerContainer: {
+    height: 260,
+    borderTopWidth: 1,
+  },
+  emojiCategoryTabs: {
+    flexDirection: 'row',
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(128,128,128,0.2)',
+  },
+  emojiCategoryTab: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 16,
+    marginRight: 4,
+  },
+  emojiCategoryTabActive: {
+    backgroundColor: 'rgba(0,132,255,0.12)',
+  },
+  emojiCategoryIcon: {
+    fontSize: 20,
+  },
+  emojiGrid: {
+    flex: 1,
+    paddingHorizontal: 4,
+  },
+  emojiGridInner: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    paddingVertical: 4,
+  },
+  emojiItem: {
+    width: '12.5%',
+    aspectRatio: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emojiItemText: {
+    fontSize: 26,
   },
 });

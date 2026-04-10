@@ -550,6 +550,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
 
     const queryClient = useQueryClient();
     const virtuosoRef = useRef<VirtuosoHandle>(null);
+    const isAtBottomRef = useRef(true);
 
     // State for quick reaction button press-hold
     const [quickReactionSize, setQuickReactionSize] = useState(24);
@@ -2243,15 +2244,17 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                 data={allMessages}
                                 firstItemIndex={firstItemIndex}
                                 initialTopMostItemIndex={allMessages.length - 1}
+                                computeItemKey={(index, message) => message._id || `msg-${index}`}
                                 followOutput={(isAtBottom) => {
                                     if (hasNextPage) return false;
                                     return isAtBottom ? 'auto' : false;
                                 }}
                                 alignToBottom={!hasNextPage}
-                                overscan={100}
-                                increaseViewportBy={{ top: 200, bottom: 200 }}
+                                overscan={50}
+                                increaseViewportBy={{ top: 100, bottom: 100 }}
                                 startReached={handleStartReached}
                                 endReached={handleEndReached}
+                                atBottomStateChange={(atBottom) => { isAtBottomRef.current = atBottom; }}
                                 components={{
                                     Header,
                                     Footer,
@@ -2479,16 +2482,25 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                     gap: 1,
                                                 }}
                                             >
-                                                {!isOwn && (
-                                                    <Avatar
-                                                        src={
-                                                            selectedConversation.type === 'GROUP'
-                                                                ? selectedConversation.participants?.find(p => p.user._id === message.senderId?.toString())?.user.avatar
-                                                                : selectedConversation.avatar
-                                                        }
-                                                        sx={{ width: 28, height: 28, visibility: showAvatar ? "visible" : "hidden" }}
-                                                    />
-                                                )}
+                                                {!isOwn && (() => {
+                                                    const participant = selectedConversation.type === 'GROUP'
+                                                        ? selectedConversation.participants?.find(p => p.user._id === message.senderId?.toString())
+                                                        : null;
+                                                    const rawAvatar = participant?.user.avatar || selectedConversation.avatar;
+                                                    const avatarUrl = normalizeAvatarUrl(rawAvatar);
+                                                    const fallbackName = participant
+                                                        ? `${participant.user.firstName || ''} ${participant.user.lastName || ''}`.trim() || participant.user.username || 'User'
+                                                        : selectedConversation.nickname || 'User';
+                                                    const fb = getAvatarFallback({ fullName: fallbackName });
+                                                    return (
+                                                        <Avatar
+                                                            src={avatarUrl || undefined}
+                                                            sx={{ width: 28, height: 28, visibility: showAvatar ? "visible" : "hidden", bgcolor: !avatarUrl ? fb.backgroundColor : undefined, fontSize: 12, fontWeight: 700 }}
+                                                        >
+                                                            {!avatarUrl ? fb.initials : null}
+                                                        </Avatar>
+                                                    );
+                                                })()}
                                                 <Box
                                                     sx={{
                                                         maxWidth: 380,
@@ -2740,46 +2752,56 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                     borderRadius: 2,
                                                 }}
                                             >
-                                                {!isOwn && (
-                                                    <Box sx={{ position: 'relative', mb: 0.5 }}>
-                                                        <Avatar
-                                                            src={
-                                                                selectedConversation.type === 'GROUP'
-                                                                    ? selectedConversation.participants?.find(
-                                                                        p => p.user._id === message.senderId?.toString()
-                                                                    )?.user.avatar || selectedConversation.avatar
-                                                                    : selectedConversation.avatar
-                                                            }
-                                                            sx={{
-                                                                width: 28,
-                                                                height: 28,
-                                                                visibility: showAvatar ? "visible" : "hidden",
-                                                            }}
-                                                        />
-                                                        {/* Key icon cho chủ nhóm */}
-                                                        {selectedConversation.type === "GROUP" &&
-                                                            selectedConversation.creator === message.senderId.toString() && (
-                                                                <Box
-                                                                    sx={{
-                                                                        position: 'absolute',
-                                                                        bottom: -2,
-                                                                        right: -2,
-                                                                        width: 16,
-                                                                        height: 16,
-                                                                        borderRadius: '50%',
-                                                                        bgcolor: '#111827',
-                                                                        display: 'flex',
-                                                                        alignItems: 'center',
-                                                                        justifyContent: 'center',
-                                                                        border: '2px solid white',
-                                                                        visibility: showAvatar ? "visible" : "hidden",
-                                                                    }}
-                                                                >
-                                                                    <VpnKeyIcon sx={{ fontSize: 10, color: '#facc15' }} />
-                                                                </Box>
-                                                            )}
-                                                    </Box>
-                                                )}
+                                                {!isOwn && (() => {
+                                                    const participant = selectedConversation.type === 'GROUP'
+                                                        ? selectedConversation.participants?.find(p => p.user._id === message.senderId?.toString())
+                                                        : null;
+                                                    const rawAvatar = participant?.user.avatar || selectedConversation.avatar;
+                                                    const avatarUrl = normalizeAvatarUrl(rawAvatar);
+                                                    const fallbackName = participant
+                                                        ? `${participant.user.firstName || ''} ${participant.user.lastName || ''}`.trim() || participant.user.username || 'User'
+                                                        : selectedConversation.nickname || 'User';
+                                                    const fb = getAvatarFallback({ fullName: fallbackName });
+                                                    return (
+                                                        <Box sx={{ position: 'relative', mb: 0.5 }}>
+                                                            <Avatar
+                                                                src={avatarUrl || undefined}
+                                                                sx={{
+                                                                    width: 28,
+                                                                    height: 28,
+                                                                    visibility: showAvatar ? "visible" : "hidden",
+                                                                    bgcolor: !avatarUrl ? fb.backgroundColor : undefined,
+                                                                    fontSize: 12,
+                                                                    fontWeight: 700,
+                                                                }}
+                                                            >
+                                                                {!avatarUrl ? fb.initials : null}
+                                                            </Avatar>
+                                                            {/* Key icon cho chủ nhóm */}
+                                                            {selectedConversation.type === "GROUP" &&
+                                                                selectedConversation.creator === message.senderId.toString() && (
+                                                                    <Box
+                                                                        sx={{
+                                                                            position: 'absolute',
+                                                                            bottom: -2,
+                                                                            right: -2,
+                                                                            width: 16,
+                                                                            height: 16,
+                                                                            borderRadius: '50%',
+                                                                            bgcolor: '#111827',
+                                                                            display: 'flex',
+                                                                            alignItems: 'center',
+                                                                            justifyContent: 'center',
+                                                                            border: '2px solid white',
+                                                                            visibility: showAvatar ? "visible" : "hidden",
+                                                                        }}
+                                                                    >
+                                                                        <VpnKeyIcon sx={{ fontSize: 10, color: '#facc15' }} />
+                                                                    </Box>
+                                                                )}
+                                                        </Box>
+                                                    );
+                                                })()}
                                                 <Box
                                                     sx={{
                                                         maxWidth: "65%",

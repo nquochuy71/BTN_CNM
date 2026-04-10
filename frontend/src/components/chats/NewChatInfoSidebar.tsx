@@ -58,6 +58,7 @@ import Lightbox from "yet-another-react-lightbox";
 import "yet-another-react-lightbox/styles.css";
 import LightboxZoom from "yet-another-react-lightbox/plugins/zoom";
 import LightboxDownload from "yet-another-react-lightbox/plugins/download";
+import { normalizeAvatarUrl, getAvatarFallback } from "@/utils/avatarFallback";
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || (typeof window !== "undefined" ? window.location.origin : "");
 
@@ -107,6 +108,27 @@ const GroupAvatarComposite = ({ participants, size = 80 }: {
 }) => {
   const itemSize = size / 2 - 2;
 
+  const renderParticipantAvatar = (p: ConversationParticipant, posStyle: object) => {
+    const avatarUrl = normalizeAvatarUrl(p.user.avatar);
+    const fallbackName = `${p.user.firstName || ''} ${p.user.lastName || ''}`.trim() || (p.user as any).username || 'User';
+    const fb = getAvatarFallback({ fullName: fallbackName });
+    return (
+      <Avatar
+        key={p.user._id}
+        src={avatarUrl || undefined}
+        sx={{
+          width: itemSize, height: itemSize,
+          position: 'absolute', ...posStyle,
+          border: '2px solid white', boxSizing: 'content-box',
+          bgcolor: !avatarUrl ? fb.backgroundColor : undefined,
+          fontSize: itemSize * 0.4, fontWeight: 700,
+        }}
+      >
+        {!avatarUrl ? fb.initials : null}
+      </Avatar>
+    );
+  };
+
   if (participants.length === 2) {
     const positions = [
       { top: 0, left: 0 },
@@ -114,17 +136,7 @@ const GroupAvatarComposite = ({ participants, size = 80 }: {
     ];
     return (
       <Box sx={{ position: 'relative', width: size, height: size }}>
-        {participants.map((p, idx) => (
-          <Avatar
-            key={p.user._id}
-            src={p.user.avatar}
-            sx={{
-              width: itemSize, height: itemSize,
-              position: 'absolute', ...positions[idx],
-              border: '2px solid white', boxSizing: 'content-box',
-            }}
-          />
-        ))}
+        {participants.map((p, idx) => renderParticipantAvatar(p, positions[idx]))}
       </Box>
     );
   }
@@ -137,17 +149,7 @@ const GroupAvatarComposite = ({ participants, size = 80 }: {
     ];
     return (
       <Box sx={{ position: 'relative', width: size, height: size }}>
-        {participants.map((p, idx) => (
-          <Avatar
-            key={p.user._id}
-            src={p.user.avatar}
-            sx={{
-              width: itemSize, height: itemSize,
-              position: 'absolute', ...positions[idx],
-              border: '2px solid white', boxSizing: 'content-box',
-            }}
-          />
-        ))}
+        {participants.map((p, idx) => renderParticipantAvatar(p, positions[idx]))}
       </Box>
     );
   }
@@ -161,17 +163,7 @@ const GroupAvatarComposite = ({ participants, size = 80 }: {
     ];
     return (
       <Box sx={{ position: 'relative', width: size, height: size }}>
-        {participants.map((p, idx) => (
-          <Avatar
-            key={p.user._id}
-            src={p.user.avatar}
-            sx={{
-              width: itemSize, height: itemSize,
-              position: 'absolute', ...positions[idx],
-              border: '2px solid white', boxSizing: 'content-box',
-            }}
-          />
-        ))}
+        {participants.map((p, idx) => renderParticipantAvatar(p, positions[idx]))}
       </Box>
     );
   }
@@ -186,17 +178,7 @@ const GroupAvatarComposite = ({ participants, size = 80 }: {
   const remaining = participants.length - 3;
   return (
     <Box sx={{ position: 'relative', width: size, height: size }}>
-      {participants.slice(0, 3).map((p, idx) => (
-        <Avatar
-          key={p.user._id}
-          src={p.user.avatar}
-          sx={{
-            width: itemSize, height: itemSize,
-            position: 'absolute', ...positions[idx],
-            border: '2px solid white', boxSizing: 'content-box',
-          }}
-        />
-      ))}
+      {participants.slice(0, 3).map((p, idx) => renderParticipantAvatar(p, positions[idx]))}
       <Box
         sx={{
           position: 'absolute', ...positions[3],
@@ -866,7 +848,16 @@ export default function NewChatInfoSidebar({
                 }}
               >
                 <Box sx={{ position: "relative" }}>
-                  <Avatar src={p.user.avatar} sx={{ width: 40, height: 40 }} />
+                  {(() => {
+                    const avatarUrl = normalizeAvatarUrl(p.user.avatar);
+                    const fallbackName = `${p.user.firstName || ''} ${p.user.lastName || ''}`.trim() || (p.user as any).username || 'User';
+                    const fb = getAvatarFallback({ fullName: fallbackName });
+                    return (
+                      <Avatar src={avatarUrl || undefined} sx={{ width: 40, height: 40, bgcolor: !avatarUrl ? fb.backgroundColor : undefined, fontSize: 16, fontWeight: 700 }}>
+                        {!avatarUrl ? fb.initials : null}
+                      </Avatar>
+                    );
+                  })()}
                   {isMemberCreator && (
                     <Box
                       sx={{
@@ -1041,19 +1032,26 @@ export default function NewChatInfoSidebar({
                 onChange={handleAvatarChange}
               />
             </Box>
-          ) : (
-            <Avatar
-              src={localAvatar}
-              sx={{ width: 80, height: 80, bgcolor: "#e4e6eb", mb: 2, cursor: localAvatar ? "pointer" : "default" }}
-              onClick={() => {
-                if (localAvatar) {
-                  setLbSlides([{ src: localAvatar }]);
-                  setLbIndex(0);
-                  setLbOpen(true);
-                }
-              }}
-            />
-          )}
+          ) : (() => {
+            const dmAvatarUrl = normalizeAvatarUrl(localAvatar);
+            const dmFallbackName = conversation.name || 'User';
+            const dmFb = getAvatarFallback({ fullName: dmFallbackName });
+            return (
+              <Avatar
+                src={dmAvatarUrl || undefined}
+                sx={{ width: 80, height: 80, bgcolor: !dmAvatarUrl ? dmFb.backgroundColor : "#e4e6eb", mb: 2, cursor: dmAvatarUrl ? "pointer" : "default", fontSize: 32, fontWeight: 700 }}
+                onClick={() => {
+                  if (dmAvatarUrl) {
+                    setLbSlides([{ src: dmAvatarUrl }]);
+                    setLbIndex(0);
+                    setLbOpen(true);
+                  }
+                }}
+              >
+                {!dmAvatarUrl ? dmFb.initials : null}
+              </Avatar>
+            );
+          })()}
 
           {/* Name with Edit */}
           <Box
