@@ -35,6 +35,15 @@ class AuthService {
     return response.data;
   }
 
+  async checkPhone(phone: string): Promise<{ exists: boolean }> {
+    const response = await axios.post<APIResponse<{ exists: boolean }>>(
+      "/auth/check-phone",
+      { phone },
+    );
+    const data = response.data;
+    return (data as any).data || data;
+  }
+
   async logout(sessionId?: string) {
     try {
       const response = await axios.post("/auth/logout", { sessionId });

@@ -50,6 +50,7 @@ export default function VerifySetupPage() {
     const [totpToken, setTotpToken] = useState("");
     const [totpGenerated, setTotpGenerated] = useState(false);
     const [totpLoading, setTotpLoading] = useState(false);
+    const [showTotpSecret, setShowTotpSecret] = useState(false);
 
     const [rsaExpanded, setRsaExpanded] = useState(false);
     const [rsaLoading, setRsaLoading] = useState(false);
@@ -338,18 +339,25 @@ export default function VerifySetupPage() {
                                             Quét mã QR hoặc nhập Secret Key bên dưới vào ứng dụng Authenticator
                                         </Typography>
                                         <Box sx={{ bgcolor: "#f9fafb", border: "1px solid #e5e7eb", borderRadius: "8px", p: 2 }}>
-                                            <Typography sx={{ fontSize: 12, color: "#6b7280", fontWeight: 600, mb: 1, textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                                                Secret Key
-                                            </Typography>
-                                            <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-                                                <Typography sx={{ fontSize: 14, fontFamily: "monospace", fontWeight: 600, color: "#111827", wordBreak: "break-all", flex: 1 }}>
-                                                    {totpSecret}
+                                            <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mb: showTotpSecret ? 1 : 0 }}>
+                                                <Typography sx={{ fontSize: 12, color: "#6b7280", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                                                    Secret Key
                                                 </Typography>
-                                                <IconButton size="small" onClick={() => { navigator.clipboard.writeText(totpSecret); toast.success("Đã sao chép"); }}
-                                                    sx={{ bgcolor: "#e5e7eb", "&:hover": { bgcolor: "#d1d5db" } }}>
-                                                    <CopyIcon sx={{ fontSize: 16, color: "#374151" }} />
-                                                </IconButton>
+                                                <Button size="small" onClick={() => setShowTotpSecret(!showTotpSecret)} sx={{ textTransform: "none", fontSize: 12, minWidth: 0, p: 0.5 }}>
+                                                    {showTotpSecret ? "Ẩn" : "Hiện mã"}
+                                                </Button>
                                             </Box>
+                                            <Collapse in={showTotpSecret}>
+                                                <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                                                    <Typography sx={{ fontSize: 14, fontFamily: "monospace", fontWeight: 600, color: "#111827", wordBreak: "break-all", flex: 1 }}>
+                                                        {totpSecret}
+                                                    </Typography>
+                                                    <IconButton size="small" onClick={() => { navigator.clipboard.writeText(totpSecret); toast.success("Đã sao chép"); }}
+                                                        sx={{ bgcolor: "#e5e7eb", "&:hover": { bgcolor: "#d1d5db" } }}>
+                                                        <CopyIcon sx={{ fontSize: 16, color: "#374151" }} />
+                                                    </IconButton>
+                                                </Box>
+                                            </Collapse>
                                         </Box>
                                         <TextField placeholder="Nhập mã 6 số" value={totpToken} onChange={(e) => setTotpToken(e.target.value)} fullWidth size="small" sx={inputSx}
                                             inputProps={{ maxLength: 6, style: { letterSpacing: "0.3em", textAlign: "center", fontSize: "18px", fontWeight: 600 } }} />

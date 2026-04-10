@@ -1,7 +1,7 @@
 ﻿'use client';
 
 import { useEffect, useState } from 'react';
-import { Box, Typography, IconButton, Divider, List, ListItemButton, ListItemIcon, ListItemText, useTheme } from '@mui/material';
+import { Box, Typography, IconButton, Divider, List, ListItemButton, ListItemIcon, ListItemText, useTheme, TextField, InputAdornment } from '@mui/material';
 import {
     Home as HomeIcon,
     PersonAdd as PersonAddIcon,
@@ -9,6 +9,7 @@ import {
     People as PeopleIcon,
     Cake as CakeIcon,
     Settings as SettingsIcon,
+    Search as SearchIcon,
 } from '@mui/icons-material';
 import Header from '@/components/home/Header';
 import CardFriendShowAllComponent from '@/components/friends/CardFriendShowAll';
@@ -36,16 +37,24 @@ const menuItems = [
 
 export default function FriendsPage() {
     const [tabValue, setTabValue] = useState(0);
+    const [searchInput, setSearchInput] = useState('');
+    const [searchQuery, setSearchQuery] = useState('');
     const { user } = useAuthStore();
     const theme = useTheme();
     const isDark = theme.palette.mode === 'dark';
     const queryClient = useQueryClient();
     const { socketRelationship } = useSocket();
 
-    const { data: allAccounts, isLoading: isLoadingAccounts } = useAccountsByPage(user?.id || "", { page: 1, size: 12 });
+    const { data: allAccounts, isLoading: isLoadingAccounts } = useAccountsByPage(user?.id || "", { page: 1, size: 12, search: searchQuery || undefined });
     const { data: sentRequests, isLoading: isLoadingSentRequests } = useSentRequestFriends(user?.id || "");
     const { data: listFriends, isLoading: isLoadingListFriends } = useDisplayListFriends(user?.id || "");
     const { data: receivedRequests, isLoading: isLoadingReceivedRequests } = useReceivedRequestFriends(user?.id || "");
+
+    // Reset search when switching tabs
+    useEffect(() => {
+        setSearchInput('');
+        setSearchQuery('');
+    }, [tabValue]);
 
     useEffect(() => {
         queryClient.invalidateQueries({
@@ -224,6 +233,33 @@ export default function FriendsPage() {
                                 </Link>
                             </Box>
 
+                            <TextField
+                                fullWidth
+                                size="small"
+                                placeholder="Tìm kiếm theo số điện thoại, tên, username..."
+                                value={searchInput}
+                                onChange={(e) => setSearchInput(e.target.value)}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                        setSearchQuery(searchInput.trim());
+                                    }
+                                }}
+                                InputProps={{
+                                    startAdornment: (
+                                        <InputAdornment position="start">
+                                            <SearchIcon sx={{ color: 'text.secondary' }} />
+                                        </InputAdornment>
+                                    ),
+                                }}
+                                sx={{
+                                    mb: 2,
+                                    '& .MuiOutlinedInput-root': {
+                                        borderRadius: 3,
+                                        bgcolor: isDark ? 'rgba(255,255,255,0.05)' : '#f0f2f5',
+                                    }
+                                }}
+                            />
+
                             {!isLoadingAccounts && allAccounts?.items && allAccounts.items.length > 0 ? (
                                 <Box sx={{
                                     display: 'grid',
@@ -248,6 +284,33 @@ export default function FriendsPage() {
                             <Typography variant="h6" fontWeight={600} color="text.primary" sx={{ mb: 2 }}>
                                 Những người bạn có thể biết
                             </Typography>
+
+                            <TextField
+                                fullWidth
+                                size="small"
+                                placeholder="Tìm kiếm theo số điện thoại, tên, username..."
+                                value={searchInput}
+                                onChange={(e) => setSearchInput(e.target.value)}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                        setSearchQuery(searchInput.trim());
+                                    }
+                                }}
+                                InputProps={{
+                                    startAdornment: (
+                                        <InputAdornment position="start">
+                                            <SearchIcon sx={{ color: 'text.secondary' }} />
+                                        </InputAdornment>
+                                    ),
+                                }}
+                                sx={{
+                                    mb: 2,
+                                    '& .MuiOutlinedInput-root': {
+                                        borderRadius: 3,
+                                        bgcolor: isDark ? 'rgba(255,255,255,0.05)' : '#f0f2f5',
+                                    }
+                                }}
+                            />
 
                             {!isLoadingAccounts && allAccounts?.items && allAccounts.items.length > 0 ? (
                                 <Box sx={{

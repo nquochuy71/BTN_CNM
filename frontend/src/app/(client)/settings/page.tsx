@@ -159,6 +159,7 @@ export default function SettingsPage() {
     const [mfaTotpLoading, setMfaTotpLoading] = useState(false);
     const [mfaTotpResetPhase, setMfaTotpResetPhase] = useState<"idle" | "verify" | "setup">("idle");
     const [mfaTotpResetToken, setMfaTotpResetToken] = useState("");
+    const [showMfaTotpSecret, setShowMfaTotpSecret] = useState(false);
 
     // MFA RSA state
     const [mfaRsaLoading, setMfaRsaLoading] = useState(false);
@@ -539,7 +540,7 @@ export default function SettingsPage() {
                                             {mfaStatus?.mfaEmailVerified && mfaEmailResetPhase === "idle" && (
                                                 <>
                                                     <Typography fontSize={13} color="text.secondary">Xác thực email hiện tại để thay đổi.</Typography>
-                                                    <Button variant="contained" size="small" disabled={mfaEmailLoading} onClick={handleMfaEmailResetSend} sx={{ textTransform: "none" }}>
+                                                    <Button variant="contained" disabled={mfaEmailLoading} onClick={handleMfaEmailResetSend} sx={{ textTransform: "none", py: 1.25 }}>
                                                         {mfaEmailLoading ? <CircularProgress size={18} /> : "Gửi mã xác thực đến email hiện tại"}
                                                     </Button>
                                                 </>
@@ -548,7 +549,7 @@ export default function SettingsPage() {
                                                 <>
                                                     <Typography fontSize={13} color="text.secondary">Mã OTP đã gửi đến <strong>{mfaEmailResetMasked}</strong></Typography>
                                                     <TextField size="small" fullWidth label="Nhập mã OTP" value={mfaEmailResetOtp} onChange={(e) => setMfaEmailResetOtp(e.target.value)} />
-                                                    <Button variant="contained" size="small" disabled={mfaEmailLoading || !mfaEmailResetOtp} onClick={handleMfaEmailResetVerify} sx={{ textTransform: "none" }}>
+                                                    <Button variant="contained" disabled={mfaEmailLoading || !mfaEmailResetOtp} onClick={handleMfaEmailResetVerify} sx={{ textTransform: "none", py: 1.25 }}>
                                                         {mfaEmailLoading ? <CircularProgress size={18} /> : "Xác nhận"}
                                                     </Button>
                                                 </>
@@ -559,14 +560,14 @@ export default function SettingsPage() {
                                                     {!mfaEmailOtpSent ? (
                                                         <>
                                                             <TextField size="small" fullWidth label="Email mới" value={mfaEmail} onChange={(e) => setMfaEmail(e.target.value)} />
-                                                            <Button variant="contained" size="small" disabled={mfaEmailLoading || !mfaEmail} onClick={handleMfaEmailSendOtp} sx={{ textTransform: "none" }}>
+                                                            <Button variant="contained" disabled={mfaEmailLoading || !mfaEmail} onClick={handleMfaEmailSendOtp} sx={{ textTransform: "none", py: 1.25 }}>
                                                                 {mfaEmailLoading ? <CircularProgress size={18} /> : "Gửi mã OTP"}
                                                             </Button>
                                                         </>
                                                     ) : (
                                                         <>
                                                             <TextField size="small" fullWidth label="Nhập mã OTP" value={mfaEmailOtp} onChange={(e) => setMfaEmailOtp(e.target.value)} />
-                                                            <Button variant="contained" size="small" disabled={mfaEmailLoading || !mfaEmailOtp} onClick={handleMfaEmailVerify} sx={{ textTransform: "none" }}>
+                                                            <Button variant="contained" disabled={mfaEmailLoading || !mfaEmailOtp} onClick={handleMfaEmailVerify} sx={{ textTransform: "none", py: 1.25 }}>
                                                                 {mfaEmailLoading ? <CircularProgress size={18} /> : "Xác nhận"}
                                                             </Button>
                                                         </>
@@ -614,7 +615,7 @@ export default function SettingsPage() {
                                                 <>
                                                     <Typography fontSize={13} color="text.secondary">Nhập mã 6 số từ Authenticator hiện tại để thay đổi.</Typography>
                                                     <TextField size="small" fullWidth label="Mã 6 số hiện tại" value={mfaTotpResetToken} onChange={(e) => setMfaTotpResetToken(e.target.value)} />
-                                                    <Button variant="contained" size="small" disabled={mfaTotpLoading || !mfaTotpResetToken} onClick={handleMfaTotpResetVerify} sx={{ textTransform: "none" }}>
+                                                    <Button variant="contained" disabled={mfaTotpLoading || !mfaTotpResetToken} onClick={handleMfaTotpResetVerify} sx={{ textTransform: "none", py: 1.25 }}>
                                                         {mfaTotpLoading ? <CircularProgress size={18} /> : "Xác nhận & tạo mã mới"}
                                                     </Button>
                                                 </>
@@ -623,7 +624,7 @@ export default function SettingsPage() {
                                             {(!mfaStatus?.mfaTotpEnabled || mfaTotpResetPhase === "setup") && (
                                                 <>
                                                     {!mfaTotpGenerated ? (
-                                                        <Button variant="contained" size="small" disabled={mfaTotpLoading} onClick={handleMfaTotpGenerate} sx={{ textTransform: "none" }}>
+                                                        <Button variant="contained" disabled={mfaTotpLoading} onClick={handleMfaTotpGenerate} sx={{ textTransform: "none", py: 1.25 }}>
                                                             {mfaTotpLoading ? <CircularProgress size={18} /> : "Tạo mã bí mật"}
                                                         </Button>
                                                     ) : (
@@ -639,11 +640,18 @@ export default function SettingsPage() {
                                                                 Quét mã QR hoặc nhập mã bí mật bên dưới vào ứng dụng Authenticator
                                                             </Typography>
                                                             <Box sx={{ bgcolor: "grey.100", borderRadius: 1, p: 1.5 }}>
-                                                                <Typography fontSize={12} color="text.secondary" mb={0.5}>Secret Key:</Typography>
-                                                                <Typography fontSize={14} fontFamily="monospace" fontWeight={600} sx={{ wordBreak: "break-all" }}>{mfaTotpSecret}</Typography>
+                                                                <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mb: showMfaTotpSecret ? 0.5 : 0 }}>
+                                                                    <Typography fontSize={12} color="text.secondary">Secret Key:</Typography>
+                                                                    <Button size="small" onClick={() => setShowMfaTotpSecret(!showMfaTotpSecret)} sx={{ textTransform: "none", fontSize: 12, minWidth: 0, p: 0.5 }}>
+                                                                        {showMfaTotpSecret ? "Ẩn" : "Hiện mã"}
+                                                                    </Button>
+                                                                </Box>
+                                                                <Collapse in={showMfaTotpSecret}>
+                                                                    <Typography fontSize={14} fontFamily="monospace" fontWeight={600} sx={{ wordBreak: "break-all" }}>{mfaTotpSecret}</Typography>
+                                                                </Collapse>
                                                             </Box>
                                                             <TextField size="small" fullWidth label="Nhập mã 6 số từ Authenticator" value={mfaTotpToken} onChange={(e) => setMfaTotpToken(e.target.value)} />
-                                                            <Button variant="contained" size="small" disabled={mfaTotpLoading || !mfaTotpToken} onClick={handleMfaTotpVerify} sx={{ textTransform: "none" }}>
+                                                            <Button variant="contained" disabled={mfaTotpLoading || !mfaTotpToken} onClick={handleMfaTotpVerify} sx={{ textTransform: "none", py: 1.25 }}>
                                                                 {mfaTotpLoading ? <CircularProgress size={18} /> : "Xác nhận"}
                                                             </Button>
                                                         </>
@@ -691,7 +699,7 @@ export default function SettingsPage() {
                                                     ? "Tạo cặp khóa RSA mới. Khóa cũ sẽ bị thay thế — file .pem mới sẽ được tải về."
                                                     : "Hệ thống sẽ tạo cặp khóa RSA 2048-bit. File .pem sẽ tự động tải về — hãy giữ an toàn."}
                                             </Typography>
-                                            <Button variant="contained" size="small" disabled={mfaRsaLoading} onClick={handleMfaRsaGenerate} sx={{ textTransform: "none" }}>
+                                            <Button variant="contained" disabled={mfaRsaLoading} onClick={handleMfaRsaGenerate} sx={{ textTransform: "none", py: 1.25 }}>
                                                 {mfaRsaLoading ? <CircularProgress size={18} /> : mfaStatus?.mfaRsaEnabled ? "Tạo & tải khóa RSA mới" : "Tạo & tải khóa RSA"}
                                             </Button>
                                         </Box>

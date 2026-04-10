@@ -164,6 +164,14 @@ export class AuthService {
     return this.login(account, response);
   }
 
+  async checkPhoneExists(phone: string) {
+    if (!phone) {
+      return { exists: false };
+    }
+    const account = await this.accountService.findByPhone(phone);
+    return { exists: !!account };
+  }
+
   async signup(
     signupData: {
       firstName: string;

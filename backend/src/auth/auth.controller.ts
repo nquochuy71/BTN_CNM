@@ -32,6 +32,12 @@ export class AuthController {
     return this.authService.signup(signupData, response);
   }
 
+  @Public()
+  @Post('/check-phone')
+  async checkPhone(@Body() body: { phone: string }) {
+    return this.authService.checkPhoneExists(body.phone);
+  }
+
   // ==================== MFA VERIFICATION SETUP ====================
 
   @Get('/mfa/status')

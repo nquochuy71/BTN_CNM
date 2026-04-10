@@ -1,5 +1,5 @@
 "use client";
-import React, { useState } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   Box,
   Typography,
@@ -21,6 +21,8 @@ import { useRouter } from "next/navigation";
 import { CLIENT_PATH } from "@/constants/paths";
 import Link from "next/link";
 
+const PHONE_REGEX = /^(0[3|5|7|8|9])+([0-9]{8})$/;
+
 export default function RegisterPage() {
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
@@ -30,7 +32,38 @@ export default function RegisterPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [phoneError, setPhoneError] = useState("");
+  const [phoneChecking, setPhoneChecking] = useState(false);
+  const phoneDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { setUser, setAccessToken, setSessionId } = useAuthStore();
+
+  const router = useRouter();
+
+  // Real-time phone validation
+  useEffect(() => {
+    if (phoneDebounceRef.current) clearTimeout(phoneDebounceRef.current);
+    if (!phone) { setPhoneError(""); return; }
+    if (!PHONE_REGEX.test(phone)) {
+      setPhoneError(phone.length >= 10 ? "Số điện thoại không hợp lệ" : "");
+      return;
+    }
+    setPhoneChecking(true);
+    phoneDebounceRef.current = setTimeout(async () => {
+      try {
+        const result = await authService.checkPhone(phone);
+        if (result.exists) {
+          setPhoneError("Số điện thoại này đã tồn tại trong hệ thống");
+        } else {
+          setPhoneError("");
+        }
+      } catch {
+        setPhoneError("");
+      } finally {
+        setPhoneChecking(false);
+      }
+    }, 500);
+    return () => { if (phoneDebounceRef.current) clearTimeout(phoneDebounceRef.current); };
+  }, [phone]);
 
   const router = useRouter();
 
@@ -39,8 +72,11 @@ export default function RegisterPage() {
     if (!firstName || !lastName || !phone || !password || !confirmPassword) {
       toast.error("Vui lòng nhập đầy đủ thông tin"); return;
     }
-    if (!/^(0[3|5|7|8|9])+([0-9]{8})$/.test(phone)) {
+    if (!PHONE_REGEX.test(phone)) {
       toast.error("Số điện thoại không hợp lệ"); return;
+    }
+    if (phoneError) {
+      toast.error(phoneError); return;
     }
     if (password.length < 6) {
       toast.error("Mật khẩu tối thiểu 6 ký tự"); return;
@@ -82,7 +118,7 @@ export default function RegisterPage() {
     }
   };
 
-  const isFormValid = firstName && lastName && phone && password && confirmPassword;
+  const isFormValid = firstName && lastName && phone && password && confirmPassword && !phoneError && !phoneChecking;
 
   /* ─── clean inputs ─── */
   const inputSx = {
@@ -123,7 +159,22 @@ export default function RegisterPage() {
                 <TextField placeholder="Họ" value={firstName} onChange={(e) => setFirstName(e.target.value)} fullWidth variant="outlined" size="small" disabled={loading} sx={inputSx} />
                 <TextField placeholder="Tên" value={lastName} onChange={(e) => setLastName(e.target.value)} fullWidth variant="outlined" size="small" disabled={loading} sx={inputSx} />
               </Stack>
-              <TextField placeholder="Số điện thoại" value={phone} onChange={(e) => setPhone(e.target.value)} fullWidth variant="outlined" size="small" disabled={loading} sx={inputSx} />
+              <TextField
+                placeholder="Số điện thoại"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                fullWidth variant="outlined" size="small" disabled={loading}
+                error={!!phoneError}
+                helperText={phoneChecking ? "Đang kiểm tra..." : phoneError || ""}
+                InputProps={{
+                  endAdornment: phoneChecking ? (
+                    <InputAdornment position="end">
+                      <CircularProgress size={16} />
+                    </InputAdornment>
+                  ) : undefined,
+                }}
+                sx={inputSx}
+              />
               <TextField
                 type={showPassword ? "text" : "password"}
                 placeholder="Mật khẩu (tối thiểu 6 ký tự)"

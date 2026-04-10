@@ -27,7 +27,10 @@ export class AccountService {
   async create(createAccountDto: CreateAccountDto) {
     // Check unique phone
     if (createAccountDto.phone) {
-      const phoneExist = await this.accountModel.findOne({ phone: createAccountDto.phone });
+      const phoneExist = await this.accountModel
+        .findOne({ phone: createAccountDto.phone })
+        .select('_id')
+        .lean();
       if (phoneExist) {
         throw new BadRequestException('Số điện thoại này đã được sử dụng');
       }
@@ -38,12 +41,12 @@ export class AccountService {
       const slug = this.generateUsernameSlug(createAccountDto.firstName, createAccountDto.lastName);
       // Ensure unique by appending random digits if needed
       let username = slug;
-      let exists = await this.accountModel.findOne({ username });
+      let exists = await this.accountModel.findOne({ username }).select('_id').lean();
       let counter = 1;
       while (exists) {
         username = slug + counter;
         counter++;
-        exists = await this.accountModel.findOne({ username });
+        exists = await this.accountModel.findOne({ username }).select('_id').lean();
       }
       createAccountDto.username = username;
     }
@@ -191,25 +194,29 @@ export class AccountService {
   async findOne(id: string) {
     return await this.accountModel
       .findById(id)
-      .select('-password -accessToken -resetPasswordToken -resetPasswordExpires');
+      .select('-password -accessToken -resetPasswordToken -resetPasswordExpires')
+      .lean();
   }
 
   async findByUsername(username: string) {
     return await this.accountModel
       .findOne({ username: username })
-      .select('-accessToken -resetPasswordToken -resetPasswordExpires');
+      .select('-accessToken -resetPasswordToken -resetPasswordExpires')
+      .lean();
   }
 
   async findByPhone(phone: string) {
     return await this.accountModel
       .findOne({ phone: phone })
-      .select('-accessToken -resetPasswordToken -resetPasswordExpires');
+      .select('-accessToken -resetPasswordToken -resetPasswordExpires')
+      .lean();
   }
 
   async findByEmail(email: string) {
     return await this.accountModel
       .findOne({ email: email })
-      .select('-accessToken -resetPasswordToken -resetPasswordExpires');
+      .select('-accessToken -resetPasswordToken -resetPasswordExpires')
+      .lean();
   }
 
   async updatePasswordByUserId(userId: string, newPassword: string) {
