@@ -68,6 +68,7 @@ export default function ChatInfoScreen() {
 
   const [isNicknameModalVisible, setNicknameModalVisible] = useState(false);
   const [nicknameInput, setNicknameInput] = useState('');
+  const [nicknameTargetId, setNicknameTargetId] = useState<string | null>(null);
   const [isQuickReactionModalVisible, setQuickReactionModalVisible] = useState(false);
   const [isThemeModalVisible, setThemeModalVisible] = useState(false);
   const [isUpdatingQuickReaction, setUpdatingQuickReaction] = useState(false);
@@ -102,6 +103,14 @@ export default function ChatInfoScreen() {
   const [createGroupSearch, setCreateGroupSearch] = useState('');
   const [createGroupLoading, setCreateGroupLoading] = useState(false);
   const [createGroupSubmitting, setCreateGroupSubmitting] = useState(false);
+
+  // Share group link to conversations modal
+  const [isShareLinkModalVisible, setShareLinkModalVisible] = useState(false);
+  const [shareLinkConversations, setShareLinkConversations] = useState<any[]>([]);
+  const [shareLinkSelected, setShareLinkSelected] = useState<string[]>([]);
+  const [shareLinkSearch, setShareLinkSearch] = useState('');
+  const [shareLinkLoading, setShareLinkLoading] = useState(false);
+  const [shareLinkSending, setShareLinkSending] = useState(false);
 
   const MEDIA_THUMB_SIZE = Math.floor((Dimensions.get('window').width - 64) / 4);
 
@@ -368,7 +377,8 @@ export default function ChatInfoScreen() {
   const groupAvatar = conversation?.avatar || routeAvatar || '';
   const defaultAvatar = isGroupConversation
     ? groupAvatar
-    : (routeAvatar || otherParticipant?.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(otherParticipant?.firstName || name || 'U')}&background=random&size=128`);
+    : (routeAvatar || otherParticipant?.avatar || null);
+  const profileInitial = (defaultName || 'U').charAt(0).toUpperCase();
 
   useEffect(() => {
     if (!isGroupConversation || !defaultAvatar) {
@@ -399,14 +409,15 @@ export default function ChatInfoScreen() {
   }, [isGroupConversation, defaultAvatar, routeAvatar]);
 
   const handleChangeNickname = () => {
-    if (!targetUserId) {
+    const theTargetId = nicknameTargetId || targetUserId;
+    if (!theTargetId) {
       appAlert('Lỗi', 'Không tìm thấy thông tin người dùng.');
       return;
     }
     setIsLoading(true);
     chatSocket.changeNickname({
       conversationId,
-      targetUserId,
+      targetUserId: theTargetId,
       nickname: nicknameInput.trim(),
     }, (res: any) => {
       setIsLoading(false);
@@ -646,6 +657,57 @@ export default function ChatInfoScreen() {
     }
   };
 
+  const openShareLinkModal = async () => {
+    setShareLinkSelected([]);
+    setShareLinkSearch('');
+    setShareLinkModalVisible(true);
+    setShareLinkLoading(true);
+    try {
+      const res = await conversationService.getMyConversations();
+      const convs = (res?.data || res || []).filter((c: any) => c._id !== conversationId);
+      setShareLinkConversations(convs);
+    } catch {
+      setShareLinkConversations([]);
+    } finally {
+      setShareLinkLoading(false);
+    }
+  };
+
+  const handleShareLinkToConversations = async () => {
+    if (shareLinkSelected.length === 0) return;
+    setShareLinkSending(true);
+    const content = `${defaultName}\nBấm vào đây để tham gia nhóm\n${groupLink}`;
+    let sent = 0;
+    for (const convId of shareLinkSelected) {
+      try {
+        await new Promise<void>((resolve, reject) => {
+          chatSocket.sendMessage({
+            conversationId: convId,
+            senderId: user?._id || '',
+            content,
+            type: 'SHARE_GROUP',
+          }, (res: any) => {
+            if (res && res.success === false) reject(new Error(res.error));
+            else resolve();
+          });
+        });
+        sent++;
+      } catch {
+        // skip failed
+      }
+    }
+    setShareLinkSending(false);
+    setShareLinkModalVisible(false);
+    if (sent > 0) appAlert('Thành công', `Đã chia sẻ đến ${sent} cuộc trò chuyện`);
+  };
+
+  const getConversationDisplayName = (conv: any) => {
+    if (conv.isGroup || conv.type === 'GROUP') return conv.name || conv.nickname || 'Nhóm chat';
+    const other = conv.participants?.find((p: any) => String(p?.user?._id || p?.user || '') !== user?._id);
+    if (other?.user) return `${other.user.firstName || ''} ${other.user.lastName || ''}`.trim() || 'Chat';
+    return conv.nickname || 'Chat';
+  };
+
   // Colors
   const bgColor = isDark ? '#000' : '#f4f5f7';
   const sectionBg = isDark ? '#1a1a1a' : '#fff';
@@ -747,7 +809,15 @@ export default function ChatInfoScreen() {
         {/* Profile Section */}
         <View style={[styles.profileSection, { backgroundColor: sectionBg }]}>
           <View style={styles.profileAvatarWrapper}>
-            {isGroupConversation ? renderGroupProfileAvatar() : <Image source={{ uri: defaultAvatar }} style={styles.profileImage} />}
+            {isGroupConversation ? renderGroupProfileAvatar() : (
+              defaultAvatar ? (
+                <Image source={{ uri: defaultAvatar }} style={styles.profileImage} />
+              ) : (
+                <View style={[styles.profileImage, styles.profileImageInitials]}>
+                  <Text style={styles.profileImageInitialsText}>{profileInitial}</Text>
+                </View>
+              )
+            )}
           </View>
 
           <View style={styles.profileNameRow}>
@@ -841,8 +911,9 @@ export default function ChatInfoScreen() {
 
             <View style={styles.sectionSpacing} />
             <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
-              {renderOption('pencil-outline', 'Đổi tên gợi nhớ', () => {
-                setNicknameInput(activeNickname || '');
+              {renderOption('pencil-outline', 'Đổi biệt danh', () => {
+                setNicknameTargetId(null);
+                setNicknameInput('');
                 setNicknameModalVisible(true);
               })}
               {renderOption('color-palette-outline', 'Đổi chủ đề', openThemePicker)}
@@ -1047,6 +1118,10 @@ export default function ChatInfoScreen() {
                   <Ionicons name="share-outline" size={18} color={textColor} />
                   <Text style={[styles.inviteLinkBtnText, { color: textColor }]}>Chia sẻ</Text>
                 </TouchableOpacity>
+                <TouchableOpacity style={[styles.inviteLinkBtn, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]} onPress={openShareLinkModal}>
+                  <Ionicons name="chatbubbles-outline" size={18} color={textColor} />
+                  <Text style={[styles.inviteLinkBtnText, { color: textColor }]}>Gửi tin</Text>
+                </TouchableOpacity>
               </View>
             </View>
 
@@ -1166,22 +1241,57 @@ export default function ChatInfoScreen() {
       <Modal visible={isNicknameModalVisible} transparent animationType="fade">
         <View style={styles.modalOverlay}>
           <View style={[styles.modalContent, { backgroundColor: sectionBg }]}>
-            <Text style={[styles.modalTitle, { color: textColor }]}>Đổi tên gợi nhớ</Text>
-            <Text style={[styles.modalSubtitle, { color: subTextColor }]}>Bạn chỉ có thể đổi tên gợi nhớ người này ở phía bạn. (Tên gợi nhớ cũng là biệt danh của họ đối chiếu trên thiết bị của bạn)</Text>
-            <TextInput
-              style={[styles.modalInput, { backgroundColor: isDark ? '#333' : '#f0f0f0', color: textColor }]}
-              value={nicknameInput}
-              onChangeText={setNicknameInput}
-              placeholder="Nhập tên gợi nhớ/biệt danh"
-              placeholderTextColor={subTextColor}
-              autoFocus
-            />
+            <Text style={[styles.modalTitle, { color: textColor }]}>Đổi biệt danh</Text>
+
+            {/* Target selector */}
+            <View style={{ marginBottom: 12 }}>
+              <TouchableOpacity
+                style={[styles.nicknameTargetRow, {
+                  backgroundColor: nicknameTargetId === targetUserId ? '#e5efff' : (isDark ? '#333' : '#f5f5f5'),
+                  borderColor: nicknameTargetId === targetUserId ? '#1d4ed8' : 'transparent',
+                }]}
+                onPress={() => {
+                  setNicknameTargetId(targetUserId);
+                  setNicknameInput(activeNickname || '');
+                }}
+              >
+                <Ionicons name={nicknameTargetId === targetUserId ? 'radio-button-on' : 'radio-button-off'} size={20} color={nicknameTargetId === targetUserId ? '#1d4ed8' : subTextColor} />
+                <Text style={[{ marginLeft: 8, fontSize: 14 }, { color: textColor }]}>
+                  {otherParticipant ? `${otherParticipant.firstName || ''} ${otherParticipant.lastName || ''}`.trim() : name || 'Đối phương'}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.nicknameTargetRow, {
+                  backgroundColor: nicknameTargetId === user?._id ? '#e5efff' : (isDark ? '#333' : '#f5f5f5'),
+                  borderColor: nicknameTargetId === user?._id ? '#1d4ed8' : 'transparent',
+                  marginTop: 6,
+                }]}
+                onPress={() => {
+                  setNicknameTargetId(user?._id || null);
+                  setNicknameInput('');
+                }}
+              >
+                <Ionicons name={nicknameTargetId === user?._id ? 'radio-button-on' : 'radio-button-off'} size={20} color={nicknameTargetId === user?._id ? '#1d4ed8' : subTextColor} />
+                <Text style={[{ marginLeft: 8, fontSize: 14 }, { color: textColor }]}>Chính mình</Text>
+              </TouchableOpacity>
+            </View>
+
+            {nicknameTargetId && (
+              <TextInput
+                style={[styles.modalInput, { backgroundColor: isDark ? '#333' : '#f0f0f0', color: textColor }]}
+                value={nicknameInput}
+                onChangeText={setNicknameInput}
+                placeholder="Nhập biệt danh"
+                placeholderTextColor={subTextColor}
+                autoFocus
+              />
+            )}
             <View style={styles.modalButtons}>
               <TouchableOpacity style={styles.modalButton} onPress={() => setNicknameModalVisible(false)} disabled={isLoading}>
                 <Text style={styles.modalButtonCancel}>Hủy</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.modalButton} onPress={handleChangeNickname} disabled={isLoading}>
-                {isLoading ? <ActivityIndicator size="small" color="#0084ff" /> : <Text style={styles.modalButtonSave}>Lưu</Text>}
+              <TouchableOpacity style={styles.modalButton} onPress={handleChangeNickname} disabled={isLoading || !nicknameTargetId}>
+                {isLoading ? <ActivityIndicator size="small" color="#0084ff" /> : <Text style={[styles.modalButtonSave, !nicknameTargetId && { opacity: 0.4 }]}>Lưu</Text>}
               </TouchableOpacity>
             </View>
           </View>
@@ -1313,6 +1423,99 @@ export default function ChatInfoScreen() {
         </View>
       </Modal>
 
+      {/* Share Link to Conversations Modal */}
+      <Modal visible={isShareLinkModalVisible} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.createGroupModal, { backgroundColor: sectionBg }]}>
+            <Text style={[styles.modalTitle, { color: textColor }]}>Chia sẻ link nhóm</Text>
+            <Text style={[styles.modalSubtitle, { color: subTextColor }]}>
+              Chọn cuộc trò chuyện để gửi link mời vào nhóm
+            </Text>
+
+            <TextInput
+              style={[styles.modalInput, { backgroundColor: isDark ? '#333' : '#f0f0f0', color: textColor, marginBottom: 8 }]}
+              placeholder="Tìm kiếm..."
+              placeholderTextColor={subTextColor}
+              value={shareLinkSearch}
+              onChangeText={setShareLinkSearch}
+            />
+
+            {shareLinkSelected.length > 0 && (
+              <Text style={[{ fontSize: 12, color: subTextColor, marginBottom: 8 }]}>
+                Đã chọn: {shareLinkSelected.length} cuộc trò chuyện
+              </Text>
+            )}
+
+            {shareLinkLoading ? (
+              <ActivityIndicator size="small" color="#0084ff" style={{ marginVertical: 20 }} />
+            ) : (
+              <FlatList
+                data={shareLinkConversations.filter((c: any) => {
+                  const q = shareLinkSearch.trim().toLowerCase();
+                  if (!q) return true;
+                  const cName = getConversationDisplayName(c).toLowerCase();
+                  return cName.includes(q);
+                })}
+                keyExtractor={(item: any) => item._id}
+                style={{ maxHeight: 300 }}
+                renderItem={({ item: conv }: any) => {
+                  const isSelected = shareLinkSelected.includes(conv._id);
+                  const cName = getConversationDisplayName(conv);
+                  const cAvatar = conv.avatar || conv.participants?.find((p: any) => String(p?.user?._id || '') !== user?._id)?.user?.avatar;
+                  return (
+                    <TouchableOpacity
+                      style={[styles.friendPickerRow, { borderBottomColor: separatorColor }]}
+                      onPress={() => {
+                        setShareLinkSelected((prev: string[]) =>
+                          isSelected ? prev.filter((id: string) => id !== conv._id) : [...prev, conv._id]
+                        );
+                      }}
+                      activeOpacity={0.7}
+                    >
+                      {cAvatar ? (
+                        <Image source={{ uri: cAvatar }} style={styles.friendPickerAvatar} />
+                      ) : (
+                        <View style={[styles.friendPickerAvatar, { backgroundColor: '#e5efff', alignItems: 'center', justifyContent: 'center' }]}>
+                          <Text style={{ fontSize: 16, fontWeight: '700', color: '#1d4ed8' }}>{(cName || 'C').charAt(0).toUpperCase()}</Text>
+                        </View>
+                      )}
+                      <Text style={[styles.friendPickerName, { color: textColor }]}>{cName}</Text>
+                      <Ionicons
+                        name={isSelected ? 'checkmark-circle' : 'ellipse-outline'}
+                        size={24}
+                        color={isSelected ? '#0084ff' : subTextColor}
+                      />
+                    </TouchableOpacity>
+                  );
+                }}
+                ListEmptyComponent={
+                  <Text style={[{ textAlign: 'center', color: subTextColor, marginVertical: 20, fontSize: 13 }]}>
+                    Không có cuộc trò chuyện nào
+                  </Text>
+                }
+              />
+            )}
+
+            <View style={styles.modalButtons}>
+              <TouchableOpacity style={styles.modalButton} onPress={() => setShareLinkModalVisible(false)} disabled={shareLinkSending}>
+                <Text style={styles.modalButtonCancel}>Hủy</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.modalButton}
+                onPress={handleShareLinkToConversations}
+                disabled={shareLinkSending || shareLinkSelected.length === 0}
+              >
+                {shareLinkSending ? <ActivityIndicator size="small" color="#0084ff" /> : (
+                  <Text style={[styles.modalButtonSave, shareLinkSelected.length === 0 && { opacity: 0.4 }]}>
+                    Gửi ({shareLinkSelected.length})
+                  </Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
     </SafeAreaView>
   );
 }
@@ -1355,6 +1558,16 @@ const styles = StyleSheet.create({
     width: 90,
     height: 90,
     borderRadius: 45,
+  },
+  profileImageInitials: {
+    backgroundColor: '#e5efff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  profileImageInitialsText: {
+    fontSize: 36,
+    fontWeight: '700',
+    color: '#1d4ed8',
   },
   groupAvatarFallbackLarge: {
     width: 90,
@@ -1671,6 +1884,14 @@ const styles = StyleSheet.create({
     color: '#0084ff',
     fontSize: 16,
     fontWeight: '600',
+  },
+  nicknameTargetRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    borderWidth: 1.5,
   },
   inviteLinkActions: {
     flexDirection: 'row',

@@ -110,7 +110,7 @@ const GroupAvatarComposite = ({ participants, size = 80 }: {
 
   const renderParticipantAvatar = (p: ConversationParticipant, posStyle: object) => {
     const avatarUrl = normalizeAvatarUrl(p.user.avatar);
-    const fallbackName = `${p.user.firstName || ''} ${p.user.lastName || ''}`.trim() || (p.user as any).username || 'User';
+    const fallbackName = `${p.user.firstName || ''} ${p.user.lastName || ''}`.trim() || p.user.username || 'User';
     const fb = getAvatarFallback({ fullName: fallbackName });
     return (
       <Avatar
@@ -297,6 +297,30 @@ export default function NewChatInfoSidebar({
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [localJoinRequests, setLocalJoinRequests] = useState(conversation.joinRequests || []);
 
+  // Nickname (biệt danh) for DM
+  const [nicknameDialogOpen, setNicknameDialogOpen] = useState(false);
+  const [nicknameTargetId, setNicknameTargetId] = useState<string | null>(null);
+  const [nicknameInput, setNicknameInput] = useState("");
+
+  const isGroup = conversation.type === "GROUP";
+
+  const otherParticipant = useMemo(() => {
+    if (isGroup) return null;
+    return conversation.participants?.find(p => p.user._id !== userId)?.user || null;
+  }, [conversation.participants, userId, isGroup]);
+
+  const handleSaveNicknameDM = () => {
+    if (!socketChat || !nicknameTargetId) return;
+    socketChat.emit("conversation:changeNickname", {
+      conversationId: conversation._id,
+      targetUserId: nicknameTargetId,
+      nickname: nicknameInput.trim(),
+    });
+    setNicknameDialogOpen(false);
+    setNicknameTargetId(null);
+    setNicknameInput("");
+  };
+
   // Sync join requests from prop
   useEffect(() => {
     setLocalJoinRequests(conversation.joinRequests || []);
@@ -389,7 +413,6 @@ export default function NewChatInfoSidebar({
   const [memberMenuAnchor, setMemberMenuAnchor] = useState<HTMLElement | null>(null);
   const [selectedMember, setSelectedMember] = useState<ConversationParticipant | null>(null);
 
-  const isGroup = conversation.type === "GROUP";
   const isAlone = conversation.type === 'ALONE';
   const isCreator = conversation.creator === userId;
   // Check if current user is admin (deputy)
@@ -850,7 +873,7 @@ export default function NewChatInfoSidebar({
                 <Box sx={{ position: "relative" }}>
                   {(() => {
                     const avatarUrl = normalizeAvatarUrl(p.user.avatar);
-                    const fallbackName = `${p.user.firstName || ''} ${p.user.lastName || ''}`.trim() || (p.user as any).username || 'User';
+                    const fallbackName = `${p.user.firstName || ''} ${p.user.lastName || ''}`.trim() || p.user.username || 'User';
                     const fb = getAvatarFallback({ fullName: fallbackName });
                     return (
                       <Avatar src={avatarUrl || undefined} sx={{ width: 40, height: 40, bgcolor: !avatarUrl ? fb.backgroundColor : undefined, fontSize: 16, fontWeight: 700 }}>
@@ -1034,7 +1057,7 @@ export default function NewChatInfoSidebar({
             </Box>
           ) : (() => {
             const dmAvatarUrl = normalizeAvatarUrl(localAvatar);
-            const dmFallbackName = conversation.name || 'User';
+            const dmFallbackName = conversation.nickname || 'User';
             const dmFb = getAvatarFallback({ fullName: dmFallbackName });
             return (
               <Avatar
@@ -1325,6 +1348,28 @@ export default function NewChatInfoSidebar({
                   </IconButton>
                   <Typography fontSize={11} color="#65676b" textAlign="center">
                     Tạo nhóm trò chuyện
+                  </Typography>
+                </Box>
+                <Box
+                  sx={{
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "center",
+                    gap: 0.5,
+                  }}
+                >
+                  <IconButton
+                    onClick={() => {
+                      setNicknameTargetId(null);
+                      setNicknameInput("");
+                      setNicknameDialogOpen(true);
+                    }}
+                    sx={{ width: 36, height: 36, color: "#65676b" }}
+                  >
+                    <EditIcon sx={{ fontSize: 20 }} />
+                  </IconButton>
+                  <Typography fontSize={11} color="#65676b" textAlign="center">
+                    Đổi biệt danh
                   </Typography>
                 </Box>
               </>
@@ -2253,6 +2298,72 @@ export default function NewChatInfoSidebar({
         on={{ view: ({ index }) => setLbIndex(index) }}
         styles={{ container: { backgroundColor: "rgba(0,0,0,0.92)" } }}
       />
+
+      {/* Nickname (biệt danh) Dialog for DM */}
+      <Dialog
+        open={nicknameDialogOpen}
+        onClose={() => setNicknameDialogOpen(false)}
+        maxWidth={false}
+        PaperProps={{ sx: { width: 380, borderRadius: 2, p: 2.5 } }}
+      >
+        <Typography fontSize={16} fontWeight={600} mb={2}>
+          Đổi biệt danh
+        </Typography>
+        {/* Target selection */}
+        {[
+          { id: otherParticipant?._id || "", label: otherParticipant ? `${otherParticipant.firstName || ""} ${otherParticipant.lastName || ""}`.trim() || otherParticipant.username || "Đối phương" : "Đối phương" },
+          { id: userId, label: "Chính mình" },
+        ].map((opt) => (
+          <Box
+            key={opt.id}
+            onClick={() => {
+              setNicknameTargetId(opt.id);
+              setNicknameInput("");
+            }}
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              gap: 1,
+              px: 1.5,
+              py: 1,
+              mb: 0.5,
+              borderRadius: 1.5,
+              cursor: "pointer",
+              border: nicknameTargetId === opt.id ? "1.5px solid #1d4ed8" : "1.5px solid transparent",
+              bgcolor: nicknameTargetId === opt.id ? "#e5efff" : "#f5f5f5",
+              "&:hover": { bgcolor: nicknameTargetId === opt.id ? "#e5efff" : "#eee" },
+            }}
+          >
+            <Box sx={{ width: 18, height: 18, borderRadius: "50%", border: nicknameTargetId === opt.id ? "5px solid #1d4ed8" : "2px solid #999" }} />
+            <Typography fontSize={14}>{opt.label}</Typography>
+          </Box>
+        ))}
+        {nicknameTargetId && (
+          <TextField
+            fullWidth
+            size="small"
+            placeholder="Nhập biệt danh"
+            value={nicknameInput}
+            onChange={(e) => setNicknameInput(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") handleSaveNicknameDM(); }}
+            sx={{ mt: 1.5 }}
+            autoFocus
+          />
+        )}
+        <Box sx={{ display: "flex", justifyContent: "flex-end", gap: 1, mt: 2 }}>
+          <Button onClick={() => setNicknameDialogOpen(false)} sx={{ color: "#65676b" }}>
+            Hủy
+          </Button>
+          <Button
+            variant="contained"
+            disabled={!nicknameTargetId}
+            onClick={handleSaveNicknameDM}
+            sx={{ bgcolor: "#0084ff", "&:hover": { bgcolor: "#006fd6" } }}
+          >
+            Lưu
+          </Button>
+        </Box>
+      </Dialog>
     </Box>
   );
 }

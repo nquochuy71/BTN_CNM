@@ -1450,7 +1450,7 @@ export default function ChatDetailScreen() {
     };
 
     // Resolve sender avatar for received messages
-    const getSenderAvatar = () => {
+    const getSenderAvatar = (): string | null => {
       if (isMe) return '';
       // Check item.sender first (populated by backend)
       if (item.sender?.avatar) return item.sender.avatar;
@@ -1458,9 +1458,15 @@ export default function ChatDetailScreen() {
       const senderId = resolveSenderId(item.senderId);
       const participant = conversation?.participants?.find((p: any) => String(p?.user?._id || '') === senderId);
       if (participant?.user?.avatar) return participant.user.avatar;
-      // Fallback with initials via ui-avatars
+      // No avatar - return null to render initials
+      return null;
+    };
+
+    const getSenderInitial = () => {
+      const senderId = resolveSenderId(item.senderId);
+      const participant = conversation?.participants?.find((p: any) => String(p?.user?._id || '') === senderId);
       const firstName = participant?.user?.firstName || item.sender?.firstName || '';
-      return `https://ui-avatars.com/api/?name=${encodeURIComponent(firstName || 'U')}&background=random&size=64`;
+      return (firstName || 'U').charAt(0).toUpperCase();
     };
 
     const getSenderName = () => {
@@ -1482,10 +1488,16 @@ export default function ChatDetailScreen() {
       ]}>
         {/* Avatar for received messages */}
         {!isMe && (
-          <Image
-            source={{ uri: senderAvatar }}
-            style={styles.messageAvatar}
-          />
+          senderAvatar ? (
+            <Image
+              source={{ uri: senderAvatar }}
+              style={styles.messageAvatar}
+            />
+          ) : (
+            <View style={[styles.messageAvatar, styles.messageAvatarInitials]}>
+              <Text style={styles.messageAvatarInitialsText}>{getSenderInitial()}</Text>
+            </View>
+          )
         )}
         <TouchableOpacity
           activeOpacity={1}
@@ -2243,15 +2255,17 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
   },
-  messageContainer: { marginBottom: 2, alignItems: 'flex-end', flexShrink: 1, maxWidth: '85%' },
+  messageContainer: { marginBottom: 2, alignItems: 'flex-end', flexShrink: 1, maxWidth: '90%' },
   userMessageContainer: { alignItems: 'flex-end' },
   otherMessageContainer: { alignItems: 'flex-start' },
   messageRow: { flexDirection: 'row', marginBottom: 10, paddingHorizontal: 8 },
   messageRowMe: { justifyContent: 'flex-end' },
   messageRowOther: { justifyContent: 'flex-start' },
-  messageAvatar: { width: 32, height: 32, borderRadius: 16, marginRight: 8, marginTop: 4, backgroundColor: '#e5e7eb' },
+  messageAvatar: { width: 32, height: 32, borderRadius: 16, marginRight: 8, marginTop: 4 },
+  messageAvatarInitials: { alignItems: 'center', justifyContent: 'center', backgroundColor: '#e5efff' },
+  messageAvatarInitialsText: { fontSize: 13, fontWeight: '700', color: '#1d4ed8' },
   senderNameText: { fontSize: 11, marginBottom: 2, marginLeft: 4 },
-  messageBubble: { maxWidth: '80%', paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20 },
+  messageBubble: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20 },
   messageText: { fontSize: 15, lineHeight: 20 },
   recalledMessageText: {
     fontStyle: 'italic',
