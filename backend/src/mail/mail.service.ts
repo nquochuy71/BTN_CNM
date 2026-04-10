@@ -12,7 +12,7 @@ export class MailService {
     toEmail: string;
     toName?: string;
     otp: string;
-    purpose: 'verify-email' | 'forgot-password' | 'change-password';
+    purpose: 'verify-email' | 'forgot-password' | 'change-password' | 'mfa-email-setup';
   }): Promise<void> {
     const apiKey = this.configService.get<string>('BREVO_API_KEY');
     const senderEmail = this.configService.get<string>('BREVO_SENDER_EMAIL');
@@ -27,7 +27,9 @@ export class MailService {
         ? 'Ma xac thuc email dang ky tai khoan'
         : params.purpose === 'change-password'
           ? 'Ma OTP xac thuc doi mat khau'
-          : 'Ma OTP dat lai mat khau';
+          : params.purpose === 'mfa-email-setup'
+            ? 'Ma OTP xac thuc email bao mat'
+            : 'Ma OTP dat lai mat khau';
 
     const htmlContent = this.buildOtpEmailTemplate({
       otp: params.otp,
@@ -66,7 +68,7 @@ export class MailService {
 
   private buildOtpEmailTemplate(params: {
     otp: string;
-    purpose: 'verify-email' | 'forgot-password' | 'change-password';
+    purpose: 'verify-email' | 'forgot-password' | 'change-password' | 'mfa-email-setup';
     toName?: string;
   }): string {
     const title =
@@ -74,14 +76,18 @@ export class MailService {
         ? 'Xac thuc email dang ky'
         : params.purpose === 'change-password'
           ? 'Xac thuc doi mat khau'
-          : 'Xac thuc dat lai mat khau';
+          : params.purpose === 'mfa-email-setup'
+            ? 'Xac thuc email bao mat'
+            : 'Xac thuc dat lai mat khau';
 
     const description =
       params.purpose === 'verify-email'
         ? 'Su dung ma OTP ben duoi de xac thuc email dang ky tai khoan cua ban.'
         : params.purpose === 'change-password'
           ? 'Ban vua yeu cau doi mat khau. Su dung ma OTP ben duoi de xac thuc. Vui long khong chia se ma nay cho bat ky ai.'
-          : 'Su dung ma OTP ben duoi de dat lai mat khau. Vui long khong chia se ma nay cho bat ky ai.';
+          : params.purpose === 'mfa-email-setup'
+            ? 'Su dung ma OTP ben duoi de xac thuc email lam phuong thuc bao mat tai khoan.'
+            : 'Su dung ma OTP ben duoi de dat lai mat khau. Vui long khong chia se ma nay cho bat ky ai.';
 
     return `
       <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #111827;">

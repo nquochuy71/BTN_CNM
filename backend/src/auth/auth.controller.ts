@@ -24,13 +24,52 @@ export class AuthController {
       firstName: string;
       lastName: string;
       phone: string;
-      email: string;
       password: string;
       confirmPassword: string;
     },
     @Res({ passthrough: true }) response: Response
   ) {
     return this.authService.signup(signupData, response);
+  }
+
+  // ==================== MFA VERIFICATION SETUP ====================
+
+  @Get('/mfa/status')
+  async getMfaStatus(@UserInfo() user: any) {
+    return this.authService.getMfaStatus(user._id.toString());
+  }
+
+  @Post('/mfa/skip')
+  async skipVerification(@UserInfo() user: any) {
+    return this.authService.skipVerification(user._id.toString());
+  }
+
+  // MFA Method 1: Email
+  @Post('/mfa/email/send-otp')
+  async setupEmailSendOtp(@Body() body: { email: string }, @UserInfo() user: any) {
+    return this.authService.setupEmailSendOtp(user._id.toString(), body.email);
+  }
+
+  @Post('/mfa/email/verify')
+  async setupEmailVerify(@Body() body: { otp: string }, @UserInfo() user: any) {
+    return this.authService.setupEmailVerifyOtp(user._id.toString(), body.otp);
+  }
+
+  // MFA Method 2: TOTP
+  @Post('/mfa/totp/generate')
+  async setupTotpGenerate(@UserInfo() user: any) {
+    return this.authService.setupTotpGenerate(user._id.toString());
+  }
+
+  @Post('/mfa/totp/verify')
+  async setupTotpVerify(@Body() body: { token: string }, @UserInfo() user: any) {
+    return this.authService.setupTotpVerify(user._id.toString(), body.token);
+  }
+
+  // MFA Method 3: RSA
+  @Post('/mfa/rsa/generate')
+  async setupRsaGenerate(@UserInfo() user: any) {
+    return this.authService.setupRsaGenerate(user._id.toString());
   }
 
   @Public()
@@ -105,19 +144,13 @@ export class AuthController {
 
   // Step 1: Xác thực mật khẩu cũ → gửi OTP qua email
   @Post('/change-password/verify-old')
-  async changePasswordVerifyOld(
-    @Body() body: { oldPassword: string },
-    @UserInfo() user: any
-  ) {
+  async changePasswordVerifyOld(@Body() body: { oldPassword: string }, @UserInfo() user: any) {
     return this.authService.changePasswordVerifyOld(user._id.toString(), body.oldPassword);
   }
 
   // Step 2: Xác thực OTP → trả về resetToken tạm thời
   @Post('/change-password/verify-otp')
-  async changePasswordVerifyOtp(
-    @Body() body: { otp: string },
-    @UserInfo() user: any
-  ) {
+  async changePasswordVerifyOtp(@Body() body: { otp: string }, @UserInfo() user: any) {
     return this.authService.changePasswordVerifyOtp(user._id.toString(), body.otp);
   }
 

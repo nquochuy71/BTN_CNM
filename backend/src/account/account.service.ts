@@ -33,22 +33,17 @@ export class AccountService {
       }
     }
 
-    // Check unique email
-    if (createAccountDto.email) {
-      const emailExist = await this.accountModel.findOne({ email: createAccountDto.email });
-      if (emailExist) {
-        throw new BadRequestException('Email này đã được sử dụng');
+    // Auto-generate username from firstName + lastName if not provided
+    if (!createAccountDto.username) {
+      const slug = this.generateUsernameSlug(createAccountDto.firstName, createAccountDto.lastName);
+      // Ensure unique by appending random digits if needed
+      let username = slug;
+      let exists = await this.accountModel.findOne({ username });
+      while (exists) {
+        username = slug + Math.floor(Math.random() * 10000);
+        exists = await this.accountModel.findOne({ username });
       }
-    }
-
-    // Check unique username (nếu có)
-    if (createAccountDto.username) {
-      const usernameExist = await this.accountModel.findOne({
-        username: createAccountDto.username,
-      });
-      if (usernameExist) {
-        throw new BadRequestException('Username này đã tồn tại trong hệ thống');
-      }
+      createAccountDto.username = username;
     }
 
     let hashedPassword: string = '';
@@ -60,6 +55,21 @@ export class AccountService {
 
     const account = new this.accountModel(createAccountDto);
     return account.save();
+  }
+
+  private generateUsernameSlug(firstName: string, lastName: string): string {
+    const combined = `${lastName} ${firstName}`.toLowerCase().trim();
+    // Remove diacritics (Vietnamese characters)
+    const noDiacritics = combined
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'D');
+    // Replace spaces and special chars with underscore
+    return noDiacritics
+      .replace(/[^a-z0-9]/g, '_')
+      .replace(/_+/g, '_')
+      .replace(/^_|_$/g, '');
   }
 
   // Get all accounts to test add friends
@@ -219,6 +229,62 @@ export class AccountService {
       },
       { new: true }
     );
+  }
+
+  // ==================== MFA Setup Methods ====================
+
+  async incrementSkipCount(userId: string) {
+    return await this.accountModel.findByIdAndUpdate(
+      userId,
+      { $inc: { skipVerifyCount: 1 } },
+      { new: true }
+    );
+  }
+
+  async setMfaEmailVerified(userId: string, email: string) {
+    return await this.accountModel.findByIdAndUpdate(
+      userId,
+      { email, emailVerified: true, mfaEmailVerified: true },
+      { new: true }
+    );
+  }
+
+  async setTotpSecret(userId: string, secret: string) {
+    return await this.accountModel.findByIdAndUpdate(userId, { totpSecret: secret }, { new: true });
+  }
+
+  async enableTotp(userId: string) {
+    return await this.accountModel.findByIdAndUpdate(
+      userId,
+      { mfaTotpEnabled: true },
+      { new: true }
+    );
+  }
+
+  async setRsaPublicKey(userId: string, publicKey: string) {
+    return await this.accountModel.findByIdAndUpdate(
+      userId,
+      { rsaPublicKey: publicKey, mfaRsaEnabled: true },
+      { new: true }
+    );
+  }
+
+  async checkAndSetMfaCompleted(userId: string) {
+    const account = await this.accountModel.findById(userId);
+    if (account && account.mfaEmailVerified && account.mfaTotpEnabled && account.mfaRsaEnabled) {
+      account.mfaSetupCompleted = true;
+      await account.save();
+    }
+    return account;
+  }
+
+  async getMfaStatus(userId: string) {
+    const account = await this.accountModel
+      .findById(userId)
+      .select(
+        'skipVerifyCount mfaEmailVerified mfaTotpEnabled mfaRsaEnabled mfaSetupCompleted email'
+      );
+    return account;
   }
 
   // Get profile by ID (for viewing other users)

@@ -8,13 +8,15 @@ import { AccountService } from '../account/account.service';
 import { QRSessionData, RedisService } from '../redis/redis.service';
 import { Account } from '../account/entities/account.entity';
 import { MailService } from '../mail/mail.service';
+import { generateSecret, generateSync, verifySync, generateURI } from 'otplib';
+import * as forge from 'node-forge';
 
 const bcrypt = require('bcrypt');
 const ms = require('ms');
 const EMAIL_OTP_TTL_SECONDS = 10 * 60;
-const RATE_LIMIT_MAX_SEND = 5;      // Max OTP gửi / window
-const RATE_LIMIT_MAX_VERIFY = 5;    // Max lần thử OTP sai / window
-const RATE_LIMIT_WINDOW = 15 * 60;  // 15 phút
+const RATE_LIMIT_MAX_SEND = 5; // Max OTP gửi / window
+const RATE_LIMIT_MAX_VERIFY = 5; // Max lần thử OTP sai / window
+const RATE_LIMIT_WINDOW = 15 * 60; // 15 phút
 
 @Injectable()
 export class AuthService {
@@ -81,6 +83,7 @@ export class AuthService {
       email: account.email,
       phone: account.phone,
       emailVerified: account.emailVerified || false,
+      mfaSetupCompleted: account.mfaSetupCompleted || false,
       _id: sessionId,
     };
 
@@ -114,9 +117,7 @@ export class AuthService {
     signupData: {
       firstName: string;
       lastName: string;
-      username?: string;
       phone: string;
-      email: string;
       password: string;
       confirmPassword: string;
     },
@@ -131,8 +132,6 @@ export class AuthService {
         firstName: signupData.firstName,
         lastName: signupData.lastName,
         phone: signupData.phone,
-        email: signupData.email,
-        username: signupData.username || signupData.phone,
         password: signupData.password,
       });
 
@@ -142,8 +141,6 @@ export class AuthService {
       if (error?.code === 11000) {
         const field = Object.keys(error.keyPattern || {})[0];
         if (field === 'phone') throw new BadRequestException('Số điện thoại này đã được sử dụng');
-        if (field === 'email') throw new BadRequestException('Email này đã được sử dụng');
-        if (field === 'username') throw new BadRequestException('Username này đã được sử dụng');
         throw new BadRequestException('Thông tin đã tồn tại trong hệ thống');
       }
       throw error;
@@ -180,6 +177,7 @@ export class AuthService {
         email: account.email,
         phone: account.phone,
         emailVerified: account.emailVerified || false,
+        mfaSetupCompleted: account.mfaSetupCompleted || false,
         _id: account._id.toString(),
       };
 
@@ -237,7 +235,11 @@ export class AuthService {
     }
 
     const otp = this.generateOtp();
-    await this.redisService.setOtp(this.getVerifyEmailOtpKey(normalizedEmail), otp, EMAIL_OTP_TTL_SECONDS);
+    await this.redisService.setOtp(
+      this.getVerifyEmailOtpKey(normalizedEmail),
+      otp,
+      EMAIL_OTP_TTL_SECONDS
+    );
 
     await this.mailService.sendOtpEmail({
       toEmail: normalizedEmail,
@@ -432,20 +434,25 @@ export class AuthService {
     }
 
     const otp = this.generateOtp();
-    await this.redisService.setOtp(this.getChangePasswordOtpKey(userId), otp, EMAIL_OTP_TTL_SECONDS);
+    await this.redisService.setOtp(
+      this.getChangePasswordOtpKey(userId),
+      otp,
+      EMAIL_OTP_TTL_SECONDS
+    );
 
     await this.mailService.sendOtpEmail({
       toEmail: email,
-      toName: `${fullAccount.firstName || ''} ${fullAccount.lastName || ''}`.trim() || fullAccount.username,
+      toName:
+        `${fullAccount.firstName || ''} ${fullAccount.lastName || ''}`.trim() ||
+        fullAccount.username,
       otp,
       purpose: 'change-password',
     });
 
     // Mask email: t***@gmail.com
     const [localPart, domain] = email.split('@');
-    const maskedEmail = localPart.length > 2
-      ? localPart[0] + '***' + '@' + domain
-      : localPart + '@' + domain;
+    const maskedEmail =
+      localPart.length > 2 ? localPart[0] + '***' + '@' + domain : localPart + '@' + domain;
 
     this.logger.log(`🔐 [CHANGE_PASSWORD] Step 1: OTP sent to ${maskedEmail} for user ${userId}`);
 
@@ -540,7 +547,9 @@ export class AuthService {
     // Xóa session (đăng xuất tất cả phiên)
     await this.redisService.deleteSession(userId);
 
-    this.logger.log(`🔐 [CHANGE_PASSWORD] Step 3: Password changed for user ${userId}. All sessions revoked.`);
+    this.logger.log(
+      `🔐 [CHANGE_PASSWORD] Step 3: Password changed for user ${userId}. All sessions revoked.`
+    );
 
     return {
       success: true,
@@ -549,6 +558,155 @@ export class AuthService {
   }
 
   // ==================== QR LOGIN ====================
+
+  // ==================== MFA VERIFICATION SETUP ====================
+
+  async getMfaStatus(userId: string) {
+    const account = await this.accountService.getMfaStatus(userId);
+    if (!account) throw new BadRequestException('Tài khoản không tồn tại');
+    return {
+      skipVerifyCount: account.skipVerifyCount || 0,
+      mfaEmailVerified: account.mfaEmailVerified || false,
+      mfaTotpEnabled: account.mfaTotpEnabled || false,
+      mfaRsaEnabled: account.mfaRsaEnabled || false,
+      mfaSetupCompleted: account.mfaSetupCompleted || false,
+      email: account.email || null,
+      canSkip: (account.skipVerifyCount || 0) < 5,
+    };
+  }
+
+  async skipVerification(userId: string) {
+    const account = await this.accountService.getMfaStatus(userId);
+    if (!account) throw new BadRequestException('Tài khoản không tồn tại');
+    if ((account.skipVerifyCount || 0) >= 5) {
+      throw new BadRequestException('Bạn đã hết lượt bỏ qua. Vui lòng thiết lập xác thực.');
+    }
+    await this.accountService.incrementSkipCount(userId);
+    return { success: true, skipCount: (account.skipVerifyCount || 0) + 1 };
+  }
+
+  // --- MFA Method 1: Email Verification ---
+  async setupEmailSendOtp(userId: string, email: string) {
+    const normalizedEmail = this.normalizeEmail(email);
+    if (!normalizedEmail) throw new BadRequestException('Email không hợp lệ');
+
+    const otp = this.generateOtp();
+    const key = `mfa-email:${userId}`;
+    await this.redisService.setOtp(
+      key,
+      JSON.stringify({ otp, email: normalizedEmail }),
+      EMAIL_OTP_TTL_SECONDS
+    );
+
+    const account = (await this.accountService.findOne(userId)) as any;
+    await this.mailService.sendOtpEmail({
+      toEmail: normalizedEmail,
+      toName: `${account?.firstName || ''} ${account?.lastName || ''}`.trim(),
+      otp,
+      purpose: 'mfa-email-setup',
+    });
+
+    return {
+      success: true,
+      message: 'Đã gửi mã OTP xác thực email',
+      ttlSeconds: EMAIL_OTP_TTL_SECONDS,
+    };
+  }
+
+  async setupEmailVerifyOtp(userId: string, otp: string) {
+    const key = `mfa-email:${userId}`;
+    const cached = await this.redisService.getOtp(key);
+    if (!cached) throw new BadRequestException('OTP đã hết hạn');
+
+    const { otp: savedOtp, email } = JSON.parse(cached);
+    if (savedOtp !== otp.trim()) throw new BadRequestException('OTP không hợp lệ');
+
+    await this.accountService.setMfaEmailVerified(userId, email);
+    await this.redisService.deleteOtp(key);
+    await this.accountService.checkAndSetMfaCompleted(userId);
+
+    return { success: true, message: 'Xác thực email thành công' };
+  }
+
+  // --- MFA Method 2: TOTP (Microsoft Authenticator) ---
+  async setupTotpGenerate(userId: string) {
+    const account = (await this.accountService.findOne(userId)) as any;
+    if (!account) throw new BadRequestException('Tài khoản không tồn tại');
+
+    const secret = generateSecret();
+    await this.accountService.setTotpSecret(userId, secret);
+
+    const accountName = account.phone || account.username || 'user';
+    const otpauthUrl = generateURI({ label: accountName, issuer: 'SocialChat', secret });
+
+    return {
+      success: true,
+      secret,
+      otpauthUrl,
+      message: 'Quét mã QR bằng Microsoft Authenticator hoặc nhập secret key',
+    };
+  }
+
+  async setupTotpVerify(userId: string, token: string) {
+    const account = (await this.accountService.findOne(userId)) as any;
+    if (!account) throw new BadRequestException('Tài khoản không tồn tại');
+
+    // Get the TOTP secret from DB (findOne may not include it)
+    const fullAccount = (await this.accountService.getMfaStatus(userId)) as any;
+    const dbAccount = await (this.accountService as any).accountModel?.findById(userId);
+    const totpSecret = dbAccount?.totpSecret;
+
+    if (!totpSecret) throw new BadRequestException('Chưa khởi tạo TOTP. Vui lòng tạo lại.');
+
+    const result = verifySync({ token: token.trim(), secret: totpSecret });
+    if (!result.valid) throw new BadRequestException('Mã xác thực không hợp lệ');
+
+    await this.accountService.enableTotp(userId);
+    await this.accountService.checkAndSetMfaCompleted(userId);
+
+    return { success: true, message: 'Xác thực TOTP thành công' };
+  }
+
+  // --- MFA Method 3: RSA Key Pair ---
+  async setupRsaGenerate(userId: string) {
+    const account = (await this.accountService.findOne(userId)) as any;
+    if (!account) throw new BadRequestException('Tài khoản không tồn tại');
+
+    // Generate RSA 2048-bit key pair
+    const keypair = forge.pki.rsa.generateKeyPair({ bits: 2048 });
+    const publicKeyPem = forge.pki.publicKeyToPem(keypair.publicKey);
+    const privateKeyPem = forge.pki.privateKeyToPem(keypair.privateKey);
+
+    // Store public key in DB
+    await this.accountService.setRsaPublicKey(userId, publicKeyPem);
+    await this.accountService.checkAndSetMfaCompleted(userId);
+
+    return {
+      success: true,
+      privateKeyPem,
+      message: 'Tải file .pem về máy và giữ an toàn. File này cần thiết khi đăng nhập.',
+    };
+  }
+
+  // Verify RSA signature during login
+  async verifyRsaSignature(userId: string, signature: string, challenge: string) {
+    const dbAccount = await (this.accountService as any).accountModel?.findById(userId);
+    if (!dbAccount?.rsaPublicKey) throw new BadRequestException('Chưa thiết lập RSA');
+
+    try {
+      const publicKey = forge.pki.publicKeyFromPem(dbAccount.rsaPublicKey);
+      const md = forge.md.sha256.create();
+      md.update(challenge, 'utf8');
+      const signatureBytes = forge.util.decode64(signature);
+      const isValid = publicKey.verify(md.digest().bytes(), signatureBytes);
+      if (!isValid) throw new BadRequestException('Chữ ký RSA không hợp lệ');
+      return { success: true };
+    } catch {
+      throw new BadRequestException('Xác thực RSA thất bại');
+    }
+  }
+
+  // ==================== QR LOGIN (original) ====================
 
   async generateQRSession(): Promise<string> {
     const uuid = uuidv4();
