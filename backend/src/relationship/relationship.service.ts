@@ -211,6 +211,24 @@ export class RelationshipService {
     return results;
   }
 
+  // Lấy danh sách ID bạn bè (chỉ ID, không populate)
+  async getFriendIds(userId: string): Promise<string[]> {
+    const relationships = await this.relationshipModel
+      .find({
+        $or: [
+          { userId: userId, status: RelationshipStatus.ACCEPTED },
+          { friendId: userId, status: RelationshipStatus.ACCEPTED },
+        ],
+      })
+      .select('userId friendId')
+      .lean()
+      .exec();
+
+    return relationships.map((rel: any) =>
+      rel.userId.toString() === userId ? rel.friendId.toString() : rel.userId.toString()
+    );
+  }
+
   // Lấy danh sách bạn bè hiện tại của người dùng
   async getFriendsList(userId: string, options?: { sort?: string; search?: string }) {
     const relationships = await this.relationshipModel

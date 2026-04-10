@@ -825,6 +825,7 @@ export class AuthService {
     return {
       success: true,
       privateKeyPem,
+      username: account.username,
       message: 'Tải file .pem về máy và giữ an toàn. File này cần thiết khi đăng nhập.',
     };
   }

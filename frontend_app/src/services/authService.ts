@@ -331,6 +331,7 @@ class AuthService extends BaseService<any> {
   async mfaRsaGenerate(): Promise<{
     success: boolean;
     privateKeyPem: string;
+    username: string;
     message: string;
   }> {
     const response = await axiosClient.post(

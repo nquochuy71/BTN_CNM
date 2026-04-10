@@ -338,19 +338,7 @@ export default function OtherProfileScreen() {
       try {
         setPostsError(null);
 
-        let friendIds: string[] = [];
-        if (currentUserId) {
-          try {
-            const friends = await relationshipService.getFriends();
-            friendIds = Array.isArray(friends)
-              ? friends.map((item: any) => normalizeId(item?._id || item?.id || item)).filter(Boolean)
-              : [];
-          } catch {
-            friendIds = [];
-          }
-        }
-
-        const response = await postService.getByUserId(targetUserId, nextPage, ITEMS_PER_PAGE, friendIds);
+        const response = await postService.getByUserId(targetUserId, nextPage, ITEMS_PER_PAGE);
         const incomingPosts = response.data || [];
 
         if (mode === 'more') {

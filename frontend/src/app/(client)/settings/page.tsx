@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { CLIENT_PATH } from "@/constants/paths";
 import {
@@ -18,6 +18,10 @@ import {
     Divider,
     Paper,
     Button,
+    CircularProgress,
+    Collapse,
+    TextField,
+    Chip,
 } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import SettingsIcon from "@mui/icons-material/Settings";
@@ -28,11 +32,20 @@ import NotificationsIcon from "@mui/icons-material/Notifications";
 import ChatIcon from "@mui/icons-material/Chat";
 import TuneIcon from "@mui/icons-material/Tune";
 import VpnKeyIcon from "@mui/icons-material/VpnKey";
+import SecurityIcon from "@mui/icons-material/Security";
+import EmailIcon from "@mui/icons-material/Email";
+import PhonelinkLockIcon from "@mui/icons-material/PhonelinkLock";
+import KeyIcon from "@mui/icons-material/Key";
+import CheckCircleIcon from "@mui/icons-material/CheckCircle";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import { useThemeStore, ThemeMode } from "@/stores/useThemeStore";
+import { authService } from "@/services/auth.service";
+import { toast } from "sonner";
 
 type SettingsTab =
     | "general"
     | "privacy"
+    | "security"
     | "sync"
     | "appearance"
     | "notifications"
@@ -42,6 +55,7 @@ type SettingsTab =
 const TABS: { key: SettingsTab; label: string; icon: React.ReactNode }[] = [
     { key: "general", label: "Cài đặt chung", icon: <SettingsIcon sx={{ fontSize: 20 }} /> },
     { key: "privacy", label: "Quyền riêng tư", icon: <LockIcon sx={{ fontSize: 20 }} /> },
+    { key: "security", label: "Bảo mật MFA", icon: <SecurityIcon sx={{ fontSize: 20 }} /> },
     { key: "sync", label: "Đồng bộ tin nhắn", icon: <SyncIcon sx={{ fontSize: 20 }} /> },
     { key: "appearance", label: "Giao diện", icon: <PaletteIcon sx={{ fontSize: 20 }} /> },
     { key: "notifications", label: "Thông báo", icon: <NotificationsIcon sx={{ fontSize: 20 }} /> },
@@ -61,6 +75,118 @@ export default function SettingsPage() {
     const [avatarBackground, setAvatarBackground] = useState(false);
     const [notificationEnabled, setNotificationEnabled] = useState(true);
     const [notificationSound, setNotificationSound] = useState(false);
+
+    // MFA state
+    interface MfaStatus {
+        mfaEmailVerified: boolean;
+        mfaTotpEnabled: boolean;
+        mfaRsaEnabled: boolean;
+        mfaSetupCompleted: boolean;
+        email: string | null;
+    }
+    const [mfaStatus, setMfaStatus] = useState<MfaStatus | null>(null);
+    const [mfaLoading, setMfaLoading] = useState(false);
+    const [mfaExpandedMethod, setMfaExpandedMethod] = useState<"email" | "totp" | "rsa" | null>(null);
+
+    // MFA Email state
+    const [mfaEmail, setMfaEmail] = useState("");
+    const [mfaEmailOtp, setMfaEmailOtp] = useState("");
+    const [mfaEmailOtpSent, setMfaEmailOtpSent] = useState(false);
+    const [mfaEmailLoading, setMfaEmailLoading] = useState(false);
+
+    // MFA TOTP state
+    const [mfaTotpSecret, setMfaTotpSecret] = useState("");
+    const [mfaTotpToken, setMfaTotpToken] = useState("");
+    const [mfaTotpGenerated, setMfaTotpGenerated] = useState(false);
+    const [mfaTotpLoading, setMfaTotpLoading] = useState(false);
+
+    // MFA RSA state
+    const [mfaRsaLoading, setMfaRsaLoading] = useState(false);
+
+    const fetchMfaStatus = useCallback(async () => {
+        setMfaLoading(true);
+        try {
+            const res = await authService.getMfaStatus();
+            const data = res.data || res;
+            setMfaStatus(data);
+        } catch { /* ignore */ }
+        finally { setMfaLoading(false); }
+    }, []);
+
+    useEffect(() => {
+        if (activeTab === "security" && !mfaStatus) {
+            fetchMfaStatus();
+        }
+    }, [activeTab, mfaStatus, fetchMfaStatus]);
+
+    const handleMfaEmailSendOtp = async () => {
+        if (!mfaEmail) return;
+        setMfaEmailLoading(true);
+        try {
+            await authService.mfaEmailSendOtp(mfaEmail);
+            setMfaEmailOtpSent(true);
+            toast.success("Đã gửi OTP đến email");
+        } catch { toast.error("Gửi OTP thất bại"); }
+        finally { setMfaEmailLoading(false); }
+    };
+
+    const handleMfaEmailVerify = async () => {
+        if (!mfaEmailOtp) return;
+        setMfaEmailLoading(true);
+        try {
+            await authService.mfaEmailVerify(mfaEmailOtp);
+            toast.success("Xác thực email thành công!");
+            await fetchMfaStatus();
+            setMfaExpandedMethod(null);
+            setMfaEmailOtpSent(false);
+            setMfaEmailOtp("");
+        } catch { toast.error("Mã OTP không hợp lệ"); }
+        finally { setMfaEmailLoading(false); }
+    };
+
+    const handleMfaTotpGenerate = async () => {
+        setMfaTotpLoading(true);
+        try {
+            const res = await authService.mfaTotpGenerate();
+            const data = res.data || res;
+            setMfaTotpSecret(data.secret);
+            setMfaTotpGenerated(true);
+        } catch { toast.error("Tạo TOTP thất bại"); }
+        finally { setMfaTotpLoading(false); }
+    };
+
+    const handleMfaTotpVerify = async () => {
+        if (!mfaTotpToken) return;
+        setMfaTotpLoading(true);
+        try {
+            await authService.mfaTotpVerify(mfaTotpToken);
+            toast.success("Xác thực TOTP thành công!");
+            await fetchMfaStatus();
+            setMfaExpandedMethod(null);
+            setMfaTotpGenerated(false);
+            setMfaTotpToken("");
+        } catch { toast.error("Mã xác thực không hợp lệ"); }
+        finally { setMfaTotpLoading(false); }
+    };
+
+    const handleMfaRsaGenerate = async () => {
+        setMfaRsaLoading(true);
+        try {
+            const res = await authService.mfaRsaGenerate();
+            const data = res.data || res;
+            const blob = new Blob([data.privateKeyPem], { type: "application/x-pem-file" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = `${data.username || "socialchat"}_private_key.pem`;
+            a.click();
+            URL.revokeObjectURL(url);
+            toast.success("Đã tải file khóa bảo mật!");
+            await fetchMfaStatus();
+            setMfaExpandedMethod(null);
+        } catch { toast.error("Tạo RSA thất bại"); }
+        finally { setMfaRsaLoading(false); }
+    };
 
     const handleThemeChange = (newTheme: ThemeMode) => {
         setMode(newTheme);
@@ -180,7 +306,7 @@ export default function SettingsPage() {
                                     </Box>
                                 </Box>
                                 <Button
-                                    variant="outlined" 
+                                    variant="outlined"
                                     size="small"
                                     onClick={() => router.push(CLIENT_PATH.CHANGE_PASSWORD)}
                                     sx={{ textTransform: "none", borderRadius: 2 }}
@@ -189,6 +315,147 @@ export default function SettingsPage() {
                                 </Button>
                             </Box>
                         </Box>
+                    </Box>
+                );
+
+            case "security":
+                return (
+                    <Box>
+                        <Typography fontSize={18} fontWeight={600} color="text.primary" mb={1}>
+                            Xác thực đa yếu tố (MFA)
+                        </Typography>
+                        <Typography fontSize={14} color="text.secondary" mb={3}>
+                            Thêm các phương thức bảo mật để bảo vệ tài khoản của bạn.
+                        </Typography>
+
+                        {mfaLoading ? (
+                            <Box sx={{ display: "flex", justifyContent: "center", py: 4 }}>
+                                <CircularProgress size={32} />
+                            </Box>
+                        ) : (
+                            <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                                {/* Email MFA */}
+                                <Box sx={{ bgcolor: "background.paper", borderRadius: 2, boxShadow: 1, overflow: "hidden" }}>
+                                    <Box
+                                        onClick={() => !mfaStatus?.mfaEmailVerified && setMfaExpandedMethod(mfaExpandedMethod === "email" ? null : "email")}
+                                        sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", p: 2, cursor: mfaStatus?.mfaEmailVerified ? "default" : "pointer", "&:hover": { bgcolor: mfaStatus?.mfaEmailVerified ? "transparent" : "action.hover" } }}
+                                    >
+                                        <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
+                                            <Box sx={{ p: 1, bgcolor: mfaStatus?.mfaEmailVerified ? "success.main" : "action.hover", borderRadius: 1.5 }}>
+                                                <EmailIcon sx={{ fontSize: 24, color: mfaStatus?.mfaEmailVerified ? "white" : "text.secondary" }} />
+                                            </Box>
+                                            <Box>
+                                                <Typography fontSize={15} fontWeight={500}>Xác thực Email</Typography>
+                                                <Typography fontSize={13} color="text.secondary">Nhận mã OTP qua email</Typography>
+                                            </Box>
+                                        </Box>
+                                        {mfaStatus?.mfaEmailVerified ? (
+                                            <Chip label="Đã bật" color="success" size="small" icon={<CheckCircleIcon />} />
+                                        ) : (
+                                            <ExpandMoreIcon sx={{ transform: mfaExpandedMethod === "email" ? "rotate(180deg)" : "none", transition: "0.2s" }} />
+                                        )}
+                                    </Box>
+                                    <Collapse in={mfaExpandedMethod === "email" && !mfaStatus?.mfaEmailVerified}>
+                                        <Box sx={{ p: 2, pt: 0, display: "flex", flexDirection: "column", gap: 1.5 }}>
+                                            <Divider />
+                                            {!mfaEmailOtpSent ? (
+                                                <>
+                                                    <TextField size="small" fullWidth label="Email" value={mfaEmail} onChange={(e) => setMfaEmail(e.target.value)} />
+                                                    <Button variant="contained" size="small" disabled={mfaEmailLoading || !mfaEmail} onClick={handleMfaEmailSendOtp} sx={{ textTransform: "none" }}>
+                                                        {mfaEmailLoading ? <CircularProgress size={18} /> : "Gửi mã OTP"}
+                                                    </Button>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <TextField size="small" fullWidth label="Nhập mã OTP" value={mfaEmailOtp} onChange={(e) => setMfaEmailOtp(e.target.value)} />
+                                                    <Button variant="contained" size="small" disabled={mfaEmailLoading || !mfaEmailOtp} onClick={handleMfaEmailVerify} sx={{ textTransform: "none" }}>
+                                                        {mfaEmailLoading ? <CircularProgress size={18} /> : "Xác nhận"}
+                                                    </Button>
+                                                </>
+                                            )}
+                                        </Box>
+                                    </Collapse>
+                                </Box>
+
+                                {/* TOTP MFA */}
+                                <Box sx={{ bgcolor: "background.paper", borderRadius: 2, boxShadow: 1, overflow: "hidden" }}>
+                                    <Box
+                                        onClick={() => !mfaStatus?.mfaTotpEnabled && setMfaExpandedMethod(mfaExpandedMethod === "totp" ? null : "totp")}
+                                        sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", p: 2, cursor: mfaStatus?.mfaTotpEnabled ? "default" : "pointer", "&:hover": { bgcolor: mfaStatus?.mfaTotpEnabled ? "transparent" : "action.hover" } }}
+                                    >
+                                        <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
+                                            <Box sx={{ p: 1, bgcolor: mfaStatus?.mfaTotpEnabled ? "success.main" : "action.hover", borderRadius: 1.5 }}>
+                                                <PhonelinkLockIcon sx={{ fontSize: 24, color: mfaStatus?.mfaTotpEnabled ? "white" : "text.secondary" }} />
+                                            </Box>
+                                            <Box>
+                                                <Typography fontSize={15} fontWeight={500}>Authenticator (TOTP)</Typography>
+                                                <Typography fontSize={13} color="text.secondary">Microsoft / Google Authenticator</Typography>
+                                            </Box>
+                                        </Box>
+                                        {mfaStatus?.mfaTotpEnabled ? (
+                                            <Chip label="Đã bật" color="success" size="small" icon={<CheckCircleIcon />} />
+                                        ) : (
+                                            <ExpandMoreIcon sx={{ transform: mfaExpandedMethod === "totp" ? "rotate(180deg)" : "none", transition: "0.2s" }} />
+                                        )}
+                                    </Box>
+                                    <Collapse in={mfaExpandedMethod === "totp" && !mfaStatus?.mfaTotpEnabled}>
+                                        <Box sx={{ p: 2, pt: 0, display: "flex", flexDirection: "column", gap: 1.5 }}>
+                                            <Divider />
+                                            {!mfaTotpGenerated ? (
+                                                <Button variant="contained" size="small" disabled={mfaTotpLoading} onClick={handleMfaTotpGenerate} sx={{ textTransform: "none" }}>
+                                                    {mfaTotpLoading ? <CircularProgress size={18} /> : "Tạo mã bí mật"}
+                                                </Button>
+                                            ) : (
+                                                <>
+                                                    <Box sx={{ bgcolor: "grey.100", borderRadius: 1, p: 1.5 }}>
+                                                        <Typography fontSize={12} color="text.secondary" mb={0.5}>Mã bí mật (nhập vào ứng dụng Authenticator):</Typography>
+                                                        <Typography fontSize={14} fontFamily="monospace" fontWeight={600} sx={{ wordBreak: "break-all" }}>{mfaTotpSecret}</Typography>
+                                                    </Box>
+                                                    <TextField size="small" fullWidth label="Nhập mã 6 số từ Authenticator" value={mfaTotpToken} onChange={(e) => setMfaTotpToken(e.target.value)} />
+                                                    <Button variant="contained" size="small" disabled={mfaTotpLoading || !mfaTotpToken} onClick={handleMfaTotpVerify} sx={{ textTransform: "none" }}>
+                                                        {mfaTotpLoading ? <CircularProgress size={18} /> : "Xác nhận"}
+                                                    </Button>
+                                                </>
+                                            )}
+                                        </Box>
+                                    </Collapse>
+                                </Box>
+
+                                {/* RSA MFA */}
+                                <Box sx={{ bgcolor: "background.paper", borderRadius: 2, boxShadow: 1, overflow: "hidden" }}>
+                                    <Box
+                                        onClick={() => !mfaStatus?.mfaRsaEnabled && setMfaExpandedMethod(mfaExpandedMethod === "rsa" ? null : "rsa")}
+                                        sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", p: 2, cursor: mfaStatus?.mfaRsaEnabled ? "default" : "pointer", "&:hover": { bgcolor: mfaStatus?.mfaRsaEnabled ? "transparent" : "action.hover" } }}
+                                    >
+                                        <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
+                                            <Box sx={{ p: 1, bgcolor: mfaStatus?.mfaRsaEnabled ? "success.main" : "action.hover", borderRadius: 1.5 }}>
+                                                <KeyIcon sx={{ fontSize: 24, color: mfaStatus?.mfaRsaEnabled ? "white" : "text.secondary" }} />
+                                            </Box>
+                                            <Box>
+                                                <Typography fontSize={15} fontWeight={500}>Khóa bảo mật RSA</Typography>
+                                                <Typography fontSize={13} color="text.secondary">Tải file .pem để đăng nhập</Typography>
+                                            </Box>
+                                        </Box>
+                                        {mfaStatus?.mfaRsaEnabled ? (
+                                            <Chip label="Đã bật" color="success" size="small" icon={<CheckCircleIcon />} />
+                                        ) : (
+                                            <ExpandMoreIcon sx={{ transform: mfaExpandedMethod === "rsa" ? "rotate(180deg)" : "none", transition: "0.2s" }} />
+                                        )}
+                                    </Box>
+                                    <Collapse in={mfaExpandedMethod === "rsa" && !mfaStatus?.mfaRsaEnabled}>
+                                        <Box sx={{ p: 2, pt: 0, display: "flex", flexDirection: "column", gap: 1.5 }}>
+                                            <Divider />
+                                            <Typography fontSize={13} color="text.secondary">
+                                                Hệ thống sẽ tạo cặp khóa RSA 2048-bit. File .pem sẽ tự động tải về — hãy giữ an toàn.
+                                            </Typography>
+                                            <Button variant="contained" size="small" disabled={mfaRsaLoading} onClick={handleMfaRsaGenerate} sx={{ textTransform: "none" }}>
+                                                {mfaRsaLoading ? <CircularProgress size={18} /> : "Tạo & tải khóa RSA"}
+                                            </Button>
+                                        </Box>
+                                    </Collapse>
+                                </Box>
+                            </Box>
+                        )}
                     </Box>
                 );
 
@@ -321,7 +588,7 @@ export default function SettingsPage() {
                         <Typography fontSize={14} color="text.secondary" mb={3}>
                             Tùy chỉnh trải nghiệm trong khung chat.
                         </Typography>
-                        
+
                         <Box sx={{ bgcolor: "background.paper", borderRadius: 2, p: 2, boxShadow: 1, display: "flex", flexDirection: "column", gap: 2 }}>
                             <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                                 <Typography fontSize={14}>Gửi tin nhắn bằng phím Enter</Typography>
@@ -348,7 +615,7 @@ export default function SettingsPage() {
                         <Typography fontSize={14} color="text.secondary" mb={3}>
                             Các tính năng nâng cao.
                         </Typography>
-                        
+
                         <Box sx={{ bgcolor: "background.paper", borderRadius: 2, p: 2, boxShadow: 1, display: "flex", flexDirection: "column", gap: 2 }}>
                             <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                                 <Typography fontSize={14}>Tự động phát GIF</Typography>

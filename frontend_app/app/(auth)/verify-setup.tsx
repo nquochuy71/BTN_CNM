@@ -148,7 +148,7 @@ export default function VerifySetupScreen() {
         setRsaLoading(true);
         try {
             const data = await authService.mfaRsaGenerate();
-            const fileUri = FileSystem.documentDirectory + 'socialchat_private_key.pem';
+            const fileUri = FileSystem.documentDirectory + `${data.username || 'socialchat'}_private_key.pem`;
             await FileSystem.writeAsStringAsync(fileUri, data.privateKeyPem);
             if (await Sharing.isAvailableAsync()) {
                 await Sharing.shareAsync(fileUri, { mimeType: 'application/x-pem-file', dialogTitle: 'Lưu khóa bảo mật' });

@@ -130,7 +130,6 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
     } = useGetUserPostsInfinite(
         profile?._id || '',
         5, // limit
-        isFriend ? [user?.id || ''] : []
     );
     // Flatten pages
     const posts = React.useMemo(() => {
