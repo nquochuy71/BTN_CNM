@@ -1,56 +1,27 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
-  Appearance,
-  Modal,
-  Pressable,
   ScrollView,
   StyleSheet,
   Switch,
   Text,
   TouchableOpacity,
   View,
-  useColorScheme,
 } from 'react-native';
-import * as SecureStore from 'expo-secure-store';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import authService from '@/src/services/authService';
+import { accountService, type AccountSettings } from '@/src/services/accountService';
+import { useAppPreferences, type AppLanguage, type AppTheme } from '@/src/contexts/AppPreferencesContext';
+import { useAppAlert } from '@/src/hooks/useAppAlert';
+import { useI18n } from '@/src/i18n/useI18n';
 import { useAuthStore } from '@/src/store/useAuthStore';
 
-type ProfileVisibility = 'PUBLIC' | 'FRIENDS' | 'PRIVATE';
-type FriendRequestPermission = 'EVERYONE' | 'FRIENDS_OF_FRIENDS' | 'NOBODY';
-type MessagePermission = 'EVERYONE' | 'FRIENDS' | 'NOBODY';
-type LanguageValue = 'vi' | 'en';
-type ThemePreference = 'light' | 'dark';
-
-type LocalProfileSettings = {
-  language: LanguageValue;
-  theme: ThemePreference;
-  profileVisibility: ProfileVisibility;
-  friendRequestPermission: FriendRequestPermission;
-  messagePermission: MessagePermission;
-};
-
-type SelectionTarget =
-  | 'language'
-  | 'profileVisibility'
-  | 'friendRequestPermission'
-  | 'messagePermission'
-  | null;
-
-type PickerOption<T extends string> = {
-  label: string;
-  value: T;
-};
-
-type PickerConfig<T extends string> = {
-  title: string;
-  value: T;
-  options: PickerOption<T>[];
-};
+type BackendSettingsState = Pick<
+  AccountSettings,
+  'showActivityStatus' | 'isSelfBlocked' | 'selfBlockExpireAt'
+>;
 
 type SettingRowProps = {
   icon: React.ComponentProps<typeof Ionicons>['name'];
@@ -64,157 +35,56 @@ type SettingRowProps = {
   noBorder?: boolean;
 };
 
-const LOCAL_SETTINGS_KEY = 'profile_settings_local_v1';
-const THEME_PREFERENCE_KEY = 'app_theme_preference_v1';
-const COMING_SOON_MESSAGE = 'Tính năng này đang được hoàn thiện và sẽ sớm cập nhật.';
-
-const PROFILE_VISIBILITY_OPTIONS: PickerOption<ProfileVisibility>[] = [
-  { label: 'Công khai', value: 'PUBLIC' },
-  { label: 'Bạn bè', value: 'FRIENDS' },
-  { label: 'Riêng tư', value: 'PRIVATE' },
-];
-
-const FRIEND_REQUEST_OPTIONS: PickerOption<FriendRequestPermission>[] = [
-  { label: 'Mọi người', value: 'EVERYONE' },
-  { label: 'Bạn của bạn bè', value: 'FRIENDS_OF_FRIENDS' },
-  { label: 'Không ai', value: 'NOBODY' },
-];
-
-const MESSAGE_PERMISSION_OPTIONS: PickerOption<MessagePermission>[] = [
-  { label: 'Mọi người', value: 'EVERYONE' },
-  { label: 'Bạn bè', value: 'FRIENDS' },
-  { label: 'Không ai', value: 'NOBODY' },
-];
-
-const LANGUAGE_OPTIONS: PickerOption<LanguageValue>[] = [
-  { label: 'Tiếng Việt', value: 'vi' },
-  { label: 'English', value: 'en' },
-];
-
-const sanitizeLocalSettings = (
-  raw: Partial<LocalProfileSettings>,
-  fallbackTheme: ThemePreference
-): LocalProfileSettings => {
-  const language = raw.language === 'en' ? 'en' : 'vi';
-
-  const theme: ThemePreference = raw.theme === 'dark' || raw.theme === 'light' ? raw.theme : fallbackTheme;
-
-  const profileVisibility: ProfileVisibility = PROFILE_VISIBILITY_OPTIONS.some(
-    (option) => option.value === raw.profileVisibility
-  )
-    ? (raw.profileVisibility as ProfileVisibility)
-    : 'PUBLIC';
-
-  const friendRequestPermission: FriendRequestPermission = FRIEND_REQUEST_OPTIONS.some(
-    (option) => option.value === raw.friendRequestPermission
-  )
-    ? (raw.friendRequestPermission as FriendRequestPermission)
-    : 'EVERYONE';
-
-  const messagePermission: MessagePermission = MESSAGE_PERMISSION_OPTIONS.some(
-    (option) => option.value === raw.messagePermission
-  )
-    ? (raw.messagePermission as MessagePermission)
-    : 'EVERYONE';
-
-  return {
-    language,
-    theme,
-    profileVisibility,
-    friendRequestPermission,
-    messagePermission,
-  };
-};
-
 const extractErrorMessage = (error: unknown, fallback: string) => {
   const maybeError = error as any;
   return maybeError?.response?.data?.message || maybeError?.message || fallback;
 };
 
-const safeGetItem = async (key: string): Promise<string | null> => {
-  try {
-    return await SecureStore.getItemAsync(key);
-  } catch (error) {
-    console.warn(`[Settings] Failed to read key ${key}:`, error);
-    return null;
-  }
-};
-
-const safeSetItem = async (key: string, value: string) => {
-  try {
-    await SecureStore.setItemAsync(key, value);
-  } catch (error) {
-    console.warn(`[Settings] Failed to save key ${key}:`, error);
-  }
-};
-
-const getOptionLabel = <T extends string>(value: T, options: PickerOption<T>[]) => {
-  return options.find((option) => option.value === value)?.label || value;
-};
-
 export default function SettingsScreen() {
+  const { t, language: appLanguage } = useI18n();
+  const { showAlert, showConfirm } = useAppAlert();
   const router = useRouter();
-  const colorScheme = useColorScheme();
-  const isDark = colorScheme === 'dark';
+  const { theme, language, setTheme, setLanguage } = useAppPreferences();
+  const isDark = theme === 'dark';
   const { logout, user } = useAuthStore();
 
-  const defaultTheme: ThemePreference = isDark ? 'dark' : 'light';
-  const [localSettings, setLocalSettings] = useState<LocalProfileSettings>(() =>
-    sanitizeLocalSettings({}, defaultTheme)
-  );
   const [isInitializing, setIsInitializing] = useState(true);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
-  const [selectionTarget, setSelectionTarget] = useState<SelectionTarget>(null);
-
-  const persistLocalSettings = useCallback(async (settings: LocalProfileSettings) => {
-    await safeSetItem(LOCAL_SETTINGS_KEY, JSON.stringify(settings));
-  }, []);
-
-  const updateLocalSettings = useCallback(
-    (patch: Partial<LocalProfileSettings>) => {
-      setLocalSettings((prev) => {
-        const next = { ...prev, ...patch };
-        void persistLocalSettings(next);
-        return next;
-      });
-    },
-    [persistLocalSettings]
-  );
-
-  const applyTheme = useCallback(async (theme: ThemePreference) => {
-    updateLocalSettings({ theme });
-    await safeSetItem(THEME_PREFERENCE_KEY, theme);
-    Appearance.setColorScheme(theme);
-  }, [updateLocalSettings]);
+  const [backendSettings, setBackendSettings] = useState<BackendSettingsState>({
+    showActivityStatus: true,
+    isSelfBlocked: false,
+    selfBlockExpireAt: null,
+  });
+  const [isBackendSettingsLoading, setIsBackendSettingsLoading] = useState(false);
+  const [hasBackendSettingsSynced, setHasBackendSettingsSynced] = useState(false);
+  const [isActivityStatusUpdating, setIsActivityStatusUpdating] = useState(false);
+  const [isSelfBlockUpdating, setIsSelfBlockUpdating] = useState(false);
+  const [isThemeUpdating, setIsThemeUpdating] = useState(false);
+  const [isLanguageUpdating, setIsLanguageUpdating] = useState(false);
 
   const loadSettings = useCallback(async () => {
     try {
       setIsInitializing(true);
+      setIsBackendSettingsLoading(true);
       setErrorMessage(null);
 
-      const [storedSettingsRaw, storedTheme] = await Promise.all([
-        safeGetItem(LOCAL_SETTINGS_KEY),
-        safeGetItem(THEME_PREFERENCE_KEY),
-      ]);
+      const backendRaw = await accountService.getSettings();
 
-      const mergedSettings = sanitizeLocalSettings(
-        storedSettingsRaw ? JSON.parse(storedSettingsRaw) : {},
-        defaultTheme
-      );
-
-      setLocalSettings(mergedSettings);
-
-      if (storedTheme === 'light' || storedTheme === 'dark') {
-        Appearance.setColorScheme(storedTheme);
-      }
+      setBackendSettings({
+        showActivityStatus: backendRaw?.showActivityStatus ?? true,
+        isSelfBlocked: backendRaw?.isSelfBlocked ?? false,
+        selfBlockExpireAt: backendRaw?.selfBlockExpireAt ?? null,
+      });
+      setHasBackendSettingsSynced(true);
     } catch (error) {
-      setErrorMessage(extractErrorMessage(error, 'Không thể tải cài đặt.'));
+      setErrorMessage(extractErrorMessage(error, t('settings.error.loadFailed')));
     } finally {
+      setIsBackendSettingsLoading(false);
       setIsInitializing(false);
     }
-  }, [defaultTheme]);
+  }, [t]);
 
   useEffect(() => {
     void loadSettings();
@@ -229,9 +99,197 @@ export default function SettingsScreen() {
     return () => clearTimeout(timer);
   }, [successMessage]);
 
-  const showComingSoon = useCallback(() => {
-    Alert.alert('Sắp triển khai', COMING_SOON_MESSAGE);
-  }, []);
+  const handleToggleTheme = useCallback(
+    async (isDarkNext: boolean) => {
+      if (isThemeUpdating) {
+        return;
+      }
+
+      const nextTheme: AppTheme = isDarkNext ? 'dark' : 'light';
+
+      if (nextTheme === theme) {
+        return;
+      }
+
+      try {
+        setIsThemeUpdating(true);
+        setErrorMessage(null);
+        await setTheme(nextTheme);
+        setSuccessMessage(
+          nextTheme === 'dark'
+            ? t('settings.theme.updatedDark')
+            : t('settings.theme.updatedLight')
+        );
+      } catch (error) {
+        setErrorMessage(extractErrorMessage(error, t('settings.theme.updateFailed')));
+      } finally {
+        setIsThemeUpdating(false);
+      }
+    },
+    [isThemeUpdating, setTheme, t, theme]
+  );
+
+  const handleChangeLanguage = useCallback(
+    async (nextLanguage: AppLanguage) => {
+      if (isLanguageUpdating || nextLanguage === language) {
+        return;
+      }
+
+      try {
+        setIsLanguageUpdating(true);
+        setErrorMessage(null);
+        await setLanguage(nextLanguage);
+        setSuccessMessage(
+          nextLanguage === 'vi'
+            ? t('settings.language.updatedVi')
+            : t('settings.language.updatedEn')
+        );
+      } catch (error) {
+        setErrorMessage(extractErrorMessage(error, t('settings.language.updateFailed')));
+      } finally {
+        setIsLanguageUpdating(false);
+      }
+    },
+    [isLanguageUpdating, language, setLanguage, t]
+  );
+
+  const openLanguagePicker = useCallback(() => {
+    showAlert({
+      title: t('settings.languagePicker.title'),
+      message: t('settings.languagePicker.message'),
+      type: 'info',
+      actions: [
+        {
+          label: t('settings.language.vi'),
+          onPress: () => {
+            void handleChangeLanguage('vi');
+          },
+        },
+        {
+          label: t('settings.language.en'),
+          onPress: () => {
+            void handleChangeLanguage('en');
+          },
+        },
+        { label: t('common.cancel'), style: 'cancel' },
+      ],
+    });
+  }, [handleChangeLanguage, showAlert, t]);
+
+  const handleToggleActivityStatus = useCallback(
+    async (show: boolean) => {
+      if (isBackendSettingsLoading || isActivityStatusUpdating) {
+        return;
+      }
+
+      try {
+        setIsActivityStatusUpdating(true);
+        setErrorMessage(null);
+
+        const updated = await accountService.toggleActivityStatus(show);
+        const resolvedShow = updated?.showActivityStatus ?? show;
+
+        setBackendSettings((prev) => ({
+          ...prev,
+          showActivityStatus: resolvedShow,
+        }));
+        setSuccessMessage(
+          resolvedShow
+            ? t('settings.activity.updatedOn')
+            : t('settings.activity.updatedOff')
+        );
+      } catch (error) {
+        setErrorMessage(extractErrorMessage(error, t('settings.error.activityUpdateFailed')));
+      } finally {
+        setIsActivityStatusUpdating(false);
+      }
+    },
+    [isActivityStatusUpdating, isBackendSettingsLoading, t]
+  );
+
+  const handleSelfBlock = useCallback(async () => {
+    if (isSelfBlockUpdating || isBackendSettingsLoading || isLoggingOut) {
+      return;
+    }
+
+    try {
+      setIsSelfBlockUpdating(true);
+      setErrorMessage(null);
+
+      const result = await accountService.selfBlockAccount();
+      const nextExpireAt = result?.selfBlockExpireAt ?? null;
+
+      setBackendSettings((prev) => ({
+        ...prev,
+        isSelfBlocked: true,
+        selfBlockExpireAt: nextExpireAt,
+      }));
+
+      await authService.logout();
+      await logout();
+      router.replace('/(auth)/login');
+    } catch (error) {
+      setErrorMessage(extractErrorMessage(error, t('settings.error.selfBlockFailed')));
+    } finally {
+      setIsSelfBlockUpdating(false);
+    }
+  }, [isBackendSettingsLoading, isLoggingOut, isSelfBlockUpdating, logout, router, t]);
+
+  const confirmSelfBlock = useCallback(() => {
+    if (isSelfBlockUpdating || isBackendSettingsLoading || isLoggingOut) {
+      return;
+    }
+
+    showConfirm({
+      title: t('settings.selfBlock.confirmTitle'),
+      message: t('settings.selfBlock.confirmMessage'),
+      cancelLabel: t('common.cancel'),
+      confirmLabel: t('settings.selfBlock.confirmAction'),
+      destructive: true,
+      onConfirm: () => {
+        void handleSelfBlock();
+      },
+    });
+  }, [handleSelfBlock, isBackendSettingsLoading, isLoggingOut, isSelfBlockUpdating, showConfirm, t]);
+
+  const handleUnblockSelf = useCallback(async () => {
+    if (isSelfBlockUpdating || isBackendSettingsLoading || isLoggingOut) {
+      return;
+    }
+
+    try {
+      setIsSelfBlockUpdating(true);
+      setErrorMessage(null);
+
+      await accountService.unblockSelfAccount();
+      setBackendSettings((prev) => ({
+        ...prev,
+        isSelfBlocked: false,
+        selfBlockExpireAt: null,
+      }));
+      setSuccessMessage(t('settings.selfBlock.unblockSuccess'));
+    } catch (error) {
+      setErrorMessage(extractErrorMessage(error, t('settings.error.unblockFailed')));
+    } finally {
+      setIsSelfBlockUpdating(false);
+    }
+  }, [isBackendSettingsLoading, isLoggingOut, isSelfBlockUpdating, t]);
+
+  const confirmUnblockSelf = useCallback(() => {
+    if (isSelfBlockUpdating || isBackendSettingsLoading || isLoggingOut) {
+      return;
+    }
+
+    showConfirm({
+      title: t('settings.selfBlock.unblockTitle'),
+      message: t('settings.selfBlock.unblockMessage'),
+      cancelLabel: t('common.cancel'),
+      confirmLabel: t('settings.selfBlock.unblockAction'),
+      onConfirm: () => {
+        void handleUnblockSelf();
+      },
+    });
+  }, [handleUnblockSelf, isBackendSettingsLoading, isLoggingOut, isSelfBlockUpdating, showConfirm, t]);
 
   const performLogout = useCallback(async () => {
     try {
@@ -241,86 +299,24 @@ export default function SettingsScreen() {
       await logout();
       router.replace('/(auth)/login');
     } catch (error) {
-      setErrorMessage(extractErrorMessage(error, 'Không thể đăng xuất lúc này.'));
+      setErrorMessage(extractErrorMessage(error, t('settings.error.logoutFailed')));
     } finally {
       setIsLoggingOut(false);
     }
-  }, [logout, router]);
+  }, [logout, router, t]);
 
   const confirmLogout = useCallback(() => {
-    Alert.alert('Đăng xuất', 'Bạn có chắc chắn muốn đăng xuất khỏi tài khoản này?', [
-      { text: 'Huỷ', style: 'cancel' },
-      {
-        text: 'Đăng xuất',
-        style: 'destructive',
-        onPress: () => {
-          void performLogout();
-        },
+    showConfirm({
+      title: t('settings.logout.title'),
+      message: t('settings.logout.message'),
+      cancelLabel: t('common.cancel'),
+      confirmLabel: t('settings.logout.action'),
+      destructive: true,
+      onConfirm: () => {
+        void performLogout();
       },
-    ]);
-  }, [performLogout]);
-
-  const selectionConfig = useMemo<PickerConfig<any> | null>(() => {
-    switch (selectionTarget) {
-      case 'language':
-        return {
-          title: 'Chọn ngôn ngữ',
-          value: localSettings.language,
-          options: LANGUAGE_OPTIONS,
-        };
-      case 'profileVisibility':
-        return {
-          title: 'Ai có thể xem trang của bạn?',
-          value: localSettings.profileVisibility,
-          options: PROFILE_VISIBILITY_OPTIONS,
-        };
-      case 'friendRequestPermission':
-        return {
-          title: 'Ai có thể gửi lời mời kết bạn?',
-          value: localSettings.friendRequestPermission,
-          options: FRIEND_REQUEST_OPTIONS,
-        };
-      case 'messagePermission':
-        return {
-          title: 'Ai có thể nhắn tin cho bạn?',
-          value: localSettings.messagePermission,
-          options: MESSAGE_PERMISSION_OPTIONS,
-        };
-      default:
-        return null;
-    }
-  }, [localSettings.friendRequestPermission, localSettings.language, localSettings.messagePermission, localSettings.profileVisibility, selectionTarget]);
-
-  const handleSelectOption = useCallback(
-    (value: string) => {
-      if (!selectionTarget) {
-        return;
-      }
-
-      if (selectionTarget === 'language') {
-        updateLocalSettings({ language: value as LanguageValue });
-        setSuccessMessage('Đã cập nhật ngôn ngữ hiển thị.');
-      }
-
-      if (selectionTarget === 'profileVisibility') {
-        updateLocalSettings({ profileVisibility: value as ProfileVisibility });
-        setSuccessMessage('Đã cập nhật quyền xem trang cá nhân.');
-      }
-
-      if (selectionTarget === 'friendRequestPermission') {
-        updateLocalSettings({ friendRequestPermission: value as FriendRequestPermission });
-        setSuccessMessage('Đã cập nhật quyền gửi lời mời kết bạn.');
-      }
-
-      if (selectionTarget === 'messagePermission') {
-        updateLocalSettings({ messagePermission: value as MessagePermission });
-        setSuccessMessage('Đã cập nhật quyền nhắn tin.');
-      }
-
-      setSelectionTarget(null);
-    },
-    [selectionTarget, updateLocalSettings]
-  );
+    });
+  }, [performLogout, showConfirm, t]);
 
   const renderSettingRow = ({
     icon,
@@ -370,13 +366,20 @@ export default function SettingsScreen() {
       <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#070d15' : '#f3f7fc' }]}>
         <View style={styles.centerLoaderWrap}>
           <ActivityIndicator size="small" color="#1e7bfd" />
-          <Text style={[styles.centerLoaderText, { color: isDark ? '#c9d4df' : '#334155' }]}>Đang tải cài đặt...</Text>
+          <Text style={[styles.centerLoaderText, { color: isDark ? '#c9d4df' : '#334155' }]}>{t('settings.loading')}</Text>
         </View>
       </SafeAreaView>
     );
   }
 
   const appVersion = '1.0.0';
+  const locale = appLanguage === 'vi' ? 'vi-VN' : 'en-US';
+  const languageLabel = language === 'vi' ? t('settings.language.vi') : t('settings.language.en');
+  const selfBlockStatusText = backendSettings.isSelfBlocked
+    ? backendSettings.selfBlockExpireAt
+      ? t('settings.selfBlock.until', { date: new Date(backendSettings.selfBlockExpireAt).toLocaleDateString(locale) })
+      : t('settings.selfBlock.blocked')
+    : t('settings.selfBlock.notBlocked');
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#070d15' : '#f3f7fc' }]}>
@@ -392,7 +395,7 @@ export default function SettingsScreen() {
         <TouchableOpacity onPress={() => router.back()} style={styles.headerBackButton}>
           <Ionicons name="chevron-back" size={24} color={isDark ? '#e6edf6' : '#0f172a'} />
         </TouchableOpacity>
-        <Text style={[styles.headerTitle, { color: isDark ? '#e6edf6' : '#0f172a' }]}>Cài đặt</Text>
+        <Text style={[styles.headerTitle, { color: isDark ? '#e6edf6' : '#0f172a' }]}>{t('settings.title')}</Text>
         <View style={styles.headerBackButton} />
       </View>
 
@@ -411,83 +414,129 @@ export default function SettingsScreen() {
           </View>
         ) : null}
 
-        <Text style={[styles.sectionTitle, { color: isDark ? '#8ca0b5' : '#5b6675' }]}>TÀI KHOẢN & BẢO MẬT</Text>
+        <Text style={[styles.scopeHintText, { color: isDark ? '#7e8fa3' : '#64748b' }]}>{t('settings.localScopeHint')}</Text>
+
+        <Text style={[styles.sectionTitle, { color: isDark ? '#8ca0b5' : '#5b6675' }]}>{t('settings.section.accountSecurity')}</Text>
         <View style={[styles.card, { backgroundColor: isDark ? '#0d1623' : '#ffffff' }]}>
           {renderSettingRow({
             icon: 'key-outline',
-            label: 'Thay đổi mật khẩu',
+            label: t('settings.row.changePassword'),
+            value: t('settings.row.changePasswordValue'),
             onPress: () => router.push('/(tabs)/profile/change-password'),
           })}
 
           {renderSettingRow({
             icon: 'language-outline',
-            label: 'Ngôn ngữ',
-            value: getOptionLabel(localSettings.language, LANGUAGE_OPTIONS),
-            onPress: showComingSoon,
+            label: t('settings.row.language'),
+            value: `${languageLabel} (${t('settings.localOnly')})`,
+            onPress: openLanguagePicker,
+            disabled: isLanguageUpdating,
           })}
 
           {renderSettingRow({
             icon: 'moon-outline',
-            label: 'Dark mode',
-            value: 'Sắp triển khai',
-            onPress: showComingSoon,
+            label: t('settings.row.darkMode'),
+            value: `${theme === 'dark' ? t('settings.theme.dark') : t('settings.theme.light')} (${t('settings.localOnly')})`,
+            onPress: () => {
+              void handleToggleTheme(theme !== 'dark');
+            },
+            rightNode: (
+              <Switch
+                value={theme === 'dark'}
+                onValueChange={(nextValue) => {
+                  void handleToggleTheme(nextValue);
+                }}
+                disabled={isThemeUpdating}
+                trackColor={{ false: isDark ? '#334155' : '#cbd5e1', true: '#93c5fd' }}
+                thumbColor={theme === 'dark' ? '#1e7bfd' : '#f8fafc'}
+                ios_backgroundColor={isDark ? '#334155' : '#cbd5e1'}
+              />
+            ),
+            hideChevron: true,
+            disabled: isThemeUpdating,
             noBorder: true,
           })}
         </View>
 
-        <Text style={[styles.sectionTitle, { color: isDark ? '#8ca0b5' : '#5b6675' }]}>QUYỀN RIÊNG TƯ</Text>
-        <View style={[styles.card, { backgroundColor: isDark ? '#0d1623' : '#ffffff' }]}>
-          {renderSettingRow({
-            icon: 'eye-outline',
-            label: 'Ai có thể xem trang của bạn',
-            value: getOptionLabel(localSettings.profileVisibility, PROFILE_VISIBILITY_OPTIONS),
-            onPress: showComingSoon,
-          })}
-
-          {renderSettingRow({
-            icon: 'person-add-outline',
-            label: 'Ai có thể gửi lời mời kết bạn',
-            value: getOptionLabel(localSettings.friendRequestPermission, FRIEND_REQUEST_OPTIONS),
-            onPress: showComingSoon,
-          })}
-
-          {renderSettingRow({
-            icon: 'chatbubble-ellipses-outline',
-            label: 'Ai có thể nhắn tin cho bạn',
-            value: getOptionLabel(localSettings.messagePermission, MESSAGE_PERMISSION_OPTIONS),
-            onPress: showComingSoon,
-            noBorder: true,
-          })}
-        </View>
-
-        <Text style={[styles.sectionTitle, { color: isDark ? '#8ca0b5' : '#5b6675' }]}>CHẶN / BỎ CHẶN</Text>
+        <Text style={[styles.sectionTitle, { color: isDark ? '#8ca0b5' : '#5b6675' }]}>{t('settings.section.block')}</Text>
         <View style={[styles.card, { backgroundColor: isDark ? '#0d1623' : '#ffffff' }]}>
           {renderSettingRow({
             icon: 'ban-outline',
-            label: 'Danh sách bị chặn',
-            onPress: showComingSoon,
+            label: t('settings.row.blockedList'),
+            onPress: () => router.push('/(tabs)/profile/settings/blocked'),
             noBorder: true,
           })}
         </View>
 
-        <Text style={[styles.sectionTitle, { color: isDark ? '#8ca0b5' : '#5b6675' }]}>TRẠNG THÁI HOẠT ĐỘNG</Text>
+        <Text style={[styles.sectionTitle, { color: isDark ? '#8ca0b5' : '#5b6675' }]}>{t('settings.section.activity')}</Text>
         <View style={[styles.card, { backgroundColor: isDark ? '#0d1623' : '#ffffff' }]}>
           {renderSettingRow({
             icon: 'radio-outline',
-            label: 'Hiển thị trạng thái hoạt động',
-            value: 'Sắp triển khai',
-            onPress: showComingSoon,
+            label: t('settings.row.showActivity'),
+            onPress: () => {
+              void handleToggleActivityStatus(!backendSettings.showActivityStatus);
+            },
+            disabled: isBackendSettingsLoading || isActivityStatusUpdating,
+            hideChevron: true,
+            rightNode: (
+              <Switch
+                value={backendSettings.showActivityStatus}
+                onValueChange={(nextValue) => {
+                  void handleToggleActivityStatus(nextValue);
+                }}
+                disabled={isBackendSettingsLoading || isActivityStatusUpdating}
+                trackColor={{ false: isDark ? '#334155' : '#cbd5e1', true: '#93c5fd' }}
+                thumbColor={backendSettings.showActivityStatus ? '#1e7bfd' : '#f8fafc'}
+                ios_backgroundColor={isDark ? '#334155' : '#cbd5e1'}
+              />
+            ),
             noBorder: true,
           })}
         </View>
 
-        <Text style={[styles.sectionTitle, { color: isDark ? '#8ca0b5' : '#5b6675' }]}>TỰ KHÓA TÀI KHOẢN</Text>
+        <Text style={[styles.sectionTitle, { color: isDark ? '#8ca0b5' : '#5b6675' }]}>{t('settings.section.selfBlock')}</Text>
         <View style={[styles.card, { backgroundColor: isDark ? '#0d1623' : '#ffffff' }]}>
           {renderSettingRow({
             icon: 'warning-outline',
-            label: 'Tạm khóa tài khoản 30 ngày',
-            onPress: showComingSoon,
+            label: t('settings.row.selfBlock30Days'),
+            value: !backendSettings.isSelfBlocked
+              ? isSelfBlockUpdating
+                ? t('settings.selfBlock.processing')
+                : isBackendSettingsLoading
+                  ? t('settings.selfBlock.syncing')
+                  : selfBlockStatusText
+              : undefined,
+            onPress: backendSettings.isSelfBlocked ? confirmUnblockSelf : confirmSelfBlock,
             destructive: true,
+            disabled: isBackendSettingsLoading || isSelfBlockUpdating || isLoggingOut,
+            hideChevron: backendSettings.isSelfBlocked,
+            rightNode: backendSettings.isSelfBlocked ? (
+              <View style={styles.selfBlockActionWrap}>
+                <Text
+                  style={[styles.selfBlockInfoText, { color: isDark ? '#94a3b8' : '#5b6675' }]}
+                  numberOfLines={1}
+                >
+                  {isSelfBlockUpdating ? t('settings.selfBlock.processing') : selfBlockStatusText}
+                </Text>
+                <TouchableOpacity
+                  style={[
+                    styles.inlineActionButton,
+                    (isBackendSettingsLoading || isSelfBlockUpdating || isLoggingOut) && styles.buttonDisabled,
+                  ]}
+                  activeOpacity={0.85}
+                  disabled={isBackendSettingsLoading || isSelfBlockUpdating || isLoggingOut}
+                  onPress={() => {
+                    void confirmUnblockSelf();
+                  }}
+                >
+                  {isSelfBlockUpdating ? (
+                    <ActivityIndicator size="small" color="#ffffff" />
+                  ) : (
+                    <Text style={styles.inlineActionButtonText}>{t('settings.selfBlock.unblockEarly')}</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            ) : undefined,
             noBorder: true,
           })}
         </View>
@@ -503,54 +552,19 @@ export default function SettingsScreen() {
           ) : (
             <>
               <Ionicons name="log-out-outline" size={18} color="#ffffff" style={{ marginRight: 8 }} />
-              <Text style={styles.logoutButtonText}>Đăng xuất</Text>
+              <Text style={styles.logoutButtonText}>{t('settings.logout.action')}</Text>
             </>
           )}
         </TouchableOpacity>
 
-        <Text style={[styles.footerText, { color: isDark ? '#64748b' : '#94a3b8' }]}>UID: {user?._id || 'N/A'}</Text>
-        <Text style={[styles.footerText, { color: isDark ? '#64748b' : '#94a3b8' }]}>Phiên bản ứng dụng: {appVersion}</Text>
+        <Text style={[styles.footerText, { color: isDark ? '#64748b' : '#94a3b8' }]}>{t('settings.footer.uid', { uid: user?._id || 'N/A' })}</Text>
+        <Text style={[styles.footerText, { color: isDark ? '#64748b' : '#94a3b8' }]}>
+          {t('settings.footer.backendSettings', {
+            state: hasBackendSettingsSynced ? t('settings.footer.backendSynced') : t('settings.footer.backendNotSynced'),
+          })}
+        </Text>
+        <Text style={[styles.footerText, { color: isDark ? '#64748b' : '#94a3b8' }]}>{t('settings.footer.appVersion', { version: appVersion })}</Text>
       </ScrollView>
-
-      <Modal
-        visible={false}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setSelectionTarget(null)}
-      >
-        <View style={styles.modalOverlay}>
-          <Pressable style={styles.modalBackdrop} onPress={() => setSelectionTarget(null)} />
-          {selectionConfig ? (
-            <View style={[styles.modalCard, { backgroundColor: isDark ? '#0d1623' : '#ffffff' }]}>
-              <Text style={[styles.modalTitle, { color: isDark ? '#e6edf6' : '#0f172a' }]}>{selectionConfig.title}</Text>
-              {selectionConfig.options.map((option) => {
-                const selected = selectionConfig.value === option.value;
-
-                return (
-                  <TouchableOpacity
-                    key={option.value}
-                    style={[
-                      styles.modalOption,
-                      {
-                        borderColor: isDark ? '#223247' : '#dbe4ef',
-                        backgroundColor: selected ? (isDark ? '#13314f' : '#e0efff') : 'transparent',
-                      },
-                    ]}
-                    onPress={() => handleSelectOption(option.value)}
-                    activeOpacity={0.86}
-                  >
-                    <Text style={[styles.modalOptionText, { color: isDark ? '#e6edf6' : '#0f172a' }]}>{option.label}</Text>
-                    {selected ? <Ionicons name="checkmark" size={18} color="#1e7bfd" /> : null}
-                  </TouchableOpacity>
-                );
-              })}
-              <TouchableOpacity style={styles.modalCloseButton} onPress={() => setSelectionTarget(null)}>
-                <Text style={styles.modalCloseText}>Đóng</Text>
-              </TouchableOpacity>
-            </View>
-          ) : null}
-        </View>
-      </Modal>
     </SafeAreaView>
   );
 }
@@ -589,6 +603,12 @@ const styles = StyleSheet.create({
   centerLoaderText: {
     fontSize: 14,
     fontWeight: '500',
+  },
+  scopeHintText: {
+    fontSize: 12,
+    fontWeight: '500',
+    marginBottom: 4,
+    paddingHorizontal: 2,
   },
   banner: {
     borderRadius: 10,
@@ -640,7 +660,7 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   settingRight: {
-    maxWidth: '45%',
+    maxWidth: '56%',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -649,6 +669,28 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     textAlign: 'right',
+  },
+  inlineActionButton: {
+    minHeight: 28,
+    borderRadius: 8,
+    backgroundColor: '#1e7bfd',
+    paddingHorizontal: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  inlineActionButtonText: {
+    color: '#ffffff',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  selfBlockActionWrap: {
+    maxWidth: 180,
+    alignItems: 'flex-end',
+    gap: 6,
+  },
+  selfBlockInfoText: {
+    fontSize: 11,
+    fontWeight: '600',
   },
   logoutButton: {
     marginTop: 22,
@@ -672,50 +714,5 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontSize: 12,
     fontWeight: '500',
-  },
-  modalOverlay: {
-    flex: 1,
-    justifyContent: 'center',
-    paddingHorizontal: 24,
-  },
-  modalBackdrop: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(7, 12, 18, 0.58)',
-  },
-  modalCard: {
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingTop: 14,
-    paddingBottom: 10,
-  },
-  modalTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    marginBottom: 10,
-  },
-  modalOption: {
-    minHeight: 44,
-    borderRadius: 10,
-    borderWidth: 1,
-    marginBottom: 8,
-    paddingHorizontal: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  modalOptionText: {
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  modalCloseButton: {
-    marginTop: 4,
-    alignSelf: 'flex-end',
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-  },
-  modalCloseText: {
-    color: '#1e7bfd',
-    fontSize: 13,
-    fontWeight: '700',
   },
 });

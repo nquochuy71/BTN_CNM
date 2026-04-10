@@ -29,6 +29,7 @@ import {
     Send as SendIcon,
     Check as CheckIcon,
 } from '@mui/icons-material';
+import { toast } from 'sonner';
 import { PostType } from '@/types/post';
 import { ConversationResponseData } from '@/types/conversation';
 import { useGetAllConversations } from '@/queries/useConversationQueries';
@@ -132,33 +133,59 @@ export default function SharePostModal({
 
         setIsSending(true);
         const newSentTo: string[] = [];
+        const failedTo: string[] = [];
 
         for (const conversationId of selectedConversations) {
             try {
-                // Send post share message
-                socket.emit('message', {
-                    conversationId,
-                    senderId: currentUserId,
-                    content: shareMessage || `Đã chia sẻ một bài viết`,
-                    type: 'POST',
-                    postId: post._id,
+                const ack = await new Promise<{ success?: boolean; error?: string }>((resolve) => {
+                    socket.emit(
+                        'message',
+                        {
+                            conversationId,
+                            senderId: currentUserId,
+                            content: shareMessage || `Đã chia sẻ một bài viết`,
+                            type: 'POST',
+                            postId: post._id,
+                        },
+                        (response?: { success?: boolean; error?: string }) => {
+                            resolve(response || { success: true });
+                        }
+                    );
                 });
+
+                if (ack.success === false) {
+                    failedTo.push(conversationId);
+                    continue;
+                }
+
                 newSentTo.push(conversationId);
             } catch (error) {
                 console.error('Error sharing post:', error);
+                failedTo.push(conversationId);
             }
         }
 
         setSentTo(newSentTo);
         setIsSending(false);
 
+        if (newSentTo.length > 0) {
+            toast.success(`Đã chia sẻ đến ${newSentTo.length} cuộc trò chuyện`);
+        }
+
+        if (failedTo.length > 0) {
+            toast.error(`Không thể chia sẻ đến ${failedTo.length} cuộc trò chuyện`);
+            console.warn('Failed to share post to conversations:', failedTo);
+        }
+
         // Close after a short delay
-        setTimeout(() => {
-            onClose();
-            setSelectedConversations([]);
-            setShareMessage('');
-            setSentTo([]);
-        }, 1500);
+        if (newSentTo.length > 0) {
+            setTimeout(() => {
+                onClose();
+                setSelectedConversations([]);
+                setShareMessage('');
+                setSentTo([]);
+            }, 1500);
+        }
     };
 
     const handleClose = () => {

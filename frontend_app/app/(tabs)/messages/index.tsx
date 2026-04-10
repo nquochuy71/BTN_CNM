@@ -1,6 +1,8 @@
 import { SearchHeader } from '@/src/components/common/SearchHeader';
 import { chatDB } from '@/src/db/database';
+import { useI18n } from '@/src/i18n/useI18n';
 import { conversationService } from '@/src/services/conversationService';
+import { chatSocket } from '@/src/socket/chat.socket';
 import { onConversationDeleted, onLocalConversationRead, onNewMessage, onUnreadReset } from '@/src/socket/message-emitter';
 import { useAuthStore } from '@/src/store/useAuthStore'; // Sửa từ AuthContext sang useAuthStore
 import { parseSystemMessage } from '@/src/utils/messageParser';
@@ -49,6 +51,7 @@ interface Conversation {
 
 export default function MessagesScreen() {
   const router = useRouter();
+  const { t, language } = useI18n();
   const { user } = useAuthStore(); // Lấy thông tin user hiện tại từ store
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
@@ -147,6 +150,30 @@ export default function MessagesScreen() {
     return !participant.leftAt && !participant.kickedAt;
   };
 
+  const applyRealtimeConversationUpdate = (incomingConversation: any) => {
+    const conversationId = String(incomingConversation?._id || '');
+    if (!conversationId) return;
+
+    if (!isConversationActiveForCurrentUser(incomingConversation)) {
+      setConversations((prev) => prev.filter((item) => item._id !== conversationId));
+      chatDB.deleteConversation(conversationId).catch(() => {});
+      return;
+    }
+
+    const normalizedConversation = {
+      ...incomingConversation,
+      isGroup: incomingConversation?.type === 'GROUP',
+      name: incomingConversation?.name || incomingConversation?.nickname || '',
+    };
+
+    setConversations((prev) => {
+      const withoutCurrent = prev.filter((item) => item._id !== conversationId);
+      return dedupeAndSortConversations([normalizedConversation, ...withoutCurrent]);
+    });
+
+    chatDB.cacheConversations([normalizedConversation]).catch(() => {});
+  };
+
   const fetchConversations = async () => {
     console.log('[MessageList] fetchConversations called');
     
@@ -196,7 +223,7 @@ export default function MessagesScreen() {
       const mergedConversations = activeApiConversations.map((apiConversation: any) => {
         // Ensure isGroup is always defined correctly based on type
         apiConversation.isGroup = apiConversation.type === 'GROUP';
-        apiConversation.name = apiConversation.name || apiConversation.nickname || 'Nhóm mới';
+        apiConversation.name = apiConversation.name || apiConversation.nickname || '';
 
         const prevConversation = activeCachedConversations.find(c => c._id === apiConversation._id);
         
@@ -258,6 +285,70 @@ export default function MessagesScreen() {
   useEffect(() => {
     fetchConversations();
   }, []);
+
+  useEffect(() => {
+    const handleMemberAdded = (data: any) => {
+      if (data?.conversation) {
+        applyRealtimeConversationUpdate(data.conversation);
+      }
+    };
+
+    const handleMemberRemoved = (data: any) => {
+      const removedUserId = String(data?.removedUserId || '');
+      const conversationId = String(data?.conversation?._id || '');
+
+      if (removedUserId && removedUserId === String(user?._id || '') && conversationId) {
+        setConversations((prev) => prev.filter((item) => item._id !== conversationId));
+        chatDB.deleteConversation(conversationId).catch(() => {});
+        return;
+      }
+
+      if (data?.conversation) {
+        applyRealtimeConversationUpdate(data.conversation);
+      }
+    };
+
+    const handleMemberLeft = (data: any) => {
+      const leftUserId = String(data?.leftUserId || '');
+      const conversationId = String(data?.conversation?._id || '');
+
+      if (leftUserId && leftUserId === String(user?._id || '') && conversationId) {
+        setConversations((prev) => prev.filter((item) => item._id !== conversationId));
+        chatDB.deleteConversation(conversationId).catch(() => {});
+        return;
+      }
+
+      if (data?.conversation) {
+        applyRealtimeConversationUpdate(data.conversation);
+      }
+    };
+
+    const handleAdminUpdated = (data: any) => {
+      if (data?._id) {
+        applyRealtimeConversationUpdate(data);
+      }
+    };
+
+    const handleJoinApproved = (data: any) => {
+      if (data?.conversation) {
+        applyRealtimeConversationUpdate(data.conversation);
+      }
+    };
+
+    chatSocket.onConversationMemberAdded(handleMemberAdded);
+    chatSocket.onConversationMemberRemoved(handleMemberRemoved);
+    chatSocket.onConversationMemberLeft(handleMemberLeft);
+    chatSocket.onConversationAdminUpdated(handleAdminUpdated);
+    chatSocket.onGroupJoinApproved(handleJoinApproved);
+
+    return () => {
+      chatSocket.offConversationMemberAdded(handleMemberAdded);
+      chatSocket.offConversationMemberRemoved(handleMemberRemoved);
+      chatSocket.offConversationMemberLeft(handleMemberLeft);
+      chatSocket.offConversationAdminUpdated(handleAdminUpdated);
+      chatSocket.offGroupJoinApproved(handleJoinApproved);
+    };
+  }, [user?._id]);
 
   useEffect(() => {
     // Setup event emitter listeners - these persist across screen transitions
@@ -333,7 +424,7 @@ export default function MessagesScreen() {
             const newConv = res?.data ? res.data : res;
             if (newConv && isConversationActiveForCurrentUser(newConv)) {
               newConv.isGroup = newConv.type === 'GROUP';
-              newConv.name = newConv.name || newConv.nickname || 'Nhóm mới';
+              newConv.name = newConv.name || newConv.nickname || '';
               setConversations(curr => {
                 // Kiểm tra lại lần nữa để phòng duplicate
                 if (curr.some(c => c._id === newConv._id)) return curr;
@@ -447,12 +538,12 @@ export default function MessagesScreen() {
       list = list.filter(c => {
         const otherParticipant = c.participants.find(p => p.user._id !== user?._id);
         const nickname = otherParticipant?.nickname;
-        const name = c.isGroup ? (c.name || (c as any).nickname || 'Nhóm mới') : (nickname || `${otherParticipant?.user.firstName} ${otherParticipant?.user.lastName}`);
+        const name = c.isGroup ? (c.name || (c as any).nickname || t('messages.defaultGroupName')) : (nickname || `${otherParticipant?.user.firstName} ${otherParticipant?.user.lastName}`);
         return name?.toLowerCase().includes(searchLower);
       });
     }
     return list;
-  }, [conversations, selectedTab, searchText, user?._id]);
+  }, [conversations, selectedTab, searchText, t, user?._id]);
 
   const renderConversationItem = ({ item }: { item: Conversation }) => {
     const otherParticipantParams = item.participants.find(p => p.user._id !== user?._id);
@@ -465,14 +556,14 @@ export default function MessagesScreen() {
       .filter(Boolean);
     const hasGroupAvatar = Boolean(item.isGroup && item.avatar && String(item.avatar).trim());
 
-    const displayName = item.isGroup ? (item.name || (item as any).nickname || 'Nhóm mới') : (activeNickname || `${otherUser?.firstName} ${otherUser?.lastName}`);
+    const displayName = item.isGroup ? (item.name || (item as any).nickname || t('messages.defaultGroupName')) : (activeNickname || `${otherUser?.firstName} ${otherUser?.lastName}`);
     const displayAvatar = item.isGroup 
       ? (hasGroupAvatar ? item.avatar : undefined)
       : (otherUser?.avatar || 'https://api.dicebear.com/7.x/avataaars/svg?seed=default');
     const isOnline = !item.isGroup && otherUser?.status === 'ACTIVE';
 
     const isMe = item.lastMessage?.senderId === user?._id;
-    let lastMessageContentRaw = item.lastMessage?.content || 'Bắt đầu cuộc trò chuyện';
+    let lastMessageContentRaw = item.lastMessage?.content || t('messages.defaultStartConversation');
     let lastMessageContentDisplay = parseSystemMessage(lastMessageContentRaw, item.participants || [], user?._id);
     let isSystemNicknameMsg = lastMessageContentRaw !== lastMessageContentDisplay;
 
@@ -481,7 +572,7 @@ export default function MessagesScreen() {
     if (item.isGroup && !isMe && !isSystemNicknameMsg && item.lastMessage?.senderId) {
       const sender = item.participants.find(p => p.user._id === item.lastMessage?.senderId);
       if (sender) {
-        groupSenderPrefix = `${sender.nickname || sender.user?.firstName || 'Ai đó'}: `;
+        groupSenderPrefix = `${sender.nickname || sender.user?.firstName || t('messages.prefix.someone')}: `;
       }
     }
 
@@ -560,7 +651,7 @@ export default function MessagesScreen() {
               {displayName}
             </Text>
             <Text style={[styles.time, { color: isDark ? '#999' : '#666' }]}>
-              {item.lastMessage?.createdAt ? new Date(item.lastMessage.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : ''}
+              {item.lastMessage?.createdAt ? new Date(item.lastMessage.createdAt).toLocaleTimeString(language === 'vi' ? 'vi-VN' : 'en-US', { hour: '2-digit', minute: '2-digit' }) : ''}
             </Text>
           </View>
             <Text 
@@ -574,7 +665,7 @@ export default function MessagesScreen() {
               ]} 
               numberOfLines={1}
             >
-              {isSystemNicknameMsg ? lastMessageContentDisplay : (isMe ? `Bạn: ${lastMessageContentDisplay}` : `${groupSenderPrefix}${lastMessageContentDisplay}`)}
+              {isSystemNicknameMsg ? lastMessageContentDisplay : (isMe ? `${t('messages.prefix.you')}: ${lastMessageContentDisplay}` : `${groupSenderPrefix}${lastMessageContentDisplay}`)}
             </Text>
         </View>
       </TouchableOpacity>
@@ -610,7 +701,7 @@ export default function MessagesScreen() {
               { color: selectedTab === 'all' ? '#0084ff' : isDark ? '#999' : '#666' },
             ]}
           >
-            Tất cả
+            {t('messages.tab.all')}
           </Text>
         </TouchableOpacity>
 
@@ -624,7 +715,7 @@ export default function MessagesScreen() {
               { color: selectedTab === 'unread' ? '#0084ff' : isDark ? '#999' : '#666' },
             ]}
           >
-            Chưa đọc
+            {t('messages.tab.unread')}
           </Text>
         </TouchableOpacity>
       </View>
@@ -645,7 +736,7 @@ export default function MessagesScreen() {
           ListEmptyComponent={
             <View style={styles.emptyContainer}>
               <MaterialCommunityIcons name="chat-outline" size={48} color={isDark ? '#666' : '#ccc'} />
-              <Text style={{ color: isDark ? '#999' : '#666', marginTop: 8 }}>Không có tin nhắn</Text>
+              <Text style={{ color: isDark ? '#999' : '#666', marginTop: 8 }}>{t('messages.empty')}</Text>
             </View>
           }
           refreshing={loading}

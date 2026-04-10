@@ -844,6 +844,47 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         hasScrolledRef.current = false;
     }, [selectedConversation._id]);
 
+    type MessageEmitAck = {
+        success?: boolean;
+        error?: string;
+        onlyAdminCanChat?: boolean;
+        isBlocked?: boolean;
+    };
+
+    const removeOptimisticMessageById = useCallback((tempId: string) => {
+        queryClient.setQueryData<InfiniteData<MessagesResponse>>(
+            [QUERY_KEYS.CHATS, selectedConversation._id],
+            (oldData) => {
+                if (!oldData) return oldData;
+                return {
+                    ...oldData,
+                    pages: oldData.pages.map((page) => ({
+                        ...page,
+                        data: page.data.filter((m) => m._id !== tempId),
+                    })),
+                };
+            }
+        );
+    }, [queryClient, selectedConversation._id]);
+
+    const emitMessageWithAck = useCallback(
+        (payload: SendMessagePayload, onRejected?: (error: string) => void) => {
+            if (!socketChat) return;
+
+            socketChat.emit("message", payload, (ack?: MessageEmitAck) => {
+                if (ack?.success === false) {
+                    const errorMessage = ack.error || "Không thể gửi tin nhắn";
+                    if (onRejected) {
+                        onRejected(errorMessage);
+                        return;
+                    }
+                    toast.error(errorMessage);
+                }
+            });
+        },
+        [socketChat]
+    );
+
     /**
      * Handle chọn file / hình ảnh từ input.
      * Yêu cầu: chọn xong là gửi luôn, không cần bấm nút gửi nữa.
@@ -962,7 +1003,9 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                     })),
             };
 
-            socketChat.emit("message", payload);
+            emitMessageWithAck(payload, (errorMessage) => {
+                toast.error(errorMessage);
+            });
             setNewMessage("");
 
             // Revoke object URLs to free memory
@@ -1424,8 +1467,9 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         }
 
         const addOptimisticMessage = (content: string, replyToMsg?: MessageResponse | null) => {
+            const tempId = `temp_${Date.now()}`;
             const tempMsg: MessageResponse = {
-                _id: `temp_${Date.now()}`,
+                _id: tempId,
                 conversationId: selectedConversation._id,
                 senderId: userId,
                 type: 'TEXT',
@@ -1454,6 +1498,8 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
             setTimeout(() => {
                 virtuosoRef.current?.scrollToIndex({ index: 'LAST', behavior: 'smooth' });
             }, 50);
+
+            return tempId;
         };
 
         // Rich text mode: strip HTML to check if there's real content, send as HTML
@@ -1468,8 +1514,11 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                     content: richTextContent,
                     replyTo: currentReplyMsg?._id,
                 };
-                addOptimisticMessage(richTextContent, currentReplyMsg);
-                socketChat.emit("message", payload);
+                const tempId = addOptimisticMessage(richTextContent, currentReplyMsg);
+                emitMessageWithAck(payload, (errorMessage) => {
+                    removeOptimisticMessageById(tempId);
+                    toast.error(errorMessage);
+                });
                 setRichTextContent("");
                 setReplyMsg(null);
             }
@@ -1486,8 +1535,11 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                 content: encodedContent,
                 replyTo: currentReplyMsg?._id,
             };
-            addOptimisticMessage(encodedContent, currentReplyMsg);
-            socketChat.emit("message", payload);
+            const tempId = addOptimisticMessage(encodedContent, currentReplyMsg);
+            emitMessageWithAck(payload, (errorMessage) => {
+                removeOptimisticMessageById(tempId);
+                toast.error(errorMessage);
+            });
             setNewMessage("");
             setReplyMsg(null);
         }
@@ -1773,8 +1825,9 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
             };
 
             // Optimistic update: show emoji immediately
+            const tempId = `temp_${Date.now()}`;
             const tempMsg: MessageResponse = {
-                _id: `temp_${Date.now()}`,
+                _id: tempId,
                 conversationId: selectedConversation._id,
                 senderId: userId,
                 type: 'EMOJI',
@@ -1804,7 +1857,10 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                 virtuosoRef.current?.scrollToIndex({ index: 'LAST', behavior: 'smooth' });
             }, 50);
 
-            socketChat.emit("message", payload);
+            emitMessageWithAck(payload, (errorMessage) => {
+                removeOptimisticMessageById(tempId);
+                toast.error(errorMessage);
+            });
         }
 
         // Reset state

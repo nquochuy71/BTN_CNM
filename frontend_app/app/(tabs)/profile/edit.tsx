@@ -17,6 +17,7 @@ import {
   View,
   useColorScheme,
 } from 'react-native';
+import { appAlert } from '@/src/utils/appAlertAdapter';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { accountService, type AccountAddress, type AccountGender } from '@/src/services/accountService';
 import { type LocalUploadFile, uploadService } from '@/src/services/uploadService';
@@ -170,7 +171,7 @@ export default function EditProfileScreen() {
           : await ImagePicker.requestMediaLibraryPermissionsAsync();
 
       if (!permission.granted) {
-        Alert.alert('Quyền truy cập', 'Bạn cần cấp quyền để chọn hoặc chụp ảnh.');
+        appAlert('Quyền truy cập', 'Bạn cần cấp quyền để chọn hoặc chụp ảnh.');
         return;
       }
 
@@ -225,7 +226,7 @@ export default function EditProfileScreen() {
   };
 
   const openImageSourcePicker = (target: 'avatar' | 'background') => {
-    Alert.alert(
+    appAlert(
       target === 'avatar' ? 'Thay đổi ảnh đại diện' : 'Thay đổi ảnh bìa',
       'Chọn nguồn ảnh',
       [
@@ -290,7 +291,7 @@ export default function EditProfileScreen() {
       }));
 
       setSuccessMessage('Cập nhật hồ sơ thành công.');
-      Alert.alert('Thành công', 'Thông tin hồ sơ đã được cập nhật.', [
+      appAlert('Thành công', 'Thông tin hồ sơ đã được cập nhật.', [
         {
           text: 'OK',
           onPress: () => router.back(),

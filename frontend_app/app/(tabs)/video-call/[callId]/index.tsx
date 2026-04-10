@@ -13,6 +13,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { appAlert } from '@/src/utils/appAlertAdapter';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 const getRTCViewComponent = () => {
@@ -113,7 +114,7 @@ export default function VideoCallScreen() {
     callEngineRef.current.cleanup();
 
     if (options?.showError) {
-      Alert.alert('Cuộc gọi', options.showError);
+      appAlert('Cuộc gọi', options.showError);
     }
 
     setTimeout(() => {
@@ -144,19 +145,19 @@ export default function VideoCallScreen() {
 
   useEffect(() => {
     if (!conversationId || !peerUserId) {
-      Alert.alert('Không thể gọi', 'Thiếu thông tin cuộc gọi.');
+      appAlert('Không thể gọi', 'Thiếu thông tin cuộc gọi.');
       navigateBackToConversation();
       return;
     }
 
     if (Platform.OS === 'web') {
-      Alert.alert('Không hỗ trợ', 'WebRTC native chỉ chạy trên Android/iOS development build.');
+      appAlert('Không hỗ trợ', 'WebRTC native chỉ chạy trên Android/iOS development build.');
       navigateBackToConversation();
       return;
     }
 
     if (!RTCViewComponent) {
-      Alert.alert(
+      appAlert(
         'WebRTC chưa sẵn sàng',
         'Thiếu native module. Hãy build development client bằng expo run:android hoặc expo run:ios rồi mở lại app.'
       );

@@ -1,11 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   SafeAreaView,
   TouchableOpacity,
-  Alert,
   ActivityIndicator,
   useColorScheme,
 } from 'react-native';
@@ -13,8 +12,12 @@ import { useRouter } from 'expo-router';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import authService from '../../src/services/authService';
+import { useAppAlert } from '../../src/hooks/useAppAlert';
+import { useI18n } from '../../src/i18n/useI18n';
 
 export default function QrLoginScreen() {
+  const { t } = useI18n();
+  const { showAlert } = useAppAlert();
   const router = useRouter();
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
@@ -27,7 +30,11 @@ export default function QrLoginScreen() {
 
     // Kiểm tra format QR: "zalo-qr-login:{uuid}"
     if (!data.startsWith('zalo-qr-login:')) {
-      Alert.alert('Lỗi', 'Mã QR không hợp lệ. Vui lòng quét mã QR từ trang đăng nhập Zalo Web.');
+      showAlert({
+        title: t('auth.qr.invalidQrTitle'),
+        message: t('auth.qr.invalidQrMessage'),
+        type: 'warning',
+      });
       return;
     }
 
@@ -37,17 +44,26 @@ export default function QrLoginScreen() {
 
     try {
       await authService.confirmQRLogin(uuid);
-      Alert.alert(
-        'Thành công',
-        'Đã xác nhận đăng nhập trên máy tính!',
-        [{ text: 'OK', onPress: () => router.back() }]
-      );
+      showAlert({
+        title: t('auth.qr.successTitle'),
+        message: t('auth.qr.successMessage'),
+        type: 'success',
+        actions: [{ label: t('common.ok'), style: 'primary', onPress: () => router.back() }],
+      });
     } catch (error: any) {
-      Alert.alert(
-        'Lỗi',
-        error?.response?.data?.message || 'QR đã hết hạn hoặc không hợp lệ',
-        [{ text: 'Thử lại', onPress: () => { setScanned(false); setConfirming(false); } }]
-      );
+      showAlert({
+        title: t('auth.qr.invalidQrTitle'),
+        message: error?.response?.data?.message || t('auth.qr.expiredFallback'),
+        type: 'error',
+        actions: [{
+          label: t('auth.qr.retry'),
+          style: 'primary',
+          onPress: () => {
+            setScanned(false);
+            setConfirming(false);
+          },
+        }],
+      });
     }
   };
 
@@ -65,16 +81,16 @@ export default function QrLoginScreen() {
         <View style={styles.content}>
           <MaterialCommunityIcons name="camera-off" size={60} color="#999" />
           <Text style={[styles.title, { color: isDark ? '#fff' : '#000', marginTop: 16 }]}>
-            Cần quyền truy cập Camera
+            {t('auth.qr.cameraPermissionTitle')}
           </Text>
           <Text style={[styles.description, { color: isDark ? '#ccc' : '#666' }]}>
-            Cho phép Zalo truy cập camera để quét mã QR đăng nhập
+            {t('auth.qr.cameraPermissionDescription')}
           </Text>
           <TouchableOpacity style={styles.button} onPress={requestPermission}>
-            <Text style={styles.buttonText}>Cấp quyền Camera</Text>
+            <Text style={styles.buttonText}>{t('auth.qr.grantCamera')}</Text>
           </TouchableOpacity>
           <TouchableOpacity onPress={() => router.back()} style={{ marginTop: 16 }}>
-            <Text style={{ color: '#0084ff', fontSize: 14 }}>← Quay lại</Text>
+            <Text style={{ color: '#0084ff', fontSize: 14 }}>{`← ${t('common.back')}`}</Text>
           </TouchableOpacity>
         </View>
       </SafeAreaView>
@@ -88,7 +104,7 @@ export default function QrLoginScreen() {
         <TouchableOpacity onPress={() => router.back()}>
           <MaterialCommunityIcons name="chevron-left" size={28} color="#fff" />
         </TouchableOpacity>
-        <Text style={[styles.headerTitle, { color: '#fff' }]}>Quét mã QR</Text>
+        <Text style={[styles.headerTitle, { color: '#fff' }]}>{t('auth.qr.scanTitle')}</Text>
         <View style={{ width: 28 }} />
       </View>
 
@@ -117,19 +133,19 @@ export default function QrLoginScreen() {
         {confirming ? (
           <View style={{ alignItems: 'center' }}>
             <ActivityIndicator size="small" color="#0084ff" />
-            <Text style={styles.bottomText}>Đang xác nhận...</Text>
+            <Text style={styles.bottomText}>{t('auth.qr.confirming')}</Text>
           </View>
         ) : (
           <>
             <Text style={styles.bottomText}>
-              Đưa camera điện thoại vào mã QR trên trang Zalo Web
+              {t('auth.qr.scanGuide')}
             </Text>
             {scanned && (
               <TouchableOpacity
                 style={styles.rescanButton}
                 onPress={() => { setScanned(false); setConfirming(false); }}
               >
-                <Text style={styles.rescanText}>Quét lại</Text>
+                <Text style={styles.rescanText}>{t('auth.qr.rescan')}</Text>
               </TouchableOpacity>
             )}
           </>

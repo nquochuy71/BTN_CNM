@@ -79,14 +79,15 @@ class AccountService extends BaseService<any> {
 
     async getBlockedUsers() {
         try {
-            const response = await axiosClient.get(`${this.endpoint}/blocked-users`);
+            // Prefer relationship module endpoint to avoid /account/:id route collisions.
+            const response = await axiosClient.get('/relationship/blocked-users');
             return response.data?.data || response.data || response;
         } catch (error: any) {
             const status = error?.response?.status;
 
-            // Fallback for current backend implementation under relationship module.
+            // Legacy fallback if relationship endpoint is not exposed.
             if (status === 404 || status === 405) {
-                const response = await axiosClient.get('/relationship/blocked-users');
+                const response = await axiosClient.get(`${this.endpoint}/blocked-users`);
                 return response.data?.data || response.data || response;
             }
 

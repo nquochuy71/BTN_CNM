@@ -3,7 +3,6 @@ import {
   View,
   Text,
   StyleSheet,
-  Alert,
   TouchableOpacity,
   TextInput,
   KeyboardAvoidingView,
@@ -13,8 +12,12 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import authService from '../../src/services/authService';
+import { useAppAlert } from '../../src/hooks/useAppAlert';
+import { useI18n } from '../../src/i18n/useI18n';
 
 export default function ForgotPasswordScreen() {
+  const { t } = useI18n();
+  const { showAlert } = useAppAlert();
   const router = useRouter();
   const [email, setEmail] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -29,12 +32,12 @@ export default function ForgotPasswordScreen() {
     const normalizedEmail = email.trim();
 
     if (!normalizedEmail) {
-      setError('Vui lòng nhập email');
+      setError(t('auth.forgotPassword.enterEmail'));
       return;
     }
 
     if (!validateEmail(normalizedEmail)) {
-      setError('Email không hợp lệ');
+      setError(t('auth.forgotPassword.invalidEmail'));
       return;
     }
 
@@ -43,7 +46,11 @@ export default function ForgotPasswordScreen() {
 
     try {
       await authService.sendForgotPasswordOtp(normalizedEmail);
-      Alert.alert('Đã gửi OTP', 'Vui lòng kiểm tra email để lấy mã OTP.');
+      showAlert({
+        title: t('auth.forgotPassword.otpSentTitle'),
+        message: t('auth.forgotPassword.otpSentMessage'),
+        type: 'success',
+      });
 
       router.push({
         pathname: '/(auth)/verify-otp',
@@ -56,7 +63,7 @@ export default function ForgotPasswordScreen() {
       setError(
         e?.response?.data?.message ||
           e?.message ||
-          'Không thể gửi OTP. Vui lòng thử lại sau.'
+          t('auth.forgotPassword.fallbackError')
       );
     } finally {
       setIsLoading(false);
@@ -73,7 +80,7 @@ export default function ForgotPasswordScreen() {
           <TouchableOpacity onPress={() => router.back()}>
             <Ionicons name="chevron-back" size={28} color="#0084ff" />
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>Quên mật khẩu</Text>
+          <Text style={styles.headerTitle}>{t('auth.forgotPassword.header')}</Text>
           <View style={styles.placeholder} />
         </View>
 
@@ -85,15 +92,15 @@ export default function ForgotPasswordScreen() {
             style={styles.heroIcon}
           />
 
-          <Text style={styles.title}>Đặt lại mật khẩu</Text>
+          <Text style={styles.title}>{t('auth.forgotPassword.title')}</Text>
 
           <Text style={styles.description}>
-            Nhập email tài khoản để nhận OTP đặt lại mật khẩu
+            {t('auth.forgotPassword.description')}
           </Text>
 
           <TextInput
             style={styles.input}
-            placeholder="Email"
+            placeholder={t('auth.signup.email')}
             placeholderTextColor="#999"
             value={email}
             onChangeText={(text) => {
@@ -116,12 +123,12 @@ export default function ForgotPasswordScreen() {
             disabled={isLoading}
           >
             <Text style={styles.buttonText}>
-              {isLoading ? 'Đang gửi OTP...' : 'Gửi OTP'}
+              {isLoading ? t('auth.forgotPassword.buttonLoading') : t('auth.forgotPassword.button')}
             </Text>
           </TouchableOpacity>
 
           <TouchableOpacity onPress={() => router.back()}>
-            <Text style={styles.linkText}>Quay lại đăng nhập</Text>
+            <Text style={styles.linkText}>{t('auth.forgotPassword.backToLogin')}</Text>
           </TouchableOpacity>
         </View>
       </KeyboardAvoidingView>

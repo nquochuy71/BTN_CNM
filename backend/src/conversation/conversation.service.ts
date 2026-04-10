@@ -25,6 +25,10 @@ export class ConversationService {
     @InjectModel(Account.name) private readonly accountModel: Model<AccountDocument>
   ) {}
 
+  private isParticipantActive(participant: any): boolean {
+    return !participant?.kickedAt && !participant?.leftAt;
+  }
+
   async create(createConversationDto: CreateConversationDto) {
     const converstation = await this.conversationModel.create(createConversationDto);
     return await converstation.save();
@@ -360,8 +364,12 @@ export class ConversationService {
 
     const existingMember = conversation.participants.find((p) => p.user.toString() === newUserId);
 
-    if (existingMember && !existingMember.kickedAt && !existingMember.leftAt) {
-      throw new BadRequestException('Người dùng đã là thành viên của nhóm');
+    if (existingMember && this.isParticipantActive(existingMember)) {
+      // Idempotent behavior: if user is already an active member, return latest state.
+      return await this.conversationModel
+        .findById(conversationId)
+        .populate('participants.user', 'firstName lastName username avatar')
+        .exec();
     }
 
     const newUserObjectId = new Types.ObjectId(newUserId);
@@ -376,6 +384,7 @@ export class ConversationService {
               'participants.$[elem].kickedAt': null,
               'participants.$[elem].leftAt': null,
               'participants.$[elem].joinedAt': new Date(),
+              'participants.$[elem].deletedAt': null,
             },
           },
           {
@@ -436,6 +445,22 @@ export class ConversationService {
       throw new BadRequestException('Chỉ có thể kick thành viên từ nhóm chat');
     }
 
+    const targetParticipant = conversation.participants.find(
+      (p) => p.user.toString() === targetUserId
+    );
+
+    if (!targetParticipant) {
+      throw new BadRequestException('Người dùng không thuộc nhóm này');
+    }
+
+    if (!this.isParticipantActive(targetParticipant)) {
+      // Idempotent behavior: target already left/kicked -> return latest state.
+      return await this.conversationModel
+        .findById(conversationId)
+        .populate('participants.user', 'firstName lastName username avatar')
+        .exec();
+    }
+
     const isCreator = conversation.creator?.toString() === adminUserId;
     const isAdmin = await this.isUserAdmin(conversationId, adminUserId);
 
@@ -477,11 +502,17 @@ export class ConversationService {
       throw new BadRequestException('Chỉ có thể rời khỏi nhóm chat');
     }
 
-    const participant = conversation.participants.find(
-      (p) => p.user.toString() === userId && !p.kickedAt && !p.leftAt
-    );
+    const participant = conversation.participants.find((p) => p.user.toString() === userId);
     if (!participant) {
       throw new BadRequestException('Bạn không phải thành viên của nhóm này');
+    }
+
+    if (!this.isParticipantActive(participant)) {
+      // Idempotent behavior: already left/kicked.
+      return await this.conversationModel
+        .findById(conversationId)
+        .populate('participants.user', 'firstName lastName username avatar')
+        .exec();
     }
 
     // Creator cannot leave the group - must transfer ownership first
@@ -698,7 +729,11 @@ export class ConversationService {
     // Kiểm tra đã gửi yêu cầu chưa
     const existingRequest = conversation.joinRequests?.find((r) => r.user.toString() === userId);
     if (existingRequest) {
-      throw new BadRequestException('Bạn đã gửi yêu cầu tham gia rồi');
+      // Idempotent behavior: existing request -> return latest conversation.
+      return await this.conversationModel
+        .findById(conversationId)
+        .populate('joinRequests.user', 'firstName lastName username avatar')
+        .exec();
     }
 
     return await this.conversationModel
@@ -732,10 +767,22 @@ export class ConversationService {
       throw new ForbiddenException('Chỉ quản trị viên mới có thể duyệt yêu cầu');
     }
 
-    // Xóa khỏi joinRequests
+    const alreadyMember = conversation.participants.some(
+      (p) => p.user.toString() === requestUserId && this.isParticipantActive(p)
+    );
+
+    // Always clear stale join request first (idempotent-safe).
     await this.conversationModel.findByIdAndUpdate(conversationId, {
       $pull: { joinRequests: { user: new Types.ObjectId(requestUserId) } },
     });
+
+    if (alreadyMember) {
+      return await this.conversationModel
+        .findById(conversationId)
+        .populate('participants.user', 'firstName lastName username avatar')
+        .populate('joinRequests.user', 'firstName lastName username avatar')
+        .exec();
+    }
 
     // Thêm thành viên
     return await this.addMember(conversationId, adminId, requestUserId);
@@ -825,12 +872,14 @@ export class ConversationService {
     if (!conversation) return null;
 
     const updateObj: Record<string, number> = {};
-    conversation.participants.forEach((p) => {
+    conversation.participants
+      .filter((p) => this.isParticipantActive(p))
+      .forEach((p) => {
       const participantId = p.user.toString();
       if (participantId !== senderId) {
         updateObj[`unreadCount.${participantId}`] = 1;
       }
-    });
+      });
 
     if (Object.keys(updateObj).length > 0) {
       return await this.conversationModel
@@ -843,6 +892,19 @@ export class ConversationService {
 
   // Reset unread count for a specific user
   async resetUnreadCount(conversationId: string, userId: string): Promise<any> {
+    const conversation = await this.conversationModel.findById(conversationId).lean();
+    if (!conversation) {
+      return null;
+    }
+
+    const isActiveParticipant = (conversation.participants || []).some(
+      (p) => p.user.toString() === userId && this.isParticipantActive(p)
+    );
+
+    if (!isActiveParticipant) {
+      return conversation;
+    }
+
     await this.conversationModel.updateOne(
       { _id: conversationId },
       { $set: { [`unreadCount.${userId}`]: 0 } }
@@ -857,7 +919,15 @@ export class ConversationService {
       {
         $match: {
           $and: [
-            { 'participants.user': new Types.ObjectId(userId) },
+            {
+              participants: {
+                $elemMatch: {
+                  user: new Types.ObjectId(userId),
+                  kickedAt: null,
+                  leftAt: null,
+                },
+              },
+            },
             { mutedBy: { $ne: new Types.ObjectId(userId) } },
           ],
         },

@@ -6,7 +6,6 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import {
     ActivityIndicator,
-    Alert,
     Image,
     ScrollView,
     StyleSheet,
@@ -15,6 +14,7 @@ import {
     useColorScheme,
     View,
 } from 'react-native';
+import { appAlert } from '@/src/utils/appAlertAdapter';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 interface JoinRequest {
@@ -41,10 +41,12 @@ export default function MemberRequestsScreen() {
   const [requests, setRequests] = useState<JoinRequest[]>([]);
   const [canApprove, setCanApprove] = useState(false);
   const [requireApproval, setRequireApproval] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const fetchRequests = async () => {
     if (!conversationId) return;
     setLoading(true);
+    setErrorMessage(null);
 
     try {
       const infoRes = await conversationService.getById(String(conversationId));
@@ -78,7 +80,7 @@ export default function MemberRequestsScreen() {
 
       setRequests(Array.isArray(res.joinRequests) ? res.joinRequests : []);
     } catch (error: any) {
-      Alert.alert('Lỗi', error?.message || 'Không thể tải danh sách chờ duyệt.');
+      setErrorMessage(error?.message || 'Không thể tải danh sách chờ duyệt.');
       setRequests([]);
     } finally {
       setLoading(false);
@@ -88,6 +90,80 @@ export default function MemberRequestsScreen() {
   useEffect(() => {
     fetchRequests();
   }, [conversationId]);
+
+  useEffect(() => {
+    const sameConversation = (id: string) => String(id || '') === String(conversationId || '');
+
+    const handleJoinRequested = (data: any) => {
+      if (!sameConversation(data?.conversationId) || !canApprove || !requireApproval) return;
+
+      const requestUserId = String(data?.user?._id || '');
+      if (!requestUserId) return;
+
+      setRequests((prev) => {
+        if (prev.some((item) => String(item?.user?._id || '') === requestUserId)) {
+          return prev;
+        }
+
+        return [
+          {
+            user: data.user,
+            description: data.description || '',
+            requestedAt: data.requestedAt,
+          },
+          ...prev,
+        ];
+      });
+    };
+
+    const handleJoinApproved = (data: any) => {
+      if (!sameConversation(data?.conversation?._id || data?.conversationId || conversationId)) return;
+
+      const requestUserId = String(data?.requestUserId || '');
+      if (!requestUserId) return;
+
+      setRequests((prev) => prev.filter((item) => String(item?.user?._id || '') !== requestUserId));
+    };
+
+    const handleJoinRejected = (data: any) => {
+      if (!sameConversation(data?.conversationId)) return;
+
+      const requestUserId = String(data?.requestUserId || '');
+      if (!requestUserId) return;
+
+      setRequests((prev) => prev.filter((item) => String(item?.user?._id || '') !== requestUserId));
+    };
+
+    const handleSettingsUpdated = (data: any) => {
+      const incomingConversation = data?.conversation;
+      const incomingConversationId = String(incomingConversation?._id || data?.conversationId || '');
+
+      if (!sameConversation(incomingConversationId)) return;
+
+      if (incomingConversation) {
+        setRequireApproval(Boolean(incomingConversation?.settings?.requireApproval));
+        if (Array.isArray(incomingConversation?.joinRequests)) {
+          setRequests(incomingConversation.joinRequests);
+        }
+      } else if (data?.settings && typeof data.settings === 'object') {
+        if (data.settings.requireApproval !== undefined) {
+          setRequireApproval(Boolean(data.settings.requireApproval));
+        }
+      }
+    };
+
+    chatSocket.onGroupJoinRequested(handleJoinRequested);
+    chatSocket.onGroupJoinApproved(handleJoinApproved);
+    chatSocket.onGroupJoinRejected(handleJoinRejected);
+    chatSocket.onConversationSettingsUpdated(handleSettingsUpdated);
+
+    return () => {
+      chatSocket.offGroupJoinRequested(handleJoinRequested);
+      chatSocket.offGroupJoinApproved(handleJoinApproved);
+      chatSocket.offGroupJoinRejected(handleJoinRejected);
+      chatSocket.offConversationSettingsUpdated(handleSettingsUpdated);
+    };
+  }, [conversationId, canApprove, requireApproval]);
 
   const handleApprove = async (requestUserId: string) => {
     if (!conversationId) return;
@@ -100,7 +176,7 @@ export default function MemberRequestsScreen() {
     setProcessingId(null);
 
     if (!res || res.success === false) {
-      Alert.alert('Lỗi', res?.error || 'Duyệt thành viên thất bại.');
+      appAlert('Lỗi', res?.error || 'Duyệt thành viên thất bại.');
       return;
     }
 
@@ -118,7 +194,7 @@ export default function MemberRequestsScreen() {
     setProcessingId(null);
 
     if (!res || res.success === false) {
-      Alert.alert('Lỗi', res?.error || 'Từ chối yêu cầu thất bại.');
+      appAlert('Lỗi', res?.error || 'Từ chối yêu cầu thất bại.');
       return;
     }
 
@@ -131,13 +207,29 @@ export default function MemberRequestsScreen() {
         <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
           <Ionicons name="arrow-back" size={24} color={isDark ? '#fff' : '#000'} />
         </TouchableOpacity>
-        <Text style={[styles.headerTitle, { color: isDark ? '#fff' : '#111' }]}>Duyệt thành viên</Text>
+        <View style={styles.headerTitleWrap}>
+          <Text style={[styles.headerTitle, { color: isDark ? '#fff' : '#111' }]}>Duyệt thành viên</Text>
+          {requests.length > 0 ? (
+            <View style={styles.pendingBadge}>
+              <Text style={styles.pendingBadgeText}>{requests.length > 99 ? '99+' : requests.length}</Text>
+            </View>
+          ) : null}
+        </View>
         <View style={{ width: 36 }} />
       </View>
 
       {loading ? (
         <View style={styles.centerWrap}>
           <ActivityIndicator size="large" color="#0084ff" />
+          <Text style={[styles.emptyText, { color: isDark ? '#9aa0a6' : '#6f6f6f', marginTop: 10 }]}>Đang tải danh sách chờ duyệt...</Text>
+        </View>
+      ) : errorMessage ? (
+        <View style={styles.centerWrap}>
+          <Ionicons name="alert-circle-outline" size={26} color={isDark ? '#f6c26b' : '#d97706'} />
+          <Text style={[styles.emptyText, { color: isDark ? '#f6c26b' : '#d97706', marginTop: 10 }]}>{errorMessage}</Text>
+          <TouchableOpacity style={styles.retryButton} onPress={fetchRequests}>
+            <Text style={styles.retryButtonText}>Thử lại</Text>
+          </TouchableOpacity>
         </View>
       ) : !canApprove ? (
         <View style={styles.centerWrap}>
@@ -187,7 +279,13 @@ export default function MemberRequestsScreen() {
           })}
 
           {requests.length === 0 ? (
-            <Text style={[styles.emptyText, { color: isDark ? '#9aa0a6' : '#6f6f6f' }]}>Không có yêu cầu nào đang chờ duyệt.</Text>
+            <View style={styles.emptyStateWrap}>
+              <Ionicons name="checkmark-done-circle-outline" size={28} color={isDark ? '#74d38a' : '#2e7d32'} />
+              <Text style={[styles.emptyText, { color: isDark ? '#9aa0a6' : '#6f6f6f' }]}>Không có yêu cầu nào đang chờ duyệt.</Text>
+              <TouchableOpacity style={styles.retryButton} onPress={fetchRequests}>
+                <Text style={styles.retryButtonText}>Làm mới</Text>
+              </TouchableOpacity>
+            </View>
           ) : null}
         </ScrollView>
       )}
@@ -214,6 +312,25 @@ const styles = StyleSheet.create({
   headerTitle: {
     fontSize: 18,
     fontWeight: '600',
+  },
+  headerTitleWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  pendingBadge: {
+    marginLeft: 8,
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#f44336',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 6,
+  },
+  pendingBadgeText: {
+    color: '#fff',
+    fontSize: 11,
+    fontWeight: '700',
   },
   centerWrap: {
     flex: 1,
@@ -277,5 +394,23 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontSize: 14,
     marginTop: 24,
+  },
+  emptyStateWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 36,
+    paddingHorizontal: 24,
+  },
+  retryButton: {
+    marginTop: 12,
+    backgroundColor: '#0084ff',
+    borderRadius: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
+  retryButtonText: {
+    color: '#fff',
+    fontSize: 13,
+    fontWeight: '700',
   },
 });
