@@ -27,14 +27,7 @@ const ITEMS_PER_PAGE = 10;
 
 type ProfileTab = 'posts' | 'saved' | 'interactions';
 
-const NATURE_COVER_IMAGES = [
-  'https://images.unsplash.com/photo-1501785888041-af3ef285b470?w=1200&h=600&fit=crop',
-  'https://images.unsplash.com/photo-1470770903676-69b98201ea1c?w=1200&h=600&fit=crop',
-  'https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?w=1200&h=600&fit=crop',
-  'https://images.unsplash.com/photo-1447752875215-b2761acb3c5d?w=1200&h=600&fit=crop',
-  'https://images.unsplash.com/photo-1500530855697-b586d89ba3ee?w=1200&h=600&fit=crop',
-  'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=1200&h=600&fit=crop',
-];
+const NATURE_COVER_IMAGES: string[] = [];
 
 const AVATAR_PLACEHOLDER_PATTERNS = [
   /ui-avatars\.com/i,
@@ -71,14 +64,8 @@ const resolveCoverUrl = (value: unknown) => {
   return normalized;
 };
 
-const pickNatureCover = (seedValue: unknown) => {
-  const seed = String(seedValue || 'nature-default');
-  let hash = 0;
-  for (let i = 0; i < seed.length; i += 1) {
-    hash = (hash << 5) - hash + seed.charCodeAt(i);
-    hash |= 0;
-  }
-  return NATURE_COVER_IMAGES[Math.abs(hash) % NATURE_COVER_IMAGES.length];
+const pickNatureCover = (_seedValue: unknown) => {
+  return '';
 };
 
 const getStatNumber = (...values: unknown[]) => {
@@ -367,13 +354,14 @@ export default function ProfileScreen() {
 
   const renderHeader = () => {
     const resolvedCover = isCoverLoadFailed ? fallbackCover : cover;
+    const hasCover = !!resolvedCover;
 
     return (
       <View style={styles.profileHeaderWrap}>
-        {isCoverUnavailable ? (
+        {!hasCover || isCoverUnavailable ? (
           <View style={styles.coverImageFallback}>
             <Ionicons name="image-outline" size={28} color="#ffffff" />
-            <Text style={styles.coverFallbackText}>Không tải được ảnh bìa</Text>
+            <Text style={styles.coverFallbackText}>{hasCover ? 'Không tải được ảnh bìa' : ''}</Text>
           </View>
         ) : (
           <Image

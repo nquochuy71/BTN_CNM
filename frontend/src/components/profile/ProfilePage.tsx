@@ -86,6 +86,8 @@ import { useGetUserPostsInfinite } from '@/queries/usePostQueries';
 import { useQueryClient } from '@tanstack/react-query';
 import { QUERY_KEYS } from '@/constants/query-keys';
 import { getAvatarFallback, normalizeAvatarUrl } from '@/utils/avatarFallback';
+import { conversationService } from '@/services/conversation.service';
+import SendIcon from '@mui/icons-material/Send';
 
 interface ProfilePageProps {
     userName: string;
@@ -95,7 +97,7 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
     const { user, isLoading: authLoading } = useAuthStore();
     const router = useRouter();
     const deletePostMutation = useDeletePost();
-    const { socketRelationship } = useSocket();
+    const { socketRelationship, socketChat } = useSocket();
     const queryClient = useQueryClient();
     const theme = useTheme();
     const isDark = theme.palette.mode === 'dark';
@@ -194,6 +196,11 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
 
     const [showEmojiPicker, setShowEmojiPicker] = useState(false);
 
+    // Message Modal (for users without existing conversation)
+    const [messageModalOpen, setMessageModalOpen] = useState(false);
+    const [messageText, setMessageText] = useState('');
+    const [sendingMessage, setSendingMessage] = useState(false);
+
     const avatarInputRef = useRef<HTMLInputElement>(null);
     const coverInputRef = useRef<HTMLInputElement>(null);
 
@@ -276,8 +283,44 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
         }
     };
 
-    const handleMessage = () => {
-        router.push(`/chat?username=${userName}`);
+    const handleMessage = async () => {
+        if (!profile?._id) return;
+        try {
+            const conversation = await conversationService.findOrCreateDirectConversation(profile._id);
+            if (conversation?._id) {
+                router.push(`/chat?conversationId=${conversation._id}`);
+            } else {
+                setMessageModalOpen(true);
+            }
+        } catch {
+            // No existing conversation, show modal to send first message
+            setMessageModalOpen(true);
+        }
+    };
+
+    const handleSendFirstMessage = async () => {
+        if (!messageText.trim() || !profile?._id) return;
+        setSendingMessage(true);
+        try {
+            const conversation = await conversationService.findOrCreateDirectConversation(profile._id);
+            if (conversation?._id) {
+                if (socketChat) {
+                    socketChat.emit('message', {
+                        conversationId: conversation._id,
+                        content: messageText.trim(),
+                        type: 'TEXT',
+                        senderId: user?.id,
+                    });
+                }
+                setMessageModalOpen(false);
+                setMessageText('');
+                router.push(`/chat?conversationId=${conversation._id}`);
+            }
+        } catch {
+            toast.error('Không thể gửi tin nhắn. Vui lòng thử lại.');
+        } finally {
+            setSendingMessage(false);
+        }
     };
 
     const handleAvatarUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -2556,6 +2599,100 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
                             }}
                         >
                             {isBlocking ? <CircularProgress size={20} sx={{ color: 'white' }} /> : 'Chặn'}
+                        </Button>
+                    </DialogActions>
+                </Dialog>
+
+                {/* Quick Message Modal */}
+                <Dialog
+                    open={messageModalOpen}
+                    onClose={() => { setMessageModalOpen(false); setMessageText(''); }}
+                    maxWidth="sm"
+                    fullWidth
+                    PaperProps={{
+                        sx: {
+                            borderRadius: 3,
+                            bgcolor: paperBg,
+                            overflow: 'hidden',
+                        }
+                    }}
+                >
+                    <DialogTitle sx={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 1.5,
+                        borderBottom: `1px solid ${theme.palette.divider}`,
+                        py: 1.5,
+                        px: 2.5,
+                    }}>
+                        <Avatar
+                            src={normalizeAvatarUrl(profile?.avatar) || undefined}
+                            sx={{ width: 40, height: 40 }}
+                        >
+                            {profile?.firstName?.[0]}{profile?.lastName?.[0]}
+                        </Avatar>
+                        <Box sx={{ flex: 1 }}>
+                            <Typography fontSize={15} fontWeight={700} color={textPrimary}>
+                                {profile?.firstName} {profile?.lastName}
+                            </Typography>
+                            <Typography fontSize={12} color={textSecondary}>
+                                Gửi tin nhắn đầu tiên
+                            </Typography>
+                        </Box>
+                        <IconButton onClick={() => { setMessageModalOpen(false); setMessageText(''); }} size="small">
+                            <CloseIcon fontSize="small" />
+                        </IconButton>
+                    </DialogTitle>
+                    <DialogContent sx={{ p: 2.5, pt: 2.5 }}>
+                        <TextField
+                            autoFocus
+                            fullWidth
+                            multiline
+                            minRows={3}
+                            maxRows={6}
+                            placeholder={`Nhắn tin cho ${profile?.firstName || ''} ${profile?.lastName || ''}...`}
+                            value={messageText}
+                            onChange={(e) => setMessageText(e.target.value)}
+                            onKeyDown={(e) => {
+                                if (e.key === 'Enter' && !e.shiftKey) {
+                                    e.preventDefault();
+                                    handleSendFirstMessage();
+                                }
+                            }}
+                            sx={{
+                                '& .MuiOutlinedInput-root': {
+                                    borderRadius: 2,
+                                    fontSize: 14,
+                                    '& fieldset': { borderColor: isDark ? 'rgba(255,255,255,0.1)' : '#d4d9e1' },
+                                    '&:hover fieldset': { borderColor: '#0068ff' },
+                                    '&.Mui-focused fieldset': { borderColor: '#0068ff' },
+                                },
+                            }}
+                        />
+                    </DialogContent>
+                    <DialogActions sx={{ px: 2.5, py: 1.5, borderTop: `1px solid ${theme.palette.divider}` }}>
+                        <Button
+                            onClick={() => { setMessageModalOpen(false); setMessageText(''); }}
+                            sx={{ textTransform: 'none', color: textSecondary, fontWeight: 600 }}
+                        >
+                            Hủy
+                        </Button>
+                        <Button
+                            variant="contained"
+                            onClick={handleSendFirstMessage}
+                            disabled={!messageText.trim() || sendingMessage}
+                            startIcon={sendingMessage ? <CircularProgress size={16} sx={{ color: 'white' }} /> : <SendIcon />}
+                            sx={{
+                                textTransform: 'none',
+                                bgcolor: '#0068ff',
+                                fontWeight: 600,
+                                borderRadius: 2,
+                                boxShadow: 'none',
+                                '&:hover': { bgcolor: '#0052cc', boxShadow: 'none' },
+                                '&:disabled': { bgcolor: '#c4cdd5' },
+                            }}
+                        >
+                            Gửi
                         </Button>
                     </DialogActions>
                 </Dialog>

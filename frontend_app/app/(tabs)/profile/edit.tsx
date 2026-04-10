@@ -53,10 +53,8 @@ type EditableUser = {
   addresses?: AccountAddress[];
 };
 
-const DEFAULT_AVATAR =
-  'https://images.unsplash.com/photo-1545996124-0501ebae84d0?w=400&h=400&fit=crop';
-const DEFAULT_BACKGROUND =
-  'https://images.unsplash.com/photo-1519125323398-675f0ddb6308?w=1200&h=600&fit=crop';
+const DEFAULT_AVATAR = '';
+const DEFAULT_BACKGROUND = '';
 
 const GENDER_OPTIONS: Array<{ label: string; value: AccountGender }> = [
   { label: 'Nam', value: 'MALE' },
@@ -178,17 +176,17 @@ export default function EditProfileScreen() {
       const pickerResult =
         source === 'camera'
           ? await ImagePicker.launchCameraAsync({
-              mediaTypes: ['images'],
-              allowsEditing: true,
-              aspect: target === 'avatar' ? [1, 1] : [16, 9],
-              quality: 0.92,
-            })
+            mediaTypes: ['images'],
+            allowsEditing: true,
+            aspect: target === 'avatar' ? [1, 1] : [16, 9],
+            quality: 0.92,
+          })
           : await ImagePicker.launchImageLibraryAsync({
-              mediaTypes: ['images'],
-              allowsEditing: true,
-              aspect: target === 'avatar' ? [1, 1] : [16, 9],
-              quality: 0.92,
-            });
+            mediaTypes: ['images'],
+            allowsEditing: true,
+            aspect: target === 'avatar' ? [1, 1] : [16, 9],
+            quality: 0.92,
+          });
 
       if (pickerResult.canceled) return;
 
@@ -275,9 +273,8 @@ export default function EditProfileScreen() {
         firstName,
         lastName,
         email: form.email.trim() || undefined,
-        phone: form.phone.trim() || undefined,
-        avatar: form.avatar,
-        background: form.background,
+        avatar: form.avatar || undefined,
+        background: form.background || undefined,
         gender: form.gender,
         birthday: toBirthdayDto(form.birthday),
         addresses: buildAddressPayload(form.addressText, editableUser.addresses),
@@ -336,7 +333,11 @@ export default function EditProfileScreen() {
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.mediaSection}>
-          <Image source={{ uri: form.background || DEFAULT_BACKGROUND }} style={styles.backgroundImage} />
+          {form.background ? (
+            <Image source={{ uri: form.background }} style={styles.backgroundImage} />
+          ) : (
+            <View style={[styles.backgroundImage, styles.backgroundGradient]} />
+          )}
           <TouchableOpacity
             style={styles.changeBackgroundBtn}
             onPress={() => openImageSourcePicker('background')}
@@ -353,7 +354,15 @@ export default function EditProfileScreen() {
           </TouchableOpacity>
 
           <View style={styles.avatarWrap}>
-            <Image source={{ uri: form.avatar || DEFAULT_AVATAR }} style={styles.avatarImage} />
+            {form.avatar ? (
+              <Image source={{ uri: form.avatar }} style={styles.avatarImage} />
+            ) : (
+              <View style={[styles.avatarImage, styles.avatarInitialsFallback]}>
+                <Text style={styles.avatarInitialsText}>
+                  {(form.firstName?.charAt(0) || '').toUpperCase()}{(form.lastName?.charAt(0) || '').toUpperCase()}
+                </Text>
+              </View>
+            )}
             <TouchableOpacity
               style={styles.changeAvatarBtn}
               onPress={() => openImageSourcePicker('avatar')}
@@ -447,15 +456,16 @@ export default function EditProfileScreen() {
           <Text style={[styles.label, { color: isDark ? '#9ca3af' : '#64748b' }]}>Số điện thoại</Text>
           <TextInput
             value={form.phone}
-            onChangeText={(value) => setField('phone', value)}
-            placeholder="Nhập số điện thoại"
+            editable={false}
+            placeholder="Số điện thoại"
             keyboardType="phone-pad"
             placeholderTextColor={isDark ? '#6b7280' : '#94a3b8'}
             style={[
               styles.input,
+              styles.readOnlyInput,
               {
-                backgroundColor: isDark ? '#1f2937' : '#f1f5f9',
-                color: isDark ? '#f8fafc' : '#0f172a',
+                backgroundColor: isDark ? '#0f172a' : '#e2e8f0',
+                color: isDark ? '#94a3b8' : '#475569',
               },
             ]}
           />
@@ -463,10 +473,11 @@ export default function EditProfileScreen() {
           <Text style={[styles.label, { color: isDark ? '#9ca3af' : '#64748b' }]}>Tiểu sử</Text>
           <TextInput
             value={form.bio}
-            onChangeText={(value) => setField('bio', value)}
+            onChangeText={(value) => setField('bio', value.slice(0, 101))}
             placeholder="Chia sẻ một chút về bạn"
             placeholderTextColor={isDark ? '#6b7280' : '#94a3b8'}
             multiline
+            maxLength={101}
             style={[
               styles.input,
               styles.bioInput,
@@ -476,6 +487,9 @@ export default function EditProfileScreen() {
               },
             ]}
           />
+          <Text style={{ fontSize: 11, color: isDark ? '#6b7280' : '#94a3b8', textAlign: 'right', marginTop: -4, marginBottom: 4 }}>
+            {form.bio.length}/101
+          </Text>
 
           <Text style={[styles.label, { color: isDark ? '#9ca3af' : '#64748b' }]}>Giới tính</Text>
           <TouchableOpacity
@@ -613,6 +627,9 @@ const styles = StyleSheet.create({
     width: '100%',
     height: 150,
   },
+  backgroundGradient: {
+    backgroundColor: '#0068ff',
+  },
   changeBackgroundBtn: {
     position: 'absolute',
     top: 10,
@@ -642,6 +659,16 @@ const styles = StyleSheet.create({
     borderWidth: 3,
     borderColor: '#ffffff',
     backgroundColor: '#cbd5e1',
+  },
+  avatarInitialsFallback: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#0284c7',
+  },
+  avatarInitialsText: {
+    color: '#ffffff',
+    fontSize: 32,
+    fontWeight: '700',
   },
   changeAvatarBtn: {
     position: 'absolute',
