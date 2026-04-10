@@ -38,12 +38,15 @@ export class StoryService {
    */
   async getFriendsStories(userId: string): Promise<any[]> {
     // Get list of friends
-    const friendships = await this.relationshipModel.find({
-      $or: [
-        { friendId: new Types.ObjectId(userId), status: 'ACCEPTED' },
-        { userId: new Types.ObjectId(userId), status: 'ACCEPTED' },
-      ],
-    });
+    const friendships = await this.relationshipModel
+      .find({
+        $or: [
+          { friendId: new Types.ObjectId(userId), status: 'ACCEPTED' },
+          { userId: new Types.ObjectId(userId), status: 'ACCEPTED' },
+        ],
+      })
+      .select('userId friendId')
+      .lean();
 
     const friendIds = friendships.map((f) =>
       f.userId.toString() === userId

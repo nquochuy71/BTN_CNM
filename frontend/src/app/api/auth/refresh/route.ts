@@ -14,7 +14,7 @@ export async function POST(request: NextRequest) {
     const backendRes = await fetch(`${BACKEND_URL}/auth/refresh-token`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sessionId }),
+      body: JSON.stringify({ sessionId, platform: "web" }),
     });
 
     if (!backendRes.ok) {

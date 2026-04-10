@@ -9,6 +9,14 @@ export interface QRSessionData {
   originalUuid?: string;
 }
 
+export interface PlatformSession {
+  refreshToken: string;
+  platform: string; // 'web' | 'mobile'
+  lastActivity: number; // Unix timestamp ms
+  loginNonce: string; // unique per login, used for real-time session kick
+  userAgent?: string;
+}
+
 @Injectable()
 export class RedisService implements OnModuleInit, OnModuleDestroy {
   private client: Redis;
@@ -31,6 +39,56 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   onModuleDestroy() {
     this.client?.disconnect();
   }
+
+  // ==================== PLATFORM SESSION ====================
+
+  /** Lưu session theo platform: key = "session:{userId}:{platform}" */
+  async setPlatformSession(
+    userId: string,
+    platform: string,
+    session: PlatformSession,
+    ttlSeconds: number
+  ): Promise<void> {
+    await this.client.set(
+      `session:${userId}:${platform}`,
+      JSON.stringify(session),
+      'EX',
+      ttlSeconds
+    );
+  }
+
+  /** Lấy session theo platform */
+  async getPlatformSession(userId: string, platform: string): Promise<PlatformSession | null> {
+    const raw = await this.client.get(`session:${userId}:${platform}`);
+    return raw ? JSON.parse(raw) : null;
+  }
+
+  /** Xóa session theo platform */
+  async deletePlatformSession(userId: string, platform: string): Promise<void> {
+    await this.client.del(`session:${userId}:${platform}`);
+  }
+
+  /** Cập nhật lastActivity cho session */
+  async updateSessionActivity(userId: string, platform: string): Promise<void> {
+    const session = await this.getPlatformSession(userId, platform);
+    if (session) {
+      session.lastActivity = Date.now();
+      const ttl = await this.client.ttl(`session:${userId}:${platform}`);
+      if (ttl > 0) {
+        await this.setPlatformSession(userId, platform, session, ttl);
+      }
+    }
+  }
+
+  /** Xóa tất cả session của user */
+  async deleteAllSessions(userId: string): Promise<void> {
+    await this.client.del(`session:${userId}:web`);
+    await this.client.del(`session:${userId}:mobile`);
+    // Legacy key cleanup
+    await this.client.del(`session:${userId}`);
+  }
+
+  // ==================== LEGACY SESSION (backward compat) ====================
 
   /** Lưu session: key = "session:{sessionId}" → value = refreshToken */
   async setSession(sessionId: string, refreshToken: string, ttlSeconds: number): Promise<void> {

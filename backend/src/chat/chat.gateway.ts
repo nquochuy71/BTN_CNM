@@ -142,8 +142,11 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   async handleConnection(client: Socket) {
     try {
       const userId = client.handshake.query.userId as string;
+      const loginNonce = client.handshake.query.loginNonce as string;
 
-      this.logger.log(`Client connected: ${client.id} with userId: ${userId}`);
+      this.logger.log(
+        `Client connected: ${client.id} with userId: ${userId} nonce: ${loginNonce || 'none'}`
+      );
 
       if (!userId) {
         this.logger.warn(`Client ${client.id} connected without userId`);
@@ -151,11 +154,26 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         return;
       }
 
-      // Store userId in client data for later use
+      // Store userId and loginNonce in client data for later use
       client.data.userId = userId;
+      client.data.loginNonce = loginNonce;
 
       // Check if this is the first connection for this user
       const isFirstConnection = !userSockets.has(userId) || userSockets.get(userId)!.size === 0;
+
+      // REAL-TIME SESSION KICK:
+      // Emit force-logout to user room BEFORE new socket joins.
+      // Only existing (old) sockets are in the room → only they receive it.
+      // Frontend checks loginNonce to ignore reconnect from same session.
+      if (loginNonce && !isFirstConnection) {
+        this.logger.warn(
+          `🚨 [SESSION_KICK] Emitting force-logout to user:${userId} room (newNonce=${loginNonce})`
+        );
+        this.server.to(`user:${userId}`).emit('session:force-logout', {
+          reason: 'Tài khoản đã được đăng nhập trên thiết bị khác.',
+          newNonce: loginNonce,
+        });
+      }
 
       // Lưu mapping userId -> Set<socketId> (support multiple devices)
       if (!userSockets.has(userId)) {

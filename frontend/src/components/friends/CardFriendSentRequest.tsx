@@ -4,11 +4,13 @@ import { FriendType } from '@/types/account';
 import { timeAgo } from '@/utils/formatDate';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useSocket } from '@/contexts/SocketContext';
+import { useRouter } from 'next/navigation';
 
 
 export default function CardFriendSentRequestComponent({ friend }: { friend: FriendType }) {
     const { socketRelationship } = useSocket();
     const { user } = useAuthStore();
+    const router = useRouter();
 
     const handleCancel = (friendId: string) => {
         socketRelationship?.emit("friend:cancel", { userId: user?.id, friendId, status: 'CANCELED' });
@@ -24,7 +26,10 @@ export default function CardFriendSentRequestComponent({ friend }: { friend: Fri
     return (
         <Card key={friend._id} sx={{ borderRadius: 2, border: 1, borderColor: theme.palette.divider, boxShadow: isDark ? 'none' : '0 1px 2px rgba(0,0,0,0.1)', bgcolor: 'background.paper' }}>
             <CardContent sx={{ p: 0 }}>
-                <Box sx={{ position: 'relative', pb: '100%', bgcolor: hoverBg, borderRadius: '8px 8px 0 0', overflow: 'hidden' }}>
+                <Box
+                    onClick={() => router.push(`/profile/${friend.username}`)}
+                    sx={{ position: 'relative', pb: '100%', bgcolor: hoverBg, borderRadius: '8px 8px 0 0', overflow: 'hidden', cursor: 'pointer' }}
+                >
                     <Avatar
                         src={friend.avatar || ""}
                         sx={{
@@ -38,7 +43,13 @@ export default function CardFriendSentRequestComponent({ friend }: { friend: Fri
                     />
                 </Box>
                 <Box sx={{ p: 2 }}>
-                    <Typography fontWeight={600} fontSize={15} color="text.primary" sx={{ mb: 0.5 }}>
+                    <Typography
+                        onClick={() => router.push(`/profile/${friend.username}`)}
+                        fontWeight={600}
+                        fontSize={15}
+                        color="text.primary"
+                        sx={{ mb: 0.5, cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}
+                    >
                         {friend.firstName + " " + friend.lastName}
                     </Typography>
                     <Typography variant="body2" color="text.secondary" fontSize={13} sx={{ mb: 1.5 }}>

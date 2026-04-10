@@ -14,6 +14,7 @@ export interface UserSettings {
   isActive: boolean;
   isSelfBlocked: boolean;
   selfBlockExpireAt?: string;
+  selfProfileBlocked: boolean;
 }
 
 class AccountService {
@@ -101,12 +102,24 @@ class AccountService {
     return response.data.data;
   }
 
+  // Toggle profile block (hide profile from others)
+  async toggleProfileBlock(
+    block: boolean,
+  ): Promise<{ message: string; selfProfileBlocked: boolean }> {
+    const response = await axios.patch<
+      APIResponse<{ message: string; selfProfileBlocked: boolean }>
+    >(`/${PREFIX}/settings/profile-block`, { block });
+    return response.data.data;
+  }
+
   // Search users by keyword (phone, username, etc.)
-  async searchUsers(query: string, limit: number = 20): Promise<import("@/types/account").SearchUserType[]> {
-    const response = await axios.get<APIResponse<import("@/types/account").SearchUserType[]>>(
-      `/${PREFIX}/search`,
-      { params: { q: query, limit } }
-    );
+  async searchUsers(
+    query: string,
+    limit: number = 20,
+  ): Promise<import("@/types/account").SearchUserType[]> {
+    const response = await axios.get<
+      APIResponse<import("@/types/account").SearchUserType[]>
+    >(`/${PREFIX}/search`, { params: { q: query, limit } });
     return response.data.data;
   }
 }

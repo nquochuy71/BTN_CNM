@@ -12,6 +12,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import authService from '@/src/services/authService';
+import * as FileSystem from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
 import { accountService, type AccountSettings } from '@/src/services/accountService';
 import { useAppPreferences, type AppLanguage, type AppTheme } from '@/src/contexts/AppPreferencesContext';
 import { useAppAlert } from '@/src/hooks/useAppAlert';
@@ -20,7 +22,7 @@ import { useAuthStore } from '@/src/store/useAuthStore';
 
 type BackendSettingsState = Pick<
   AccountSettings,
-  'showActivityStatus' | 'isSelfBlocked' | 'selfBlockExpireAt'
+  'showActivityStatus' | 'isSelfBlocked' | 'selfBlockExpireAt' | 'selfProfileBlocked'
 >;
 
 type SettingRowProps = {
@@ -56,13 +58,36 @@ export default function SettingsScreen() {
     showActivityStatus: true,
     isSelfBlocked: false,
     selfBlockExpireAt: null,
+    selfProfileBlocked: false,
   });
   const [isBackendSettingsLoading, setIsBackendSettingsLoading] = useState(false);
   const [hasBackendSettingsSynced, setHasBackendSettingsSynced] = useState(false);
   const [isActivityStatusUpdating, setIsActivityStatusUpdating] = useState(false);
   const [isSelfBlockUpdating, setIsSelfBlockUpdating] = useState(false);
+  const [isProfileBlockUpdating, setIsProfileBlockUpdating] = useState(false);
   const [isThemeUpdating, setIsThemeUpdating] = useState(false);
   const [isLanguageUpdating, setIsLanguageUpdating] = useState(false);
+
+  // MFA state
+  interface MfaStatus {
+    mfaEmailVerified: boolean;
+    mfaTotpEnabled: boolean;
+    mfaRsaEnabled: boolean;
+    mfaSetupCompleted: boolean;
+    email: string | null;
+  }
+  const [mfaStatus, setMfaStatus] = useState<MfaStatus | null>(null);
+  const [mfaLoading, setMfaLoading] = useState(false);
+  const [mfaExpanded, setMfaExpanded] = useState<'email' | 'totp' | 'rsa' | null>(null);
+  const [mfaEmail, setMfaEmail] = useState('');
+  const [mfaEmailOtp, setMfaEmailOtp] = useState('');
+  const [mfaEmailOtpSent, setMfaEmailOtpSent] = useState(false);
+  const [mfaEmailLoading, setMfaEmailLoading] = useState(false);
+  const [mfaTotpSecret, setMfaTotpSecret] = useState('');
+  const [mfaTotpToken, setMfaTotpToken] = useState('');
+  const [mfaTotpGenerated, setMfaTotpGenerated] = useState(false);
+  const [mfaTotpLoading, setMfaTotpLoading] = useState(false);
+  const [mfaRsaLoading, setMfaRsaLoading] = useState(false);
 
   const loadSettings = useCallback(async () => {
     try {
@@ -76,6 +101,7 @@ export default function SettingsScreen() {
         showActivityStatus: backendRaw?.showActivityStatus ?? true,
         isSelfBlocked: backendRaw?.isSelfBlocked ?? false,
         selfBlockExpireAt: backendRaw?.selfBlockExpireAt ?? null,
+        selfProfileBlocked: backendRaw?.selfProfileBlocked ?? false,
       });
       setHasBackendSettingsSynced(true);
     } catch (error) {
@@ -89,6 +115,86 @@ export default function SettingsScreen() {
   useEffect(() => {
     void loadSettings();
   }, [loadSettings]);
+
+  // MFA methods
+  const fetchMfaStatus = useCallback(async () => {
+    setMfaLoading(true);
+    try {
+      const data = await authService.getMfaStatus();
+      setMfaStatus(data);
+    } catch { /* ignore */ }
+    finally { setMfaLoading(false); }
+  }, []);
+
+  useEffect(() => {
+    void fetchMfaStatus();
+  }, [fetchMfaStatus]);
+
+  const handleMfaEmailSendOtp = useCallback(async () => {
+    if (!mfaEmail) return;
+    setMfaEmailLoading(true);
+    try {
+      await authService.mfaEmailSendOtp(mfaEmail);
+      setMfaEmailOtpSent(true);
+      showAlert({ title: 'Thành công', message: 'Đã gửi OTP đến email', type: 'success' });
+    } catch { showAlert({ title: 'Lỗi', message: 'Gửi OTP thất bại', type: 'error' }); }
+    finally { setMfaEmailLoading(false); }
+  }, [mfaEmail, showAlert]);
+
+  const handleMfaEmailVerify = useCallback(async () => {
+    if (!mfaEmailOtp) return;
+    setMfaEmailLoading(true);
+    try {
+      await authService.mfaEmailVerify(mfaEmailOtp);
+      showAlert({ title: 'Thành công', message: 'Xác thực email thành công!', type: 'success' });
+      await fetchMfaStatus();
+      setMfaExpanded(null);
+      setMfaEmailOtpSent(false);
+      setMfaEmailOtp('');
+    } catch { showAlert({ title: 'Lỗi', message: 'Mã OTP không hợp lệ', type: 'error' }); }
+    finally { setMfaEmailLoading(false); }
+  }, [mfaEmailOtp, fetchMfaStatus, showAlert]);
+
+  const handleMfaTotpGenerate = useCallback(async () => {
+    setMfaTotpLoading(true);
+    try {
+      const data = await authService.mfaTotpGenerate();
+      setMfaTotpSecret(data.secret);
+      setMfaTotpGenerated(true);
+    } catch { showAlert({ title: 'Lỗi', message: 'Tạo TOTP thất bại', type: 'error' }); }
+    finally { setMfaTotpLoading(false); }
+  }, [showAlert]);
+
+  const handleMfaTotpVerify = useCallback(async () => {
+    if (!mfaTotpToken) return;
+    setMfaTotpLoading(true);
+    try {
+      await authService.mfaTotpVerify(mfaTotpToken);
+      showAlert({ title: 'Thành công', message: 'Xác thực TOTP thành công!', type: 'success' });
+      await fetchMfaStatus();
+      setMfaExpanded(null);
+      setMfaTotpGenerated(false);
+      setMfaTotpToken('');
+    } catch { showAlert({ title: 'Lỗi', message: 'Mã xác thực không hợp lệ', type: 'error' }); }
+    finally { setMfaTotpLoading(false); }
+  }, [mfaTotpToken, fetchMfaStatus, showAlert]);
+
+  const handleMfaRsaGenerate = useCallback(async () => {
+    setMfaRsaLoading(true);
+    try {
+      const data = await authService.mfaRsaGenerate();
+      const fileUri = FileSystem.documentDirectory + `${data.username || 'socialchat'}_private_key.pem`;
+      await FileSystem.writeAsStringAsync(fileUri, data.privateKeyPem);
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(fileUri, { mimeType: 'application/x-pem-file', dialogTitle: 'Lưu khóa bảo mật' });
+      } else {
+        showAlert({ title: 'Thành công', message: 'File đã được lưu tại: ' + fileUri, type: 'success' });
+      }
+      await fetchMfaStatus();
+      setMfaExpanded(null);
+    } catch { showAlert({ title: 'Lỗi', message: 'Tạo RSA thất bại', type: 'error' }); }
+    finally { setMfaRsaLoading(false); }
+  }, [fetchMfaStatus, showAlert]);
 
   useEffect(() => {
     if (!successMessage) {
@@ -205,6 +311,24 @@ export default function SettingsScreen() {
       }
     },
     [isActivityStatusUpdating, isBackendSettingsLoading, t]
+  );
+
+  const handleToggleProfileBlock = useCallback(
+    async (block: boolean) => {
+      if (isProfileBlockUpdating || isBackendSettingsLoading) return;
+      try {
+        setIsProfileBlockUpdating(true);
+        setErrorMessage(null);
+        await accountService.toggleProfileBlock(block);
+        setBackendSettings((prev) => ({ ...prev, selfProfileBlocked: block }));
+        setSuccessMessage(block ? 'Trang cá nhân đã được ẩn' : 'Trang cá nhân đã hiển thị trở lại');
+      } catch (error) {
+        setErrorMessage(extractErrorMessage(error, 'Không thể cập nhật cài đặt'));
+      } finally {
+        setIsProfileBlockUpdating(false);
+      }
+    },
+    [isProfileBlockUpdating, isBackendSettingsLoading]
   );
 
   const handleSelfBlock = useCallback(async () => {
@@ -458,6 +582,146 @@ export default function SettingsScreen() {
           })}
         </View>
 
+        {/* MFA Security Section */}
+        <Text style={[styles.sectionTitle, { color: isDark ? '#8ca0b5' : '#5b6675' }]}>BẢO MẬT MFA</Text>
+        <View style={[styles.card, { backgroundColor: isDark ? '#0d1623' : '#ffffff' }]}>
+          {mfaLoading ? (
+            <View style={{ padding: 16, alignItems: 'center' }}>
+              <ActivityIndicator size="small" color="#1e7bfd" />
+            </View>
+          ) : (
+            <>
+              {/* Email MFA */}
+              <TouchableOpacity
+                style={[styles.settingRow, { borderBottomWidth: 1, borderBottomColor: isDark ? '#243142' : '#e5eaf1' }]}
+                onPress={() => !mfaStatus?.mfaEmailVerified && setMfaExpanded(mfaExpanded === 'email' ? null : 'email')}
+                disabled={mfaStatus?.mfaEmailVerified}
+                activeOpacity={0.82}
+              >
+                <View style={styles.settingLeft}>
+                  <Ionicons name="mail-outline" size={18} color={mfaStatus?.mfaEmailVerified ? '#22c55e' : '#1e7bfd'} style={styles.settingIcon} />
+                  <View>
+                    <Text style={[styles.settingLabel, { color: isDark ? '#e5edf6' : '#0f172a' }]}>Xác thực Email</Text>
+                    <Text style={{ fontSize: 11, color: isDark ? '#64748b' : '#94a3b8' }}>Nhận mã OTP qua email</Text>
+                  </View>
+                </View>
+                {mfaStatus?.mfaEmailVerified ? (
+                  <View style={{ backgroundColor: '#dcfce7', borderRadius: 12, paddingHorizontal: 8, paddingVertical: 3 }}>
+                    <Text style={{ fontSize: 11, color: '#15803d', fontWeight: '700' }}>Đã bật</Text>
+                  </View>
+                ) : (
+                  <Ionicons name={mfaExpanded === 'email' ? 'chevron-up' : 'chevron-down'} size={17} color={isDark ? '#64748b' : '#94a3b8'} />
+                )}
+              </TouchableOpacity>
+              {mfaExpanded === 'email' && !mfaStatus?.mfaEmailVerified && (
+                <View style={{ padding: 12, gap: 8 }}>
+                  {!mfaEmailOtpSent ? (
+                    <>
+                      <TextInput
+                        style={[styles.mfaInput, { borderColor: isDark ? '#334155' : '#e2e8f0', color: isDark ? '#e5edf6' : '#0f172a', backgroundColor: isDark ? '#1e293b' : '#f8fafc' }]}
+                        placeholder="Nhập email" placeholderTextColor={isDark ? '#64748b' : '#94a3b8'}
+                        value={mfaEmail} onChangeText={setMfaEmail} keyboardType="email-address" autoCapitalize="none"
+                      />
+                      <TouchableOpacity style={[styles.mfaButton, (!mfaEmail || mfaEmailLoading) && { opacity: 0.5 }]} disabled={!mfaEmail || mfaEmailLoading} onPress={() => void handleMfaEmailSendOtp()}>
+                        {mfaEmailLoading ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.mfaButtonText}>Gửi mã OTP</Text>}
+                      </TouchableOpacity>
+                    </>
+                  ) : (
+                    <>
+                      <TextInput
+                        style={[styles.mfaInput, { borderColor: isDark ? '#334155' : '#e2e8f0', color: isDark ? '#e5edf6' : '#0f172a', backgroundColor: isDark ? '#1e293b' : '#f8fafc' }]}
+                        placeholder="Nhập mã OTP" placeholderTextColor={isDark ? '#64748b' : '#94a3b8'}
+                        value={mfaEmailOtp} onChangeText={setMfaEmailOtp} keyboardType="number-pad"
+                      />
+                      <TouchableOpacity style={[styles.mfaButton, (!mfaEmailOtp || mfaEmailLoading) && { opacity: 0.5 }]} disabled={!mfaEmailOtp || mfaEmailLoading} onPress={() => void handleMfaEmailVerify()}>
+                        {mfaEmailLoading ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.mfaButtonText}>Xác nhận</Text>}
+                      </TouchableOpacity>
+                    </>
+                  )}
+                </View>
+              )}
+
+              {/* TOTP MFA */}
+              <TouchableOpacity
+                style={[styles.settingRow, { borderBottomWidth: 1, borderBottomColor: isDark ? '#243142' : '#e5eaf1' }]}
+                onPress={() => !mfaStatus?.mfaTotpEnabled && setMfaExpanded(mfaExpanded === 'totp' ? null : 'totp')}
+                disabled={mfaStatus?.mfaTotpEnabled}
+                activeOpacity={0.82}
+              >
+                <View style={styles.settingLeft}>
+                  <Ionicons name="phone-portrait-outline" size={18} color={mfaStatus?.mfaTotpEnabled ? '#22c55e' : '#1e7bfd'} style={styles.settingIcon} />
+                  <View>
+                    <Text style={[styles.settingLabel, { color: isDark ? '#e5edf6' : '#0f172a' }]}>Authenticator (TOTP)</Text>
+                    <Text style={{ fontSize: 11, color: isDark ? '#64748b' : '#94a3b8' }}>Microsoft / Google Authenticator</Text>
+                  </View>
+                </View>
+                {mfaStatus?.mfaTotpEnabled ? (
+                  <View style={{ backgroundColor: '#dcfce7', borderRadius: 12, paddingHorizontal: 8, paddingVertical: 3 }}>
+                    <Text style={{ fontSize: 11, color: '#15803d', fontWeight: '700' }}>Đã bật</Text>
+                  </View>
+                ) : (
+                  <Ionicons name={mfaExpanded === 'totp' ? 'chevron-up' : 'chevron-down'} size={17} color={isDark ? '#64748b' : '#94a3b8'} />
+                )}
+              </TouchableOpacity>
+              {mfaExpanded === 'totp' && !mfaStatus?.mfaTotpEnabled && (
+                <View style={{ padding: 12, gap: 8 }}>
+                  {!mfaTotpGenerated ? (
+                    <TouchableOpacity style={[styles.mfaButton, mfaTotpLoading && { opacity: 0.5 }]} disabled={mfaTotpLoading} onPress={() => void handleMfaTotpGenerate()}>
+                      {mfaTotpLoading ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.mfaButtonText}>Tạo mã bí mật</Text>}
+                    </TouchableOpacity>
+                  ) : (
+                    <>
+                      <View style={{ backgroundColor: isDark ? '#1e293b' : '#f1f5f9', borderRadius: 8, padding: 10 }}>
+                        <Text style={{ fontSize: 11, color: isDark ? '#94a3b8' : '#64748b', marginBottom: 4 }}>Mã bí mật:</Text>
+                        <Text style={{ fontSize: 13, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontWeight: '700', color: isDark ? '#e5edf6' : '#0f172a' }} selectable>{mfaTotpSecret}</Text>
+                      </View>
+                      <TextInput
+                        style={[styles.mfaInput, { borderColor: isDark ? '#334155' : '#e2e8f0', color: isDark ? '#e5edf6' : '#0f172a', backgroundColor: isDark ? '#1e293b' : '#f8fafc' }]}
+                        placeholder="Nhập mã 6 số" placeholderTextColor={isDark ? '#64748b' : '#94a3b8'}
+                        value={mfaTotpToken} onChangeText={setMfaTotpToken} keyboardType="number-pad"
+                      />
+                      <TouchableOpacity style={[styles.mfaButton, (!mfaTotpToken || mfaTotpLoading) && { opacity: 0.5 }]} disabled={!mfaTotpToken || mfaTotpLoading} onPress={() => void handleMfaTotpVerify()}>
+                        {mfaTotpLoading ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.mfaButtonText}>Xác nhận</Text>}
+                      </TouchableOpacity>
+                    </>
+                  )}
+                </View>
+              )}
+
+              {/* RSA MFA */}
+              <TouchableOpacity
+                style={[styles.settingRow, { borderBottomWidth: 0 }]}
+                onPress={() => !mfaStatus?.mfaRsaEnabled && setMfaExpanded(mfaExpanded === 'rsa' ? null : 'rsa')}
+                disabled={mfaStatus?.mfaRsaEnabled}
+                activeOpacity={0.82}
+              >
+                <View style={styles.settingLeft}>
+                  <Ionicons name="key-outline" size={18} color={mfaStatus?.mfaRsaEnabled ? '#22c55e' : '#1e7bfd'} style={styles.settingIcon} />
+                  <View>
+                    <Text style={[styles.settingLabel, { color: isDark ? '#e5edf6' : '#0f172a' }]}>Khóa bảo mật RSA</Text>
+                    <Text style={{ fontSize: 11, color: isDark ? '#64748b' : '#94a3b8' }}>Tải file .pem để đăng nhập</Text>
+                  </View>
+                </View>
+                {mfaStatus?.mfaRsaEnabled ? (
+                  <View style={{ backgroundColor: '#dcfce7', borderRadius: 12, paddingHorizontal: 8, paddingVertical: 3 }}>
+                    <Text style={{ fontSize: 11, color: '#15803d', fontWeight: '700' }}>Đã bật</Text>
+                  </View>
+                ) : (
+                  <Ionicons name={mfaExpanded === 'rsa' ? 'chevron-up' : 'chevron-down'} size={17} color={isDark ? '#64748b' : '#94a3b8'} />
+                )}
+              </TouchableOpacity>
+              {mfaExpanded === 'rsa' && !mfaStatus?.mfaRsaEnabled && (
+                <View style={{ padding: 12, gap: 8 }}>
+                  <Text style={{ fontSize: 12, color: isDark ? '#94a3b8' : '#64748b' }}>Hệ thống tạo cặp khóa RSA 2048-bit. File .pem sẽ được chia sẻ — hãy giữ an toàn.</Text>
+                  <TouchableOpacity style={[styles.mfaButton, mfaRsaLoading && { opacity: 0.5 }]} disabled={mfaRsaLoading} onPress={() => void handleMfaRsaGenerate()}>
+                    {mfaRsaLoading ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.mfaButtonText}>Tạo & tải khóa RSA</Text>}
+                  </TouchableOpacity>
+                </View>
+              )}
+            </>
+          )}
+        </View>
+
         <Text style={[styles.sectionTitle, { color: isDark ? '#8ca0b5' : '#5b6675' }]}>{t('settings.section.block')}</Text>
         <View style={[styles.card, { backgroundColor: isDark ? '#0d1623' : '#ffffff' }]}>
           {renderSettingRow({
@@ -487,6 +751,33 @@ export default function SettingsScreen() {
                 disabled={isBackendSettingsLoading || isActivityStatusUpdating}
                 trackColor={{ false: isDark ? '#334155' : '#cbd5e1', true: '#93c5fd' }}
                 thumbColor={backendSettings.showActivityStatus ? '#1e7bfd' : '#f8fafc'}
+                ios_backgroundColor={isDark ? '#334155' : '#cbd5e1'}
+              />
+            ),
+            noBorder: true,
+          })}
+        </View>
+
+        <Text style={[styles.sectionTitle, { color: isDark ? '#8ca0b5' : '#5b6675' }]}>ẨN TRANG CÁ NHÂN</Text>
+        <View style={[styles.card, { backgroundColor: isDark ? '#0d1623' : '#ffffff' }]}>
+          {renderSettingRow({
+            icon: 'eye-off-outline',
+            label: 'Ẩn trang cá nhân',
+            value: backendSettings.selfProfileBlocked ? 'Đang ẩn' : 'Hiển thị',
+            onPress: () => {
+              void handleToggleProfileBlock(!backendSettings.selfProfileBlocked);
+            },
+            disabled: isBackendSettingsLoading || isProfileBlockUpdating,
+            hideChevron: true,
+            rightNode: (
+              <Switch
+                value={backendSettings.selfProfileBlocked}
+                onValueChange={(nextValue) => {
+                  void handleToggleProfileBlock(nextValue);
+                }}
+                disabled={isBackendSettingsLoading || isProfileBlockUpdating}
+                trackColor={{ false: isDark ? '#334155' : '#cbd5e1', true: '#fbbf24' }}
+                thumbColor={backendSettings.selfProfileBlocked ? '#f59e0b' : '#f8fafc'}
                 ios_backgroundColor={isDark ? '#334155' : '#cbd5e1'}
               />
             ),
@@ -714,5 +1005,24 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontSize: 12,
     fontWeight: '500',
+  },
+  mfaInput: {
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+  },
+  mfaButton: {
+    backgroundColor: '#1e7bfd',
+    borderRadius: 8,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mfaButtonText: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '700',
   },
 });

@@ -12,7 +12,7 @@ export class MailService {
     toEmail: string;
     toName?: string;
     otp: string;
-    purpose: 'verify-email' | 'forgot-password' | 'change-password';
+    purpose: 'verify-email' | 'forgot-password' | 'change-password' | 'mfa-email-setup';
   }): Promise<void> {
     const apiKey = this.configService.get<string>('BREVO_API_KEY');
     const senderEmail = this.configService.get<string>('BREVO_SENDER_EMAIL');
@@ -24,10 +24,12 @@ export class MailService {
 
     const subject =
       params.purpose === 'verify-email'
-        ? 'Ma xac thuc email dang ky tai khoan'
+        ? 'Mã xác thực email đăng ký tài khoản'
         : params.purpose === 'change-password'
-          ? 'Ma OTP xac thuc doi mat khau'
-          : 'Ma OTP dat lai mat khau';
+          ? 'Mã OTP xác thực đổi mật khẩu'
+          : params.purpose === 'mfa-email-setup'
+            ? 'Mã OTP xác thực email bảo mật'
+            : 'Mã OTP đặt lại mật khẩu';
 
     const htmlContent = this.buildOtpEmailTemplate({
       otp: params.otp,
@@ -66,27 +68,31 @@ export class MailService {
 
   private buildOtpEmailTemplate(params: {
     otp: string;
-    purpose: 'verify-email' | 'forgot-password' | 'change-password';
+    purpose: 'verify-email' | 'forgot-password' | 'change-password' | 'mfa-email-setup';
     toName?: string;
   }): string {
     const title =
       params.purpose === 'verify-email'
-        ? 'Xac thuc email dang ky'
+        ? 'Xác thực email đăng ký'
         : params.purpose === 'change-password'
-          ? 'Xac thuc doi mat khau'
-          : 'Xac thuc dat lai mat khau';
+          ? 'Xác thực đổi mật khẩu'
+          : params.purpose === 'mfa-email-setup'
+            ? 'Xác thực email bảo mật'
+            : 'Xác thực đặt lại mật khẩu';
 
     const description =
       params.purpose === 'verify-email'
-        ? 'Su dung ma OTP ben duoi de xac thuc email dang ky tai khoan cua ban.'
+        ? 'Sử dụng mã OTP bên dưới để xác thực email đăng ký tài khoản của bạn.'
         : params.purpose === 'change-password'
-          ? 'Ban vua yeu cau doi mat khau. Su dung ma OTP ben duoi de xac thuc. Vui long khong chia se ma nay cho bat ky ai.'
-          : 'Su dung ma OTP ben duoi de dat lai mat khau. Vui long khong chia se ma nay cho bat ky ai.';
+          ? 'Bạn vừa yêu cầu đổi mật khẩu. Sử dụng mã OTP bên dưới để xác thực. Vui lòng không chia sẻ mã này cho bất kỳ ai.'
+          : params.purpose === 'mfa-email-setup'
+            ? 'Sử dụng mã OTP bên dưới để xác thực email làm phương thức bảo mật tài khoản.'
+            : 'Sử dụng mã OTP bên dưới để đặt lại mật khẩu. Vui lòng không chia sẻ mã này cho bất kỳ ai.';
 
     return `
       <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #111827;">
         <h2 style="margin-bottom: 8px;">${title}</h2>
-        <p>Xin chao ${params.toName || 'ban'},</p>
+        <p>Xin chào ${params.toName || 'bạn'},</p>
         <p>${description}</p>
         <div style="margin: 16px 0;">
           <span
@@ -95,8 +101,8 @@ export class MailService {
             ${params.otp}
           </span>
         </div>
-        <p>Ma co hieu luc trong 10 phut.</p>
-        <p style="color: #6B7280;">Neu ban khong thuc hien yeu cau nay, vui long bo qua email.</p>
+        <p>Mã có hiệu lực trong 10 phút.</p>
+        <p style="color: #6B7280;">Nếu bạn không thực hiện yêu cầu này, vui lòng bỏ qua email.</p>
       </div>
     `;
   }

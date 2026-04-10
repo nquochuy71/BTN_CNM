@@ -14,12 +14,41 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { validateSignUpForm, SignUpFormErrors } from '../../src/utils/validation';
 import PasswordStrengthIndicator from '../../src/components/auth/PasswordStrengthIndicator';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import authService from '../../src/services/authService';
 import { useAppAlert } from '../../src/hooks/useAppAlert';
 import { useI18n } from '../../src/i18n/useI18n';
+
+interface SignUpErrors {
+  lastName?: string;
+  firstName?: string;
+  phone?: string;
+  password?: string;
+  confirmPassword?: string;
+}
+
+function validateForm(data: {
+  lastName: string;
+  firstName: string;
+  phone: string;
+  password: string;
+  confirmPassword: string;
+}): SignUpErrors {
+  const errors: SignUpErrors = {};
+  if (!data.lastName?.trim()) errors.lastName = 'Vui lòng nhập họ';
+  else if (data.lastName.trim().length > 50) errors.lastName = 'Họ tối đa 50 ký tự';
+  if (!data.firstName?.trim()) errors.firstName = 'Vui lòng nhập tên';
+  else if (data.firstName.trim().length > 50) errors.firstName = 'Tên tối đa 50 ký tự';
+  const phone = (data.phone || '').replace(/\s+/g, '');
+  if (!phone) errors.phone = 'Vui lòng nhập số điện thoại';
+  else if (!/^(0[3|5|7|8|9])+([0-9]{8})$/.test(phone)) errors.phone = 'Số điện thoại không hợp lệ';
+  if (!data.password) errors.password = 'Vui lòng nhập mật khẩu';
+  else if (data.password.length < 6) errors.password = 'Mật khẩu phải có ít nhất 6 ký tự';
+  if (!data.confirmPassword) errors.confirmPassword = 'Vui lòng xác nhận mật khẩu';
+  else if (data.password !== data.confirmPassword) errors.confirmPassword = 'Mật khẩu xác nhận không khớp';
+  return errors;
+}
 
 export default function SignUpScreen() {
   const { t } = useI18n();
@@ -27,19 +56,17 @@ export default function SignUpScreen() {
   const [lastName, setLastName] = useState('');
   const [firstName, setFirstName] = useState('');
   const [phone, setPhone] = useState('');
-  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [fieldErrors, setFieldErrors] = useState<SignUpFormErrors>({});
+  const [fieldErrors, setFieldErrors] = useState<SignUpErrors>({});
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
 
   const firstNameInputRef = useRef<TextInput>(null);
   const phoneInputRef = useRef<TextInput>(null);
-  const emailInputRef = useRef<TextInput>(null);
   const passwordInputRef = useRef<TextInput>(null);
   const confirmPasswordInputRef = useRef<TextInput>(null);
 
@@ -58,19 +85,15 @@ export default function SignUpScreen() {
       setFirstName(value);
     } else if (field === 'phone') {
       setPhone(value);
-    } else if (field === 'email') {
-      setEmail(value);
     } else if (field === 'password') {
       setPassword(value);
     } else if (field === 'confirmPassword') {
       setConfirmPassword(value);
-      // Real-time validation for confirmPassword
       if (password) {
-        const errors = validateSignUpForm({
+        const errors = validateForm({
           lastName,
           firstName,
           phone,
-          email,
           password,
           confirmPassword: value,
         });
@@ -84,11 +107,10 @@ export default function SignUpScreen() {
 
   const handleBlur = (field: string) => {
     setTouched((prev) => ({ ...prev, [field]: true }));
-    const errors = validateSignUpForm({
+    const errors = validateForm({
       lastName,
       firstName,
       phone,
-      email,
       password,
       confirmPassword,
     });
@@ -96,22 +118,18 @@ export default function SignUpScreen() {
   };
 
   const handleSignUp = async () => {
-    // Validate all fields
-    const errors = validateSignUpForm({
+    const errors = validateForm({
       lastName,
       firstName,
       phone,
-      email,
       password,
       confirmPassword,
     });
 
-    // Mark all fields as touched
     setTouched({
       lastName: true,
       firstName: true,
       phone: true,
-      email: true,
       password: true,
       confirmPassword: true,
     });
@@ -127,7 +145,6 @@ export default function SignUpScreen() {
 
       await authService.signup({
         phone: phone.trim(),
-        email: email.trim(),
         password,
         confirmPassword,
         firstName: firstName.trim(),
@@ -135,38 +152,23 @@ export default function SignUpScreen() {
       });
 
       showAlert({
-        title: t('auth.signup.successTitle'),
-        message: t('auth.signup.successMessage'),
+        title: 'Đăng ký thành công!',
+        message: 'Hãy thiết lập bảo mật cho tài khoản',
         type: 'success',
       });
-      router.push({
-        pathname: '/(auth)/verify-otp',
-        params: {
-          mode: 'verify-email',
-          email: email.trim(),
-        },
-      });
+      router.replace('/(auth)/verify-setup' as any);
     } catch (e: any) {
       const serverMessage =
         e?.response?.data?.message || e?.message || t('auth.signup.fallbackError');
       setError(serverMessage);
 
-      // If server error mentions duplicated phone/email, highlight related fields
-      const serverMsg: string = e?.response?.data?.message || e?.message || '';
-      const lowerMsg = serverMsg.toLowerCase();
+      const lowerMsg = serverMessage.toLowerCase();
       if (lowerMsg.includes('số điện thoại') || lowerMsg.includes('phone')) {
         setFieldErrors((prev) => ({
           ...prev,
-          phone: t('auth.signup.phoneExists'),
+          phone: 'Số điện thoại đã được sử dụng',
         }));
         setTouched((prev) => ({ ...prev, phone: true }));
-      }
-      if (lowerMsg.includes('email')) {
-        setFieldErrors((prev) => ({
-          ...prev,
-          email: t('auth.signup.emailExists'),
-        }));
-        setTouched((prev) => ({ ...prev, email: true }));
       }
     } finally {
       setIsLoading(false);
@@ -177,7 +179,6 @@ export default function SignUpScreen() {
     !lastName.trim() ||
     !firstName.trim() ||
     !phone.trim() ||
-    !email.trim() ||
     !password ||
     !confirmPassword;
   const hasClientErrors = Object.values(fieldErrors).some(Boolean);
@@ -314,7 +315,7 @@ export default function SignUpScreen() {
                   keyboardType="phone-pad"
                   returnKeyType="next"
                   onSubmitEditing={() =>
-                    emailInputRef.current?.focus()
+                    passwordInputRef.current?.focus()
                   }
                   editable={!isLoading}
                 />
@@ -322,43 +323,6 @@ export default function SignUpScreen() {
               {touched.phone && fieldErrors.phone && (
                 <Text style={styles.errorText}>
                   {fieldErrors.phone}
-                </Text>
-              )}
-            </View>
-
-            {/* Email Input */}
-            <View style={styles.inputWrapper}>
-              <Text style={styles.label}>{t('auth.signup.email')}</Text>
-              <View style={styles.inputContainer}>
-                <Ionicons
-                  name="mail-outline"
-                  size={18}
-                  color="#666"
-                  style={styles.inputIcon}
-                />
-                <TextInput
-                  ref={emailInputRef}
-                  style={styles.input}
-                  placeholder={t('auth.signup.emailPlaceholder')}
-                  placeholderTextColor="#999"
-                  value={email}
-                  onChangeText={(text) =>
-                    handleFieldChange('email', text)
-                  }
-                  onBlur={() => handleBlur('email')}
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  returnKeyType="next"
-                  onSubmitEditing={() =>
-                    passwordInputRef.current?.focus()
-                  }
-                  editable={!isLoading}
-                />
-              </View>
-              {touched.email && fieldErrors.email && (
-                <Text style={styles.errorText}>
-                  {fieldErrors.email}
                 </Text>
               )}
             </View>

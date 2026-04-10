@@ -27,28 +27,28 @@ export class AccountService {
   async create(createAccountDto: CreateAccountDto) {
     // Check unique phone
     if (createAccountDto.phone) {
-      const phoneExist = await this.accountModel.findOne({ phone: createAccountDto.phone });
+      const phoneExist = await this.accountModel
+        .findOne({ phone: createAccountDto.phone })
+        .select('_id')
+        .lean();
       if (phoneExist) {
         throw new BadRequestException('Số điện thoại này đã được sử dụng');
       }
     }
 
-    // Check unique email
-    if (createAccountDto.email) {
-      const emailExist = await this.accountModel.findOne({ email: createAccountDto.email });
-      if (emailExist) {
-        throw new BadRequestException('Email này đã được sử dụng');
+    // Auto-generate username from firstName + lastName if not provided
+    if (!createAccountDto.username) {
+      const slug = this.generateUsernameSlug(createAccountDto.firstName, createAccountDto.lastName);
+      // Ensure unique by appending random digits if needed
+      let username = slug;
+      let exists = await this.accountModel.findOne({ username }).select('_id').lean();
+      let counter = 1;
+      while (exists) {
+        username = slug + counter;
+        counter++;
+        exists = await this.accountModel.findOne({ username }).select('_id').lean();
       }
-    }
-
-    // Check unique username (nếu có)
-    if (createAccountDto.username) {
-      const usernameExist = await this.accountModel.findOne({
-        username: createAccountDto.username,
-      });
-      if (usernameExist) {
-        throw new BadRequestException('Username này đã tồn tại trong hệ thống');
-      }
+      createAccountDto.username = username;
     }
 
     let hashedPassword: string = '';
@@ -60,6 +60,21 @@ export class AccountService {
 
     const account = new this.accountModel(createAccountDto);
     return account.save();
+  }
+
+  private generateUsernameSlug(firstName: string, lastName: string): string {
+    const combined = `${lastName} ${firstName}`.toLowerCase().trim();
+    // Remove diacritics (Vietnamese characters)
+    const noDiacritics = combined
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'D');
+    // Replace spaces and special chars with underscore
+    return noDiacritics
+      .replace(/[^a-z0-9]/g, '_')
+      .replace(/_+/g, '_')
+      .replace(/^_|_$/g, '');
   }
 
   // Get all accounts to test add friends
@@ -179,33 +194,29 @@ export class AccountService {
   async findOne(id: string) {
     return await this.accountModel
       .findById(id)
-      .select('-password -accessToken -resetPasswordToken -resetPasswordExpires');
+      .select('-password -accessToken -resetPasswordToken -resetPasswordExpires')
+      .lean();
   }
 
   async findByUsername(username: string) {
     return await this.accountModel
       .findOne({ username: username })
-      .select('-accessToken -resetPasswordToken -resetPasswordExpires');
+      .select('-accessToken -resetPasswordToken -resetPasswordExpires')
+      .lean();
   }
 
   async findByPhone(phone: string) {
     return await this.accountModel
       .findOne({ phone: phone })
-      .select('-accessToken -resetPasswordToken -resetPasswordExpires');
+      .select('-accessToken -resetPasswordToken -resetPasswordExpires')
+      .lean();
   }
 
   async findByEmail(email: string) {
     return await this.accountModel
       .findOne({ email: email })
-      .select('-accessToken -resetPasswordToken -resetPasswordExpires');
-  }
-
-  async setEmailVerified(userId: string) {
-    return await this.accountModel.findByIdAndUpdate(
-      userId,
-      { emailVerified: true },
-      { new: true }
-    );
+      .select('-accessToken -resetPasswordToken -resetPasswordExpires')
+      .lean();
   }
 
   async updatePasswordByUserId(userId: string, newPassword: string) {
@@ -219,6 +230,62 @@ export class AccountService {
       },
       { new: true }
     );
+  }
+
+  // ==================== MFA Setup Methods ====================
+
+  async incrementSkipCount(userId: string) {
+    return await this.accountModel.findByIdAndUpdate(
+      userId,
+      { $inc: { skipVerifyCount: 1 } },
+      { new: true }
+    );
+  }
+
+  async setMfaEmailVerified(userId: string, email: string) {
+    return await this.accountModel.findByIdAndUpdate(
+      userId,
+      { email, mfaEmailVerified: true },
+      { new: true }
+    );
+  }
+
+  async setTotpSecret(userId: string, secret: string) {
+    return await this.accountModel.findByIdAndUpdate(userId, { totpSecret: secret }, { new: true });
+  }
+
+  async enableTotp(userId: string) {
+    return await this.accountModel.findByIdAndUpdate(
+      userId,
+      { mfaTotpEnabled: true },
+      { new: true }
+    );
+  }
+
+  async setRsaPublicKey(userId: string, publicKey: string) {
+    return await this.accountModel.findByIdAndUpdate(
+      userId,
+      { rsaPublicKey: publicKey, mfaRsaEnabled: true },
+      { new: true }
+    );
+  }
+
+  async checkAndSetMfaCompleted(userId: string) {
+    const account = await this.accountModel.findById(userId);
+    if (account && account.mfaEmailVerified && account.mfaTotpEnabled && account.mfaRsaEnabled) {
+      account.mfaSetupCompleted = true;
+      await account.save();
+    }
+    return account;
+  }
+
+  async getMfaStatus(userId: string) {
+    const account = await this.accountModel
+      .findById(userId)
+      .select(
+        'skipVerifyCount mfaEmailVerified mfaTotpEnabled mfaRsaEnabled mfaSetupCompleted email'
+      );
+    return account;
   }
 
   // Get profile by ID (for viewing other users)
@@ -235,16 +302,53 @@ export class AccountService {
   }
 
   // Get profile by username
-  async getProfileByUsername(username: string) {
+  async getProfileByUsername(username: string, requesterId?: string) {
     const account = await this.accountModel
       .findOne({ username })
       .select(
-        'firstName lastName email phone avatar background gender birthday username status lastActive addresses bio createdAt'
+        'firstName lastName email phone avatar background gender birthday username status lastActive addresses bio createdAt selfProfileBlocked selfBlockedAt selfBlockExpireAt'
       );
     if (!account) {
       throw new BadRequestException('Không tìm thấy người dùng');
     }
-    return account;
+
+    // If the profile is self-blocked and requester is not the owner
+    const isOwner = requesterId && account._id.toString() === requesterId;
+    const isSelfBlocked =
+      account.selfBlockedAt && account.selfBlockExpireAt && new Date() < account.selfBlockExpireAt;
+
+    if (!isOwner && (account.selfProfileBlocked || isSelfBlocked)) {
+      return {
+        _id: account._id,
+        firstName: account.firstName,
+        lastName: account.lastName,
+        username: account.username,
+        avatar: account.avatar,
+        isProfileLocked: true,
+        lockReason: isSelfBlocked ? 'ACCOUNT_LOCKED' : 'PROFILE_LOCKED',
+      };
+    }
+
+    // Remove internal fields from response
+    const { selfProfileBlocked, selfBlockedAt, selfBlockExpireAt, ...profileData } =
+      account.toObject();
+    return profileData;
+  }
+
+  // Toggle profile block (hide profile from others)
+  async toggleProfileBlock(userId: string, block: boolean) {
+    const account = await this.accountModel
+      .findByIdAndUpdate(userId, { selfProfileBlocked: block }, { new: true })
+      .select('-password -accessToken -resetPasswordToken -resetPasswordExpires');
+
+    if (!account) {
+      throw new BadRequestException('Không tìm thấy người dùng');
+    }
+
+    return {
+      message: block ? 'Trang cá nhân đã được ẩn' : 'Trang cá nhân đã được hiển thị',
+      selfProfileBlocked: block,
+    };
   }
 
   // Update profile
@@ -254,7 +358,6 @@ export class AccountService {
       'firstName',
       'lastName',
       'email',
-      'phone',
       'avatar',
       'background',
       'gender',
@@ -298,7 +401,7 @@ export class AccountService {
   async getSettings(userId: string) {
     const account = await this.accountModel
       .findById(userId)
-      .select('showActivityStatus isActive selfBlockedAt selfBlockExpireAt');
+      .select('showActivityStatus isActive selfBlockedAt selfBlockExpireAt selfProfileBlocked');
 
     if (!account) {
       throw new BadRequestException('Không tìm thấy người dùng');
@@ -312,6 +415,7 @@ export class AccountService {
         account.selfBlockExpireAt &&
         new Date() < account.selfBlockExpireAt,
       selfBlockExpireAt: account.selfBlockExpireAt,
+      selfProfileBlocked: account.selfProfileBlocked ?? false,
     };
   }
 

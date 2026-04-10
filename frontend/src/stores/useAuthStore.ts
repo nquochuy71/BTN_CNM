@@ -7,11 +7,13 @@ interface AuthState {
   isAuthenticated: boolean;
   accessToken?: string | null;
   sessionId?: string | null;
+  loginNonce?: string | null;
   isLoading: boolean;
   setUser: (user: UserLoginType | null) => void;
   updateUser: (data: Partial<UserLoginType>) => void;
   setAccessToken: (token: string | null) => void;
   setSessionId: (sessionId: string | null) => void;
+  setLoginNonce: (nonce: string | null) => void;
   setLoading: (loading: boolean) => void;
   logout: () => void;
 }
@@ -24,9 +26,11 @@ export const useAuthStore = create<AuthState>()(
       isLoading: true,
       accessToken: null,
       sessionId: null,
+      loginNonce: null,
 
       setAccessToken: (token) => set({ accessToken: token }),
       setSessionId: (sessionId) => set({ sessionId }),
+      setLoginNonce: (loginNonce) => set({ loginNonce }),
 
       setUser: (user) =>
         set({
@@ -49,6 +53,7 @@ export const useAuthStore = create<AuthState>()(
           isLoading: false,
           accessToken: null,
           sessionId: null,
+          loginNonce: null,
         });
       },
     }),
@@ -58,8 +63,9 @@ export const useAuthStore = create<AuthState>()(
         user: state.user,
         accessToken: state.accessToken,
         sessionId: state.sessionId,
+        loginNonce: state.loginNonce,
         isAuthenticated: state.isAuthenticated,
       }),
-    }
-  )
+    },
+  ),
 );

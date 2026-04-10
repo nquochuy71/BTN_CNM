@@ -18,7 +18,7 @@ export interface PostAuthor {
  * Media item in post
  */
 export interface MediaItem {
-  mediaType: 'IMAGE' | 'VIDEO';
+  mediaType: "IMAGE" | "VIDEO";
   url: string;
   publicId: string;
   width?: number;
@@ -31,14 +31,14 @@ export interface MediaItem {
  */
 export interface ReactionInfo {
   isReact: boolean;
-  type?: 'LIKE' | 'LOVE' | 'HAHA' | 'WOW' | 'SAD' | 'ANGRY' | null;
+  type?: "LIKE" | "LOVE" | "HAHA" | "WOW" | "SAD" | "ANGRY" | null;
 }
 
 /**
  * Top reactions summary
  */
 export interface TopReaction {
-  type: 'LIKE' | 'LOVE' | 'HAHA' | 'WOW' | 'SAD' | 'ANGRY';
+  type: "LIKE" | "LOVE" | "HAHA" | "WOW" | "SAD" | "ANGRY";
   count: number;
 }
 
@@ -50,7 +50,7 @@ export interface Post {
   userId: PostAuthor;
   content: string;
   media: MediaItem[];
-  privacy: 'PUBLIC' | 'FRIEND' | 'PRIVATE';
+  privacy: "PUBLIC" | "FRIEND" | "PRIVATE";
   totalReacts: number;
   totalComments: number;
   totalShares: number;
@@ -75,7 +75,6 @@ export interface PostWithUIState extends Post {
 export interface GetNewsFeedRequest {
   page: number;
   limit: number;
-  friendIds?: string[];
 }
 
 export interface GetNewsFeedResponse {
@@ -92,7 +91,7 @@ export interface CreatePostRequest {
   userId?: string;
   content: string;
   media: MediaItem[];
-  privacy: 'PUBLIC' | 'FRIEND' | 'PRIVATE';
+  privacy: "PUBLIC" | "FRIEND" | "PRIVATE";
 }
 
 /**
@@ -108,7 +107,7 @@ export interface CreatePostResponse extends Post {
 export interface UpdatePostRequest {
   content?: string;
   media?: MediaItem[];
-  privacy?: 'PUBLIC' | 'FRIEND' | 'PRIVATE';
+  privacy?: "PUBLIC" | "FRIEND" | "PRIVATE";
 }
 
 /**

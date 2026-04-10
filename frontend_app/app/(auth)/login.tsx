@@ -34,6 +34,22 @@ export default function LoginScreen() {
             await login(phone.trim(), password.trim());
             router.replace('/(tabs)/messages');
         } catch (e: any) {
+            if (e.message === 'MFA_REQUIRED' && e.mfaData) {
+                const { tempToken, mfaMethods } = e.mfaData;
+                router.push({
+                    pathname: '/(auth)/mfa-verify',
+                    params: { tempToken, methods: (mfaMethods || []).join(',') },
+                } as any);
+                return;
+            }
+            if (e.message === 'ACCOUNT_LOCKED' && e.lockData) {
+                const expireAt = e.lockData.selfBlockExpireAt || '';
+                router.push({
+                    pathname: '/(auth)/account-locked',
+                    params: { expireAt },
+                } as any);
+                return;
+            }
             console.log('Login error:', e);
         }
     };

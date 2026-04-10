@@ -6,15 +6,16 @@ import {
 } from '@mui/icons-material';
 import { AccountCardFriendType } from '@/types/account';
 import { useState } from 'react';
-// import { useAddFriendMutation } from '@/queries/useRelationshipQueries';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useSocket } from '@/contexts/SocketContext';
 import { toast } from 'sonner';
+import { useRouter } from 'next/navigation';
 
 
 
 export default function CardFriendShowAllComponent({ friend }: { friend: AccountCardFriendType }) {
     const { user } = useAuthStore();
+    const router = useRouter();
     const theme = useTheme();
     const isDark = theme.palette.mode === 'dark';
     const [addFriend, setAddFriend] = useState<boolean>(false);
@@ -66,7 +67,10 @@ export default function CardFriendShowAllComponent({ friend }: { friend: Account
     return (
         <Card key={friend.id} sx={{ borderRadius: 2, boxShadow: isDark ? 'none' : '0 1px 2px rgba(0,0,0,0.1)' }}>
             <CardContent sx={{ p: 0 }}>
-                <Box sx={{ position: 'relative', pb: '100%', bgcolor: hoverBg, borderRadius: '8px 8px 0 0', overflow: 'hidden' }}>
+                <Box
+                    onClick={() => friend.username && router.push(`/profile/${friend.username}`)}
+                    sx={{ position: 'relative', pb: '100%', bgcolor: hoverBg, borderRadius: '8px 8px 0 0', overflow: 'hidden', cursor: friend.username ? 'pointer' : 'default' }}
+                >
                     <Avatar
                         src={friend.avatar || ""}
                         sx={{
@@ -80,7 +84,13 @@ export default function CardFriendShowAllComponent({ friend }: { friend: Account
                     />
                 </Box>
                 <Box sx={{ p: 2 }}>
-                    <Typography fontWeight={600} fontSize={15} color="text.primary" sx={{ mb: 0.5 }}>
+                    <Typography
+                        onClick={() => friend.username && router.push(`/profile/${friend.username}`)}
+                        fontWeight={600}
+                        fontSize={15}
+                        color="text.primary"
+                        sx={{ mb: 0.5, cursor: friend.username ? 'pointer' : 'default', '&:hover': friend.username ? { textDecoration: 'underline' } : {} }}
+                    >
                         {friend.name}
                     </Typography>
                     <Typography variant="body2" color="text.secondary" fontSize={13} sx={{ mb: 1.5 }}>

@@ -12,11 +12,8 @@ export class Account {
   @Prop()
   lastName: string;
 
-  @Prop({ unique: true, sparse: true })
+  @Prop({ sparse: true })
   email: string;
-
-  @Prop({ default: false })
-  emailVerified: boolean;
 
   @Prop({ unique: true, sparse: true })
   phone: string;
@@ -74,7 +71,7 @@ export class Account {
 
   // Thông tin cơ bản cho account
 
-  @Prop({ unique: true })
+  @Prop({ unique: true, sparse: true })
   username: string;
 
   @Prop()
@@ -119,6 +116,31 @@ export class Account {
 
   @Prop()
   selfBlockExpireAt: Date; // Ngày hết hạn tự khóa (30 ngày)
+
+  @Prop({ default: false })
+  selfProfileBlocked: boolean; // Tự khóa trang cá nhân (ẩn khỏi người khác)
+
+  // ==================== MFA / Verification Setup ====================
+  @Prop({ default: 0 })
+  skipVerifyCount: number; // Số lần skip verification (tối đa 5)
+
+  @Prop({ default: false })
+  mfaEmailVerified: boolean; // Email verification method enabled
+
+  @Prop({ default: false })
+  mfaTotpEnabled: boolean; // TOTP (Microsoft Authenticator) enabled
+
+  @Prop()
+  totpSecret: string; // Secret key for TOTP
+
+  @Prop({ default: false })
+  mfaRsaEnabled: boolean; // RSA key-pair verification enabled
+
+  @Prop()
+  rsaPublicKey: string; // Stored RSA public key (PEM format)
+
+  @Prop({ default: false })
+  mfaSetupCompleted: boolean; // All 3 methods completed
 
   @Prop()
   createdAt: Date;

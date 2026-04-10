@@ -338,19 +338,7 @@ export default function OtherProfileScreen() {
       try {
         setPostsError(null);
 
-        let friendIds: string[] = [];
-        if (currentUserId) {
-          try {
-            const friends = await relationshipService.getFriends();
-            friendIds = Array.isArray(friends)
-              ? friends.map((item: any) => normalizeId(item?._id || item?.id || item)).filter(Boolean)
-              : [];
-          } catch {
-            friendIds = [];
-          }
-        }
-
-        const response = await postService.getByUserId(targetUserId, nextPage, ITEMS_PER_PAGE, friendIds);
+        const response = await postService.getByUserId(targetUserId, nextPage, ITEMS_PER_PAGE);
         const incomingPosts = response.data || [];
 
         if (mode === 'more') {
@@ -818,6 +806,69 @@ export default function OtherProfileScreen() {
       <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#0a0f16' : '#f4f7fb' }]}>
         <View style={styles.centerMessageWrap}>
           <ActivityIndicator size="small" color="#1e7bfd" />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  // Check if profile is locked (self-blocked or profile hidden)
+  if (profileUser?.isProfileLocked) {
+    const lockReason = profileUser?.lockReason;
+    return (
+      <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#0a0f16' : '#f4f7fb' }]}>
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 32 }}>
+          <TouchableOpacity
+            onPress={handleBack}
+            style={{ position: 'absolute', top: 12, left: 16, width: 36, height: 36, borderRadius: 18, backgroundColor: isDark ? '#1e293b' : '#f1f5f9', alignItems: 'center', justifyContent: 'center' }}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="chevron-back" size={22} color={isDark ? '#e5edf6' : '#0f172a'} />
+          </TouchableOpacity>
+
+          <View style={{
+            width: 72, height: 72, borderRadius: 36,
+            backgroundColor: lockReason === 'ACCOUNT_LOCKED' ? '#fef2f2' : '#fefce8',
+            alignItems: 'center', justifyContent: 'center', marginBottom: 16,
+          }}>
+            <Ionicons
+              name="lock-closed"
+              size={32}
+              color={lockReason === 'ACCOUNT_LOCKED' ? '#ef4444' : '#eab308'}
+            />
+          </View>
+
+          {profileUser?.avatar ? (
+            <Image
+              source={{ uri: resolveAvatarUrl(profileUser.avatar) || undefined }}
+              style={{ width: 64, height: 64, borderRadius: 32, marginBottom: 12, opacity: 0.5, borderWidth: 2, borderColor: isDark ? '#334155' : '#e2e8f0' }}
+            />
+          ) : null}
+
+          <Text style={{ fontSize: 18, fontWeight: '700', color: isDark ? '#f1f5f9' : '#111827', marginBottom: 4, textAlign: 'center' }}>
+            {displayName}
+          </Text>
+          <Text style={{ fontSize: 14, color: isDark ? '#8fa3b8' : '#6b7280', marginBottom: 16 }}>
+            @{profileUser?.username || targetUserId}
+          </Text>
+
+          <View style={{
+            paddingHorizontal: 16, paddingVertical: 8, borderRadius: 12,
+            backgroundColor: lockReason === 'ACCOUNT_LOCKED' ? '#fef2f2' : '#fefce8',
+            marginBottom: 12,
+          }}>
+            <Text style={{
+              fontSize: 14, fontWeight: '600',
+              color: lockReason === 'ACCOUNT_LOCKED' ? '#dc2626' : '#ca8a04',
+            }}>
+              {lockReason === 'ACCOUNT_LOCKED' ? 'Tài khoản đang tạm khóa' : 'Trang cá nhân đang bị ẩn'}
+            </Text>
+          </View>
+
+          <Text style={{ fontSize: 13, color: isDark ? '#94a3b8' : '#6b7280', textAlign: 'center', lineHeight: 20 }}>
+            {lockReason === 'ACCOUNT_LOCKED'
+              ? 'Người dùng này đã tạm khóa tài khoản của họ. Trang cá nhân hiện không khả dụng.'
+              : 'Người dùng này đã ẩn trang cá nhân. Nội dung hiện không khả dụng.'}
+          </Text>
         </View>
       </SafeAreaView>
     );

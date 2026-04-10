@@ -37,8 +37,8 @@ export class AccountController {
 
   // Get profile by username (for viewing other users)
   @Get('profile/:username')
-  getProfileByUsername(@Param('username') username: string) {
-    return this.accountService.getProfileByUsername(username);
+  getProfileByUsername(@UserInfo() userInfo: any, @Param('username') username: string) {
+    return this.accountService.getProfileByUsername(username, userInfo?._id);
   }
 
   @Post('fcm-token')
@@ -70,6 +70,12 @@ export class AccountController {
   @Delete('settings/self-block')
   unblockSelfAccount(@UserInfo() user: any) {
     return this.accountService.unblockSelfAccount(user._id);
+  }
+
+  // Toggle profile block (hide profile from others)
+  @Patch('settings/profile-block')
+  toggleProfileBlock(@UserInfo() user: any, @Body('block') block: boolean) {
+    return this.accountService.toggleProfileBlock(user._id, block);
   }
 
   @Get('search')
