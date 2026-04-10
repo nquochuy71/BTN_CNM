@@ -71,7 +71,6 @@ export default function RegisterPage() {
           gender: data.payload?.gender,
           email: data.payload?.email,
           avatar: data.payload?.avatar,
-          emailVerified: false,
         });
         toast.success("Đăng ký thành công!");
         router.push(CLIENT_PATH.VERIFY_SETUP);

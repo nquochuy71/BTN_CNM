@@ -39,8 +39,10 @@ export class AccountService {
       // Ensure unique by appending random digits if needed
       let username = slug;
       let exists = await this.accountModel.findOne({ username });
+      let counter = 1;
       while (exists) {
-        username = slug + Math.floor(Math.random() * 10000);
+        username = slug + counter;
+        counter++;
         exists = await this.accountModel.findOne({ username });
       }
       createAccountDto.username = username;
@@ -210,14 +212,6 @@ export class AccountService {
       .select('-accessToken -resetPasswordToken -resetPasswordExpires');
   }
 
-  async setEmailVerified(userId: string) {
-    return await this.accountModel.findByIdAndUpdate(
-      userId,
-      { emailVerified: true },
-      { new: true }
-    );
-  }
-
   async updatePasswordByUserId(userId: string, newPassword: string) {
     const hashedPassword = await bcrypt.hash(newPassword, 10);
     return await this.accountModel.findByIdAndUpdate(
@@ -244,7 +238,7 @@ export class AccountService {
   async setMfaEmailVerified(userId: string, email: string) {
     return await this.accountModel.findByIdAndUpdate(
       userId,
-      { email, emailVerified: true, mfaEmailVerified: true },
+      { email, mfaEmailVerified: true },
       { new: true }
     );
   }

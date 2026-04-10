@@ -27,13 +27,11 @@ export default function MfaVerifyPage() {
     const searchParams = useSearchParams();
     const { setUser, setAccessToken, setSessionId } = useAuthStore();
 
-    const [tempToken] = useState(() => searchParams.get("token") || "");
-    const [methods] = useState<MfaMethod[]>(() => {
-        const m = searchParams.get("methods") || "";
-        return m.split(",").filter(Boolean) as MfaMethod[];
-    });
+    const [tempToken, setTempToken] = useState("");
+    const [methods, setMethods] = useState<MfaMethod[]>([]);
     const [activeMethod, setActiveMethod] = useState<MfaMethod | null>(null);
     const [loading, setLoading] = useState(false);
+    const [ready, setReady] = useState(false);
 
     // Email state
     const [emailSent, setEmailSent] = useState(false);
@@ -53,13 +51,19 @@ export default function MfaVerifyPage() {
     const [supportEmail, setSupportEmail] = useState("");
     const [supportLoading, setSupportLoading] = useState(false);
 
+    // Read search params via useEffect to avoid SSR/hydration timing issues
     useEffect(() => {
-        if (!tempToken || methods.length === 0) {
+        const token = searchParams.get("token") || "";
+        const m = (searchParams.get("methods") || "").split(",").filter(Boolean) as MfaMethod[];
+        if (!token || m.length === 0) {
             router.replace(CLIENT_PATH.LOGIN);
             return;
         }
-        setActiveMethod(methods[0]);
-    }, [tempToken, methods, router]);
+        setTempToken(token);
+        setMethods(m);
+        setActiveMethod(m[0]);
+        setReady(true);
+    }, [searchParams, router]);
 
     const handleLoginSuccess = async (data: any) => {
         await fetch("/api/auth/session", {
@@ -77,7 +81,6 @@ export default function MfaVerifyPage() {
             gender: data.payload?.gender,
             email: data.payload?.email,
             avatar: data.payload?.avatar,
-            emailVerified: data.payload?.emailVerified ?? false,
         });
         toast.success("Xac thuc thanh cong!");
         router.push(CLIENT_PATH.HOME);
@@ -172,7 +175,7 @@ export default function MfaVerifyPage() {
         "&:hover": { bgcolor: "#374151" },
     };
 
-    if (!activeMethod) return null;
+    if (!ready || !activeMethod) return null;
 
     return (
         <Box sx={{ width: "100%", flex: 1, display: "flex", flexDirection: "column" }}>

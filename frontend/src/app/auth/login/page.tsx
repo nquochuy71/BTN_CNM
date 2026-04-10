@@ -83,7 +83,6 @@ export default function LoginPage() {
       gender: data.payload?.gender,
       email: data.payload?.email,
       avatar: data.payload?.avatar,
-      emailVerified: data.payload?.emailVerified ?? false,
     };
 
     setAccessToken(data.access_token);

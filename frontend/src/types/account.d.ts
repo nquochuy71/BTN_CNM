@@ -22,7 +22,6 @@ export interface UserLoginType {
   avatar?: string;
   role?: string;
   gender?: string;
-  emailVerified?: boolean;
 }
 
 export interface SearchUserType {

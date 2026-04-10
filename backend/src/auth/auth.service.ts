@@ -114,7 +114,6 @@ export class AuthService {
       avatar: account.avatar,
       email: account.email,
       phone: account.phone,
-      emailVerified: account.emailVerified || false,
       mfaSetupCompleted: account.mfaSetupCompleted || false,
       _id: sessionId,
     };
@@ -207,7 +206,6 @@ export class AuthService {
         avatar: account.avatar,
         email: account.email,
         phone: account.phone,
-        emailVerified: account.emailVerified || false,
         mfaSetupCompleted: account.mfaSetupCompleted || false,
         _id: account._id.toString(),
       };
@@ -304,7 +302,6 @@ export class AuthService {
       throw new BadRequestException('OTP không hợp lệ hoặc đã hết hạn');
     }
 
-    await this.accountService.setEmailVerified(account._id.toString());
     await this.redisService.deleteOtp(this.getVerifyEmailOtpKey(normalizedEmail));
 
     return {
