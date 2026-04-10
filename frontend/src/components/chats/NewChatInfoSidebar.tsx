@@ -1511,65 +1511,59 @@ export default function NewChatInfoSidebar({
                       mb: 1.5,
                     }}
                   >
-                    {mediaMessages.slice(0, 9).map((msg, msgIdx) => {
-                      const attachment = msg.attachments?.[0];
-                      if (!attachment) return null;
-                      return (
-                        <Box
-                          key={msg._id}
-                          onClick={() => {
-                            if (attachment.mediaType === 'IMAGE') {
-                              // Build slides from all image attachments in mediaMessages
-                              const imageSlides = mediaMessages
-                                .flatMap(m => m.attachments || [])
-                                .filter(a => a.mediaType === 'IMAGE')
-                                .map(a => ({ src: a.url, download: a.url }));
-                              const clickedIdx = mediaMessages
-                                .flatMap(m => m.attachments || [])
-                                .filter(a => a.mediaType === 'IMAGE')
-                                .findIndex((_, i) => {
-                                  const total = mediaMessages.slice(0, msgIdx).reduce((s, m2) => s + (m2.attachments?.filter(a => a.mediaType === 'IMAGE').length || 0), 0);
-                                  return i === total;
-                                });
-                              setLbSlides(imageSlides);
-                              setLbIndex(Math.max(0, clickedIdx));
-                              setLbOpen(true);
-                            }
-                          }}
-                          sx={{
-                            aspectRatio: "1",
-                            borderRadius: 1,
-                            overflow: "hidden",
-                            cursor: attachment.mediaType === 'IMAGE' ? "pointer" : "default",
-                            bgcolor: "#e4e6eb",
-                            '&:hover': attachment.mediaType === 'IMAGE' ? { opacity: 0.85 } : {},
-                            transition: 'opacity 0.15s',
-                          }}
-                        >
-                          {attachment.mediaType === "VIDEO" ? (
-                            <video
-                              src={attachment.url}
-                              style={{
-                                width: "100%",
-                                height: "100%",
-                                objectFit: "cover",
-                              }}
-                            />
-                          ) : (
-                            <img
-                              src={attachment.url}
-                              alt={attachment.fileName}
-                              style={{
-                                width: "100%",
-                                height: "100%",
-                                objectFit: "cover",
-                              }}
-                              loading="lazy"
-                            />
-                          )}
-                        </Box>
-                      );
-                    })}
+                    {mediaMessages
+                      .flatMap((msg, msgIdx) => (msg.attachments || []).map((att, attIdx) => ({ ...att, msgId: msg._id, msgIdx, attIdx })))
+                      .slice(0, 9)
+                      .map((attachment, flatIdx) => {
+                        if (!attachment) return null;
+                        return (
+                          <Box
+                            key={`${attachment.msgId}-${attachment.attIdx}`}
+                            onClick={() => {
+                              if (attachment.mediaType === 'IMAGE') {
+                                const imageSlides = mediaMessages
+                                  .flatMap(m => m.attachments || [])
+                                  .filter(a => a.mediaType === 'IMAGE')
+                                  .map(a => ({ src: a.url, download: a.url }));
+                                setLbSlides(imageSlides);
+                                setLbIndex(Math.min(flatIdx, imageSlides.length - 1));
+                                setLbOpen(true);
+                              }
+                            }}
+                            sx={{
+                              aspectRatio: "1",
+                              borderRadius: 1,
+                              overflow: "hidden",
+                              cursor: attachment.mediaType === 'IMAGE' ? "pointer" : "default",
+                              bgcolor: "#e4e6eb",
+                              '&:hover': attachment.mediaType === 'IMAGE' ? { opacity: 0.85 } : {},
+                              transition: 'opacity 0.15s',
+                            }}
+                          >
+                            {attachment.mediaType === "VIDEO" ? (
+                              <video
+                                src={attachment.url}
+                                style={{
+                                  width: "100%",
+                                  height: "100%",
+                                  objectFit: "cover",
+                                }}
+                              />
+                            ) : (
+                              <img
+                                src={attachment.url}
+                                alt={attachment.fileName}
+                                style={{
+                                  width: "100%",
+                                  height: "100%",
+                                  objectFit: "cover",
+                                }}
+                                loading="lazy"
+                              />
+                            )}
+                          </Box>
+                        );
+                      })}
                   </Box>
                   <Button
                     fullWidth
@@ -1633,66 +1627,68 @@ export default function NewChatInfoSidebar({
                 </Box>
               ) : fileMessages.length > 0 ? (
                 <>
-                  {fileMessages.slice(0, 5).map((msg) => {
-                    const att = msg.attachments?.[0];
-                    if (!att) return null;
-                    const ext = att.fileName?.split(".").pop()?.toUpperCase() || "FILE";
-                    return (
-                      <Box
-                        key={msg._id}
-                        component="a"
-                        href={att.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        sx={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 1.5,
-                          py: 1,
-                          textDecoration: "none",
-                          borderRadius: 1,
-                          px: 0.5,
-                          "&:hover": { bgcolor: "#f0f2f5" },
-                        }}
-                      >
+                  {fileMessages
+                    .flatMap((msg) => (msg.attachments || []).map((att, attIdx) => ({ ...att, msgId: msg._id, attIdx, createdAt: msg.createdAt })))
+                    .slice(0, 5)
+                    .map((att) => {
+                      if (!att) return null;
+                      const ext = att.fileName?.split(".").pop()?.toUpperCase() || "FILE";
+                      return (
                         <Box
+                          key={`${att.msgId}-file-${att.attIdx}`}
+                          component="a"
+                          href={att.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
                           sx={{
-                            width: 40,
-                            height: 40,
-                            borderRadius: 1.5,
-                            bgcolor: getFileIconColor(att.fileName) + "18",
                             display: "flex",
                             alignItems: "center",
-                            justifyContent: "center",
-                            flexShrink: 0,
+                            gap: 1.5,
+                            py: 1,
+                            textDecoration: "none",
+                            borderRadius: 1,
+                            px: 0.5,
+                            "&:hover": { bgcolor: "#f0f2f5" },
                           }}
                         >
-                          <Typography fontSize={10} fontWeight={700} color={getFileIconColor(att.fileName)}>
-                            {ext.length > 4 ? ext.substring(0, 4) : ext}
-                          </Typography>
-                        </Box>
-                        <Box sx={{ flex: 1, minWidth: 0 }}>
-                          <Typography
-                            fontSize={13}
-                            fontWeight={500}
-                            color="#050505"
-                            noWrap
+                          <Box
+                            sx={{
+                              width: 40,
+                              height: 40,
+                              borderRadius: 1.5,
+                              bgcolor: getFileIconColor(att.fileName) + "18",
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              flexShrink: 0,
+                            }}
                           >
-                            {att.fileName || "File"}
-                          </Typography>
-                          <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-                            <Typography fontSize={11} color="#65676b">
-                              {formatFileSize(att.fileSize)}
-                            </Typography>
-                            <AccessTimeIcon sx={{ fontSize: 12, color: "#65676b" }} />
-                            <Typography fontSize={11} color="#65676b">
-                              {new Date(msg.createdAt).toLocaleDateString("vi-VN")}
+                            <Typography fontSize={10} fontWeight={700} color={getFileIconColor(att.fileName)}>
+                              {ext.length > 4 ? ext.substring(0, 4) : ext}
                             </Typography>
                           </Box>
+                          <Box sx={{ flex: 1, minWidth: 0 }}>
+                            <Typography
+                              fontSize={13}
+                              fontWeight={500}
+                              color="#050505"
+                              noWrap
+                            >
+                              {att.fileName || "File"}
+                            </Typography>
+                            <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                              <Typography fontSize={11} color="#65676b">
+                                {formatFileSize(att.fileSize)}
+                              </Typography>
+                              <AccessTimeIcon sx={{ fontSize: 12, color: "#65676b" }} />
+                              <Typography fontSize={11} color="#65676b">
+                                {new Date(att.createdAt).toLocaleDateString("vi-VN")}
+                              </Typography>
+                            </Box>
+                          </Box>
                         </Box>
-                      </Box>
-                    );
-                  })}
+                      );
+                    })}
                   <Button
                     fullWidth
                     variant="outlined"

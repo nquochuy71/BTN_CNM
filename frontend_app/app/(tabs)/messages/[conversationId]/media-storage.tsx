@@ -163,35 +163,39 @@ export default function MediaStorageScreen() {
                 onEndReached={loadMore}
                 onEndReachedThreshold={0.3}
                 ListFooterComponent={loading ? <ActivityIndicator style={{ paddingVertical: 16 }} color="#0084ff" /> : null}
-                renderItem={({ item: group }) => (
-                    <View style={{ marginBottom: 16 }}>
-                        <Text style={[styles.groupLabel, { color: textColor }]}>{group.label}</Text>
-                        <View style={styles.mediaGrid}>
-                            {group.items.map((msg) => {
-                                const att = msg.attachments?.[0];
-                                if (!att) return null;
-                                return (
-                                    <TouchableOpacity
-                                        key={msg._id}
-                                        style={styles.mediaItem}
-                                        activeOpacity={0.8}
-                                        onPress={() => {
-                                            if (att.url) Linking.openURL(att.url);
-                                        }}
-                                    >
-                                        {att.mediaType === 'VIDEO' ? (
-                                            <View style={[styles.mediaThumb, { backgroundColor: '#000' }]}>
-                                                <Ionicons name="play-circle" size={32} color="#fff" />
-                                            </View>
-                                        ) : (
-                                            <Image source={{ uri: att.url }} style={styles.mediaThumb} />
-                                        )}
-                                    </TouchableOpacity>
-                                );
-                            })}
+                renderItem={({ item: group }) => {
+                    const allAttachments = group.items.flatMap((msg) =>
+                        (msg.attachments || []).map((att, attIdx) => ({ ...att, msgId: msg._id, attIdx }))
+                    );
+                    return (
+                        <View style={{ marginBottom: 16 }}>
+                            <Text style={[styles.groupLabel, { color: textColor }]}>{group.label}</Text>
+                            <View style={styles.mediaGrid}>
+                                {allAttachments.map((att) => {
+                                    if (!att?.url) return null;
+                                    return (
+                                        <TouchableOpacity
+                                            key={`${att.msgId}-${att.attIdx}`}
+                                            style={styles.mediaItem}
+                                            activeOpacity={0.8}
+                                            onPress={() => {
+                                                if (att.url) Linking.openURL(att.url);
+                                            }}
+                                        >
+                                            {att.mediaType === 'VIDEO' ? (
+                                                <View style={[styles.mediaThumb, { backgroundColor: '#000' }]}>
+                                                    <Ionicons name="play-circle" size={32} color="#fff" />
+                                                </View>
+                                            ) : (
+                                                <Image source={{ uri: att.url }} style={styles.mediaThumb} />
+                                            )}
+                                        </TouchableOpacity>
+                                    );
+                                })}
+                            </View>
                         </View>
-                    </View>
-                )}
+                    );
+                }}
             />
         );
     };
@@ -209,45 +213,49 @@ export default function MediaStorageScreen() {
                 onEndReached={loadMore}
                 onEndReachedThreshold={0.3}
                 ListFooterComponent={loading ? <ActivityIndicator style={{ paddingVertical: 16 }} color="#0084ff" /> : null}
-                renderItem={({ item: group }) => (
-                    <View style={{ marginBottom: 16 }}>
-                        <Text style={[styles.groupLabel, { color: textColor }]}>{group.label}</Text>
-                        {group.items.map((msg) => {
-                            const att = msg.attachments?.[0];
-                            if (!att) return null;
-                            const icon = getFileIcon(att.fileName);
-                            return (
-                                <TouchableOpacity
-                                    key={msg._id}
-                                    style={[styles.fileRow, { backgroundColor: cardBg, borderBottomColor: borderColor }]}
-                                    activeOpacity={0.7}
-                                    onPress={() => {
-                                        if (att.url) Linking.openURL(att.url);
-                                    }}
-                                >
-                                    <View style={[styles.fileIconBox, { backgroundColor: icon.color + '18' }]}>
-                                        <Text style={[styles.fileIconText, { color: icon.color }]}>{icon.label}</Text>
-                                    </View>
-                                    <View style={styles.fileInfo}>
-                                        <Text style={[styles.fileName, { color: textColor }]} numberOfLines={1}>
-                                            {att.fileName || 'Không có tên'}
-                                        </Text>
-                                        <View style={styles.fileMetaRow}>
-                                            <Text style={[styles.fileMeta, { color: subTextColor }]}>
-                                                {formatFileSize(att.fileSize)}
-                                            </Text>
-                                            <Ionicons name="time-outline" size={12} color={subTextColor} style={{ marginLeft: 8, marginRight: 2 }} />
-                                            <Text style={[styles.fileMeta, { color: subTextColor }]}>
-                                                {formatDate(msg.createdAt)}
-                                            </Text>
+                renderItem={({ item: group }) => {
+                    const allFiles = group.items.flatMap((msg) =>
+                        (msg.attachments || []).map((att, attIdx) => ({ ...att, msgId: msg._id, attIdx, createdAt: msg.createdAt }))
+                    );
+                    return (
+                        <View style={{ marginBottom: 16 }}>
+                            <Text style={[styles.groupLabel, { color: textColor }]}>{group.label}</Text>
+                            {allFiles.map((att) => {
+                                if (!att?.url) return null;
+                                const icon = getFileIcon(att.fileName);
+                                return (
+                                    <TouchableOpacity
+                                        key={`${att.msgId}-file-${att.attIdx}`}
+                                        style={[styles.fileRow, { backgroundColor: cardBg, borderBottomColor: borderColor }]}
+                                        activeOpacity={0.7}
+                                        onPress={() => {
+                                            if (att.url) Linking.openURL(att.url);
+                                        }}
+                                    >
+                                        <View style={[styles.fileIconBox, { backgroundColor: icon.color + '18' }]}>
+                                            <Text style={[styles.fileIconText, { color: icon.color }]}>{icon.label}</Text>
                                         </View>
-                                    </View>
-                                    <Ionicons name="download-outline" size={20} color={subTextColor} />
-                                </TouchableOpacity>
-                            );
-                        })}
-                    </View>
-                )}
+                                        <View style={styles.fileInfo}>
+                                            <Text style={[styles.fileName, { color: textColor }]} numberOfLines={1}>
+                                                {att.fileName || 'Không có tên'}
+                                            </Text>
+                                            <View style={styles.fileMetaRow}>
+                                                <Text style={[styles.fileMeta, { color: subTextColor }]}>
+                                                    {formatFileSize(att.fileSize)}
+                                                </Text>
+                                                <Ionicons name="time-outline" size={12} color={subTextColor} style={{ marginLeft: 8, marginRight: 2 }} />
+                                                <Text style={[styles.fileMeta, { color: subTextColor }]}>
+                                                    {formatDate(att.createdAt)}
+                                                </Text>
+                                            </View>
+                                        </View>
+                                        <Ionicons name="download-outline" size={20} color={subTextColor} />
+                                    </TouchableOpacity>
+                                );
+                            })}
+                        </View>
+                    );
+                }}
             />
         );
     };

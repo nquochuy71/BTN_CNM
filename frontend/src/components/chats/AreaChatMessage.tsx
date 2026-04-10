@@ -2240,18 +2240,19 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                             <Virtuoso
                                 key={selectedConversation._id}
                                 ref={virtuosoRef}
-                                style={{ height: '100%' }}
+                                style={{ height: '100%', overflowX: 'hidden' }}
                                 data={allMessages}
                                 firstItemIndex={firstItemIndex}
                                 initialTopMostItemIndex={allMessages.length - 1}
                                 computeItemKey={(index, message) => message._id || `msg-${index}`}
                                 followOutput={(isAtBottom) => {
                                     if (hasNextPage) return false;
-                                    return isAtBottom ? 'auto' : false;
+                                    return isAtBottom ? 'smooth' : false;
                                 }}
                                 alignToBottom={!hasNextPage}
-                                overscan={50}
-                                increaseViewportBy={{ top: 100, bottom: 100 }}
+                                defaultItemHeight={56}
+                                overscan={200}
+                                increaseViewportBy={{ top: 400, bottom: 200 }}
                                 startReached={handleStartReached}
                                 endReached={handleEndReached}
                                 atBottomStateChange={(atBottom) => { isAtBottomRef.current = atBottom; }}

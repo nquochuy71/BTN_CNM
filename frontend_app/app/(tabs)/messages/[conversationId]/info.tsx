@@ -1,5 +1,6 @@
 import { conversationService } from '@/src/services/conversationService';
 import { messageService } from '@/src/services/messageService';
+import { relationshipService } from '@/src/services/relationshipService';
 import { chatSocket } from '@/src/socket/chat.socket';
 import { emitConversationDeleted } from '@/src/socket/message-emitter';
 import { useAuthStore } from '@/src/store/useAuthStore';
@@ -9,6 +10,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Dimensions,
+  FlatList,
   Image,
   Linking,
   Modal,
@@ -92,6 +94,14 @@ export default function ChatInfoScreen() {
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
     media: true, file: true, link: true,
   });
+
+  // Create group modal state
+  const [isCreateGroupModalVisible, setCreateGroupModalVisible] = useState(false);
+  const [createGroupFriends, setCreateGroupFriends] = useState<any[]>([]);
+  const [createGroupSelected, setCreateGroupSelected] = useState<string[]>([]);
+  const [createGroupSearch, setCreateGroupSearch] = useState('');
+  const [createGroupLoading, setCreateGroupLoading] = useState(false);
+  const [createGroupSubmitting, setCreateGroupSubmitting] = useState(false);
 
   const MEDIA_THUMB_SIZE = Math.floor((Dimensions.get('window').width - 64) / 4);
 
@@ -358,7 +368,7 @@ export default function ChatInfoScreen() {
   const groupAvatar = conversation?.avatar || routeAvatar || '';
   const defaultAvatar = isGroupConversation
     ? groupAvatar
-    : (routeAvatar || otherParticipant?.avatar || 'https://api.dicebear.com/7.x/avataaars/svg?seed=default');
+    : (routeAvatar || otherParticipant?.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(otherParticipant?.firstName || name || 'U')}&background=random&size=128`);
 
   useEffect(() => {
     if (!isGroupConversation || !defaultAvatar) {
@@ -803,6 +813,43 @@ export default function ChatInfoScreen() {
           </View>
         </View>
 
+        {/* DM-only actions: Create group, Rename, Theme - shown ABOVE media sections */}
+        {!isGroupConversation && (
+          <>
+            <View style={styles.sectionSpacing} />
+            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
+              {renderOption('people-outline', 'Tạo nhóm với người này', () => {
+                if (!targetUserId || !user?._id) return;
+                setCreateGroupSelected([]);
+                setCreateGroupSearch('');
+                setCreateGroupModalVisible(true);
+                setCreateGroupLoading(true);
+                relationshipService.getFriends().then((data: any) => {
+                  const friends = (Array.isArray(data) ? data : [])
+                    .map((f: any) => ({
+                      id: String(f._id),
+                      name: `${f.firstName || ''} ${f.lastName || ''}`.trim() || f.username || 'Người dùng',
+                      avatar: f.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(f.firstName || 'U')}&background=random&size=80`,
+                    }))
+                    .filter((f: any) => f.id !== targetUserId && f.id !== user?._id);
+                  setCreateGroupFriends(friends);
+                }).catch(() => {
+                  setCreateGroupFriends([]);
+                }).finally(() => setCreateGroupLoading(false));
+              })}
+            </View>
+
+            <View style={styles.sectionSpacing} />
+            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
+              {renderOption('pencil-outline', 'Đổi tên gợi nhớ', () => {
+                setNicknameInput(activeNickname || '');
+                setNicknameModalVisible(true);
+              })}
+              {renderOption('color-palette-outline', 'Đổi chủ đề', openThemePicker)}
+            </View>
+          </>
+        )}
+
         {/* Ảnh/Video Section */}
         <View style={styles.sectionSpacing} />
         <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
@@ -1022,39 +1069,6 @@ export default function ChatInfoScreen() {
           <>
             <View style={styles.sectionSpacing} />
 
-            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
-              {renderOption('people-outline', 'Tạo nhóm với người này', async () => {
-                if (!targetUserId || !user?._id) return;
-                try {
-                  const otherName = otherParticipant
-                    ? `${otherParticipant.firstName || ''} ${otherParticipant.lastName || ''}`.trim()
-                    : name || 'User';
-                  const result = await conversationService.createGroup(
-                    [targetUserId],
-                    `${user.firstName || ''} ${user.lastName || ''}, ${otherName}`.trim()
-                  );
-                  const newConvId = result?._id || result?.conversation?._id;
-                  if (newConvId) {
-                    router.replace(`/(tabs)/messages/${newConvId}` as any);
-                  }
-                } catch (err: any) {
-                  appAlert('Lỗi', err?.message || 'Không thể tạo nhóm. Vui lòng thử lại.');
-                }
-              })}
-            </View>
-
-            <View style={styles.sectionSpacing} />
-
-            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
-              {renderOption('pencil-outline', 'Đổi tên gợi nhớ', () => {
-                setNicknameInput(activeNickname || '');
-                setNicknameModalVisible(true);
-              })}
-              {renderOption('color-palette-outline', 'Đổi chủ đề', openThemePicker)}
-            </View>
-
-            <View style={styles.sectionSpacing} />
-
             <View style={[styles.sectionBlock, { backgroundColor: sectionBg, marginBottom: 40 }]}>
               {renderOption('trash-outline', 'Xóa lịch sử trò chuyện', handleDeleteConversation, true)}
             </View>
@@ -1194,6 +1208,105 @@ export default function ChatInfoScreen() {
               </TouchableOpacity>
               <TouchableOpacity style={styles.modalButton} onPress={handleChangeGroupName} disabled={isUpdatingGroupName || !groupNameInput.trim()}>
                 {isUpdatingGroupName ? <ActivityIndicator size="small" color="#0084ff" /> : <Text style={styles.modalButtonSave}>Lưu</Text>}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Create Group Member Picker Modal */}
+      <Modal visible={isCreateGroupModalVisible} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.createGroupModal, { backgroundColor: sectionBg }]}>
+            <Text style={[styles.modalTitle, { color: textColor }]}>Tạo nhóm mới</Text>
+            <Text style={[styles.modalSubtitle, { color: subTextColor }]}>
+              Nhóm sẽ có bạn, {otherParticipant ? `${otherParticipant.firstName || ''} ${otherParticipant.lastName || ''}`.trim() : name || 'người này'} và những người bạn chọn thêm.
+            </Text>
+
+            <TextInput
+              style={[styles.modalInput, { backgroundColor: isDark ? '#333' : '#f0f0f0', color: textColor, marginBottom: 8 }]}
+              placeholder="Tìm kiếm bạn bè..."
+              placeholderTextColor={subTextColor}
+              value={createGroupSearch}
+              onChangeText={setCreateGroupSearch}
+            />
+
+            {createGroupSelected.length > 0 && (
+              <Text style={[{ fontSize: 12, color: subTextColor, marginBottom: 8 }]}>
+                Đã chọn thêm: {createGroupSelected.length} người
+              </Text>
+            )}
+
+            {createGroupLoading ? (
+              <ActivityIndicator size="small" color="#0084ff" style={{ marginVertical: 20 }} />
+            ) : (
+              <FlatList
+                data={createGroupFriends.filter((f: any) => {
+                  const q = createGroupSearch.trim().toLowerCase();
+                  return !q || f.name.toLowerCase().includes(q);
+                })}
+                keyExtractor={(item: any) => item.id}
+                style={{ maxHeight: 300 }}
+                renderItem={({ item: friend }: any) => {
+                  const isSelected = createGroupSelected.includes(friend.id);
+                  return (
+                    <TouchableOpacity
+                      style={[styles.friendPickerRow, { borderBottomColor: separatorColor }]}
+                      onPress={() => {
+                        setCreateGroupSelected((prev: string[]) =>
+                          isSelected ? prev.filter((id: string) => id !== friend.id) : [...prev, friend.id]
+                        );
+                      }}
+                      activeOpacity={0.7}
+                    >
+                      <Image source={{ uri: friend.avatar }} style={styles.friendPickerAvatar} />
+                      <Text style={[styles.friendPickerName, { color: textColor }]}>{friend.name}</Text>
+                      <Ionicons
+                        name={isSelected ? 'checkmark-circle' : 'ellipse-outline'}
+                        size={24}
+                        color={isSelected ? '#0084ff' : subTextColor}
+                      />
+                    </TouchableOpacity>
+                  );
+                }}
+                ListEmptyComponent={
+                  <Text style={[{ textAlign: 'center', color: subTextColor, marginVertical: 20, fontSize: 13 }]}>
+                    Không có bạn bè nào để thêm
+                  </Text>
+                }
+              />
+            )}
+
+            <View style={styles.modalButtons}>
+              <TouchableOpacity style={styles.modalButton} onPress={() => setCreateGroupModalVisible(false)} disabled={createGroupSubmitting}>
+                <Text style={styles.modalButtonCancel}>Hủy</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.modalButton}
+                disabled={createGroupSubmitting}
+                onPress={async () => {
+                  if (!targetUserId || !user?._id) return;
+                  setCreateGroupSubmitting(true);
+                  try {
+                    const memberIds = [targetUserId, ...createGroupSelected];
+                    const otherName = otherParticipant
+                      ? `${otherParticipant.firstName || ''} ${otherParticipant.lastName || ''}`.trim()
+                      : name || 'User';
+                    const groupName = `${user.firstName || ''} ${user.lastName || ''}, ${otherName}`.trim();
+                    const result = await conversationService.createGroup(memberIds, groupName);
+                    const newConvId = result?._id || result?.conversation?._id;
+                    setCreateGroupModalVisible(false);
+                    if (newConvId) {
+                      router.replace(`/(tabs)/messages/${newConvId}` as any);
+                    }
+                  } catch (err: any) {
+                    appAlert('Lỗi', err?.message || 'Không thể tạo nhóm. Vui lòng thử lại.');
+                  } finally {
+                    setCreateGroupSubmitting(false);
+                  }
+                }}
+              >
+                {createGroupSubmitting ? <ActivityIndicator size="small" color="#0084ff" /> : <Text style={styles.modalButtonSave}>Tạo nhóm</Text>}
               </TouchableOpacity>
             </View>
           </View>
@@ -1576,6 +1689,30 @@ const styles = StyleSheet.create({
   },
   inviteLinkBtnText: {
     fontSize: 14,
+    fontWeight: '500',
+  },
+  createGroupModal: {
+    width: '90%',
+    maxHeight: '80%',
+    borderRadius: 16,
+    padding: 20,
+  },
+  friendPickerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  friendPickerAvatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    marginRight: 12,
+    backgroundColor: '#e5e7eb',
+  },
+  friendPickerName: {
+    flex: 1,
+    fontSize: 15,
     fontWeight: '500',
   },
 });

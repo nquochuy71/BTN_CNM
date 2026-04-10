@@ -1449,183 +1449,225 @@ export default function ChatDetailScreen() {
       return '';
     };
 
-    return (
-      <TouchableOpacity
-        activeOpacity={1}
-        delayLongPress={260}
-        onLongPress={() => openMessageAction(item)}
-        style={[
-          styles.messageContainer,
-          isMe ? styles.userMessageContainer : styles.otherMessageContainer,
-        ]}
-      >
-        {/* Reply-to preview */}
-        {item.replyTo && (
-          <View
-            style={[
-              styles.replyPreview,
-              {
-                backgroundColor: isMe ? 'rgba(255,255,255,0.15)' : isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)',
-                alignSelf: isMe ? 'flex-end' : 'flex-start',
-              },
-            ]}
-          >
-            <View style={[styles.replyPreviewAccent, { backgroundColor: isMe ? 'rgba(255,255,255,0.5)' : '#0084ff' }]} />
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.replyPreviewLabel, { color: isMe ? 'rgba(255,255,255,0.8)' : '#0084ff' }]} numberOfLines={1}>
-                Trả lời {getReplyToSenderName()}
-              </Text>
-              <Text
-                style={[styles.replyPreviewText, { color: isMe ? 'rgba(255,255,255,0.7)' : isDark ? '#aaa' : '#666' }]}
-                numberOfLines={1}
-              >
-                {item.replyTo.type === 'IMAGE' ? '📷 Hình ảnh' : item.replyTo.type === 'VIDEO' ? '🎬 Video' : item.replyTo.type === 'FILE' ? '📎 File đính kèm' : item.replyTo.content || 'Tin nhắn đính kèm'}
-              </Text>
-            </View>
-          </View>
-        )}
+    // Resolve sender avatar for received messages
+    const getSenderAvatar = () => {
+      if (isMe) return '';
+      // Check item.sender first (populated by backend)
+      if (item.sender?.avatar) return item.sender.avatar;
+      // Try from conversation participants
+      const senderId = resolveSenderId(item.senderId);
+      const participant = conversation?.participants?.find((p: any) => String(p?.user?._id || '') === senderId);
+      if (participant?.user?.avatar) return participant.user.avatar;
+      // Fallback with initials via ui-avatars
+      const firstName = participant?.user?.firstName || item.sender?.firstName || '';
+      return `https://ui-avatars.com/api/?name=${encodeURIComponent(firstName || 'U')}&background=random&size=64`;
+    };
 
-        {!!textContent && (
-          <View
-            style={[
-              styles.messageBubble,
-              {
-                backgroundColor: isMe ? '#0084ff' : isDark ? '#333' : '#f0f0f0',
-              },
-            ]}
-          >
-            <Text
+    const getSenderName = () => {
+      if (isMe) return '';
+      if (item.sender) return `${item.sender.firstName || ''} ${item.sender.lastName || ''}`.trim();
+      const senderId = resolveSenderId(item.senderId);
+      const participant = conversation?.participants?.find((p: any) => String(p?.user?._id || '') === senderId);
+      if (participant?.user) return `${participant.user.firstName || ''} ${participant.user.lastName || ''}`.trim();
+      return '';
+    };
+
+    const senderAvatar = getSenderAvatar();
+    const senderName = getSenderName();
+
+    return (
+      <View style={[
+        styles.messageRow,
+        isMe ? styles.messageRowMe : styles.messageRowOther,
+      ]}>
+        {/* Avatar for received messages */}
+        {!isMe && (
+          <Image
+            source={{ uri: senderAvatar }}
+            style={styles.messageAvatar}
+          />
+        )}
+        <TouchableOpacity
+          activeOpacity={1}
+          delayLongPress={260}
+          onLongPress={() => openMessageAction(item)}
+          style={[
+            styles.messageContainer,
+            isMe ? styles.userMessageContainer : styles.otherMessageContainer,
+          ]}
+        >
+          {/* Sender name for group chats */}
+          {!isMe && isGroupConversation && senderName ? (
+            <Text style={[styles.senderNameText, { color: isDark ? '#aaa' : '#666' }]}>{senderName}</Text>
+          ) : null}
+          {/* Reply-to preview */}
+          {item.replyTo && (
+            <View
               style={[
-                styles.messageText,
-                item.isRecalled && styles.recalledMessageText,
-                { color: isMe ? '#fff' : isDark ? '#fff' : '#000' },
+                styles.replyPreview,
+                {
+                  backgroundColor: isMe ? 'rgba(255,255,255,0.15)' : isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)',
+                  alignSelf: isMe ? 'flex-end' : 'flex-start',
+                },
               ]}
             >
-              {textContent}
-            </Text>
-          </View>
-        )}
-
-        {imageAttachments.length > 0 && (
-          <View style={styles.mediaListContainer}>
-            {imageAttachments.map((attachment, index) => (
-              <TouchableOpacity
-                key={`${item._id}-image-${index}`}
-                activeOpacity={0.92}
-                onPress={() => openImageViewer(imageUrls, index)}
-              >
-                <Image
-                  source={{ uri: attachment.url }}
-                  style={styles.imageAttachment}
-                  resizeMode="contain"
-                />
-              </TouchableOpacity>
-            ))}
-          </View>
-        )}
-
-        {videoAttachments.length > 0 && (
-          <View style={styles.mediaListContainer}>
-            {videoAttachments.map((attachment, index) => (
-              <TouchableOpacity
-                key={`${item._id}-video-${index}`}
-                style={styles.videoAttachmentCard}
-                onPress={() => {
-                  void handleOpenMediaLink(attachment.url);
-                }}
-              >
-                <Ionicons name="play-circle" size={18} color={isMe ? '#fff' : '#0084ff'} />
+              <View style={[styles.replyPreviewAccent, { backgroundColor: isMe ? 'rgba(255,255,255,0.5)' : '#0084ff' }]} />
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.replyPreviewLabel, { color: isMe ? 'rgba(255,255,255,0.8)' : '#0084ff' }]} numberOfLines={1}>
+                  Trả lời {getReplyToSenderName()}
+                </Text>
                 <Text
-                  style={[
-                    styles.videoAttachmentText,
-                    { color: isMe ? '#fff' : isDark ? '#fff' : '#000' },
-                  ]}
+                  style={[styles.replyPreviewText, { color: isMe ? 'rgba(255,255,255,0.7)' : isDark ? '#aaa' : '#666' }]}
                   numberOfLines={1}
                 >
-                  {attachment.fileName || 'Video đính kèm'}
+                  {item.replyTo.type === 'IMAGE' ? '📷 Hình ảnh' : item.replyTo.type === 'VIDEO' ? '🎬 Video' : item.replyTo.type === 'FILE' ? '📎 File đính kèm' : item.replyTo.content || 'Tin nhắn đính kèm'}
                 </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        )}
+              </View>
+            </View>
+          )}
 
-        {fileAttachments.length > 0 && (
-          <View style={styles.mediaListContainer}>
-            {fileAttachments.map((attachment, index) => {
-              const fileName = attachment.fileName || 'File đính kèm';
-              const ext = fileName.includes('.') ? fileName.split('.').pop()?.toUpperCase() || '' : '';
-              const fileSizeStr = attachment.fileSize
-                ? attachment.fileSize > 1024 * 1024
-                  ? `${(attachment.fileSize / (1024 * 1024)).toFixed(1)} MB`
-                  : `${Math.round(attachment.fileSize / 1024)} KB`
-                : '';
-              return (
-                <TouchableOpacity
-                  key={`${item._id}-file-${index}`}
-                  style={[
-                    styles.fileAttachmentCard,
-                    {
-                      backgroundColor: isMe ? 'rgba(255,255,255,0.15)' : isDark ? '#2a2a2a' : '#f5f5f5',
-                      borderColor: isMe ? 'rgba(255,255,255,0.2)' : isDark ? '#444' : '#e0e0e0',
-                    },
-                  ]}
-                  onPress={() => { void handleOpenMediaLink(attachment.url); }}
-                  activeOpacity={0.7}
-                >
-                  <View style={[
-                    styles.fileAttachmentIcon,
-                    { backgroundColor: isMe ? 'rgba(255,255,255,0.2)' : isDark ? '#374151' : '#e5e7eb' },
-                  ]}>
-                    <Ionicons name="document-text" size={20} color={isMe ? '#fff' : '#2563eb'} />
-                  </View>
-                  <View style={styles.fileAttachmentInfo}>
-                    <Text
-                      style={[styles.fileAttachmentName, { color: isMe ? '#fff' : isDark ? '#fff' : '#111' }]}
-                      numberOfLines={1}
-                    >
-                      {fileName}
-                    </Text>
-                    <Text style={[styles.fileAttachmentMeta, { color: isMe ? 'rgba(255,255,255,0.6)' : isDark ? '#888' : '#999' }]}>
-                      {[ext, fileSizeStr].filter(Boolean).join(' · ')}
-                    </Text>
-                  </View>
-                  <Ionicons name="download-outline" size={18} color={isMe ? 'rgba(255,255,255,0.6)' : isDark ? '#888' : '#999'} />
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        )}
-
-        <View style={styles.messageMetaRow}>
-          {item.isEdited ? (
-            <Text style={[styles.messageMetaText, { color: isDark ? '#999' : '#666' }]}>Đã chỉnh sửa</Text>
-          ) : null}
-          <Text style={[styles.messageTime, { color: isDark ? '#999' : '#666' }]}>
-            {new Date(item.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
-          </Text>
-        </View>
-
-        {/* Emoji reactions row */}
-        {Object.keys(emotionGroups).length > 0 && (
-          <View style={[styles.reactionsRow, { alignSelf: isMe ? 'flex-end' : 'flex-start' }]}>
-            {Object.entries(emotionGroups).map(([type, count]) => (
-              <TouchableOpacity
-                key={type}
+          {!!textContent && (
+            <View
+              style={[
+                styles.messageBubble,
+                {
+                  backgroundColor: isMe ? '#0084ff' : isDark ? '#333' : '#f0f0f0',
+                },
+              ]}
+            >
+              <Text
                 style={[
-                  styles.reactionBadge,
-                  { backgroundColor: isDark ? '#2a2a2a' : '#f0f0f0' },
+                  styles.messageText,
+                  item.isRecalled && styles.recalledMessageText,
+                  { color: isMe ? '#fff' : isDark ? '#fff' : '#000' },
                 ]}
-                onPress={() => handleReactToMessage(item._id, type)}
               >
-                <Text style={styles.reactionBadgeEmoji}>{getEmotionEmoji(type)}</Text>
-                {count > 1 && (
-                  <Text style={[styles.reactionBadgeCount, { color: isDark ? '#ccc' : '#666' }]}>{count}</Text>
-                )}
-              </TouchableOpacity>
-            ))}
+                {textContent}
+              </Text>
+            </View>
+          )}
+
+          {imageAttachments.length > 0 && (
+            <View style={styles.mediaListContainer}>
+              {imageAttachments.map((attachment, index) => (
+                <TouchableOpacity
+                  key={`${item._id}-image-${index}`}
+                  activeOpacity={0.92}
+                  onPress={() => openImageViewer(imageUrls, index)}
+                >
+                  <Image
+                    source={{ uri: attachment.url }}
+                    style={styles.imageAttachment}
+                    resizeMode="contain"
+                  />
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
+
+          {videoAttachments.length > 0 && (
+            <View style={styles.mediaListContainer}>
+              {videoAttachments.map((attachment, index) => (
+                <TouchableOpacity
+                  key={`${item._id}-video-${index}`}
+                  style={styles.videoAttachmentCard}
+                  onPress={() => {
+                    void handleOpenMediaLink(attachment.url);
+                  }}
+                >
+                  <Ionicons name="play-circle" size={18} color={isMe ? '#fff' : '#0084ff'} />
+                  <Text
+                    style={[
+                      styles.videoAttachmentText,
+                      { color: isMe ? '#fff' : isDark ? '#fff' : '#000' },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {attachment.fileName || 'Video đính kèm'}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
+
+          {fileAttachments.length > 0 && (
+            <View style={styles.mediaListContainer}>
+              {fileAttachments.map((attachment, index) => {
+                const fileName = attachment.fileName || 'File đính kèm';
+                const ext = fileName.includes('.') ? fileName.split('.').pop()?.toUpperCase() || '' : '';
+                const fileSizeStr = attachment.fileSize
+                  ? attachment.fileSize > 1024 * 1024
+                    ? `${(attachment.fileSize / (1024 * 1024)).toFixed(1)} MB`
+                    : `${Math.round(attachment.fileSize / 1024)} KB`
+                  : '';
+                return (
+                  <TouchableOpacity
+                    key={`${item._id}-file-${index}`}
+                    style={[
+                      styles.fileAttachmentCard,
+                      {
+                        backgroundColor: isMe ? 'rgba(255,255,255,0.15)' : isDark ? '#2a2a2a' : '#f5f5f5',
+                        borderColor: isMe ? 'rgba(255,255,255,0.2)' : isDark ? '#444' : '#e0e0e0',
+                      },
+                    ]}
+                    onPress={() => { void handleOpenMediaLink(attachment.url); }}
+                    activeOpacity={0.7}
+                  >
+                    <View style={[
+                      styles.fileAttachmentIcon,
+                      { backgroundColor: isMe ? 'rgba(255,255,255,0.2)' : isDark ? '#374151' : '#e5e7eb' },
+                    ]}>
+                      <Ionicons name="document-text" size={20} color={isMe ? '#fff' : '#2563eb'} />
+                    </View>
+                    <View style={styles.fileAttachmentInfo}>
+                      <Text
+                        style={[styles.fileAttachmentName, { color: isMe ? '#fff' : isDark ? '#fff' : '#111' }]}
+                        numberOfLines={1}
+                      >
+                        {fileName}
+                      </Text>
+                      <Text style={[styles.fileAttachmentMeta, { color: isMe ? 'rgba(255,255,255,0.6)' : isDark ? '#888' : '#999' }]}>
+                        {[ext, fileSizeStr].filter(Boolean).join(' · ')}
+                      </Text>
+                    </View>
+                    <Ionicons name="download-outline" size={18} color={isMe ? 'rgba(255,255,255,0.6)' : isDark ? '#888' : '#999'} />
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          )}
+
+          <View style={styles.messageMetaRow}>
+            {item.isEdited ? (
+              <Text style={[styles.messageMetaText, { color: isDark ? '#999' : '#666' }]}>Đã chỉnh sửa</Text>
+            ) : null}
+            <Text style={[styles.messageTime, { color: isDark ? '#999' : '#666' }]}>
+              {new Date(item.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
+            </Text>
           </View>
-        )}
-      </TouchableOpacity>
+
+          {/* Emoji reactions row */}
+          {Object.keys(emotionGroups).length > 0 && (
+            <View style={[styles.reactionsRow, { alignSelf: isMe ? 'flex-end' : 'flex-start' }]}>
+              {Object.entries(emotionGroups).map(([type, count]) => (
+                <TouchableOpacity
+                  key={type}
+                  style={[
+                    styles.reactionBadge,
+                    { backgroundColor: isDark ? '#2a2a2a' : '#f0f0f0' },
+                  ]}
+                  onPress={() => handleReactToMessage(item._id, type)}
+                >
+                  <Text style={styles.reactionBadgeEmoji}>{getEmotionEmoji(type)}</Text>
+                  {count > 1 && (
+                    <Text style={[styles.reactionBadgeCount, { color: isDark ? '#ccc' : '#666' }]}>{count}</Text>
+                  )}
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
+        </TouchableOpacity>
+      </View>
     );
   };
 
@@ -2177,7 +2219,7 @@ const styles = StyleSheet.create({
     marginLeft: 8,
     padding: 4,
   },
-  messagesList: { paddingHorizontal: 12, paddingVertical: 12 },
+  messagesList: { paddingHorizontal: 4, paddingVertical: 12 },
   loadOlderWrap: {
     paddingVertical: 10,
     alignItems: 'center',
@@ -2201,10 +2243,15 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
   },
-  messageContainer: { marginBottom: 12, alignItems: 'flex-end' },
+  messageContainer: { marginBottom: 2, alignItems: 'flex-end', flexShrink: 1, maxWidth: '85%' },
   userMessageContainer: { alignItems: 'flex-end' },
   otherMessageContainer: { alignItems: 'flex-start' },
-  messageBubble: { maxWidth: '75%', paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20 },
+  messageRow: { flexDirection: 'row', marginBottom: 10, paddingHorizontal: 8 },
+  messageRowMe: { justifyContent: 'flex-end' },
+  messageRowOther: { justifyContent: 'flex-start' },
+  messageAvatar: { width: 32, height: 32, borderRadius: 16, marginRight: 8, marginTop: 4, backgroundColor: '#e5e7eb' },
+  senderNameText: { fontSize: 11, marginBottom: 2, marginLeft: 4 },
+  messageBubble: { maxWidth: '80%', paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20 },
   messageText: { fontSize: 15, lineHeight: 20 },
   recalledMessageText: {
     fontStyle: 'italic',
@@ -2240,7 +2287,7 @@ const styles = StyleSheet.create({
     maxWidth: 220,
   },
   videoAttachmentText: { fontSize: 13, flexShrink: 1 },
-  inputContainer: { flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: 8, paddingVertical: 6, borderTopWidth: 1 },
+  inputContainer: { flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: 8, paddingTop: 6, paddingBottom: 14, borderTopWidth: 1 },
   lockedInputContainer: {
     flexDirection: 'row',
     alignItems: 'center',
