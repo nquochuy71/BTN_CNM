@@ -7,6 +7,7 @@ import { emitConversationDeleted, emitLocalConversationRead, onNewMessage } from
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { parseSystemMessage } from '@/src/utils/messageParser';
 import { Ionicons } from '@expo/vector-icons';
+import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useFocusEffect } from '@react-navigation/native';
@@ -42,6 +43,20 @@ interface MessageAttachment {
   mediaType: 'IMAGE' | 'VIDEO' | 'RAW';
 }
 
+interface MessageEmotion {
+  userId: string | { _id: string; username?: string; avatar?: string; fullname?: string };
+  emotionType: string;
+}
+
+interface ReplyToInfo {
+  _id: string;
+  content: string;
+  type: string;
+  senderId: string | { _id: string };
+  attachments?: MessageAttachment[];
+  createdAt: string;
+}
+
 interface Message {
   _id: string;
   conversationId?: string;
@@ -54,6 +69,8 @@ interface Message {
   isDeleted?: boolean;
   recalledAt?: string;
   attachments?: MessageAttachment[];
+  replyTo?: ReplyToInfo;
+  emotions?: MessageEmotion[];
   sender?: {
     firstName: string;
     lastName: string;
@@ -90,7 +107,7 @@ export default function ChatDetailScreen() {
   const initialMemberCount = Number(Array.isArray(params.memberCount) ? params.memberCount[0] : params.memberCount) || 0;
   const initialGroupAvatarsRaw = Array.isArray(params.groupAvatars) ? params.groupAvatars[0] : params.groupAvatars;
   const { name: initialName, avatar: initialAvatar, status: initialStatus } = params;
-  
+
   const { user } = useAuthStore();
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
@@ -115,6 +132,9 @@ export default function ChatDetailScreen() {
   const [isLoadingOlder, setLoadingOlder] = useState(false);
   const [hasMoreOlderMessages, setHasMoreOlderMessages] = useState(true);
   const [conversationId, setConversationId] = useState(params.conversationId);
+  const [replyToMessage, setReplyToMessage] = useState<Message | null>(null);
+  const [showReactionPicker, setShowReactionPicker] = useState(false);
+  const [reactionTargetMessageId, setReactionTargetMessageId] = useState<string | null>(null);
   const flatListRef = useRef<FlatList>(null);
   const handledBlockedAccessRef = useRef(false);
   const hasInitialAutoScrolledRef = useRef(false);
@@ -426,14 +446,14 @@ export default function ChatDetailScreen() {
 
   const fetchConversationInfo = useCallback(async () => {
     if (!conversationId && !isNewFromContact) return;
-    
+
     try {
       if (isNewFromContact && params.conversationId) {
         // Here params.conversationId is actually the target user's ID
         const targetUserId = params.conversationId;
         console.log('[ChatDetail] Creating/getting conversation with user:', targetUserId);
         const res = await conversationService.getOrCreateAloneConversation(targetUserId);
-        
+
         if (res && res._id) {
           if (!isCurrentUserActiveMember(res)) {
             handleBlockedGroupAccess(res._id);
@@ -466,12 +486,12 @@ export default function ChatDetailScreen() {
     fetchConversationInfo().then((info) => {
       if (info && info._id) {
         fetchMessages(info._id);
-        
+
         // Ensure socket is connected and join room
         const timer = setTimeout(() => {
           chatSocket.joinRoom(info._id);
           chatSocket.markRead(info._id); // Mark as read khi vào cuộc trò chuyện
-          
+
           // Emit local event to immediately reset unreadCount in messages list
           emitLocalConversationRead(info._id);
         }, 100);
@@ -496,9 +516,22 @@ export default function ChatDetailScreen() {
       if (msg.conversationId === conversationId) {
         console.log('[ChatDetail] New message received:', msg);
         setMessages(prev => {
+          // Skip if message already exists (from optimistic send or duplicate)
+          if (prev.some(m => m._id === msg._id)) return prev;
+
+          // If this is our own message, replace the oldest temp message
+          const isMyMessage = resolveSenderId(msg.senderId) === String(user?._id || '');
+          if (isMyMessage) {
+            const tempIndex = prev.findIndex(m => String(m._id).startsWith('temp-'));
+            if (tempIndex >= 0) {
+              const updated = [...prev];
+              updated[tempIndex] = msg;
+              setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 50);
+              return updated;
+            }
+          }
+
           const updated = [...prev, msg];
-          // Auto scroll to end khi có tin nhắn mới
-          // Delay để đảm bảo FlatList đã render
           setTimeout(() => {
             flatListRef.current?.scrollToEnd({ animated: true });
           }, 50);
@@ -521,7 +554,7 @@ export default function ChatDetailScreen() {
 
     // Use emitter for message:new events
     const unsubscribeMessage = onNewMessage(handleNewMessage);
-    
+
     // Keep socket methods for typing and sending
     chatSocket.onTypingStart(handleTypingStart);
     chatSocket.onTypingStop(handleTypingStop);
@@ -765,6 +798,80 @@ export default function ChatDetailScreen() {
     }, [conversationId, fetchPinnedMessage])
   );
 
+  // Listen for message reactions
+  useEffect(() => {
+    const handleMessageReacted = (data: any) => {
+      const reactedMessageId = String(data?.messageId || '');
+      if (!reactedMessageId) return;
+      setMessages(prev => prev.map(msg =>
+        String(msg._id) === reactedMessageId
+          ? { ...msg, emotions: data.emotions || [] }
+          : msg
+      ));
+    };
+
+    chatSocket.onMessageReacted(handleMessageReacted);
+    return () => chatSocket.offMessageReacted(handleMessageReacted);
+  }, []);
+
+  const EMOTION_TYPES = [
+    { type: 'LIKE', emoji: '👍' },
+    { type: 'LOVE', emoji: '❤️' },
+    { type: 'FUNNY', emoji: '😂' },
+    { type: 'WOW', emoji: '😮' },
+    { type: 'SAD', emoji: '😢' },
+    { type: 'ANGRY', emoji: '😡' },
+  ];
+
+  const getEmotionEmoji = (emotionType: string) => {
+    return EMOTION_TYPES.find(e => e.type === emotionType)?.emoji || '👍';
+  };
+
+  const handleReactToMessage = (messageId: string, emotionType: string) => {
+    if (!conversationId) return;
+    // Optimistic update
+    setMessages(prev => prev.map(msg => {
+      if (String(msg._id) !== messageId) return msg;
+      const currentEmotions = msg.emotions || [];
+      const myReactionIndex = currentEmotions.findIndex(e => {
+        const uid = typeof e.userId === 'string' ? e.userId : e.userId?._id;
+        return uid === String(user?._id || '');
+      });
+      let newEmotions: MessageEmotion[];
+      if (myReactionIndex >= 0 && currentEmotions[myReactionIndex].emotionType === emotionType) {
+        // Toggle off - remove reaction
+        newEmotions = currentEmotions.filter((_, i) => i !== myReactionIndex);
+      } else if (myReactionIndex >= 0) {
+        // Change reaction type
+        newEmotions = currentEmotions.map((e, i) => i === myReactionIndex ? { ...e, emotionType } : e);
+      } else {
+        // Add reaction
+        newEmotions = [...currentEmotions, { userId: user?._id || '', emotionType }];
+      }
+      return { ...msg, emotions: newEmotions };
+    }));
+
+    chatSocket.reactToMessage({ conversationId, messageId, emotionType }, (res: any) => {
+      if (!res.success) {
+        console.error('Failed to react:', res.error);
+      }
+    });
+    setShowReactionPicker(false);
+    setReactionTargetMessageId(null);
+  };
+
+  const openReactionPicker = (messageId: string) => {
+    setReactionTargetMessageId(messageId);
+    setShowReactionPicker(true);
+    setMessageActionVisible(false);
+  };
+
+  const startReplyToMessage = (message: Message) => {
+    setReplyToMessage(message);
+    setMessageActionVisible(false);
+    setSelectedMessage(null);
+  };
+
   const closeMessageAction = () => {
     setMessageActionVisible(false);
     setSelectedMessage(null);
@@ -980,22 +1087,60 @@ export default function ChatDetailScreen() {
     }
 
     if (messageText.trim() && conversationId) {
-      const payload = {
+      const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const content = messageText.trim();
+
+      // Optimistic: add message to UI immediately
+      const optimisticMsg: Message = {
+        _id: tempId,
         conversationId,
-        content: messageText,
+        content,
+        senderId: user?._id || '',
+        type: 'TEXT',
+        createdAt: new Date().toISOString(),
+        sender: {
+          firstName: user?.firstName || '',
+          lastName: user?.lastName || '',
+          avatar: user?.avatar || '',
+        },
+        ...(replyToMessage ? {
+          replyTo: {
+            _id: replyToMessage._id,
+            content: replyToMessage.content,
+            type: replyToMessage.type,
+            senderId: replyToMessage.senderId,
+            createdAt: replyToMessage.createdAt,
+          },
+        } : {}),
+      };
+
+      setMessages(prev => [...prev, optimisticMsg]);
+      setMessageText('');
+      setReplyToMessage(null);
+      setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 50);
+      chatSocket.emitTypingStop(conversationId);
+
+      const payload: any = {
+        conversationId,
+        content,
         type: 'TEXT',
         senderId: user?._id,
       };
+      if (replyToMessage) {
+        payload.replyTo = replyToMessage._id;
+      }
 
-      // Gửi qua socket để nhanh hơn (hoặc dùng API tùy kiến trúc)
       chatSocket.sendMessage(payload, (res: any) => {
         if (!res.success) {
-          console.error('Failed to send message:', res.error);
+          setMessages(prev => prev.filter(m => m._id !== tempId));
+          appAlert('Gửi thất bại', 'Không thể gửi tin nhắn.');
+          return;
+        }
+        // Update temp ID with real ID from server
+        if (res.data?._id) {
+          setMessages(prev => prev.map(m => m._id === tempId ? { ...res.data, sender: m.sender } : m));
         }
       });
-
-      setMessageText('');
-      chatSocket.emitTypingStop(conversationId);
     }
   };
 
@@ -1125,6 +1270,63 @@ export default function ChatDetailScreen() {
     }
   };
 
+  const handlePickAndSendDocument = async () => {
+    if (!canCurrentUserCompose || !conversationId) return;
+
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: '*/*',
+        copyToCacheDirectory: true,
+        multiple: true,
+      });
+
+      if (result.canceled || !result.assets?.length) return;
+
+      const files: ChatUploadFile[] = result.assets.slice(0, CHAT_MAX_UPLOAD_FILES).map((asset, index) => ({
+        uri: asset.uri,
+        name: asset.name || `document-${Date.now()}-${index}`,
+        type: asset.mimeType || 'application/octet-stream',
+      }));
+
+      if (files.length === 0) return;
+
+      setIsUploadingMedia(true);
+      const uploadResults =
+        files.length === 1
+          ? [await chatUploadService.uploadSingleFile(files[0])]
+          : await chatUploadService.uploadMultipleFiles(files);
+
+      if (!uploadResults?.length) {
+        appAlert('Upload thất bại', 'Không nhận được dữ liệu upload từ máy chủ.');
+        return;
+      }
+
+      const payload = {
+        conversationId,
+        senderId: user?._id,
+        type: 'FILE',
+        content: '',
+        attachments: uploadResults.map((item) => ({
+          url: item.url,
+          fileName: item.fileName,
+          fileSize: item.fileSize,
+          mediaType: item.mediaType || 'RAW',
+        })),
+      };
+
+      chatSocket.sendMessage(payload, (res: any) => {
+        if (!res?.success) {
+          appAlert('Không thể gửi', 'Gửi file thất bại. Vui lòng thử lại.');
+        }
+      });
+    } catch (error: any) {
+      console.error('Failed to pick/upload document:', error);
+      appAlert('Upload thất bại', error?.message || 'Không thể upload file. Vui lòng thử lại.');
+    } finally {
+      setIsUploadingMedia(false);
+    }
+  };
+
   const handleInputFocus = () => {
     if (!canCurrentUserCompose) {
       return;
@@ -1147,7 +1349,7 @@ export default function ChatDetailScreen() {
 
       return (
         <View style={styles.systemMessageContainer}>
-           <Text style={styles.systemMessageText}>{contentDisplay}</Text>
+          <Text style={styles.systemMessageText}>{contentDisplay}</Text>
         </View>
       );
     }
@@ -1156,8 +1358,16 @@ export default function ChatDetailScreen() {
     const attachments = Array.isArray(item.attachments) ? item.attachments : [];
     const imageAttachments = attachments.filter((att) => att.mediaType === 'IMAGE');
     const videoAttachments = attachments.filter((att) => att.mediaType === 'VIDEO');
+    const fileAttachments = attachments.filter((att) => att.mediaType === 'RAW');
     const textContent = (item.content || '').trim();
     const imageUrls = imageAttachments.map((attachment) => attachment.url).filter(Boolean);
+    const emotions = item.emotions || [];
+
+    // Group emotions by type for display
+    const emotionGroups = emotions.reduce<Record<string, number>>((acc, e) => {
+      acc[e.emotionType] = (acc[e.emotionType] || 0) + 1;
+      return acc;
+    }, {});
 
     const handleOpenMediaLink = async (url: string) => {
       if (!url) return;
@@ -1167,6 +1377,17 @@ export default function ChatDetailScreen() {
       } catch {
         appAlert('Không thể mở media', 'Không thể mở tệp media này.');
       }
+    };
+
+    // Resolve replyTo sender name
+    const getReplyToSenderName = () => {
+      if (!item.replyTo) return '';
+      const replySenderId = typeof item.replyTo.senderId === 'string' ? item.replyTo.senderId : item.replyTo.senderId?._id;
+      if (replySenderId === user?._id) return 'chính mình';
+      // Try to find from participants
+      const participant = conversation?.participants?.find((p: any) => p.user?._id === replySenderId);
+      if (participant) return `${participant.user.firstName} ${participant.user.lastName}`;
+      return '';
     };
 
     return (
@@ -1179,6 +1400,32 @@ export default function ChatDetailScreen() {
           isMe ? styles.userMessageContainer : styles.otherMessageContainer,
         ]}
       >
+        {/* Reply-to preview */}
+        {item.replyTo && (
+          <View
+            style={[
+              styles.replyPreview,
+              {
+                backgroundColor: isMe ? 'rgba(255,255,255,0.15)' : isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)',
+                alignSelf: isMe ? 'flex-end' : 'flex-start',
+              },
+            ]}
+          >
+            <View style={[styles.replyPreviewAccent, { backgroundColor: isMe ? 'rgba(255,255,255,0.5)' : '#0084ff' }]} />
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.replyPreviewLabel, { color: isMe ? 'rgba(255,255,255,0.8)' : '#0084ff' }]} numberOfLines={1}>
+                {getReplyToSenderName()}
+              </Text>
+              <Text
+                style={[styles.replyPreviewText, { color: isMe ? 'rgba(255,255,255,0.7)' : isDark ? '#aaa' : '#666' }]}
+                numberOfLines={1}
+              >
+                {item.replyTo.content || 'Tin nhắn đính kèm'}
+              </Text>
+            </View>
+          </View>
+        )}
+
         {!!textContent && (
           <View
             style={[
@@ -1243,6 +1490,26 @@ export default function ChatDetailScreen() {
           </View>
         )}
 
+        {fileAttachments.length > 0 && (
+          <View style={styles.mediaListContainer}>
+            {fileAttachments.map((attachment, index) => (
+              <TouchableOpacity
+                key={`${item._id}-file-${index}`}
+                style={[styles.videoAttachmentCard, { backgroundColor: 'rgba(37, 99, 235, 0.12)' }]}
+                onPress={() => { void handleOpenMediaLink(attachment.url); }}
+              >
+                <Ionicons name="document" size={18} color={isMe ? '#fff' : '#2563eb'} />
+                <Text
+                  style={[styles.videoAttachmentText, { color: isMe ? '#fff' : isDark ? '#fff' : '#000' }]}
+                  numberOfLines={1}
+                >
+                  {attachment.fileName || 'File đính kèm'}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
+
         <View style={styles.messageMetaRow}>
           {item.isEdited ? (
             <Text style={[styles.messageMetaText, { color: isDark ? '#999' : '#666' }]}>Đã chỉnh sửa</Text>
@@ -1251,6 +1518,27 @@ export default function ChatDetailScreen() {
             {new Date(item.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
           </Text>
         </View>
+
+        {/* Emoji reactions row */}
+        {Object.keys(emotionGroups).length > 0 && (
+          <View style={[styles.reactionsRow, { alignSelf: isMe ? 'flex-end' : 'flex-start' }]}>
+            {Object.entries(emotionGroups).map(([type, count]) => (
+              <TouchableOpacity
+                key={type}
+                style={[
+                  styles.reactionBadge,
+                  { backgroundColor: isDark ? '#2a2a2a' : '#f0f0f0' },
+                ]}
+                onPress={() => handleReactToMessage(item._id, type)}
+              >
+                <Text style={styles.reactionBadgeEmoji}>{getEmotionEmoji(type)}</Text>
+                {count > 1 && (
+                  <Text style={[styles.reactionBadgeCount, { color: isDark ? '#ccc' : '#666' }]}>{count}</Text>
+                )}
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
       </TouchableOpacity>
     );
   };
@@ -1284,28 +1572,28 @@ export default function ChatDetailScreen() {
         <TouchableOpacity style={styles.headerButton} onPress={() => startCall('video')}>
           <Ionicons name="videocam" size={20} color="#0084ff" />
         </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.headerButton}
-            onPress={() => {
-                const infoAvatar = isGroupConversation
-                  ? (conversation?.avatar || (typeof initialAvatar === 'string' ? initialAvatar : '') || '')
-                  : (displayAvatar || '');
+        <TouchableOpacity
+          style={styles.headerButton}
+          onPress={() => {
+            const infoAvatar = isGroupConversation
+              ? (conversation?.avatar || (typeof initialAvatar === 'string' ? initialAvatar : '') || '')
+              : (displayAvatar || '');
 
-                if (infoAvatar) {
-                  Image.prefetch(infoAvatar).catch(() => undefined);
-                }
+            if (infoAvatar) {
+              Image.prefetch(infoAvatar).catch(() => undefined);
+            }
 
-                router.push({
-                  pathname: `/(tabs)/messages/${conversationId}/info`,
-                  params: {
-                    name: displayName || '',
-                    avatar: infoAvatar,
-                    isGroup: isGroupConversation ? 'true' : 'false',
-                    groupAvatars: isGroupConversation ? JSON.stringify(groupAvatarUrisForInfo) : undefined,
-                  },
-                } as any);
-            }}
-          >
+            router.push({
+              pathname: `/(tabs)/messages/${conversationId}/info`,
+              params: {
+                name: displayName || '',
+                avatar: infoAvatar,
+                isGroup: isGroupConversation ? 'true' : 'false',
+                groupAvatars: isGroupConversation ? JSON.stringify(groupAvatarUrisForInfo) : undefined,
+              },
+            } as any);
+          }}
+        >
           <Ionicons name="information-circle" size={22} color="#0084ff" />
         </TouchableOpacity>
       </View>
@@ -1413,9 +1701,40 @@ export default function ChatDetailScreen() {
       {/* Message Input */}
       {canCurrentUserCompose ? (
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          keyboardVerticalOffset={Platform.OS === 'ios' ? 20 : 0}
+          behavior="padding"
+          keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
         >
+          {/* Reply preview bar */}
+          {replyToMessage && (
+            <View
+              style={[
+                styles.replyBar,
+                {
+                  backgroundColor: isDark ? '#1f1f1f' : '#f0f2f5',
+                  borderTopColor: isDark ? '#333' : '#e5e5e5',
+                },
+              ]}
+            >
+              <View style={styles.replyBarAccent} />
+              <View style={styles.replyBarContent}>
+                <Text style={[styles.replyBarLabel, { color: '#0084ff' }]} numberOfLines={1}>
+                  Trả lời{' '}
+                  {isCurrentUserMessage(replyToMessage)
+                    ? 'chính mình'
+                    : replyToMessage.sender
+                      ? `${replyToMessage.sender.firstName} ${replyToMessage.sender.lastName}`
+                      : ''}
+                </Text>
+                <Text style={[styles.replyBarText, { color: isDark ? '#ccc' : '#666' }]} numberOfLines={1}>
+                  {replyToMessage.content || 'Tin nhắn đính kèm'}
+                </Text>
+              </View>
+              <TouchableOpacity onPress={() => setReplyToMessage(null)} style={styles.replyBarClose}>
+                <Ionicons name="close" size={20} color={isDark ? '#ccc' : '#666'} />
+              </TouchableOpacity>
+            </View>
+          )}
+
           <View
             style={[
               styles.inputContainer,
@@ -1427,16 +1746,22 @@ export default function ChatDetailScreen() {
           >
             <TouchableOpacity
               style={styles.actionButton}
-              onPress={() => {
-                void handlePickAndSendMedia();
-              }}
+              onPress={() => { void handlePickAndSendMedia(); }}
               disabled={isUploadingMedia}
             >
               {isUploadingMedia ? (
                 <ActivityIndicator size="small" color="#0084ff" />
               ) : (
-                <Ionicons name="images" size={26} color="#0084ff" />
+                <Ionicons name="images" size={24} color="#0084ff" />
               )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.actionButton}
+              onPress={() => { void handlePickAndSendDocument(); }}
+              disabled={isUploadingMedia}
+            >
+              <Ionicons name="document-attach" size={24} color="#0084ff" />
             </TouchableOpacity>
 
             <TextInput
@@ -1464,8 +1789,8 @@ export default function ChatDetailScreen() {
               <Text style={styles.quickReactionButtonText}>{activeQuickReaction}</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity 
-              onPress={handleSendMessage} 
+            <TouchableOpacity
+              onPress={handleSendMessage}
               style={[styles.sendButton, (!messageText.trim() || isUploadingMedia) && { opacity: 0.5 }]}
               disabled={!messageText.trim() || isUploadingMedia}
             >
@@ -1499,6 +1824,29 @@ export default function ChatDetailScreen() {
         <View style={styles.actionModalOverlay}>
           <View style={[styles.actionModalCard, { backgroundColor: isDark ? '#1f1f1f' : '#fff' }]}>
             <Text style={[styles.actionModalTitle, { color: isDark ? '#f3f4f6' : '#111827' }]}>Tùy chọn tin nhắn</Text>
+
+            {/* Quick reaction row */}
+            {selectedMessage && !selectedMessage.isRecalled && !selectedMessage.isDeleted && selectedMessage.type !== 'SYSTEM' && (
+              <View style={styles.quickReactionRow}>
+                {EMOTION_TYPES.map((emotion) => (
+                  <TouchableOpacity
+                    key={emotion.type}
+                    style={styles.quickReactionItem}
+                    onPress={() => selectedMessage && handleReactToMessage(selectedMessage._id, emotion.type)}
+                  >
+                    <Text style={styles.quickReactionEmoji}>{emotion.emoji}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
+
+            {/* Reply option */}
+            {selectedMessage && !selectedMessage.isRecalled && !selectedMessage.isDeleted && selectedMessage.type !== 'SYSTEM' && (
+              <TouchableOpacity style={styles.actionRow} onPress={() => selectedMessage && startReplyToMessage(selectedMessage)}>
+                <Ionicons name="arrow-undo-outline" size={18} color="#2563eb" />
+                <Text style={[styles.actionText, { color: isDark ? '#f3f4f6' : '#111827' }]}>Trả lời</Text>
+              </TouchableOpacity>
+            )}
 
             {selectedMessage && canEditMessageWithGuard(selectedMessage) ? (
               <TouchableOpacity style={styles.actionRow} onPress={openEditModal}>
@@ -1900,5 +2248,103 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 14,
     fontWeight: '600',
+  },
+  // Reply bar above input
+  replyBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderTopWidth: 1,
+  },
+  replyBarAccent: {
+    width: 3,
+    height: '100%',
+    minHeight: 32,
+    backgroundColor: '#0084ff',
+    borderRadius: 2,
+    marginRight: 8,
+  },
+  replyBarContent: {
+    flex: 1,
+  },
+  replyBarLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  replyBarText: {
+    fontSize: 12,
+    marginTop: 2,
+  },
+  replyBarClose: {
+    padding: 6,
+  },
+  // Reply preview in message bubble
+  replyPreview: {
+    maxWidth: '75%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    marginBottom: 4,
+  },
+  replyPreviewAccent: {
+    width: 3,
+    minHeight: 24,
+    borderRadius: 2,
+    marginRight: 6,
+  },
+  replyPreviewLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  replyPreviewText: {
+    fontSize: 11,
+    marginTop: 1,
+  },
+  // Emoji reactions row
+  reactionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 4,
+    marginTop: 4,
+    marginHorizontal: 4,
+  },
+  reactionBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 12,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    gap: 2,
+  },
+  reactionBadgeEmoji: {
+    fontSize: 14,
+  },
+  reactionBadgeCount: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  // Quick reaction row in action modal
+  quickReactionRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 12,
+    paddingVertical: 8,
+    marginBottom: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(128,128,128,0.2)',
+  },
+  quickReactionItem: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(0,132,255,0.08)',
+  },
+  quickReactionEmoji: {
+    fontSize: 22,
   },
 });
