@@ -21,6 +21,7 @@ import { authService } from "@/services/auth.service";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import { CLIENT_PATH } from "@/constants/paths";
+import { QRCodeSVG } from "qrcode.react";
 
 interface MfaStatus {
     skipVerifyCount: number;
@@ -45,6 +46,7 @@ export default function VerifySetupPage() {
 
     const [totpExpanded, setTotpExpanded] = useState(false);
     const [totpSecret, setTotpSecret] = useState("");
+    const [totpOtpauthUrl, setTotpOtpauthUrl] = useState("");
     const [totpToken, setTotpToken] = useState("");
     const [totpGenerated, setTotpGenerated] = useState(false);
     const [totpLoading, setTotpLoading] = useState(false);
@@ -126,6 +128,7 @@ export default function VerifySetupPage() {
             const res = await authService.mfaTotpGenerate();
             const data = res.data || res;
             setTotpSecret(data.secret);
+            setTotpOtpauthUrl(data.otpauthUrl || "");
             setTotpGenerated(true);
         } catch { toast.error("Tạo TOTP thất bại"); }
         finally { setTotpLoading(false); }
@@ -324,6 +327,16 @@ export default function VerifySetupPage() {
                                     </Stack>
                                 ) : (
                                     <Stack spacing={2}>
+                                        {totpOtpauthUrl && (
+                                            <Box sx={{ display: "flex", justifyContent: "center", py: 1 }}>
+                                                <Box sx={{ bgcolor: "white", p: 2, borderRadius: "12px", border: "1px solid #e5e7eb" }}>
+                                                    <QRCodeSVG value={totpOtpauthUrl} size={180} />
+                                                </Box>
+                                            </Box>
+                                        )}
+                                        <Typography sx={{ fontSize: 13, color: "#6b7280", textAlign: "center" }}>
+                                            Quét mã QR hoặc nhập Secret Key bên dưới vào ứng dụng Authenticator
+                                        </Typography>
                                         <Box sx={{ bgcolor: "#f9fafb", border: "1px solid #e5e7eb", borderRadius: "8px", p: 2 }}>
                                             <Typography sx={{ fontSize: 12, color: "#6b7280", fontWeight: 600, mb: 1, textTransform: "uppercase", letterSpacing: "0.05em" }}>
                                                 Secret Key
@@ -338,9 +351,6 @@ export default function VerifySetupPage() {
                                                 </IconButton>
                                             </Box>
                                         </Box>
-                                        <Typography sx={{ fontSize: 13, color: "#6b7280", lineHeight: 1.5 }}>
-                                            {"Mở ứng dụng Authenticator -> Thêm tài khoản -> Nhập key -> Nhập mã 6 số bên dưới"}
-                                        </Typography>
                                         <TextField placeholder="Nhập mã 6 số" value={totpToken} onChange={(e) => setTotpToken(e.target.value)} fullWidth size="small" sx={inputSx}
                                             inputProps={{ maxLength: 6, style: { letterSpacing: "0.3em", textAlign: "center", fontSize: "18px", fontWeight: 600 } }} />
                                         <Button onClick={handleTotpVerify} disabled={totpLoading || totpToken.length < 6} variant="contained" fullWidth sx={btnSx}>

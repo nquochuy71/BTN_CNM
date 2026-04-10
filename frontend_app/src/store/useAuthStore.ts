@@ -40,6 +40,14 @@ export const useAuthStore = create<AuthState>((set) => ({
         throw err;
       }
 
+      // Self-blocked account - throw special error with data
+      if ((response as any).selfBlocked) {
+        set({ isLoading: false });
+        const err: any = new Error("ACCOUNT_LOCKED");
+        err.lockData = response;
+        throw err;
+      }
+
       await set({ user: response.user, isAuthenticated: true });
 
       // Save access_token + sessionId

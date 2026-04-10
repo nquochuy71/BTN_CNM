@@ -295,16 +295,53 @@ export class AccountService {
   }
 
   // Get profile by username
-  async getProfileByUsername(username: string) {
+  async getProfileByUsername(username: string, requesterId?: string) {
     const account = await this.accountModel
       .findOne({ username })
       .select(
-        'firstName lastName email phone avatar background gender birthday username status lastActive addresses bio createdAt'
+        'firstName lastName email phone avatar background gender birthday username status lastActive addresses bio createdAt selfProfileBlocked selfBlockedAt selfBlockExpireAt'
       );
     if (!account) {
       throw new BadRequestException('Không tìm thấy người dùng');
     }
-    return account;
+
+    // If the profile is self-blocked and requester is not the owner
+    const isOwner = requesterId && account._id.toString() === requesterId;
+    const isSelfBlocked =
+      account.selfBlockedAt && account.selfBlockExpireAt && new Date() < account.selfBlockExpireAt;
+
+    if (!isOwner && (account.selfProfileBlocked || isSelfBlocked)) {
+      return {
+        _id: account._id,
+        firstName: account.firstName,
+        lastName: account.lastName,
+        username: account.username,
+        avatar: account.avatar,
+        isProfileLocked: true,
+        lockReason: isSelfBlocked ? 'ACCOUNT_LOCKED' : 'PROFILE_LOCKED',
+      };
+    }
+
+    // Remove internal fields from response
+    const { selfProfileBlocked, selfBlockedAt, selfBlockExpireAt, ...profileData } =
+      account.toObject();
+    return profileData;
+  }
+
+  // Toggle profile block (hide profile from others)
+  async toggleProfileBlock(userId: string, block: boolean) {
+    const account = await this.accountModel
+      .findByIdAndUpdate(userId, { selfProfileBlocked: block }, { new: true })
+      .select('-password -accessToken -resetPasswordToken -resetPasswordExpires');
+
+    if (!account) {
+      throw new BadRequestException('Không tìm thấy người dùng');
+    }
+
+    return {
+      message: block ? 'Trang cá nhân đã được ẩn' : 'Trang cá nhân đã được hiển thị',
+      selfProfileBlocked: block,
+    };
   }
 
   // Update profile
@@ -357,7 +394,7 @@ export class AccountService {
   async getSettings(userId: string) {
     const account = await this.accountModel
       .findById(userId)
-      .select('showActivityStatus isActive selfBlockedAt selfBlockExpireAt');
+      .select('showActivityStatus isActive selfBlockedAt selfBlockExpireAt selfProfileBlocked');
 
     if (!account) {
       throw new BadRequestException('Không tìm thấy người dùng');
@@ -371,6 +408,7 @@ export class AccountService {
         account.selfBlockExpireAt &&
         new Date() < account.selfBlockExpireAt,
       selfBlockExpireAt: account.selfBlockExpireAt,
+      selfProfileBlocked: account.selfProfileBlocked ?? false,
     };
   }
 

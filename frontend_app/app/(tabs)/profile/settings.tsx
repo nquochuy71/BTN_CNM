@@ -22,7 +22,7 @@ import { useAuthStore } from '@/src/store/useAuthStore';
 
 type BackendSettingsState = Pick<
   AccountSettings,
-  'showActivityStatus' | 'isSelfBlocked' | 'selfBlockExpireAt'
+  'showActivityStatus' | 'isSelfBlocked' | 'selfBlockExpireAt' | 'selfProfileBlocked'
 >;
 
 type SettingRowProps = {
@@ -58,11 +58,13 @@ export default function SettingsScreen() {
     showActivityStatus: true,
     isSelfBlocked: false,
     selfBlockExpireAt: null,
+    selfProfileBlocked: false,
   });
   const [isBackendSettingsLoading, setIsBackendSettingsLoading] = useState(false);
   const [hasBackendSettingsSynced, setHasBackendSettingsSynced] = useState(false);
   const [isActivityStatusUpdating, setIsActivityStatusUpdating] = useState(false);
   const [isSelfBlockUpdating, setIsSelfBlockUpdating] = useState(false);
+  const [isProfileBlockUpdating, setIsProfileBlockUpdating] = useState(false);
   const [isThemeUpdating, setIsThemeUpdating] = useState(false);
   const [isLanguageUpdating, setIsLanguageUpdating] = useState(false);
 
@@ -99,6 +101,7 @@ export default function SettingsScreen() {
         showActivityStatus: backendRaw?.showActivityStatus ?? true,
         isSelfBlocked: backendRaw?.isSelfBlocked ?? false,
         selfBlockExpireAt: backendRaw?.selfBlockExpireAt ?? null,
+        selfProfileBlocked: backendRaw?.selfProfileBlocked ?? false,
       });
       setHasBackendSettingsSynced(true);
     } catch (error) {
@@ -308,6 +311,24 @@ export default function SettingsScreen() {
       }
     },
     [isActivityStatusUpdating, isBackendSettingsLoading, t]
+  );
+
+  const handleToggleProfileBlock = useCallback(
+    async (block: boolean) => {
+      if (isProfileBlockUpdating || isBackendSettingsLoading) return;
+      try {
+        setIsProfileBlockUpdating(true);
+        setErrorMessage(null);
+        await accountService.toggleProfileBlock(block);
+        setBackendSettings((prev) => ({ ...prev, selfProfileBlocked: block }));
+        setSuccessMessage(block ? 'Trang cá nhân đã được ẩn' : 'Trang cá nhân đã hiển thị trở lại');
+      } catch (error) {
+        setErrorMessage(extractErrorMessage(error, 'Không thể cập nhật cài đặt'));
+      } finally {
+        setIsProfileBlockUpdating(false);
+      }
+    },
+    [isProfileBlockUpdating, isBackendSettingsLoading]
   );
 
   const handleSelfBlock = useCallback(async () => {
@@ -730,6 +751,33 @@ export default function SettingsScreen() {
                 disabled={isBackendSettingsLoading || isActivityStatusUpdating}
                 trackColor={{ false: isDark ? '#334155' : '#cbd5e1', true: '#93c5fd' }}
                 thumbColor={backendSettings.showActivityStatus ? '#1e7bfd' : '#f8fafc'}
+                ios_backgroundColor={isDark ? '#334155' : '#cbd5e1'}
+              />
+            ),
+            noBorder: true,
+          })}
+        </View>
+
+        <Text style={[styles.sectionTitle, { color: isDark ? '#8ca0b5' : '#5b6675' }]}>ẨN TRANG CÁ NHÂN</Text>
+        <View style={[styles.card, { backgroundColor: isDark ? '#0d1623' : '#ffffff' }]}>
+          {renderSettingRow({
+            icon: 'eye-off-outline',
+            label: 'Ẩn trang cá nhân',
+            value: backendSettings.selfProfileBlocked ? 'Đang ẩn' : 'Hiển thị',
+            onPress: () => {
+              void handleToggleProfileBlock(!backendSettings.selfProfileBlocked);
+            },
+            disabled: isBackendSettingsLoading || isProfileBlockUpdating,
+            hideChevron: true,
+            rightNode: (
+              <Switch
+                value={backendSettings.selfProfileBlocked}
+                onValueChange={(nextValue) => {
+                  void handleToggleProfileBlock(nextValue);
+                }}
+                disabled={isBackendSettingsLoading || isProfileBlockUpdating}
+                trackColor={{ false: isDark ? '#334155' : '#cbd5e1', true: '#fbbf24' }}
+                thumbColor={backendSettings.selfProfileBlocked ? '#f59e0b' : '#f8fafc'}
                 ios_backgroundColor={isDark ? '#334155' : '#cbd5e1'}
               />
             ),

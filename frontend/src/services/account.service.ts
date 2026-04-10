@@ -14,6 +14,7 @@ export interface UserSettings {
   isActive: boolean;
   isSelfBlocked: boolean;
   selfBlockExpireAt?: string;
+  selfProfileBlocked: boolean;
 }
 
 class AccountService {
@@ -97,6 +98,15 @@ class AccountService {
   async unblockSelfAccount(): Promise<{ message: string }> {
     const response = await axios.delete<APIResponse<{ message: string }>>(
       `/${PREFIX}/settings/self-block`,
+    );
+    return response.data.data;
+  }
+
+  // Toggle profile block (hide profile from others)
+  async toggleProfileBlock(block: boolean): Promise<{ message: string; selfProfileBlocked: boolean }> {
+    const response = await axios.patch<APIResponse<{ message: string; selfProfileBlocked: boolean }>>(
+      `/${PREFIX}/settings/profile-block`,
+      { block },
     );
     return response.data.data;
   }

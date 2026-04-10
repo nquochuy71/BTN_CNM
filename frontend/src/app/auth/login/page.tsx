@@ -58,6 +58,14 @@ export default function LoginPage() {
   }, []);
 
   const handleLoginSuccess = useCallback(async (data: LoginResponseData) => {
+    // Check if account is self-blocked
+    if ((data as any).selfBlocked) {
+      const blockedData = data as any;
+      const expireAt = blockedData.selfBlockExpireAt ? encodeURIComponent(blockedData.selfBlockExpireAt) : '';
+      router.push(`${CLIENT_PATH.ACCOUNT_LOCKED}?expireAt=${expireAt}`);
+      return;
+    }
+
     // Check MFA challenge first
     if ((data as any).requireMfa) {
       const mfaData = data as any;

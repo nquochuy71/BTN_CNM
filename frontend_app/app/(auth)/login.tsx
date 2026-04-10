@@ -42,6 +42,14 @@ export default function LoginScreen() {
                 } as any);
                 return;
             }
+            if (e.message === 'ACCOUNT_LOCKED' && e.lockData) {
+                const expireAt = e.lockData.selfBlockExpireAt || '';
+                router.push({
+                    pathname: '/(auth)/account-locked',
+                    params: { expireAt },
+                } as any);
+                return;
+            }
             console.log('Login error:', e);
         }
     };

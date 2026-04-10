@@ -40,6 +40,7 @@ export type AccountSettings = {
     isActive: boolean;
     isSelfBlocked: boolean;
     selfBlockExpireAt?: string | null;
+    selfProfileBlocked: boolean;
 };
 
 export type ChangePasswordDto = {
@@ -136,6 +137,11 @@ class AccountService extends BaseService<any> {
 
     async unblockSelfAccount() {
         const response = await axiosClient.delete(`${this.endpoint}/settings/self-block`);
+        return response.data?.data || response.data || response;
+    }
+
+    async toggleProfileBlock(block: boolean) {
+        const response = await axiosClient.patch(`${this.endpoint}/settings/profile-block`, { block });
         return response.data?.data || response.data || response;
     }
 }

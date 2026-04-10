@@ -74,6 +74,17 @@ export class AuthService {
 
     const sessionId = account._id.toString();
 
+    // Check if account is self-blocked (locked for 30 days)
+    const settings = await this.accountService.getSettings(sessionId);
+    if (settings.isSelfBlocked) {
+      return {
+        selfBlocked: true,
+        selfBlockExpireAt: settings.selfBlockExpireAt,
+        userId: sessionId,
+        message: 'Tài khoản đang bị tạm khóa',
+      };
+    }
+
     // Check if user has any MFA method enabled
     const mfaStatus = await this.accountService.getMfaStatus(sessionId);
     const enabledMethods: string[] = [];
@@ -141,6 +152,16 @@ export class AuthService {
       sessionId,
       payload,
     };
+  }
+
+  async unlockAndLogin(account: Account, response: Response) {
+    if (!account) {
+      throw new BadRequestException('Tài khoản không tồn tại');
+    }
+    // Unblock the account first
+    await this.accountService.unblockSelfAccount(account._id.toString());
+    // Then proceed with normal login
+    return this.login(account, response);
   }
 
   async signup(
@@ -806,6 +827,73 @@ export class AuthService {
     await this.accountService.checkAndSetMfaCompleted(userId);
 
     return { success: true, message: 'Xác thực TOTP thành công' };
+  }
+
+  // --- MFA Reset: TOTP (verify current code, generate new secret) ---
+  async resetTotpWithVerification(userId: string, currentToken: string) {
+    const dbAccount = await (this.accountService as any).accountModel?.findById(userId);
+    if (!dbAccount?.mfaTotpEnabled || !dbAccount?.totpSecret) {
+      throw new BadRequestException('TOTP chưa được thiết lập');
+    }
+
+    const result = verifySync({ token: currentToken.trim(), secret: dbAccount.totpSecret });
+    if (!result.valid) throw new BadRequestException('Mã xác thực hiện tại không hợp lệ');
+
+    // Generate new secret
+    const secret = generateSecret();
+    await this.accountService.setTotpSecret(userId, secret);
+    // Disable TOTP until user verifies new code
+    await (this.accountService as any).accountModel.findByIdAndUpdate(userId, {
+      mfaTotpEnabled: false,
+    });
+
+    const accountName = dbAccount.phone || dbAccount.username || 'user';
+    const otpauthUrl = generateURI({ label: accountName, issuer: 'SocialChat', secret });
+
+    return { success: true, secret, otpauthUrl, message: 'Đã tạo mã TOTP mới. Vui lòng xác nhận.' };
+  }
+
+  // --- MFA Reset: Email (send OTP to current email, then allow re-setup) ---
+  async resetMfaEmailSendOtp(userId: string) {
+    const dbAccount = await (this.accountService as any).accountModel?.findById(userId);
+    if (!dbAccount?.mfaEmailVerified || !dbAccount?.email) {
+      throw new BadRequestException('Email MFA chưa được thiết lập');
+    }
+
+    const otp = this.generateOtp();
+    const key = `mfa-email-reset:${userId}`;
+    await this.redisService.setOtp(
+      key,
+      JSON.stringify({ otp, email: dbAccount.email }),
+      EMAIL_OTP_TTL_SECONDS
+    );
+
+    await this.mailService.sendOtpEmail({
+      toEmail: dbAccount.email,
+      toName: `${dbAccount.firstName || ''} ${dbAccount.lastName || ''}`.trim(),
+      otp,
+      purpose: 'mfa-email-setup',
+    });
+
+    const masked = dbAccount.email.replace(/(.{2})(.*)(@.*)/, '$1***$3');
+    return { success: true, maskedEmail: masked, message: 'Đã gửi mã xác thực đến email hiện tại' };
+  }
+
+  async resetMfaEmailVerify(userId: string, otp: string) {
+    const key = `mfa-email-reset:${userId}`;
+    const cached = await this.redisService.getOtp(key);
+    if (!cached) throw new BadRequestException('OTP đã hết hạn');
+
+    const { otp: savedOtp } = JSON.parse(cached);
+    if (savedOtp !== otp.trim()) throw new BadRequestException('OTP không hợp lệ');
+
+    // Reset email MFA so user can set up new email
+    await (this.accountService as any).accountModel.findByIdAndUpdate(userId, {
+      mfaEmailVerified: false,
+    });
+    await this.redisService.deleteOtp(key);
+
+    return { success: true, message: 'Xác thực thành công. Bạn có thể thiết lập email mới.' };
   }
 
   // --- MFA Method 3: RSA Key Pair ---

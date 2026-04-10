@@ -72,6 +72,24 @@ export class AuthController {
     return this.authService.setupRsaGenerate(user._id.toString());
   }
 
+  // MFA Reset: TOTP (verify current code → new secret)
+  @Post('/mfa/totp/reset')
+  async resetTotp(@Body() body: { currentToken: string }, @UserInfo() user: any) {
+    return this.authService.resetTotpWithVerification(user._id.toString(), body.currentToken);
+  }
+
+  // MFA Reset: Email (send OTP to current email)
+  @Post('/mfa/email/reset/send-otp')
+  async resetMfaEmailSendOtp(@UserInfo() user: any) {
+    return this.authService.resetMfaEmailSendOtp(user._id.toString());
+  }
+
+  // MFA Reset: Email (verify OTP → allow re-setup)
+  @Post('/mfa/email/reset/verify')
+  async resetMfaEmailVerify(@Body() body: { otp: string }, @UserInfo() user: any) {
+    return this.authService.resetMfaEmailVerify(user._id.toString(), body.otp);
+  }
+
   // ==================== MFA LOGIN CHALLENGE ====================
 
   @Public()
@@ -168,6 +186,17 @@ export class AuthController {
   ) {
     const sessionId = body?.sessionId || user?._id?.toString();
     return this.authService.logout(sessionId, response);
+  }
+
+  // Unlock self-blocked account (requires phone + password verification)
+  @Public()
+  @UseGuards(LocalAuthGuard)
+  @Post('/unlock-account')
+  async unlockSelfBlockedAccount(
+    @Req() req: Request,
+    @Res({ passthrough: true }) response: Response
+  ) {
+    return this.authService.unlockAndLogin(req.user as Account, response);
   }
 
   @Public()

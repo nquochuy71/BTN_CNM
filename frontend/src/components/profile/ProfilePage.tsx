@@ -859,6 +859,71 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
         );
     }
 
+    // Check if profile is locked (self-blocked account or self-hidden profile)
+    if ((profile as any).isProfileLocked && !isOwnProfile) {
+        const lockReason = (profile as any).lockReason;
+        const lockedFullName = `${profile.firstName || ''} ${profile.lastName || ''}`.trim();
+        return (
+            <Box sx={{ bgcolor: mainBg, minHeight: '100vh' }}>
+                <Header />
+                <Box sx={{ pt: '56px', display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 'calc(100vh - 56px)' }}>
+                    <Box sx={{
+                        textAlign: 'center',
+                        maxWidth: 420,
+                        p: 4,
+                        bgcolor: paperBg,
+                        borderRadius: 3,
+                        boxShadow: '0 4px 24px rgba(0,0,0,0.08)',
+                    }}>
+                        <Avatar
+                            src={normalizeAvatarUrl(profile.avatar)}
+                            sx={{
+                                width: 80,
+                                height: 80,
+                                mx: 'auto',
+                                mb: 2,
+                                border: '3px solid',
+                                borderColor: 'divider',
+                                opacity: 0.6,
+                            }}
+                        />
+                        <Typography fontSize={20} fontWeight={700} color="text.primary" mb={0.5}>
+                            {lockedFullName || profile.username}
+                        </Typography>
+                        <Typography fontSize={14} color="text.secondary" mb={2}>
+                            @{profile.username}
+                        </Typography>
+                        <Box sx={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 1,
+                            px: 2.5,
+                            py: 1,
+                            bgcolor: lockReason === 'ACCOUNT_LOCKED' ? '#fef2f2' : '#fefce8',
+                            borderRadius: 2,
+                            mb: 2,
+                        }}>
+                            <LockIcon sx={{
+                                fontSize: 18,
+                                color: lockReason === 'ACCOUNT_LOCKED' ? '#ef4444' : '#eab308',
+                            }} />
+                            <Typography fontSize={14} fontWeight={600} color={lockReason === 'ACCOUNT_LOCKED' ? '#dc2626' : '#ca8a04'}>
+                                {lockReason === 'ACCOUNT_LOCKED'
+                                    ? 'Tài khoản đang tạm khóa'
+                                    : 'Trang cá nhân đang bị ẩn'}
+                            </Typography>
+                        </Box>
+                        <Typography fontSize={13} color="text.secondary" lineHeight={1.6}>
+                            {lockReason === 'ACCOUNT_LOCKED'
+                                ? 'Người dùng này đã tạm khóa tài khoản của họ. Trang cá nhân hiện không khả dụng.'
+                                : 'Người dùng này đã ẩn trang cá nhân. Nội dung hiện không khả dụng.'}
+                        </Typography>
+                    </Box>
+                </Box>
+            </Box>
+        );
+    }
+
     const fullName = `${profile.firstName || ''} ${profile.lastName || ''}`.trim();
     const profileAvatar = normalizeAvatarUrl(profile.avatar);
     const profileAvatarFallback = getAvatarFallback({

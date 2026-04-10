@@ -117,6 +117,9 @@ export class Account {
   @Prop()
   selfBlockExpireAt: Date; // Ngày hết hạn tự khóa (30 ngày)
 
+  @Prop({ default: false })
+  selfProfileBlocked: boolean; // Tự khóa trang cá nhân (ẩn khỏi người khác)
+
   // ==================== MFA / Verification Setup ====================
   @Prop({ default: 0 })
   skipVerifyCount: number; // Số lần skip verification (tối đa 5)

@@ -99,6 +99,34 @@ class AuthService extends BaseService<any> {
     }
   }
 
+  async unlockAccount(phone: string, password: string): Promise<LoginResponse> {
+    try {
+      const response = await axiosClient.post(
+        `${this.endpoint}/unlock-account`,
+        { phone, password },
+      );
+      const data = response?.data || response;
+      if (data.payload && !data.user) {
+        data.user = {
+          _id: data.payload._id || data.sessionId,
+          username: data.payload.username,
+          fullname: data.payload.fullname,
+          firstName: data.payload.firstName,
+          lastName: data.payload.lastName,
+          avatar: data.payload.avatar,
+          email: data.payload.email,
+          phone: data.payload.phone,
+          role: data.payload.role,
+          gender: data.payload.gender,
+        };
+      }
+      return data;
+    } catch (error) {
+      console.log("Unlock account error:", error);
+      throw error;
+    }
+  }
+
   async refreshToken(sessionId: string): Promise<{ access_token: string }> {
     try {
       const response = await axiosClient.post(

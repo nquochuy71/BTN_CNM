@@ -44,6 +44,17 @@ class AuthService {
     }
   }
 
+  async unlockAccount(loginData: {
+    phone: string;
+    password: string;
+  }): Promise<APIResponse<LoginResponseData>> {
+    const response = await axios.post<APIResponse<LoginResponseData>>(
+      "/auth/unlock-account",
+      loginData,
+    );
+    return response.data;
+  }
+
   async refreshToken(sessionId: string) {
     const response = await axios.post("/auth/refresh-token", { sessionId });
     return response.data;
@@ -186,6 +197,23 @@ class AuthService {
 
   async mfaRsaGenerate() {
     const response = await axios.post("/auth/mfa/rsa/generate");
+    return response.data;
+  }
+
+  // ==================== MFA RESET ====================
+
+  async mfaTotpReset(currentToken: string) {
+    const response = await axios.post("/auth/mfa/totp/reset", { currentToken });
+    return response.data;
+  }
+
+  async mfaEmailResetSendOtp() {
+    const response = await axios.post("/auth/mfa/email/reset/send-otp");
+    return response.data;
+  }
+
+  async mfaEmailResetVerify(otp: string) {
+    const response = await axios.post("/auth/mfa/email/reset/verify", { otp });
     return response.data;
   }
 

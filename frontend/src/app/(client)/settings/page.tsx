@@ -40,7 +40,14 @@ import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import { useThemeStore, ThemeMode } from "@/stores/useThemeStore";
 import { authService } from "@/services/auth.service";
+import { accountService, UserSettings } from "@/services/account.service";
+import { useAuthStore } from "@/stores/useAuthStore";
 import { toast } from "sonner";
+import { QRCodeSVG } from "qrcode.react";
+
+import BlockIcon from "@mui/icons-material/Block";
+import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
+import LockClockIcon from "@mui/icons-material/LockClock";
 
 type SettingsTab =
     | "general"
@@ -76,6 +83,53 @@ export default function SettingsPage() {
     const [notificationEnabled, setNotificationEnabled] = useState(true);
     const [notificationSound, setNotificationSound] = useState(false);
 
+    // Account settings state (from backend)
+    const [accountSettings, setAccountSettings] = useState<UserSettings | null>(null);
+    const [settingsLoading, setSettingsLoading] = useState(false);
+    const [selfBlockLoading, setSelfBlockLoading] = useState(false);
+    const [profileBlockLoading, setProfileBlockLoading] = useState(false);
+    const { logout } = useAuthStore();
+
+    // Fetch account settings
+    useEffect(() => {
+        if (activeTab === "privacy" && !accountSettings) {
+            const fetchSettings = async () => {
+                setSettingsLoading(true);
+                try {
+                    const data = await accountService.getSettings();
+                    setAccountSettings(data);
+                } catch { /* ignore */ }
+                finally { setSettingsLoading(false); }
+            };
+            fetchSettings();
+        }
+    }, [activeTab, accountSettings]);
+
+    const handleSelfBlock = async () => {
+        if (selfBlockLoading) return;
+        setSelfBlockLoading(true);
+        try {
+            await accountService.selfBlockAccount();
+            toast.success("Tài khoản đã được tạm khóa 30 ngày");
+            await authService.logout();
+            logout();
+            router.push(CLIENT_PATH.LOGIN);
+        } catch { toast.error("Không thể khóa tài khoản"); }
+        finally { setSelfBlockLoading(false); }
+    };
+
+    const handleToggleProfileBlock = async () => {
+        if (profileBlockLoading || !accountSettings) return;
+        const newValue = !accountSettings.selfProfileBlocked;
+        setProfileBlockLoading(true);
+        try {
+            await accountService.toggleProfileBlock(newValue);
+            setAccountSettings(prev => prev ? { ...prev, selfProfileBlocked: newValue } : prev);
+            toast.success(newValue ? "Trang cá nhân đã được ẩn" : "Trang cá nhân đã hiển thị trở lại");
+        } catch { toast.error("Không thể cập nhật cài đặt"); }
+        finally { setProfileBlockLoading(false); }
+    };
+
     // MFA state
     interface MfaStatus {
         mfaEmailVerified: boolean;
@@ -93,12 +147,18 @@ export default function SettingsPage() {
     const [mfaEmailOtp, setMfaEmailOtp] = useState("");
     const [mfaEmailOtpSent, setMfaEmailOtpSent] = useState(false);
     const [mfaEmailLoading, setMfaEmailLoading] = useState(false);
+    const [mfaEmailResetPhase, setMfaEmailResetPhase] = useState<"idle" | "verify" | "setup">("idle");
+    const [mfaEmailResetOtp, setMfaEmailResetOtp] = useState("");
+    const [mfaEmailResetMasked, setMfaEmailResetMasked] = useState("");
 
     // MFA TOTP state
     const [mfaTotpSecret, setMfaTotpSecret] = useState("");
+    const [mfaTotpOtpauthUrl, setMfaTotpOtpauthUrl] = useState("");
     const [mfaTotpToken, setMfaTotpToken] = useState("");
     const [mfaTotpGenerated, setMfaTotpGenerated] = useState(false);
     const [mfaTotpLoading, setMfaTotpLoading] = useState(false);
+    const [mfaTotpResetPhase, setMfaTotpResetPhase] = useState<"idle" | "verify" | "setup">("idle");
+    const [mfaTotpResetToken, setMfaTotpResetToken] = useState("");
 
     // MFA RSA state
     const [mfaRsaLoading, setMfaRsaLoading] = useState(false);
@@ -140,6 +200,34 @@ export default function SettingsPage() {
             setMfaExpandedMethod(null);
             setMfaEmailOtpSent(false);
             setMfaEmailOtp("");
+            setMfaEmailResetPhase("idle");
+        } catch { toast.error("Mã OTP không hợp lệ"); }
+        finally { setMfaEmailLoading(false); }
+    };
+
+    // Email reset: send OTP to current email
+    const handleMfaEmailResetSend = async () => {
+        setMfaEmailLoading(true);
+        try {
+            const res = await authService.mfaEmailResetSendOtp();
+            const data = res.data || res;
+            setMfaEmailResetMasked(data.maskedEmail || "***");
+            setMfaEmailResetPhase("verify");
+            toast.success("Đã gửi mã xác thực đến email hiện tại");
+        } catch { toast.error("Gửi OTP thất bại"); }
+        finally { setMfaEmailLoading(false); }
+    };
+
+    // Email reset: verify current OTP then allow new setup
+    const handleMfaEmailResetVerify = async () => {
+        if (!mfaEmailResetOtp) return;
+        setMfaEmailLoading(true);
+        try {
+            await authService.mfaEmailResetVerify(mfaEmailResetOtp);
+            toast.success("Xác thực thành công. Thiết lập email mới.");
+            setMfaEmailResetPhase("setup");
+            setMfaEmailResetOtp("");
+            await fetchMfaStatus();
         } catch { toast.error("Mã OTP không hợp lệ"); }
         finally { setMfaEmailLoading(false); }
     };
@@ -150,6 +238,7 @@ export default function SettingsPage() {
             const res = await authService.mfaTotpGenerate();
             const data = res.data || res;
             setMfaTotpSecret(data.secret);
+            setMfaTotpOtpauthUrl(data.otpauthUrl || "");
             setMfaTotpGenerated(true);
         } catch { toast.error("Tạo TOTP thất bại"); }
         finally { setMfaTotpLoading(false); }
@@ -165,7 +254,26 @@ export default function SettingsPage() {
             setMfaExpandedMethod(null);
             setMfaTotpGenerated(false);
             setMfaTotpToken("");
+            setMfaTotpResetPhase("idle");
         } catch { toast.error("Mã xác thực không hợp lệ"); }
+        finally { setMfaTotpLoading(false); }
+    };
+
+    // TOTP reset: verify current code then generate new secret
+    const handleMfaTotpResetVerify = async () => {
+        if (!mfaTotpResetToken) return;
+        setMfaTotpLoading(true);
+        try {
+            const res = await authService.mfaTotpReset(mfaTotpResetToken);
+            const data = res.data || res;
+            setMfaTotpSecret(data.secret);
+            setMfaTotpOtpauthUrl(data.otpauthUrl || "");
+            setMfaTotpGenerated(true);
+            setMfaTotpResetPhase("setup");
+            setMfaTotpResetToken("");
+            toast.success("Đã tạo mã TOTP mới. Xác nhận mã từ Authenticator.");
+            await fetchMfaStatus();
+        } catch { toast.error("Mã xác thực hiện tại không hợp lệ"); }
         finally { setMfaTotpLoading(false); }
     };
 
@@ -181,7 +289,7 @@ export default function SettingsPage() {
             a.download = `${data.username || "socialchat"}_private_key.pem`;
             a.click();
             URL.revokeObjectURL(url);
-            toast.success("Đã tải file khóa bảo mật!");
+            toast.success("Đã tải file khóa bảo mật mới!");
             await fetchMfaStatus();
             setMfaExpandedMethod(null);
         } catch { toast.error("Tạo RSA thất bại"); }
@@ -315,6 +423,67 @@ export default function SettingsPage() {
                                 </Button>
                             </Box>
                         </Box>
+
+                        <Divider sx={{ my: 3 }} />
+
+                        <Typography fontSize={15} fontWeight={600} color="text.primary" mb={2}>
+                            Trang cá nhân
+                        </Typography>
+                        <Box sx={{ bgcolor: "background.paper", borderRadius: 2, p: 2, boxShadow: 1, display: "flex", flexDirection: "column", gap: 2 }}>
+                            <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                                <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
+                                    <Box sx={{ p: 1, bgcolor: accountSettings?.selfProfileBlocked ? "warning.main" : "action.hover", borderRadius: 1.5 }}>
+                                        <VisibilityOffIcon sx={{ fontSize: 24, color: accountSettings?.selfProfileBlocked ? "white" : "text.secondary" }} />
+                                    </Box>
+                                    <Box>
+                                        <Typography fontSize={15} fontWeight={500}>Ẩn trang cá nhân</Typography>
+                                        <Typography fontSize={13} color="text.secondary">Người khác sẽ không thể xem được trang cá nhân của bạn</Typography>
+                                    </Box>
+                                </Box>
+                                <Switch
+                                    size="small"
+                                    checked={accountSettings?.selfProfileBlocked ?? false}
+                                    disabled={settingsLoading || profileBlockLoading}
+                                    onChange={handleToggleProfileBlock}
+                                />
+                            </Box>
+                        </Box>
+
+                        <Divider sx={{ my: 3 }} />
+
+                        <Typography fontSize={15} fontWeight={600} color="text.primary" mb={2}>
+                            Tạm khóa tài khoản
+                        </Typography>
+                        <Box sx={{ bgcolor: "background.paper", borderRadius: 2, p: 2, boxShadow: 1 }}>
+                            <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                                <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
+                                    <Box sx={{ p: 1, bgcolor: "#fef2f2", borderRadius: 1.5 }}>
+                                        <LockClockIcon sx={{ fontSize: 24, color: "#ef4444" }} />
+                                    </Box>
+                                    <Box>
+                                        <Typography fontSize={15} fontWeight={500}>Tạm khóa tài khoản 30 ngày</Typography>
+                                        <Typography fontSize={13} color="text.secondary">
+                                            Tài khoản sẽ bị khóa và tự động mở lại sau 30 ngày.
+                                            Bạn có thể mở khóa sớm khi đăng nhập lại.
+                                        </Typography>
+                                    </Box>
+                                </Box>
+                                <Button
+                                    variant="contained"
+                                    size="small"
+                                    color="error"
+                                    disabled={selfBlockLoading || settingsLoading}
+                                    onClick={() => {
+                                        if (window.confirm("Bạn có chắc muốn tạm khóa tài khoản trong 30 ngày? Bạn sẽ bị đăng xuất ngay lập tức.")) {
+                                            handleSelfBlock();
+                                        }
+                                    }}
+                                    sx={{ textTransform: "none", borderRadius: 2, minWidth: 100 }}
+                                >
+                                    {selfBlockLoading ? <CircularProgress size={18} sx={{ color: "white" }} /> : "Tạm khóa"}
+                                </Button>
+                            </Box>
+                        </Box>
                     </Box>
                 );
 
@@ -349,28 +518,59 @@ export default function SettingsPage() {
                                                 <Typography fontSize={13} color="text.secondary">Nhận mã OTP qua email</Typography>
                                             </Box>
                                         </Box>
-                                        {mfaStatus?.mfaEmailVerified ? (
-                                            <Chip label="Đã bật" color="success" size="small" icon={<CheckCircleIcon />} />
-                                        ) : (
-                                            <ExpandMoreIcon sx={{ transform: mfaExpandedMethod === "email" ? "rotate(180deg)" : "none", transition: "0.2s" }} />
-                                        )}
-                                    </Box>
-                                    <Collapse in={mfaExpandedMethod === "email" && !mfaStatus?.mfaEmailVerified}>
-                                        <Box sx={{ p: 2, pt: 0, display: "flex", flexDirection: "column", gap: 1.5 }}>
-                                            <Divider />
-                                            {!mfaEmailOtpSent ? (
+                                        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                                            {mfaStatus?.mfaEmailVerified && (
                                                 <>
-                                                    <TextField size="small" fullWidth label="Email" value={mfaEmail} onChange={(e) => setMfaEmail(e.target.value)} />
-                                                    <Button variant="contained" size="small" disabled={mfaEmailLoading || !mfaEmail} onClick={handleMfaEmailSendOtp} sx={{ textTransform: "none" }}>
-                                                        {mfaEmailLoading ? <CircularProgress size={18} /> : "Gửi mã OTP"}
+                                                    <Chip label="Đã bật" color="success" size="small" icon={<CheckCircleIcon />} />
+                                                    <Button variant="outlined" size="small" onClick={(e) => { e.stopPropagation(); setMfaExpandedMethod(mfaExpandedMethod === "email" ? null : "email"); setMfaEmailResetPhase("idle"); }} sx={{ textTransform: "none", ml: 1, fontSize: 12 }}>
+                                                        Thay đổi
                                                     </Button>
                                                 </>
-                                            ) : (
+                                            )}
+                                            {!mfaStatus?.mfaEmailVerified && (
+                                                <ExpandMoreIcon sx={{ transform: mfaExpandedMethod === "email" ? "rotate(180deg)" : "none", transition: "0.2s" }} />
+                                            )}
+                                        </Box>
+                                    </Box>
+                                    <Collapse in={mfaExpandedMethod === "email"}>
+                                        <Box sx={{ p: 2, pt: 0, display: "flex", flexDirection: "column", gap: 1.5 }}>
+                                            <Divider />
+                                            {/* Reset flow: verify current email first */}
+                                            {mfaStatus?.mfaEmailVerified && mfaEmailResetPhase === "idle" && (
                                                 <>
-                                                    <TextField size="small" fullWidth label="Nhập mã OTP" value={mfaEmailOtp} onChange={(e) => setMfaEmailOtp(e.target.value)} />
-                                                    <Button variant="contained" size="small" disabled={mfaEmailLoading || !mfaEmailOtp} onClick={handleMfaEmailVerify} sx={{ textTransform: "none" }}>
+                                                    <Typography fontSize={13} color="text.secondary">Xác thực email hiện tại để thay đổi.</Typography>
+                                                    <Button variant="contained" size="small" disabled={mfaEmailLoading} onClick={handleMfaEmailResetSend} sx={{ textTransform: "none" }}>
+                                                        {mfaEmailLoading ? <CircularProgress size={18} /> : "Gửi mã xác thực đến email hiện tại"}
+                                                    </Button>
+                                                </>
+                                            )}
+                                            {mfaStatus?.mfaEmailVerified && mfaEmailResetPhase === "verify" && (
+                                                <>
+                                                    <Typography fontSize={13} color="text.secondary">Mã OTP đã gửi đến <strong>{mfaEmailResetMasked}</strong></Typography>
+                                                    <TextField size="small" fullWidth label="Nhập mã OTP" value={mfaEmailResetOtp} onChange={(e) => setMfaEmailResetOtp(e.target.value)} />
+                                                    <Button variant="contained" size="small" disabled={mfaEmailLoading || !mfaEmailResetOtp} onClick={handleMfaEmailResetVerify} sx={{ textTransform: "none" }}>
                                                         {mfaEmailLoading ? <CircularProgress size={18} /> : "Xác nhận"}
                                                     </Button>
+                                                </>
+                                            )}
+                                            {/* Normal setup flow (new or after reset) */}
+                                            {(!mfaStatus?.mfaEmailVerified || mfaEmailResetPhase === "setup") && (
+                                                <>
+                                                    {!mfaEmailOtpSent ? (
+                                                        <>
+                                                            <TextField size="small" fullWidth label="Email mới" value={mfaEmail} onChange={(e) => setMfaEmail(e.target.value)} />
+                                                            <Button variant="contained" size="small" disabled={mfaEmailLoading || !mfaEmail} onClick={handleMfaEmailSendOtp} sx={{ textTransform: "none" }}>
+                                                                {mfaEmailLoading ? <CircularProgress size={18} /> : "Gửi mã OTP"}
+                                                            </Button>
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            <TextField size="small" fullWidth label="Nhập mã OTP" value={mfaEmailOtp} onChange={(e) => setMfaEmailOtp(e.target.value)} />
+                                                            <Button variant="contained" size="small" disabled={mfaEmailLoading || !mfaEmailOtp} onClick={handleMfaEmailVerify} sx={{ textTransform: "none" }}>
+                                                                {mfaEmailLoading ? <CircularProgress size={18} /> : "Xác nhận"}
+                                                            </Button>
+                                                        </>
+                                                    )}
                                                 </>
                                             )}
                                         </Box>
@@ -392,29 +592,62 @@ export default function SettingsPage() {
                                                 <Typography fontSize={13} color="text.secondary">Microsoft / Google Authenticator</Typography>
                                             </Box>
                                         </Box>
-                                        {mfaStatus?.mfaTotpEnabled ? (
-                                            <Chip label="Đã bật" color="success" size="small" icon={<CheckCircleIcon />} />
-                                        ) : (
-                                            <ExpandMoreIcon sx={{ transform: mfaExpandedMethod === "totp" ? "rotate(180deg)" : "none", transition: "0.2s" }} />
-                                        )}
+                                        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                                            {mfaStatus?.mfaTotpEnabled && (
+                                                <>
+                                                    <Chip label="Đã bật" color="success" size="small" icon={<CheckCircleIcon />} />
+                                                    <Button variant="outlined" size="small" onClick={(e) => { e.stopPropagation(); setMfaExpandedMethod(mfaExpandedMethod === "totp" ? null : "totp"); setMfaTotpResetPhase("idle"); setMfaTotpGenerated(false); }} sx={{ textTransform: "none", ml: 1, fontSize: 12 }}>
+                                                        Thay đổi
+                                                    </Button>
+                                                </>
+                                            )}
+                                            {!mfaStatus?.mfaTotpEnabled && (
+                                                <ExpandMoreIcon sx={{ transform: mfaExpandedMethod === "totp" ? "rotate(180deg)" : "none", transition: "0.2s" }} />
+                                            )}
+                                        </Box>
                                     </Box>
-                                    <Collapse in={mfaExpandedMethod === "totp" && !mfaStatus?.mfaTotpEnabled}>
+                                    <Collapse in={mfaExpandedMethod === "totp"}>
                                         <Box sx={{ p: 2, pt: 0, display: "flex", flexDirection: "column", gap: 1.5 }}>
                                             <Divider />
-                                            {!mfaTotpGenerated ? (
-                                                <Button variant="contained" size="small" disabled={mfaTotpLoading} onClick={handleMfaTotpGenerate} sx={{ textTransform: "none" }}>
-                                                    {mfaTotpLoading ? <CircularProgress size={18} /> : "Tạo mã bí mật"}
-                                                </Button>
-                                            ) : (
+                                            {/* Reset flow: verify current TOTP first */}
+                                            {mfaStatus?.mfaTotpEnabled && mfaTotpResetPhase === "idle" && (
                                                 <>
-                                                    <Box sx={{ bgcolor: "grey.100", borderRadius: 1, p: 1.5 }}>
-                                                        <Typography fontSize={12} color="text.secondary" mb={0.5}>Mã bí mật (nhập vào ứng dụng Authenticator):</Typography>
-                                                        <Typography fontSize={14} fontFamily="monospace" fontWeight={600} sx={{ wordBreak: "break-all" }}>{mfaTotpSecret}</Typography>
-                                                    </Box>
-                                                    <TextField size="small" fullWidth label="Nhập mã 6 số từ Authenticator" value={mfaTotpToken} onChange={(e) => setMfaTotpToken(e.target.value)} />
-                                                    <Button variant="contained" size="small" disabled={mfaTotpLoading || !mfaTotpToken} onClick={handleMfaTotpVerify} sx={{ textTransform: "none" }}>
-                                                        {mfaTotpLoading ? <CircularProgress size={18} /> : "Xác nhận"}
+                                                    <Typography fontSize={13} color="text.secondary">Nhập mã 6 số từ Authenticator hiện tại để thay đổi.</Typography>
+                                                    <TextField size="small" fullWidth label="Mã 6 số hiện tại" value={mfaTotpResetToken} onChange={(e) => setMfaTotpResetToken(e.target.value)} />
+                                                    <Button variant="contained" size="small" disabled={mfaTotpLoading || !mfaTotpResetToken} onClick={handleMfaTotpResetVerify} sx={{ textTransform: "none" }}>
+                                                        {mfaTotpLoading ? <CircularProgress size={18} /> : "Xác nhận & tạo mã mới"}
                                                     </Button>
+                                                </>
+                                            )}
+                                            {/* Normal setup flow (new or after reset) */}
+                                            {(!mfaStatus?.mfaTotpEnabled || mfaTotpResetPhase === "setup") && (
+                                                <>
+                                                    {!mfaTotpGenerated ? (
+                                                        <Button variant="contained" size="small" disabled={mfaTotpLoading} onClick={handleMfaTotpGenerate} sx={{ textTransform: "none" }}>
+                                                            {mfaTotpLoading ? <CircularProgress size={18} /> : "Tạo mã bí mật"}
+                                                        </Button>
+                                                    ) : (
+                                                        <>
+                                                            {mfaTotpOtpauthUrl && (
+                                                                <Box sx={{ display: "flex", justifyContent: "center", py: 1 }}>
+                                                                    <Box sx={{ bgcolor: "white", p: 2, borderRadius: 2, border: "1px solid #e5e7eb" }}>
+                                                                        <QRCodeSVG value={mfaTotpOtpauthUrl} size={180} />
+                                                                    </Box>
+                                                                </Box>
+                                                            )}
+                                                            <Typography fontSize={12} color="text.secondary" textAlign="center">
+                                                                Quét mã QR hoặc nhập mã bí mật bên dưới vào ứng dụng Authenticator
+                                                            </Typography>
+                                                            <Box sx={{ bgcolor: "grey.100", borderRadius: 1, p: 1.5 }}>
+                                                                <Typography fontSize={12} color="text.secondary" mb={0.5}>Secret Key:</Typography>
+                                                                <Typography fontSize={14} fontFamily="monospace" fontWeight={600} sx={{ wordBreak: "break-all" }}>{mfaTotpSecret}</Typography>
+                                                            </Box>
+                                                            <TextField size="small" fullWidth label="Nhập mã 6 số từ Authenticator" value={mfaTotpToken} onChange={(e) => setMfaTotpToken(e.target.value)} />
+                                                            <Button variant="contained" size="small" disabled={mfaTotpLoading || !mfaTotpToken} onClick={handleMfaTotpVerify} sx={{ textTransform: "none" }}>
+                                                                {mfaTotpLoading ? <CircularProgress size={18} /> : "Xác nhận"}
+                                                            </Button>
+                                                        </>
+                                                    )}
                                                 </>
                                             )}
                                         </Box>
@@ -436,20 +669,30 @@ export default function SettingsPage() {
                                                 <Typography fontSize={13} color="text.secondary">Tải file .pem để đăng nhập</Typography>
                                             </Box>
                                         </Box>
-                                        {mfaStatus?.mfaRsaEnabled ? (
-                                            <Chip label="Đã bật" color="success" size="small" icon={<CheckCircleIcon />} />
-                                        ) : (
-                                            <ExpandMoreIcon sx={{ transform: mfaExpandedMethod === "rsa" ? "rotate(180deg)" : "none", transition: "0.2s" }} />
-                                        )}
+                                        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                                            {mfaStatus?.mfaRsaEnabled && (
+                                                <>
+                                                    <Chip label="Đã bật" color="success" size="small" icon={<CheckCircleIcon />} />
+                                                    <Button variant="outlined" size="small" onClick={(e) => { e.stopPropagation(); setMfaExpandedMethod(mfaExpandedMethod === "rsa" ? null : "rsa"); }} sx={{ textTransform: "none", ml: 1, fontSize: 12 }}>
+                                                        Tạo lại
+                                                    </Button>
+                                                </>
+                                            )}
+                                            {!mfaStatus?.mfaRsaEnabled && (
+                                                <ExpandMoreIcon sx={{ transform: mfaExpandedMethod === "rsa" ? "rotate(180deg)" : "none", transition: "0.2s" }} />
+                                            )}
+                                        </Box>
                                     </Box>
-                                    <Collapse in={mfaExpandedMethod === "rsa" && !mfaStatus?.mfaRsaEnabled}>
+                                    <Collapse in={mfaExpandedMethod === "rsa"}>
                                         <Box sx={{ p: 2, pt: 0, display: "flex", flexDirection: "column", gap: 1.5 }}>
                                             <Divider />
                                             <Typography fontSize={13} color="text.secondary">
-                                                Hệ thống sẽ tạo cặp khóa RSA 2048-bit. File .pem sẽ tự động tải về — hãy giữ an toàn.
+                                                {mfaStatus?.mfaRsaEnabled
+                                                    ? "Tạo cặp khóa RSA mới. Khóa cũ sẽ bị thay thế — file .pem mới sẽ được tải về."
+                                                    : "Hệ thống sẽ tạo cặp khóa RSA 2048-bit. File .pem sẽ tự động tải về — hãy giữ an toàn."}
                                             </Typography>
                                             <Button variant="contained" size="small" disabled={mfaRsaLoading} onClick={handleMfaRsaGenerate} sx={{ textTransform: "none" }}>
-                                                {mfaRsaLoading ? <CircularProgress size={18} /> : "Tạo & tải khóa RSA"}
+                                                {mfaRsaLoading ? <CircularProgress size={18} /> : mfaStatus?.mfaRsaEnabled ? "Tạo & tải khóa RSA mới" : "Tạo & tải khóa RSA"}
                                             </Button>
                                         </Box>
                                     </Collapse>
