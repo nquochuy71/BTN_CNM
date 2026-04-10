@@ -526,7 +526,7 @@ export default function ChatDetailScreen() {
             if (tempIndex >= 0) {
               const updated = [...prev];
               updated[tempIndex] = msg;
-              setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 50);
+              // No scroll needed — handleSendMessage already scrolled to bottom
               return updated;
             }
           }
@@ -784,18 +784,18 @@ export default function ChatDetailScreen() {
   }, [conversationId]);
 
   useEffect(() => {
-    if (!conversationId) return;
+    if (!conversationId || !conversation) return;
     fetchPinnedMessage(false);
-  }, [conversationId, fetchPinnedMessage]);
+  }, [conversationId, conversation, fetchPinnedMessage]);
 
   useFocusEffect(
     useCallback(() => {
-      if (conversationId) {
+      if (conversationId && conversation) {
         fetchPinnedMessage(true);
       }
 
       return () => undefined;
-    }, [conversationId, fetchPinnedMessage])
+    }, [conversationId, conversation, fetchPinnedMessage])
   );
 
   // Listen for message reactions
@@ -858,6 +858,9 @@ export default function ChatDetailScreen() {
     });
     setShowReactionPicker(false);
     setReactionTargetMessageId(null);
+    // Close the message action modal if open (when reacting from quick reaction row)
+    setMessageActionVisible(false);
+    setSelectedMessage(null);
   };
 
   const openReactionPicker = (messageId: string) => {
@@ -1134,12 +1137,8 @@ export default function ChatDetailScreen() {
         if (!res.success) {
           setMessages(prev => prev.filter(m => m._id !== tempId));
           appAlert('Gửi thất bại', 'Không thể gửi tin nhắn.');
-          return;
         }
-        // Update temp ID with real ID from server
-        if (res.data?._id) {
-          setMessages(prev => prev.map(m => m._id === tempId ? { ...res.data, sender: m.sender } : m));
-        }
+        // Real message arrives via message:new socket event which replaces the temp message
       });
     }
   };
@@ -1614,7 +1613,7 @@ export default function ChatDetailScreen() {
             onPress={jumpToPinnedMessage}
             disabled={!pinnedMessage}
           >
-            <Ionicons name="attach" size={16} color="#0084ff" />
+            <Ionicons name="pin" size={16} color="#0084ff" />
             <View style={styles.pinnedTextWrap}>
               <Text style={[styles.pinnedTitle, { color: isDark ? '#e5e7eb' : '#1f2937' }]}>Tin nhắn đã ghim</Text>
               <Text
@@ -1655,6 +1654,10 @@ export default function ChatDetailScreen() {
           keyExtractor={(item) => item._id}
           contentContainerStyle={styles.messagesList}
           maintainVisibleContentPosition={{ minIndexForVisible: 1 }}
+          windowSize={11}
+          maxToRenderPerBatch={10}
+          initialNumToRender={20}
+          removeClippedSubviews={Platform.OS === 'android'}
           ListHeaderComponent={
             isLoadingOlder ? (
               <View style={styles.loadOlderWrap}>

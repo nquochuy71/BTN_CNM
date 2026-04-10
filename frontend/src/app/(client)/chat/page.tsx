@@ -1,5 +1,5 @@
 "use client";
-import React, { useState, useEffect, useMemo } from "react";
+import React, { Suspense, useState, useEffect, useMemo } from "react";
 import { Box } from "@mui/material";
 import { toast } from "sonner";
 import { useAuthStore } from "@/stores/useAuthStore";
@@ -22,6 +22,14 @@ import LeftNavigationSidebar, { SidebarMode } from "@/components/chats/LeftNavig
 import ContactsSidebar from "@/components/chats/ContactsSidebar";
 
 export default function ChatPage() {
+    return (
+        <Suspense fallback={<Box sx={{ display: 'flex', height: '100vh', width: '100vw', alignItems: 'center', justifyContent: 'center' }}>Đang tải...</Box>}>
+            <ChatPageContent />
+        </Suspense>
+    );
+}
+
+function ChatPageContent() {
     const user = useAuthStore((state) => state.user);
     const router = useRouter();
     const searchParams = useSearchParams();

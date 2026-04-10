@@ -283,25 +283,17 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
         }
     };
 
-    const handleMessage = async () => {
+    const handleMessage = () => {
         if (!profile?._id) return;
-        try {
-            const conversation = await conversationService.findOrCreateDirectConversation(profile._id);
-            if (conversation?._id) {
-                router.push(`/chat?conversationId=${conversation._id}`);
-            } else {
-                setMessageModalOpen(true);
-            }
-        } catch {
-            // No existing conversation, show modal to send first message
-            setMessageModalOpen(true);
-        }
+        // Always open the chat modal (like Facebook) - only create conversation on first message send
+        setMessageModalOpen(true);
     };
 
     const handleSendFirstMessage = async () => {
         if (!messageText.trim() || !profile?._id) return;
         setSendingMessage(true);
         try {
+            // Only create conversation when actually sending the first message
             const conversation = await conversationService.findOrCreateDirectConversation(profile._id);
             if (conversation?._id) {
                 if (socketChat) {
