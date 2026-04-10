@@ -72,6 +72,57 @@ export class AuthController {
     return this.authService.setupRsaGenerate(user._id.toString());
   }
 
+  // ==================== MFA LOGIN CHALLENGE ====================
+
+  @Public()
+  @Post('/mfa/challenge/email/send')
+  async mfaChallengeEmailSend(
+    @Body() body: { tempToken: string },
+    @Res({ passthrough: true }) response: Response
+  ) {
+    return this.authService.mfaChallengeEmail(body.tempToken, response);
+  }
+
+  @Public()
+  @Post('/mfa/challenge/email/verify')
+  async mfaChallengeEmailVerify(
+    @Body() body: { tempToken: string; otp: string },
+    @Res({ passthrough: true }) response: Response
+  ) {
+    return this.authService.mfaChallengeEmailVerify(body.tempToken, body.otp, response);
+  }
+
+  @Public()
+  @Post('/mfa/challenge/totp')
+  async mfaChallengeTotp(
+    @Body() body: { tempToken: string; token: string },
+    @Res({ passthrough: true }) response: Response
+  ) {
+    return this.authService.mfaChallengeTotp(body.tempToken, body.token, response);
+  }
+
+  @Public()
+  @Post('/mfa/challenge/rsa')
+  async mfaChallengeRsa(
+    @Body() body: { tempToken: string; signature: string; challenge: string },
+    @Res({ passthrough: true }) response: Response
+  ) {
+    return this.authService.mfaChallengeRsa(
+      body.tempToken,
+      body.signature,
+      body.challenge,
+      response
+    );
+  }
+
+  @Public()
+  @Post('/mfa/support')
+  async mfaSupportRequest(
+    @Body() body: { tempToken: string; reason: string; contactEmail: string; contactPhone?: string }
+  ) {
+    return this.authService.mfaSupportRequest(body.tempToken, body);
+  }
+
   @Public()
   @Post('/verify-email/send-otp')
   async sendVerifyEmailOtp(@Body() body: { email: string }) {

@@ -10,6 +10,7 @@ export default function AuthLayout() {
             <Stack.Screen name="verify-otp" options={{ presentation: 'modal' }} />
             <Stack.Screen name="qr-login" options={{ presentation: 'modal' }} />
             <Stack.Screen name="verify-setup" />
+            <Stack.Screen name="mfa-verify" />
         </Stack>
     );
 }

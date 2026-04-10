@@ -74,6 +74,38 @@ export class AuthService {
 
     const sessionId = account._id.toString();
 
+    // Check if user has any MFA method enabled
+    const mfaStatus = await this.accountService.getMfaStatus(sessionId);
+    const enabledMethods: string[] = [];
+    if (mfaStatus?.mfaEmailVerified) enabledMethods.push('email');
+    if (mfaStatus?.mfaTotpEnabled) enabledMethods.push('totp');
+    if (mfaStatus?.mfaRsaEnabled) enabledMethods.push('rsa');
+
+    if (enabledMethods.length > 0) {
+      // Return MFA challenge instead of full login
+      const tempToken = this.jwtService.sign(
+        { _id: sessionId, purpose: 'mfa-challenge' },
+        {
+          secret: this.configService.get<string>('JWT_ACCESS_TOKEN_SECRET'),
+          expiresIn: 300, // 5 minutes
+        }
+      );
+      await this.redisService.setOtp(`mfa-challenge:${sessionId}`, tempToken, 300);
+
+      return {
+        requireMfa: true,
+        mfaMethods: enabledMethods,
+        tempToken,
+        userId: sessionId,
+      };
+    }
+
+    return this.issueTokens(account, response);
+  }
+
+  async issueTokens(account: Account, response: Response) {
+    const sessionId = account._id.toString();
+
     const payload = {
       fullname: account.firstName + ' ' + account.lastName,
       gender: account.gender,
@@ -94,10 +126,9 @@ export class AuthService {
 
     const refresh_token = this.jwtService.sign(payload, {
       secret: this.configService.get<string>('JWT_REFRESH_TOKEN_SECRET'),
-      expiresIn: Math.floor(ms(refreshExpire) / 1000), // ms → seconds
+      expiresIn: Math.floor(ms(refreshExpire) / 1000),
     });
 
-    // Lưu refresh token vào Redis với key = "session:{userId}"
     const refreshTTL = Math.floor(ms(refreshExpire) / 1000);
     await this.redisService.setSession(sessionId, refresh_token, refreshTTL);
 
@@ -554,6 +585,119 @@ export class AuthService {
     return {
       success: true,
       message: 'Đổi mật khẩu thành công. Vui lòng đăng nhập lại.',
+    };
+  }
+
+  // ==================== MFA LOGIN CHALLENGE ====================
+
+  private async verifyMfaTempToken(tempToken: string): Promise<string> {
+    try {
+      const decoded = this.jwtService.verify(tempToken, {
+        secret: this.configService.get<string>('JWT_ACCESS_TOKEN_SECRET'),
+      });
+      if (decoded.purpose !== 'mfa-challenge') {
+        throw new BadRequestException('Token không hợp lệ');
+      }
+      const cached = await this.redisService.getOtp(`mfa-challenge:${decoded._id}`);
+      if (!cached || cached !== tempToken) {
+        throw new BadRequestException('Phiên xác thực đã hết hạn');
+      }
+      return decoded._id;
+    } catch (e) {
+      if (e instanceof BadRequestException) throw e;
+      throw new BadRequestException('Phiên xác thực đã hết hạn. Vui lòng đăng nhập lại.');
+    }
+  }
+
+  async mfaChallengeEmail(tempToken: string, response: Response) {
+    const userId = await this.verifyMfaTempToken(tempToken);
+    const account = await this.accountService.getMfaStatus(userId);
+    if (!account?.mfaEmailVerified || !account?.email) {
+      throw new BadRequestException('Phương thức xác thực email chưa được thiết lập');
+    }
+    const otp = this.generateOtp();
+    await this.redisService.setOtp(`mfa-login-email:${userId}`, otp, EMAIL_OTP_TTL_SECONDS);
+    const fullAccount = (await this.accountService.findOne(userId)) as any;
+    await this.mailService.sendOtpEmail({
+      toEmail: account.email,
+      toName: `${fullAccount?.firstName || ''} ${fullAccount?.lastName || ''}`.trim(),
+      otp,
+      purpose: 'mfa-email-setup',
+    });
+    const [localPart, domain] = account.email.split('@');
+    const maskedEmail = localPart.length > 2 ? localPart[0] + '***@' + domain : account.email;
+    return { success: true, message: 'Đã gửi mã OTP xác thực', maskedEmail };
+  }
+
+  async mfaChallengeEmailVerify(tempToken: string, otp: string, response: Response) {
+    const userId = await this.verifyMfaTempToken(tempToken);
+    const cached = await this.redisService.getOtp(`mfa-login-email:${userId}`);
+    if (!cached || cached !== otp.trim()) {
+      throw new BadRequestException('OTP không hợp lệ hoặc đã hết hạn');
+    }
+    await this.redisService.deleteOtp(`mfa-login-email:${userId}`);
+    await this.redisService.deleteOtp(`mfa-challenge:${userId}`);
+    const account = (await this.accountService.findOne(userId)) as unknown as Account;
+    return this.issueTokens(account, response);
+  }
+
+  async mfaChallengeTotp(tempToken: string, token: string, response: Response) {
+    const userId = await this.verifyMfaTempToken(tempToken);
+    const dbAccount = await (this.accountService as any).accountModel?.findById(userId);
+    if (!dbAccount?.totpSecret || !dbAccount?.mfaTotpEnabled) {
+      throw new BadRequestException('Phương thức TOTP chưa được thiết lập');
+    }
+    const result = verifySync({ token: token.trim(), secret: dbAccount.totpSecret });
+    if (!result.valid) throw new BadRequestException('Mã xác thực không hợp lệ');
+    await this.redisService.deleteOtp(`mfa-challenge:${userId}`);
+    const account = (await this.accountService.findOne(userId)) as unknown as Account;
+    return this.issueTokens(account, response);
+  }
+
+  async mfaChallengeRsa(
+    tempToken: string,
+    signature: string,
+    challenge: string,
+    response: Response
+  ) {
+    const userId = await this.verifyMfaTempToken(tempToken);
+    const dbAccount = await (this.accountService as any).accountModel?.findById(userId);
+    if (!dbAccount?.rsaPublicKey || !dbAccount?.mfaRsaEnabled) {
+      throw new BadRequestException('Phương thức RSA chưa được thiết lập');
+    }
+    try {
+      const publicKey = forge.pki.publicKeyFromPem(dbAccount.rsaPublicKey);
+      const md = forge.md.sha256.create();
+      md.update(challenge, 'utf8');
+      const signatureBytes = forge.util.decode64(signature);
+      const isValid = publicKey.verify(md.digest().bytes(), signatureBytes);
+      if (!isValid) throw new Error('Invalid');
+    } catch {
+      throw new BadRequestException('Chữ ký RSA không hợp lệ');
+    }
+    await this.redisService.deleteOtp(`mfa-challenge:${userId}`);
+    const account = (await this.accountService.findOne(userId)) as unknown as Account;
+    return this.issueTokens(account, response);
+  }
+
+  async mfaSupportRequest(
+    tempToken: string,
+    body: { reason: string; contactEmail: string; contactPhone?: string }
+  ) {
+    let userId: string;
+    try {
+      userId = await this.verifyMfaTempToken(tempToken);
+    } catch {
+      throw new BadRequestException('Phiên không hợp lệ. Vui lòng đăng nhập lại.');
+    }
+    const account = (await this.accountService.findOne(userId)) as any;
+    this.logger.warn(
+      `🆘 [MFA_SUPPORT] userId=${userId} phone=${account?.phone} reason="${body.reason}" contact=${body.contactEmail}`
+    );
+    // In production: save to DB collection, send notification email to admin, etc.
+    return {
+      success: true,
+      message: 'Yêu cầu hỗ trợ đã được gửi. Chúng tôi sẽ liên hệ bạn trong vòng 24h.',
     };
   }
 

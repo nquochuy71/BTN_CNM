@@ -1,6 +1,10 @@
 import { BaseService } from "./baseService";
 import axiosClient from "../api/axiosClient";
-import { LoginResponse, SignUpRequest } from "../types/auth";
+import {
+  LoginResponse,
+  MfaChallengeResponse,
+  SignUpRequest,
+} from "../types/auth";
 
 class AuthService extends BaseService<any> {
   constructor() {
@@ -14,6 +18,11 @@ class AuthService extends BaseService<any> {
         password,
       });
       const data = response?.data || response;
+
+      // MFA challenge required - return early with MFA data
+      if (data.requireMfa) {
+        return data;
+      }
 
       if (!data.access_token || !data.sessionId) {
         console.log("Invalid login response:", data);
@@ -184,9 +193,7 @@ class AuthService extends BaseService<any> {
     return response?.data || response;
   }
 
-  async changePasswordVerifyOld(
-    oldPassword: string,
-  ): Promise<{
+  async changePasswordVerifyOld(oldPassword: string): Promise<{
     success: boolean;
     message: string;
     maskedEmail?: string;
@@ -329,6 +336,65 @@ class AuthService extends BaseService<any> {
     const response = await axiosClient.post(
       `${this.endpoint}/mfa/rsa/generate`,
     );
+    return response?.data || response;
+  }
+
+  // ==================== MFA LOGIN CHALLENGE ====================
+
+  async mfaChallengeEmailSend(
+    tempToken: string,
+  ): Promise<{ success: boolean; message: string }> {
+    const response = await axiosClient.post(
+      `${this.endpoint}/mfa/challenge/email/send`,
+      { tempToken },
+    );
+    return response?.data || response;
+  }
+
+  async mfaChallengeEmailVerify(
+    tempToken: string,
+    otp: string,
+  ): Promise<MfaChallengeResponse> {
+    const response = await axiosClient.post(
+      `${this.endpoint}/mfa/challenge/email/verify`,
+      { tempToken, otp },
+    );
+    return response?.data || response;
+  }
+
+  async mfaChallengeTotp(
+    tempToken: string,
+    token: string,
+  ): Promise<MfaChallengeResponse> {
+    const response = await axiosClient.post(
+      `${this.endpoint}/mfa/challenge/totp`,
+      { tempToken, token },
+    );
+    return response?.data || response;
+  }
+
+  async mfaChallengeRsa(
+    tempToken: string,
+    signature: string,
+    challenge: string,
+  ): Promise<MfaChallengeResponse> {
+    const response = await axiosClient.post(
+      `${this.endpoint}/mfa/challenge/rsa`,
+      { tempToken, signature, challenge },
+    );
+    return response?.data || response;
+  }
+
+  async mfaSupportRequest(
+    tempToken: string,
+    reason: string,
+    contactEmail: string,
+  ): Promise<{ success: boolean; message: string }> {
+    const response = await axiosClient.post(`${this.endpoint}/mfa/support`, {
+      tempToken,
+      reason,
+      contactEmail,
+    });
     return response?.data || response;
   }
 }

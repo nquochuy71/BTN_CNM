@@ -36,12 +36,28 @@ export interface SignUpRequest {
 
 /**
  * Response trả về từ authService.login() (đã unwrap)
+ * Nếu MFA được bật, sẽ trả requireMfa thay vì access_token
  */
 export interface LoginResponse {
   access_token: string;
   sessionId: string;
   payload: User;
   user: User; // backward compat
+  // MFA challenge fields (khi requireMfa = true)
+  requireMfa?: boolean;
+  mfaMethods?: string[];
+  tempToken?: string;
+  userId?: string;
+}
+
+/**
+ * Response khi xác thực MFA challenge thành công
+ */
+export interface MfaChallengeResponse {
+  access_token: string;
+  sessionId: string;
+  payload: User;
+  user?: User;
 }
 
 /**

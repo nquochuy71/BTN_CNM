@@ -188,6 +188,57 @@ class AuthService {
     const response = await axios.post("/auth/mfa/rsa/generate");
     return response.data;
   }
+
+  // ==================== MFA LOGIN CHALLENGE ====================
+
+  async mfaChallengeEmailSend(tempToken: string) {
+    const response = await axios.post("/auth/mfa/challenge/email/send", {
+      tempToken,
+    });
+    return response.data;
+  }
+
+  async mfaChallengeEmailVerify(tempToken: string, otp: string) {
+    const response = await axios.post("/auth/mfa/challenge/email/verify", {
+      tempToken,
+      otp,
+    });
+    return response.data;
+  }
+
+  async mfaChallengeTotp(tempToken: string, token: string) {
+    const response = await axios.post("/auth/mfa/challenge/totp", {
+      tempToken,
+      token,
+    });
+    return response.data;
+  }
+
+  async mfaChallengeRsa(
+    tempToken: string,
+    signature: string,
+    challenge: string,
+  ) {
+    const response = await axios.post("/auth/mfa/challenge/rsa", {
+      tempToken,
+      signature,
+      challenge,
+    });
+    return response.data;
+  }
+
+  async mfaSupportRequest(
+    tempToken: string,
+    reason: string,
+    contactEmail: string,
+  ) {
+    const response = await axios.post("/auth/mfa/support", {
+      tempToken,
+      reason,
+      contactEmail,
+    });
+    return response.data;
+  }
 }
 
 export const authService = new AuthService();

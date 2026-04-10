@@ -32,6 +32,7 @@ export const CLIENT_PATH = {
   CHANGE_PASSWORD: "/auth/change-password",
   VERIFY_EMAIL: "/auth/verify-email",
   VERIFY_SETUP: "/auth/verify-setup",
+  MFA_VERIFY: "/auth/mfa-verify",
   RESET_PASSWORD: "/auth/reset-password",
 
   // Main

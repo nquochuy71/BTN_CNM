@@ -58,6 +58,14 @@ export default function LoginPage() {
   }, []);
 
   const handleLoginSuccess = useCallback(async (data: LoginResponseData) => {
+    // Check MFA challenge first
+    if ((data as any).requireMfa) {
+      const mfaData = data as any;
+      const methods = (mfaData.mfaMethods || []).join(",");
+      router.push(`${CLIENT_PATH.MFA_VERIFY}?token=${encodeURIComponent(mfaData.tempToken)}&methods=${methods}`);
+      return;
+    }
+
     await fetch("/api/auth/session", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -81,12 +89,6 @@ export default function LoginPage() {
     setAccessToken(data.access_token);
     setSessionId(data.sessionId);
     setUser(userData);
-
-    if (!data.payload?.emailVerified) {
-      toast.info("Vui lòng xác thực email để tiếp tục sử dụng.");
-      router.push(CLIENT_PATH.VERIFY_EMAIL);
-      return;
-    }
 
     toast.success(`Xin chào ${data.payload?.fullname}! Đăng nhập thành công!`);
     router.push(CLIENT_PATH.HOME);
@@ -156,7 +158,7 @@ export default function LoginPage() {
     <Box sx={{ width: "100%", flex: 1, display: "flex", flexDirection: "column" }}>
       {/* Container to restrict max width and center horizontally properly inside flex container */}
       <Box sx={{ width: "100%", maxWidth: 450, mx: "auto", flex: 1, display: "flex", flexDirection: "column" }}>
-        
+
         {/* Header Tab Layout */}
         <Box sx={{ px: 4, pt: 5, pb: 2, textAlign: "center" }}>
           <Typography sx={{ fontSize: 24, fontWeight: 700, mb: 1, color: "#111827" }}>
@@ -266,7 +268,7 @@ export default function LoginPage() {
                   }}
                   sx={inputSx}
                 />
-                
+
                 <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
                   <Link href={CLIENT_PATH.FORGOT_PASSWORD} style={{ textDecoration: "none" }}>
                     <Typography sx={{ fontSize: 14, color: "#0068ff", fontWeight: 500 }}>
@@ -292,7 +294,7 @@ export default function LoginPage() {
             </form>
           )}
         </Box>
-        
+
         {/* Footer Area - Always at the bottom of the form container */}
         <Box sx={{ mt: "auto", py: 3, borderTop: "1px solid #f3f4f6", textAlign: "center", bgcolor: "#f9fafb" }}>
           <Typography sx={{ fontSize: 14, color: "#6b7280" }}>

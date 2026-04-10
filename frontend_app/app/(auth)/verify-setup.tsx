@@ -11,7 +11,6 @@ import {
     Platform,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import authService from '../../src/services/authService';
 import * as FileSystem from 'expo-file-system';
@@ -28,28 +27,47 @@ interface MfaStatus {
     canSkip: boolean;
 }
 
+type ExpandedMethod = 'email' | 'totp' | 'rsa' | null;
+
 export default function VerifySetupScreen() {
     const router = useRouter();
     const [loading, setLoading] = useState(true);
     const [status, setStatus] = useState<MfaStatus | null>(null);
+    const [expanded, setExpanded] = useState<ExpandedMethod>(null);
 
     // Email state
-    const [emailExpanded, setEmailExpanded] = useState(false);
     const [email, setEmail] = useState('');
     const [emailOtp, setEmailOtp] = useState('');
     const [emailOtpSent, setEmailOtpSent] = useState(false);
     const [emailLoading, setEmailLoading] = useState(false);
 
     // TOTP state
-    const [totpExpanded, setTotpExpanded] = useState(false);
     const [totpSecret, setTotpSecret] = useState('');
     const [totpToken, setTotpToken] = useState('');
     const [totpGenerated, setTotpGenerated] = useState(false);
     const [totpLoading, setTotpLoading] = useState(false);
 
     // RSA state
-    const [rsaExpanded, setRsaExpanded] = useState(false);
     const [rsaLoading, setRsaLoading] = useState(false);
+
+    // Sequential enforcement: check if any method is in-progress
+    const hasInProgress = emailOtpSent || totpGenerated;
+
+    const canExpand = (method: ExpandedMethod) => {
+        if (!method) return true;
+        if (expanded === method) return true; // toggling off
+        if (hasInProgress && expanded !== method) return false;
+        return true;
+    };
+
+    const handleToggle = (method: ExpandedMethod) => {
+        if (expanded === method) { setExpanded(null); return; }
+        if (!canExpand(method)) {
+            Alert.alert('Thông báo', 'Vui lòng hoàn tất phương thức đang thiết lập trước khi chuyển sang phương thức khác.');
+            return;
+        }
+        setExpanded(method);
+    };
 
     const fetchStatus = useCallback(async () => {
         try {
@@ -62,9 +80,7 @@ export default function VerifySetupScreen() {
         }
     }, []);
 
-    useEffect(() => {
-        fetchStatus();
-    }, [fetchStatus]);
+    useEffect(() => { fetchStatus(); }, [fetchStatus]);
 
     const handleSkip = async () => {
         try {
@@ -76,26 +92,20 @@ export default function VerifySetupScreen() {
         }
     };
 
-    const handleContinue = () => {
-        router.replace('/(tabs)' as any);
-    };
+    const handleContinue = () => { router.replace('/(tabs)' as any); };
 
     // ─── Email ───
     const handleEmailSendOtp = async () => {
         if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-            Alert.alert('Lỗi', 'Email không hợp lệ');
-            return;
+            Alert.alert('Lỗi', 'Email không hợp lệ'); return;
         }
         setEmailLoading(true);
         try {
             await authService.mfaEmailSendOtp(email);
             setEmailOtpSent(true);
             Alert.alert('Thành công', 'Đã gửi mã OTP đến email');
-        } catch {
-            Alert.alert('Lỗi', 'Gửi OTP thất bại');
-        } finally {
-            setEmailLoading(false);
-        }
+        } catch { Alert.alert('Lỗi', 'Gửi OTP thất bại'); }
+        finally { setEmailLoading(false); }
     };
 
     const handleEmailVerify = async () => {
@@ -104,12 +114,10 @@ export default function VerifySetupScreen() {
             await authService.mfaEmailVerify(emailOtp);
             Alert.alert('Thành công', 'Xác thực email thành công!');
             await fetchStatus();
-            setEmailExpanded(false);
-        } catch {
-            Alert.alert('Lỗi', 'OTP không hợp lệ');
-        } finally {
-            setEmailLoading(false);
-        }
+            setExpanded(null);
+            setEmailOtpSent(false);
+        } catch { Alert.alert('Lỗi', 'OTP không hợp lệ'); }
+        finally { setEmailLoading(false); }
     };
 
     // ─── TOTP ───
@@ -119,11 +127,8 @@ export default function VerifySetupScreen() {
             const data = await authService.mfaTotpGenerate();
             setTotpSecret(data.secret);
             setTotpGenerated(true);
-        } catch {
-            Alert.alert('Lỗi', 'Tạo TOTP thất bại');
-        } finally {
-            setTotpLoading(false);
-        }
+        } catch { Alert.alert('Lỗi', 'Tạo TOTP thất bại'); }
+        finally { setTotpLoading(false); }
     };
 
     const handleTotpVerify = async () => {
@@ -132,12 +137,10 @@ export default function VerifySetupScreen() {
             await authService.mfaTotpVerify(totpToken);
             Alert.alert('Thành công', 'Xác thực TOTP thành công!');
             await fetchStatus();
-            setTotpExpanded(false);
-        } catch {
-            Alert.alert('Lỗi', 'Mã xác thực không hợp lệ');
-        } finally {
-            setTotpLoading(false);
-        }
+            setExpanded(null);
+            setTotpGenerated(false);
+        } catch { Alert.alert('Lỗi', 'Mã xác thực không hợp lệ'); }
+        finally { setTotpLoading(false); }
     };
 
     // ─── RSA ───
@@ -145,7 +148,6 @@ export default function VerifySetupScreen() {
         setRsaLoading(true);
         try {
             const data = await authService.mfaRsaGenerate();
-            // Save and share the PEM file
             const fileUri = FileSystem.documentDirectory + 'socialchat_private_key.pem';
             await FileSystem.writeAsStringAsync(fileUri, data.privateKeyPem);
             if (await Sharing.isAvailableAsync()) {
@@ -154,211 +156,168 @@ export default function VerifySetupScreen() {
                 Alert.alert('Thành công', 'File đã được lưu tại: ' + fileUri);
             }
             await fetchStatus();
-            setRsaExpanded(false);
-        } catch {
-            Alert.alert('Lỗi', 'Tạo RSA thất bại');
-        } finally {
-            setRsaLoading(false);
-        }
+            setExpanded(null);
+        } catch { Alert.alert('Lỗi', 'Tạo RSA thất bại'); }
+        finally { setRsaLoading(false); }
     };
 
     const completedCount = [status?.mfaEmailVerified, status?.mfaTotpEnabled, status?.mfaRsaEnabled].filter(Boolean).length;
     const allCompleted = completedCount === 3;
 
+    const methods: { key: ExpandedMethod; label: string; desc: string; done: boolean }[] = [
+        { key: 'email', label: 'Xác thực Email', desc: 'Nhận mã OTP qua email', done: !!status?.mfaEmailVerified },
+        { key: 'totp', label: 'Authenticator (TOTP)', desc: 'Microsoft / Google Authenticator', done: !!status?.mfaTotpEnabled },
+        { key: 'rsa', label: 'Khóa bảo mật RSA', desc: 'Tải file .pem để đăng nhập', done: !!status?.mfaRsaEnabled },
+    ];
+
     if (loading) {
         return (
-            <SafeAreaView style={styles.safeArea}>
-                <View style={styles.loadingContainer}>
-                    <ActivityIndicator size="large" color="#0068FF" />
-                </View>
+            <SafeAreaView style={s.safe}>
+                <View style={s.center}><ActivityIndicator size="large" color="#6b7280" /></View>
             </SafeAreaView>
         );
     }
 
     return (
-        <SafeAreaView style={styles.safeArea}>
-            <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-                {/* Header */}
-                <View style={styles.headerSection}>
-                    <View style={styles.shieldIcon}>
-                        <Ionicons name="shield-checkmark" size={28} color="#fff" />
+        <SafeAreaView style={s.safe}>
+            <ScrollView contentContainerStyle={s.scroll} showsVerticalScrollIndicator={false}>
+                {/* ── Header ── */}
+                <View style={s.header}>
+                    <View style={s.shieldCircle}>
+                        <Text style={s.shieldIcon}>🛡</Text>
                     </View>
-                    <Text style={styles.headerTitle}>Thiết lập bảo mật</Text>
-                    <Text style={styles.headerSubtitle}>
-                        Bảo vệ tài khoản với {3 - completedCount} phương thức còn lại
+                    <Text style={s.title}>Thiết lập bảo mật</Text>
+                    <Text style={s.subtitle}>
+                        Bảo vệ tài khoản của bạn — còn {3 - completedCount} phương thức
                     </Text>
-                    <View style={styles.progressBar}>
-                        {[0, 1, 2].map((i) => (
-                            <View key={i} style={[styles.progressDot, i < completedCount && styles.progressDotActive]} />
+                    <View style={s.progressRow}>
+                        {[0, 1, 2].map(i => (
+                            <View key={i} style={[s.progressDot, i < completedCount && s.progressDotDone]} />
                         ))}
                     </View>
                 </View>
 
-                {/* ═══ Method 1: Email ═══ */}
-                <TouchableOpacity
-                    style={[styles.methodCard, status?.mfaEmailVerified && styles.methodCardCompleted, emailExpanded && styles.methodCardActive]}
-                    onPress={() => !status?.mfaEmailVerified && setEmailExpanded(!emailExpanded)}
-                    activeOpacity={status?.mfaEmailVerified ? 1 : 0.7}
-                >
-                    <View style={styles.methodHeader}>
-                        <View style={[styles.methodIcon, { backgroundColor: status?.mfaEmailVerified ? '#dcfce7' : '#eff6ff' }]}>
-                            <Ionicons name="mail" size={20} color={status?.mfaEmailVerified ? '#10b981' : '#0068FF'} />
-                        </View>
-                        <View style={styles.methodInfo}>
-                            <Text style={styles.methodTitle}>Xác thực Email</Text>
-                            <Text style={styles.methodDesc}>Nhận mã OTP qua email</Text>
-                        </View>
-                        {status?.mfaEmailVerified ? (
-                            <View style={styles.completedBadge}>
-                                <Ionicons name="checkmark-circle" size={14} color="#10b981" />
-                                <Text style={styles.completedText}>Xong</Text>
-                            </View>
-                        ) : (
-                            <Ionicons name={emailExpanded ? 'chevron-up' : 'chevron-forward'} size={18} color="#9ca3af" />
-                        )}
-                    </View>
-                </TouchableOpacity>
-                {emailExpanded && !status?.mfaEmailVerified && (
-                    <View style={styles.expandedContent}>
-                        {!emailOtpSent ? (
-                            <>
-                                <TextInput style={styles.expandedInput} placeholder="Nhập email" placeholderTextColor="#999" value={email}
-                                    onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" />
-                                <TouchableOpacity style={styles.actionButton} onPress={handleEmailSendOtp} disabled={emailLoading}>
-                                    {emailLoading ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.actionButtonText}>Gửi mã OTP</Text>}
-                                </TouchableOpacity>
-                            </>
-                        ) : (
-                            <>
-                                <Text style={styles.expandedHint}>Mã OTP đã gửi đến {email}</Text>
-                                <TextInput style={styles.expandedInput} placeholder="Nhập mã OTP 6 số" placeholderTextColor="#999" value={emailOtp}
-                                    onChangeText={setEmailOtp} keyboardType="number-pad" maxLength={6} />
-                                <TouchableOpacity style={styles.actionButton} onPress={handleEmailVerify} disabled={emailLoading || !emailOtp}>
-                                    {emailLoading ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.actionButtonText}>Xác nhận</Text>}
-                                </TouchableOpacity>
-                            </>
-                        )}
-                    </View>
-                )}
+                {/* ── Method Cards ── */}
+                {methods.map((m, idx) => {
+                    const isExpanded = expanded === m.key;
+                    const stepNum = idx + 1;
 
-                {/* ═══ Method 2: TOTP ═══ */}
-                <TouchableOpacity
-                    style={[styles.methodCard, status?.mfaTotpEnabled && styles.methodCardCompleted, totpExpanded && styles.methodCardActive]}
-                    onPress={() => !status?.mfaTotpEnabled && setTotpExpanded(!totpExpanded)}
-                    activeOpacity={status?.mfaTotpEnabled ? 1 : 0.7}
-                >
-                    <View style={styles.methodHeader}>
-                        <View style={[styles.methodIcon, { backgroundColor: status?.mfaTotpEnabled ? '#dcfce7' : '#fef3c7' }]}>
-                            <Ionicons name="phone-portrait" size={20} color={status?.mfaTotpEnabled ? '#10b981' : '#f59e0b'} />
-                        </View>
-                        <View style={styles.methodInfo}>
-                            <Text style={styles.methodTitle}>Authenticator (2FA)</Text>
-                            <Text style={styles.methodDesc}>Microsoft/Google Authenticator</Text>
-                        </View>
-                        {status?.mfaTotpEnabled ? (
-                            <View style={styles.completedBadge}>
-                                <Ionicons name="checkmark-circle" size={14} color="#10b981" />
-                                <Text style={styles.completedText}>Xong</Text>
-                            </View>
-                        ) : (
-                            <Ionicons name={totpExpanded ? 'chevron-up' : 'chevron-forward'} size={18} color="#9ca3af" />
-                        )}
-                    </View>
-                </TouchableOpacity>
-                {totpExpanded && !status?.mfaTotpEnabled && (
-                    <View style={styles.expandedContent}>
-                        {!totpGenerated ? (
-                            <TouchableOpacity style={[styles.actionButton, { backgroundColor: '#f59e0b' }]} onPress={handleTotpGenerate} disabled={totpLoading}>
-                                {totpLoading ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.actionButtonText}>Tạo mã Authenticator</Text>}
-                            </TouchableOpacity>
-                        ) : (
-                            <>
-                                <View style={styles.secretBox}>
-                                    <Text style={styles.secretLabel}>Secret Key:</Text>
-                                    <View style={styles.secretRow}>
-                                        <Text style={styles.secretValue} selectable>{totpSecret}</Text>
-                                        <TouchableOpacity onPress={async () => { await Clipboard.setStringAsync(totpSecret); Alert.alert('Đã sao chép'); }}>
-                                            <Ionicons name="copy" size={18} color="#0068FF" />
-                                        </TouchableOpacity>
+                    return (
+                        <View key={m.key}>
+                            <TouchableOpacity
+                                style={[s.card, m.done && s.cardDone, isExpanded && s.cardActive]}
+                                onPress={() => !m.done && handleToggle(m.key)}
+                                activeOpacity={m.done ? 1 : 0.7}
+                            >
+                                <View style={s.cardRow}>
+                                    {/* Numbered circle (gray) or check */}
+                                    <View style={[s.numCircle, m.done && s.numCircleDone]}>
+                                        {m.done
+                                            ? <Text style={s.checkMark}>✓</Text>
+                                            : <Text style={s.numText}>{stepNum}</Text>
+                                        }
                                     </View>
+                                    <View style={s.cardInfo}>
+                                        <Text style={s.cardTitle}>{m.label}</Text>
+                                        <Text style={s.cardDesc}>{m.desc}</Text>
+                                    </View>
+                                    {m.done ? (
+                                        <View style={s.doneBadge}><Text style={s.doneBadgeText}>Hoàn tất</Text></View>
+                                    ) : (
+                                        <Text style={{ color: '#9ca3af', fontSize: 16 }}>{isExpanded ? '▲' : '▶'}</Text>
+                                    )}
                                 </View>
-                                <Text style={styles.expandedHint}>
-                                    Mở Microsoft Authenticator → Thêm tài khoản → Nhập secret key → Nhập mã 6 số
-                                </Text>
-                                <TextInput style={styles.expandedInput} placeholder="Nhập mã 6 số từ Authenticator" placeholderTextColor="#999" value={totpToken}
-                                    onChangeText={setTotpToken} keyboardType="number-pad" maxLength={6} />
-                                <TouchableOpacity style={[styles.actionButton, { backgroundColor: '#f59e0b' }]} onPress={handleTotpVerify} disabled={totpLoading || !totpToken}>
-                                    {totpLoading ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.actionButtonText}>Xác nhận mã</Text>}
-                                </TouchableOpacity>
-                            </>
-                        )}
-                    </View>
-                )}
+                            </TouchableOpacity>
 
-                {/* ═══ Method 3: RSA ═══ */}
-                <TouchableOpacity
-                    style={[styles.methodCard, status?.mfaRsaEnabled && styles.methodCardCompleted, rsaExpanded && styles.methodCardActive]}
-                    onPress={() => !status?.mfaRsaEnabled && setRsaExpanded(!rsaExpanded)}
-                    activeOpacity={status?.mfaRsaEnabled ? 1 : 0.7}
-                >
-                    <View style={styles.methodHeader}>
-                        <View style={[styles.methodIcon, { backgroundColor: status?.mfaRsaEnabled ? '#dcfce7' : '#fce7f3' }]}>
-                            <Ionicons name="key" size={20} color={status?.mfaRsaEnabled ? '#10b981' : '#ec4899'} />
-                        </View>
-                        <View style={styles.methodInfo}>
-                            <Text style={styles.methodTitle}>Khóa bảo mật RSA</Text>
-                            <Text style={styles.methodDesc}>Tải file .pem để đăng nhập</Text>
-                        </View>
-                        {status?.mfaRsaEnabled ? (
-                            <View style={styles.completedBadge}>
-                                <Ionicons name="checkmark-circle" size={14} color="#10b981" />
-                                <Text style={styles.completedText}>Xong</Text>
-                            </View>
-                        ) : (
-                            <Ionicons name={rsaExpanded ? 'chevron-up' : 'chevron-forward'} size={18} color="#9ca3af" />
-                        )}
-                    </View>
-                </TouchableOpacity>
-                {rsaExpanded && !status?.mfaRsaEnabled && (
-                    <View style={styles.expandedContent}>
-                        <View style={styles.warningBox}>
-                            <Text style={styles.warningText}>
-                                Hệ thống sẽ tạo cặp khóa RSA. File <Text style={{ fontWeight: '700' }}>.pem</Text> sẽ được tải về.{'\n'}
-                                Giữ file này an toàn — bạn cần nó khi đăng nhập.
-                            </Text>
-                        </View>
-                        <TouchableOpacity style={[styles.actionButton, { backgroundColor: '#ec4899' }]} onPress={handleRsaGenerate} disabled={rsaLoading}>
-                            {rsaLoading ? <ActivityIndicator color="#fff" size="small" /> : (
-                                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                                    <Ionicons name="download" size={16} color="#fff" style={{ marginRight: 6 }} />
-                                    <Text style={styles.actionButtonText}>Tạo & Tải khóa bảo mật</Text>
+                            {/* ── Expanded content ── */}
+                            {isExpanded && !m.done && m.key === 'email' && (
+                                <View style={s.expandBox}>
+                                    {!emailOtpSent ? (
+                                        <>
+                                            <TextInput style={s.input} placeholder="Nhập email" placeholderTextColor="#aaa" value={email}
+                                                onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" />
+                                            <TouchableOpacity style={s.btn} onPress={handleEmailSendOtp} disabled={emailLoading}>
+                                                {emailLoading ? <ActivityIndicator color="#fff" size="small" /> : <Text style={s.btnText}>Gửi mã OTP</Text>}
+                                            </TouchableOpacity>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <Text style={s.hint}>Mã OTP đã gửi đến {email}</Text>
+                                            <TextInput style={s.input} placeholder="Nhập mã OTP 6 số" placeholderTextColor="#aaa" value={emailOtp}
+                                                onChangeText={setEmailOtp} keyboardType="number-pad" maxLength={6} />
+                                            <TouchableOpacity style={s.btn} onPress={handleEmailVerify} disabled={emailLoading || !emailOtp}>
+                                                {emailLoading ? <ActivityIndicator color="#fff" size="small" /> : <Text style={s.btnText}>Xác nhận</Text>}
+                                            </TouchableOpacity>
+                                        </>
+                                    )}
                                 </View>
                             )}
-                        </TouchableOpacity>
-                    </View>
-                )}
 
-                {/* Footer */}
-                <View style={styles.footer}>
+                            {isExpanded && !m.done && m.key === 'totp' && (
+                                <View style={s.expandBox}>
+                                    {!totpGenerated ? (
+                                        <TouchableOpacity style={s.btn} onPress={handleTotpGenerate} disabled={totpLoading}>
+                                            {totpLoading ? <ActivityIndicator color="#fff" size="small" /> : <Text style={s.btnText}>Tạo mã Authenticator</Text>}
+                                        </TouchableOpacity>
+                                    ) : (
+                                        <>
+                                            <View style={s.secretBox}>
+                                                <Text style={s.secretLabel}>Secret Key:</Text>
+                                                <View style={s.secretRow}>
+                                                    <Text style={s.secretVal} selectable>{totpSecret}</Text>
+                                                    <TouchableOpacity onPress={async () => { await Clipboard.setStringAsync(totpSecret); Alert.alert('Đã sao chép'); }}>
+                                                        <Text style={{ color: '#6b7280', fontSize: 16 }}>📋</Text>
+                                                    </TouchableOpacity>
+                                                </View>
+                                            </View>
+                                            <Text style={s.hint}>Mở Authenticator → Thêm tài khoản → Nhập secret key → Nhập mã 6 số</Text>
+                                            <TextInput style={s.input} placeholder="Nhập mã 6 số" placeholderTextColor="#aaa" value={totpToken}
+                                                onChangeText={setTotpToken} keyboardType="number-pad" maxLength={6} />
+                                            <TouchableOpacity style={s.btn} onPress={handleTotpVerify} disabled={totpLoading || !totpToken}>
+                                                {totpLoading ? <ActivityIndicator color="#fff" size="small" /> : <Text style={s.btnText}>Xác nhận mã</Text>}
+                                            </TouchableOpacity>
+                                        </>
+                                    )}
+                                </View>
+                            )}
+
+                            {isExpanded && !m.done && m.key === 'rsa' && (
+                                <View style={s.expandBox}>
+                                    <View style={s.warnBox}>
+                                        <Text style={s.warnText}>
+                                            Hệ thống sẽ tạo cặp khóa RSA. File <Text style={{ fontWeight: '700' }}>.pem</Text> sẽ được tải về.{'\n'}
+                                            Giữ file này an toàn — bạn cần nó khi đăng nhập.
+                                        </Text>
+                                    </View>
+                                    <TouchableOpacity style={s.btn} onPress={handleRsaGenerate} disabled={rsaLoading}>
+                                        {rsaLoading ? <ActivityIndicator color="#fff" size="small" /> : <Text style={s.btnText}>Tạo & Tải khóa bảo mật</Text>}
+                                    </TouchableOpacity>
+                                </View>
+                            )}
+                        </View>
+                    );
+                })}
+
+                {/* ── Footer ── */}
+                <View style={s.footer}>
                     {allCompleted ? (
-                        <TouchableOpacity style={[styles.mainButton, { backgroundColor: '#10b981' }]} onPress={handleContinue}>
-                            <Text style={styles.mainButtonText}>Hoàn tất — Bắt đầu sử dụng</Text>
+                        <TouchableOpacity style={[s.mainBtn, { backgroundColor: '#374151' }]} onPress={handleContinue}>
+                            <Text style={s.mainBtnText}>Hoàn tất — Bắt đầu sử dụng</Text>
                         </TouchableOpacity>
                     ) : (
                         <>
                             {completedCount > 0 && (
-                                <TouchableOpacity style={styles.mainButton} onPress={handleContinue}>
-                                    <Text style={styles.mainButtonText}>Tiếp tục sử dụng</Text>
+                                <TouchableOpacity style={s.mainBtn} onPress={handleContinue}>
+                                    <Text style={s.mainBtnText}>Tiếp tục sử dụng</Text>
                                 </TouchableOpacity>
                             )}
                             {status?.canSkip && (
-                                <TouchableOpacity style={styles.skipButton} onPress={handleSkip}>
-                                    <Ionicons name="play-skip-forward" size={14} color="#9ca3af" style={{ marginRight: 4 }} />
-                                    <Text style={styles.skipButtonText}>Bỏ qua ({5 - (status?.skipVerifyCount || 0)} lượt còn lại)</Text>
+                                <TouchableOpacity style={s.skipBtn} onPress={handleSkip}>
+                                    <Text style={s.skipBtnText}>Bỏ qua ({5 - (status?.skipVerifyCount || 0)} lượt còn lại)</Text>
                                 </TouchableOpacity>
                             )}
                             {!status?.canSkip && completedCount === 0 && (
-                                <Text style={styles.forceText}>Bạn đã hết lượt bỏ qua. Vui lòng thiết lập ít nhất 1 phương thức.</Text>
+                                <Text style={s.forceText}>Bạn đã hết lượt bỏ qua. Vui lòng thiết lập ít nhất 1 phương thức.</Text>
                             )}
                         </>
                     )}
@@ -368,55 +327,66 @@ export default function VerifySetupScreen() {
     );
 }
 
-const styles = StyleSheet.create({
-    safeArea: { flex: 1, backgroundColor: '#fff' },
-    loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-    scrollContent: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 32 },
-    headerSection: { alignItems: 'center', marginBottom: 24 },
-    shieldIcon: {
-        width: 56, height: 56, borderRadius: 16,
-        backgroundColor: '#0068FF', justifyContent: 'center', alignItems: 'center', marginBottom: 12,
+const s = StyleSheet.create({
+    safe: { flex: 1, backgroundColor: '#f9fafb' },
+    center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+    scroll: { paddingHorizontal: 20, paddingTop: 20, paddingBottom: 40 },
+
+    // Header
+    header: { alignItems: 'center', marginBottom: 28 },
+    shieldCircle: {
+        width: 64, height: 64, borderRadius: 32,
+        backgroundColor: '#e5e7eb', justifyContent: 'center', alignItems: 'center', marginBottom: 14,
     },
-    headerTitle: { fontSize: 22, fontWeight: '700', color: '#111827', marginBottom: 4 },
-    headerSubtitle: { fontSize: 13, color: '#6b7280', marginBottom: 12 },
-    progressBar: { flexDirection: 'row', gap: 4 },
-    progressDot: { width: 40, height: 4, borderRadius: 2, backgroundColor: '#e5e7eb' },
-    progressDotActive: { backgroundColor: '#10b981' },
-    methodCard: {
-        borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 14, marginBottom: 8, backgroundColor: '#fff',
+    shieldIcon: { fontSize: 28 },
+    title: { fontSize: 26, fontWeight: '700', color: '#111827', marginBottom: 6, textAlign: 'center' },
+    subtitle: { fontSize: 14, color: '#6b7280', marginBottom: 14, textAlign: 'center' },
+    progressRow: { flexDirection: 'row', gap: 6 },
+    progressDot: { width: 44, height: 5, borderRadius: 3, backgroundColor: '#d1d5db' },
+    progressDotDone: { backgroundColor: '#6b7280' },
+
+    // Card
+    card: { borderWidth: 1, borderColor: '#d1d5db', borderRadius: 14, marginBottom: 10, backgroundColor: '#fff' },
+    cardDone: { borderColor: '#9ca3af', backgroundColor: '#f3f4f6' },
+    cardActive: { borderColor: '#6b7280' },
+    cardRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 16 },
+    numCircle: {
+        width: 40, height: 40, borderRadius: 20,
+        backgroundColor: '#e5e7eb', justifyContent: 'center', alignItems: 'center', marginRight: 14,
     },
-    methodCardCompleted: { borderColor: '#10b981', backgroundColor: '#f0fdf4' },
-    methodCardActive: { borderColor: '#0068FF' },
-    methodHeader: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 14 },
-    methodIcon: { width: 40, height: 40, borderRadius: 10, justifyContent: 'center', alignItems: 'center', marginRight: 12 },
-    methodInfo: { flex: 1 },
-    methodTitle: { fontSize: 14, fontWeight: '600', color: '#111827' },
-    methodDesc: { fontSize: 12, color: '#6b7280', marginTop: 2 },
-    completedBadge: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#dcfce7', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 12 },
-    completedText: { fontSize: 11, fontWeight: '600', color: '#10b981', marginLeft: 4 },
-    expandedContent: { paddingHorizontal: 16, paddingBottom: 16, marginTop: -4, marginBottom: 8 },
-    expandedInput: {
-        borderWidth: 1, borderColor: '#e0e0e0', borderRadius: 8, paddingHorizontal: 12,
-        height: 44, fontSize: 14, backgroundColor: '#f9f9f9', marginBottom: 10, color: '#000',
+    numCircleDone: { backgroundColor: '#d1d5db' },
+    numText: { fontSize: 16, fontWeight: '700', color: '#6b7280' },
+    checkMark: { fontSize: 18, fontWeight: '700', color: '#374151' },
+    cardInfo: { flex: 1 },
+    cardTitle: { fontSize: 15, fontWeight: '600', color: '#111827' },
+    cardDesc: { fontSize: 12, color: '#6b7280', marginTop: 2 },
+    doneBadge: { backgroundColor: '#e5e7eb', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12 },
+    doneBadgeText: { fontSize: 11, fontWeight: '600', color: '#374151' },
+
+    // Expanded
+    expandBox: { paddingHorizontal: 16, paddingBottom: 16, marginTop: -6, marginBottom: 10 },
+    input: {
+        borderWidth: 1, borderColor: '#d1d5db', borderRadius: 8, paddingHorizontal: 12,
+        height: 46, fontSize: 15, backgroundColor: '#fff', marginBottom: 10, color: '#111827',
     },
-    expandedHint: { fontSize: 12, color: '#6b7280', marginBottom: 8, lineHeight: 18 },
-    actionButton: {
-        backgroundColor: '#0068FF', borderRadius: 8, height: 42, justifyContent: 'center', alignItems: 'center',
-    },
-    actionButtonText: { color: '#fff', fontSize: 14, fontWeight: '600' },
+    hint: { fontSize: 13, color: '#6b7280', marginBottom: 10, lineHeight: 19 },
+    btn: { backgroundColor: '#111827', borderRadius: 8, height: 46, justifyContent: 'center', alignItems: 'center' },
+    btnText: { color: '#fff', fontSize: 15, fontWeight: '600' },
     secretBox: {
-        backgroundColor: '#fffbeb', borderWidth: 1, borderColor: '#fde68a', borderRadius: 10,
+        backgroundColor: '#f3f4f6', borderWidth: 1, borderColor: '#d1d5db', borderRadius: 10,
         padding: 12, marginBottom: 10,
     },
-    secretLabel: { fontSize: 11, fontWeight: '600', color: '#92400e', marginBottom: 4 },
+    secretLabel: { fontSize: 11, fontWeight: '600', color: '#6b7280', marginBottom: 4, textTransform: 'uppercase', letterSpacing: 0.5 },
     secretRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-    secretValue: { fontSize: 12, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontWeight: '600', color: '#111827', flex: 1, marginRight: 8 },
-    warningBox: { backgroundColor: '#fdf2f8', borderWidth: 1, borderColor: '#fbcfe8', borderRadius: 10, padding: 12, marginBottom: 10 },
-    warningText: { fontSize: 12, color: '#9d174d', lineHeight: 18 },
-    footer: { marginTop: 20 },
-    mainButton: { backgroundColor: '#0068FF', borderRadius: 10, height: 50, justifyContent: 'center', alignItems: 'center', marginBottom: 8 },
-    mainButtonText: { color: '#fff', fontSize: 15, fontWeight: '600' },
-    skipButton: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', paddingVertical: 10 },
-    skipButtonText: { fontSize: 13, color: '#9ca3af', fontWeight: '500' },
-    forceText: { textAlign: 'center', fontSize: 12, color: '#ef4444', fontWeight: '500' },
+    secretVal: { fontSize: 12, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontWeight: '600', color: '#111827', flex: 1, marginRight: 8 },
+    warnBox: { backgroundColor: '#f3f4f6', borderWidth: 1, borderColor: '#d1d5db', borderRadius: 10, padding: 12, marginBottom: 10 },
+    warnText: { fontSize: 13, color: '#374151', lineHeight: 19 },
+
+    // Footer
+    footer: { marginTop: 24 },
+    mainBtn: { backgroundColor: '#111827', borderRadius: 10, height: 52, justifyContent: 'center', alignItems: 'center', marginBottom: 10 },
+    mainBtnText: { color: '#fff', fontSize: 16, fontWeight: '600' },
+    skipBtn: { justifyContent: 'center', alignItems: 'center', paddingVertical: 12 },
+    skipBtnText: { fontSize: 13, color: '#9ca3af', fontWeight: '500' },
+    forceText: { textAlign: 'center', fontSize: 13, color: '#6b7280', fontWeight: '500', marginTop: 4 },
 });
