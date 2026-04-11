@@ -86,6 +86,8 @@ import { useGetUserPostsInfinite } from '@/queries/usePostQueries';
 import { useQueryClient } from '@tanstack/react-query';
 import { QUERY_KEYS } from '@/constants/query-keys';
 import { getAvatarFallback, normalizeAvatarUrl } from '@/utils/avatarFallback';
+import { conversationService } from '@/services/conversation.service';
+import SendIcon from '@mui/icons-material/Send';
 
 interface ProfilePageProps {
     userName: string;
@@ -95,7 +97,7 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
     const { user, isLoading: authLoading } = useAuthStore();
     const router = useRouter();
     const deletePostMutation = useDeletePost();
-    const { socketRelationship } = useSocket();
+    const { socketRelationship, socketChat } = useSocket();
     const queryClient = useQueryClient();
     const theme = useTheme();
     const isDark = theme.palette.mode === 'dark';
@@ -130,7 +132,6 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
     } = useGetUserPostsInfinite(
         profile?._id || '',
         5, // limit
-        isFriend ? [user?.id || ''] : []
     );
     // Flatten pages
     const posts = React.useMemo(() => {
@@ -194,6 +195,11 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
 
 
     const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+
+    // Message Modal (for users without existing conversation)
+    const [messageModalOpen, setMessageModalOpen] = useState(false);
+    const [messageText, setMessageText] = useState('');
+    const [sendingMessage, setSendingMessage] = useState(false);
 
     const avatarInputRef = useRef<HTMLInputElement>(null);
     const coverInputRef = useRef<HTMLInputElement>(null);
@@ -278,7 +284,35 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
     };
 
     const handleMessage = () => {
-        router.push(`/chat?username=${userName}`);
+        if (!profile?._id) return;
+        // Always open the chat modal (like Facebook) - only create conversation on first message send
+        setMessageModalOpen(true);
+    };
+
+    const handleSendFirstMessage = async () => {
+        if (!messageText.trim() || !profile?._id) return;
+        setSendingMessage(true);
+        try {
+            // Only create conversation when actually sending the first message
+            const conversation = await conversationService.findOrCreateDirectConversation(profile._id);
+            if (conversation?._id) {
+                if (socketChat) {
+                    socketChat.emit('message', {
+                        conversationId: conversation._id,
+                        content: messageText.trim(),
+                        type: 'TEXT',
+                        senderId: user?.id,
+                    });
+                }
+                setMessageModalOpen(false);
+                setMessageText('');
+                router.push(`/chat?conversationId=${conversation._id}`);
+            }
+        } catch {
+            toast.error('Không thể gửi tin nhắn. Vui lòng thử lại.');
+        } finally {
+            setSendingMessage(false);
+        }
     };
 
     const handleAvatarUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -855,6 +889,71 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
                 <Header />
                 <Box sx={{ pt: '56px', display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 'calc(100vh - 56px)' }}>
                     <Typography color="text.primary">Không tìm thấy người dùng</Typography>
+                </Box>
+            </Box>
+        );
+    }
+
+    // Check if profile is locked (self-blocked account or self-hidden profile)
+    if ((profile as any).isProfileLocked && !isOwnProfile) {
+        const lockReason = (profile as any).lockReason;
+        const lockedFullName = `${profile.firstName || ''} ${profile.lastName || ''}`.trim();
+        return (
+            <Box sx={{ bgcolor: mainBg, minHeight: '100vh' }}>
+                <Header />
+                <Box sx={{ pt: '56px', display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 'calc(100vh - 56px)' }}>
+                    <Box sx={{
+                        textAlign: 'center',
+                        maxWidth: 420,
+                        p: 4,
+                        bgcolor: paperBg,
+                        borderRadius: 3,
+                        boxShadow: '0 4px 24px rgba(0,0,0,0.08)',
+                    }}>
+                        <Avatar
+                            src={normalizeAvatarUrl(profile.avatar)}
+                            sx={{
+                                width: 80,
+                                height: 80,
+                                mx: 'auto',
+                                mb: 2,
+                                border: '3px solid',
+                                borderColor: 'divider',
+                                opacity: 0.6,
+                            }}
+                        />
+                        <Typography fontSize={20} fontWeight={700} color="text.primary" mb={0.5}>
+                            {lockedFullName || profile.username}
+                        </Typography>
+                        <Typography fontSize={14} color="text.secondary" mb={2}>
+                            @{profile.username}
+                        </Typography>
+                        <Box sx={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 1,
+                            px: 2.5,
+                            py: 1,
+                            bgcolor: lockReason === 'ACCOUNT_LOCKED' ? '#fef2f2' : '#fefce8',
+                            borderRadius: 2,
+                            mb: 2,
+                        }}>
+                            <LockIcon sx={{
+                                fontSize: 18,
+                                color: lockReason === 'ACCOUNT_LOCKED' ? '#ef4444' : '#eab308',
+                            }} />
+                            <Typography fontSize={14} fontWeight={600} color={lockReason === 'ACCOUNT_LOCKED' ? '#dc2626' : '#ca8a04'}>
+                                {lockReason === 'ACCOUNT_LOCKED'
+                                    ? 'Tài khoản đang tạm khóa'
+                                    : 'Trang cá nhân đang bị ẩn'}
+                            </Typography>
+                        </Box>
+                        <Typography fontSize={13} color="text.secondary" lineHeight={1.6}>
+                            {lockReason === 'ACCOUNT_LOCKED'
+                                ? 'Người dùng này đã tạm khóa tài khoản của họ. Trang cá nhân hiện không khả dụng.'
+                                : 'Người dùng này đã ẩn trang cá nhân. Nội dung hiện không khả dụng.'}
+                        </Typography>
+                    </Box>
                 </Box>
             </Box>
         );
@@ -2492,6 +2591,100 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
                             }}
                         >
                             {isBlocking ? <CircularProgress size={20} sx={{ color: 'white' }} /> : 'Chặn'}
+                        </Button>
+                    </DialogActions>
+                </Dialog>
+
+                {/* Quick Message Modal */}
+                <Dialog
+                    open={messageModalOpen}
+                    onClose={() => { setMessageModalOpen(false); setMessageText(''); }}
+                    maxWidth="sm"
+                    fullWidth
+                    PaperProps={{
+                        sx: {
+                            borderRadius: 3,
+                            bgcolor: paperBg,
+                            overflow: 'hidden',
+                        }
+                    }}
+                >
+                    <DialogTitle sx={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 1.5,
+                        borderBottom: `1px solid ${theme.palette.divider}`,
+                        py: 1.5,
+                        px: 2.5,
+                    }}>
+                        <Avatar
+                            src={normalizeAvatarUrl(profile?.avatar) || undefined}
+                            sx={{ width: 40, height: 40 }}
+                        >
+                            {profile?.firstName?.[0]}{profile?.lastName?.[0]}
+                        </Avatar>
+                        <Box sx={{ flex: 1 }}>
+                            <Typography fontSize={15} fontWeight={700} color={textPrimary}>
+                                {profile?.firstName} {profile?.lastName}
+                            </Typography>
+                            <Typography fontSize={12} color={textSecondary}>
+                                Gửi tin nhắn đầu tiên
+                            </Typography>
+                        </Box>
+                        <IconButton onClick={() => { setMessageModalOpen(false); setMessageText(''); }} size="small">
+                            <CloseIcon fontSize="small" />
+                        </IconButton>
+                    </DialogTitle>
+                    <DialogContent sx={{ p: 2.5, pt: 2.5 }}>
+                        <TextField
+                            autoFocus
+                            fullWidth
+                            multiline
+                            minRows={3}
+                            maxRows={6}
+                            placeholder={`Nhắn tin cho ${profile?.firstName || ''} ${profile?.lastName || ''}...`}
+                            value={messageText}
+                            onChange={(e) => setMessageText(e.target.value)}
+                            onKeyDown={(e) => {
+                                if (e.key === 'Enter' && !e.shiftKey) {
+                                    e.preventDefault();
+                                    handleSendFirstMessage();
+                                }
+                            }}
+                            sx={{
+                                '& .MuiOutlinedInput-root': {
+                                    borderRadius: 2,
+                                    fontSize: 14,
+                                    '& fieldset': { borderColor: isDark ? 'rgba(255,255,255,0.1)' : '#d4d9e1' },
+                                    '&:hover fieldset': { borderColor: '#0068ff' },
+                                    '&.Mui-focused fieldset': { borderColor: '#0068ff' },
+                                },
+                            }}
+                        />
+                    </DialogContent>
+                    <DialogActions sx={{ px: 2.5, py: 1.5, borderTop: `1px solid ${theme.palette.divider}` }}>
+                        <Button
+                            onClick={() => { setMessageModalOpen(false); setMessageText(''); }}
+                            sx={{ textTransform: 'none', color: textSecondary, fontWeight: 600 }}
+                        >
+                            Hủy
+                        </Button>
+                        <Button
+                            variant="contained"
+                            onClick={handleSendFirstMessage}
+                            disabled={!messageText.trim() || sendingMessage}
+                            startIcon={sendingMessage ? <CircularProgress size={16} sx={{ color: 'white' }} /> : <SendIcon />}
+                            sx={{
+                                textTransform: 'none',
+                                bgcolor: '#0068ff',
+                                fontWeight: 600,
+                                borderRadius: 2,
+                                boxShadow: 'none',
+                                '&:hover': { bgcolor: '#0052cc', boxShadow: 'none' },
+                                '&:disabled': { bgcolor: '#c4cdd5' },
+                            }}
+                        >
+                            Gửi
                         </Button>
                     </DialogActions>
                 </Dialog>

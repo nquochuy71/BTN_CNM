@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View, Alert, Dimensions, ActivityIndicator } from 'react-native';
+import { StyleSheet, Text, TouchableOpacity, View, Dimensions, ActivityIndicator } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import authService from '../src/services/authService';
+import { useAppAlert } from '../src/hooks/useAppAlert';
 
 export default function QRScanScreen() {
+  const { showAlert } = useAppAlert();
   const [permission, requestPermission] = useCameraPermissions();
   const [scanned, setScanned] = useState(false);
   const lockedRef = useRef(false);
@@ -58,9 +60,21 @@ export default function QRScanScreen() {
     } else {
       lockedRef.current = true;
       setScanned(true);
-      Alert.alert('Không hợp lệ', 'Mã QR không thuộc phiên Đăng nhập Website này.', [
-        { text: 'Thử lại', onPress: () => { lockedRef.current = false; setScanned(false); } }
-      ]);
+      showAlert({
+        title: 'Không hợp lệ',
+        message: 'Mã QR không thuộc phiên Đăng nhập Website này.',
+        type: 'warning',
+        actions: [
+          {
+            label: 'Thử lại',
+            style: 'primary',
+            onPress: () => {
+              lockedRef.current = false;
+              setScanned(false);
+            },
+          },
+        ],
+      });
     }
   };
 
@@ -70,24 +84,39 @@ export default function QRScanScreen() {
     try {
       const res = await authService.confirmQRLogin(secureUuid);
       if (res.success || (res as any).message === 'Thành công') {
-        Alert.alert('Thành công', 'Đăng nhập Zalo Web thành công!', [
-          { text: 'Về trang chủ', onPress: () => router.back() }
-        ]);
+        showAlert({
+          title: 'Thành công',
+          message: 'Đăng nhập Zalo Web thành công!',
+          type: 'success',
+          actions: [
+            {
+              label: 'Về trang chủ',
+              style: 'primary',
+              onPress: () => router.back(),
+            },
+          ],
+        });
       }
     } catch (error: any) {
-      Alert.alert('Lỗi', error.response?.data?.message || 'Không thể xác nhận mã QR', [
-        { 
-          text: 'Thử lại', 
-          onPress: () => { 
-            lockedRef.current = false; 
-            setScanned(false); 
-            setSecureUuid(null);
-            setStep(1);
-            lastScannedUuid.current = null;
-          } 
-        },
-        { text: 'Đóng', onPress: () => router.back() }
-      ]);
+      showAlert({
+        title: 'Lỗi',
+        message: error.response?.data?.message || 'Không thể xác nhận mã QR',
+        type: 'error',
+        actions: [
+          {
+            label: 'Thử lại',
+            style: 'primary',
+            onPress: () => {
+              lockedRef.current = false;
+              setScanned(false);
+              setSecureUuid(null);
+              setStep(1);
+              lastScannedUuid.current = null;
+            },
+          },
+          { label: 'Đóng', style: 'cancel', onPress: () => router.back() },
+        ],
+      });
     } finally {
       setIsConfirming(false);
     }

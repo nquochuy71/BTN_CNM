@@ -14,6 +14,7 @@ import {
   useColorScheme,
   View,
 } from 'react-native';
+import { appAlert } from '@/src/utils/appAlertAdapter';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 const toSafeString = (value: string | string[] | undefined) => {
@@ -107,7 +108,7 @@ export default function IncomingCallScreen() {
 
   const handleAccept = () => {
     if (!conversationId || !callerId) {
-      Alert.alert('Không thể nhận cuộc gọi', 'Thiếu thông tin cuộc gọi.');
+      appAlert('Không thể nhận cuộc gọi', 'Thiếu thông tin cuộc gọi.');
       router.back();
       return;
     }

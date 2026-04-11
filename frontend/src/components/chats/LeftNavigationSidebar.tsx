@@ -12,6 +12,7 @@ import CloudOutlinedIcon from "@mui/icons-material/CloudOutlined";
 import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined";
 import WorkOutlineIcon from "@mui/icons-material/WorkOutline";
 import SettingsOutlinedIcon from "@mui/icons-material/SettingsOutlined";
+import { getAvatarFallback, normalizeAvatarUrl } from "@/utils/avatarFallback";
 
 export type SidebarMode = "chat" | "contacts";
 
@@ -24,16 +25,9 @@ export default function LeftNavigationSidebar({ mode = "chat", onModeChange }: L
     const { user } = useAuthStore();
     const router = useRouter();
 
-    const getInitials = (name?: string) => {
-        if (!name) return "U";
-        const parts = name.trim().split(" ");
-        if (parts.length >= 2) {
-            return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-        }
-        return name.substring(0, 2).toUpperCase();
-    };
-
-    const initials = getInitials(user?.fullName || user?.username);
+    const avatarUrl = normalizeAvatarUrl(user?.avatar);
+    const displayName = user?.fullName || user?.username || "User";
+    const avatarFallback = getAvatarFallback({ fullName: displayName, username: user?.username });
 
     const isChatActive = mode === "chat";
     const isContactActive = mode === "contacts";
@@ -104,12 +98,12 @@ export default function LeftNavigationSidebar({ mode = "chat", onModeChange }: L
             {/* Avatar */}
             <Tooltip title="Trang cá nhân" placement="right">
                 <Avatar
-                    src={user?.avatar}
+                    src={avatarUrl || undefined}
                     sx={{
                         width: 44,
                         height: 44,
                         mb: 2.5,
-                        bgcolor: user?.avatar ? "transparent" : "rgba(255,255,255,0.25)",
+                        bgcolor: !avatarUrl ? avatarFallback.backgroundColor : "transparent",
                         color: "white",
                         fontWeight: 700,
                         fontSize: 16,
@@ -120,7 +114,7 @@ export default function LeftNavigationSidebar({ mode = "chat", onModeChange }: L
                     }}
                     onClick={() => router.push("/profile/" + user?.username)}
                 >
-                    {!user?.avatar && initials}
+                    {!avatarUrl && avatarFallback.initials}
                 </Avatar>
             </Tooltip>
 

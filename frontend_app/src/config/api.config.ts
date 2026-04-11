@@ -1,4 +1,4 @@
-import { Platform } from 'react-native';
+import { Platform } from "react-native";
 
 /**
  * API Configuration - Centralized
@@ -11,14 +11,18 @@ import { Platform } from 'react-native';
 const DEVICE_IP = process.env.EXPO_PUBLIC_DEVICE_IP || '172.28.32.51';
 
 const API_PORT = process.env.EXPO_PUBLIC_API_PORT || 8080;
-const DEV_SERVER = process.env.EXPO_PUBLIC_API_URL || `http://${DEVICE_IP}:${API_PORT}`;
+const DEV_SERVER =
+  process.env.EXPO_PUBLIC_API_URL || `http://${DEVICE_IP}:${API_PORT}`;
 
-const DEFAULT_STUN_SERVERS = ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'];
+const DEFAULT_STUN_SERVERS = [
+  "stun:stun.l.google.com:19302",
+  "stun:stun1.l.google.com:19302",
+];
 
 const parseCsv = (value?: string): string[] => {
   if (!value) return [];
   return value
-    .split(',')
+    .split(",")
     .map((item) => item.trim())
     .filter(Boolean);
 };
@@ -29,7 +33,9 @@ const getIceServers = () => {
   const turnUsername = process.env.EXPO_PUBLIC_TURN_USERNAME;
   const turnCredential = process.env.EXPO_PUBLIC_TURN_CREDENTIAL;
 
-  const stunServers = (stunFromEnv.length > 0 ? stunFromEnv : DEFAULT_STUN_SERVERS).map((url) => ({
+  const stunServers = (
+    stunFromEnv.length > 0 ? stunFromEnv : DEFAULT_STUN_SERVERS
+  ).map((url) => ({
     urls: url,
   }));
 
@@ -77,7 +83,7 @@ export const getSocketBaseUrl = (): string => {
  * Lấy Socket URL cho một namespace cụ thể
  */
 export const getSocketUrl = (
-  namespace: 'chat' | 'reaction' | 'relationship' | 'call'
+  namespace: "chat" | "reaction" | "relationship" | "call",
 ): string => {
   const baseUrl = getSocketBaseUrl();
   return `${baseUrl}/${namespace}`;
@@ -92,20 +98,22 @@ export const API_CONFIG = {
   // WebSocket
   SOCKET_BASE_URL: getSocketBaseUrl(),
   SOCKET_URLs: {
-    CHAT: getSocketUrl('chat'),
-    REACTION: getSocketUrl('reaction'),
-    RELATIONSHIP: getSocketUrl('relationship'),
-    CALL: getSocketUrl('call'),
+    CHAT: getSocketUrl("chat"),
+    REACTION: getSocketUrl("reaction"),
+    RELATIONSHIP: getSocketUrl("relationship"),
+    CALL: getSocketUrl("call"),
   },
 
   // WebRTC
   WEBRTC_ICE_SERVERS: getIceServers(),
 
   // Call behavior
-  CALL_RING_TIMEOUT_MS: Number(process.env.EXPO_PUBLIC_CALL_RING_TIMEOUT_MS || 30000),
+  CALL_RING_TIMEOUT_MS: Number(
+    process.env.EXPO_PUBLIC_CALL_RING_TIMEOUT_MS || 30000,
+  ),
 
   // Connection settings
-  SOCKET_TRANSPORTS: ['websocket'],
+  SOCKET_TRANSPORTS: ["websocket"],
   SOCKET_RECONNECTION_ATTEMPTS: 5,
   SOCKET_RECONNECTION_DELAY: 1000,
 
@@ -115,8 +123,8 @@ export const API_CONFIG = {
 
 // ============ DEBUG INFO ============
 if (__DEV__) {
-  console.log('[ApiConfig] Environment:', Platform.OS);
-  console.log('[ApiConfig] API URL:', API_CONFIG.API_BASE_URL);
-  console.log('[ApiConfig] Socket URLs:', API_CONFIG.SOCKET_URLs);
-  console.log('[ApiConfig] ICE servers:', API_CONFIG.WEBRTC_ICE_SERVERS.length);
+  console.log("[ApiConfig] Environment:", Platform.OS);
+  console.log("[ApiConfig] API URL:", API_CONFIG.API_BASE_URL);
+  console.log("[ApiConfig] Socket URLs:", API_CONFIG.SOCKET_URLs);
+  console.log("[ApiConfig] ICE servers:", API_CONFIG.WEBRTC_ICE_SERVERS.length);
 }

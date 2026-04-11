@@ -18,6 +18,7 @@ import {
   useColorScheme,
   View,
 } from 'react-native';
+import { appAlert } from '@/src/utils/appAlertAdapter';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useIsFocused } from '@react-navigation/native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -980,7 +981,7 @@ export default function PostDetailScreen() {
   const handleDeletePost = () => {
     if (!post?._id) return;
 
-    Alert.alert(
+    appAlert(
       'Xoá bài viết',
       'Bạn có chắc muốn xoá bài viết này? Hành động này không thể được hoàn tác.',
       [
@@ -992,10 +993,10 @@ export default function PostDetailScreen() {
             try {
               await postService.delete(post._id);
               removeFeedPost(post._id);
-              Alert.alert('Thành công', 'Bài viết đã được xoá.', [{ text: 'OK', onPress: () => router.back() }]);
+              appAlert('Thành công', 'Bài viết đã được xoá.', [{ text: 'OK', onPress: () => router.back() }]);
             } catch (error: any) {
               const message = error?.response?.data?.message || 'Không thể xoá bài viết lúc này.';
-              Alert.alert('Lỗi', Array.isArray(message) ? message.join(', ') : message);
+              appAlert('Lỗi', Array.isArray(message) ? message.join(', ') : message);
             }
           },
         },
@@ -1005,11 +1006,11 @@ export default function PostDetailScreen() {
 
   const openPostActions = () => {
     if (!isPostOwner) {
-      Alert.alert('Thông báo', 'Chỉ chủ bài viết mới có thể chỉnh sửa hoặc xoá bài viết này.');
+      appAlert('Thông báo', 'Chỉ chủ bài viết mới có thể chỉnh sửa hoặc xoá bài viết này.');
       return;
     }
 
-    Alert.alert('Tuỳ chọn bài viết', 'Chọn thao tác bạn muốn thực hiện:', [
+    appAlert('Tuỳ chọn bài viết', 'Chọn thao tác bạn muốn thực hiện:', [
       { text: 'Chỉnh sửa', onPress: handleEditPost },
       { text: 'Xoá bài viết', style: 'destructive', onPress: handleDeletePost },
       { text: 'Huỷ', style: 'cancel' },

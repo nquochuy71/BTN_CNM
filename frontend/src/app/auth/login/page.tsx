@@ -39,7 +39,7 @@ export default function LoginPage() {
   const [qrStatus, setQrStatus] = useState<string>("LOADING");
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const { setUser, setAccessToken, setSessionId } = useAuthStore();
+  const { setUser, setAccessToken, setSessionId, setLoginNonce } = useAuthStore();
   const router = useRouter();
 
   const generateQR = useCallback(async () => {
@@ -58,6 +58,23 @@ export default function LoginPage() {
   }, []);
 
   const handleLoginSuccess = useCallback(async (data: LoginResponseData) => {
+    // Check if account is self-blocked
+    if ((data as any).selfBlocked) {
+      const blockedData = data as any;
+      const expireAt = blockedData.selfBlockExpireAt ? encodeURIComponent(blockedData.selfBlockExpireAt) : '';
+      const unlockToken = blockedData.unlockToken ? encodeURIComponent(blockedData.unlockToken) : '';
+      router.push(`${CLIENT_PATH.ACCOUNT_LOCKED}?expireAt=${expireAt}&unlockToken=${unlockToken}`);
+      return;
+    }
+
+    // Check MFA challenge first
+    if ((data as any).requireMfa) {
+      const mfaData = data as any;
+      const methods = (mfaData.mfaMethods || []).join(",");
+      router.push(`${CLIENT_PATH.MFA_VERIFY}?token=${encodeURIComponent(mfaData.tempToken)}&methods=${methods}`);
+      return;
+    }
+
     await fetch("/api/auth/session", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -75,18 +92,12 @@ export default function LoginPage() {
       gender: data.payload?.gender,
       email: data.payload?.email,
       avatar: data.payload?.avatar,
-      emailVerified: data.payload?.emailVerified ?? false,
     };
 
     setAccessToken(data.access_token);
     setSessionId(data.sessionId);
+    setLoginNonce((data as any).loginNonce || null);
     setUser(userData);
-
-    if (!data.payload?.emailVerified) {
-      toast.info("Vui lòng xác thực email để tiếp tục sử dụng.");
-      router.push(CLIENT_PATH.VERIFY_EMAIL);
-      return;
-    }
 
     toast.success(`Xin chào ${data.payload?.fullname}! Đăng nhập thành công!`);
     router.push(CLIENT_PATH.HOME);
@@ -156,7 +167,7 @@ export default function LoginPage() {
     <Box sx={{ width: "100%", flex: 1, display: "flex", flexDirection: "column" }}>
       {/* Container to restrict max width and center horizontally properly inside flex container */}
       <Box sx={{ width: "100%", maxWidth: 450, mx: "auto", flex: 1, display: "flex", flexDirection: "column" }}>
-        
+
         {/* Header Tab Layout */}
         <Box sx={{ px: 4, pt: 5, pb: 2, textAlign: "center" }}>
           <Typography sx={{ fontSize: 24, fontWeight: 700, mb: 1, color: "#111827" }}>
@@ -266,7 +277,7 @@ export default function LoginPage() {
                   }}
                   sx={inputSx}
                 />
-                
+
                 <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
                   <Link href={CLIENT_PATH.FORGOT_PASSWORD} style={{ textDecoration: "none" }}>
                     <Typography sx={{ fontSize: 14, color: "#0068ff", fontWeight: 500 }}>
@@ -292,7 +303,7 @@ export default function LoginPage() {
             </form>
           )}
         </Box>
-        
+
         {/* Footer Area - Always at the bottom of the form container */}
         <Box sx={{ mt: "auto", py: 3, borderTop: "1px solid #f3f4f6", textAlign: "center", bgcolor: "#f9fafb" }}>
           <Typography sx={{ fontSize: 14, color: "#6b7280" }}>

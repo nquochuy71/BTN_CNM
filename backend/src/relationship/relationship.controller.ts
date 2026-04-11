@@ -81,6 +81,20 @@ export class RelationshipController {
     return this.relationshipService.getSentFriendRequests(user._id, { sort, search });
   }
 
+  // Gợi ý kết bạn: 10 người / lần (5 có bạn chung + 5 random, fallback random toàn bộ)
+  @Get('/suggestions')
+  getFriendSuggestions(
+    @UserInfo() user: any,
+    @Query('search') search?: string,
+    @Query('limit') limit?: string
+  ) {
+    const parsedLimit = limit ? parseInt(limit, 10) : 10;
+    return this.relationshipService.getFriendSuggestions(user._id.toString(), {
+      search,
+      limit: Number.isFinite(parsedLimit) ? parsedLimit : 10,
+    });
+  }
+
   // Lấy danh sách bạn bè hiện tại của người dùng đang đăng nhập
   @Get('/friends')
   getFriends(

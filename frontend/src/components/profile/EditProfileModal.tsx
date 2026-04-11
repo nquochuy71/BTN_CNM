@@ -127,7 +127,8 @@ export default function EditProfileModal({ open, onClose, profile, onUpdate }: E
     const handleSave = async () => {
         try {
             setLoading(true);
-            const updatedProfile = await accountService.updateProfile(formData);
+            const { phone, ...dataToUpdate } = formData;
+            const updatedProfile = await accountService.updateProfile(dataToUpdate);
             onUpdate(updatedProfile);
             toast.success('Cập nhật thông tin thành công!');
             onClose();
@@ -387,21 +388,19 @@ export default function EditProfileModal({ open, onClose, profile, onUpdate }: E
                         />
                     </Box>
 
-                    {/* Phone */}
+                    {/* Phone - Read Only */}
                     <TextField
                         label="Số điện thoại"
                         value={formData.phone}
-                        onChange={(e) => handleChange('phone', e.target.value)}
                         fullWidth
                         size="small"
+                        disabled
                         sx={{
                             mb: 2,
                             '& .MuiOutlinedInput-root': {
                                 borderRadius: 1.5,
                                 fontSize: 14,
                                 '& fieldset': { borderColor: '#d4d9e1' },
-                                '&:hover fieldset': { borderColor: '#0068ff' },
-                                '&.Mui-focused fieldset': { borderColor: '#0068ff' },
                             },
                             '& .MuiInputLabel-root': { fontSize: 13 },
                         }}

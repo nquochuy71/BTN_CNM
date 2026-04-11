@@ -14,6 +14,7 @@ import {
   useColorScheme,
   View,
 } from 'react-native';
+import { appAlert } from '@/src/utils/appAlertAdapter';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -163,7 +164,7 @@ export default function EditPostScreen() {
 
       const ownerId = postDetail.userId?._id;
       if (ownerId && currentUser?._id && ownerId !== currentUser._id) {
-        Alert.alert('Không thể chỉnh sửa', 'Bạn chỉ có thể chỉnh sửa bài viết của mình.', [
+        appAlert('Không thể chỉnh sửa', 'Bạn chỉ có thể chỉnh sửa bài viết của mình.', [
           { text: 'OK', onPress: () => router.back() },
         ]);
         return;
@@ -362,11 +363,11 @@ export default function EditPostScreen() {
     });
 
     if (skippedLongVideos > 0) {
-      Alert.alert('Giới hạn video', `Đã bỏ qua ${skippedLongVideos} video dài hơn ${MAX_VIDEO_DURATION_SECONDS}s.`);
+      appAlert('Giới hạn video', `Đã bỏ qua ${skippedLongVideos} video dài hơn ${MAX_VIDEO_DURATION_SECONDS}s.`);
     }
 
     if (skippedImagesOverLimit > 0) {
-      Alert.alert('Giới hạn ảnh', `Tối đa ${MAX_IMAGE_FILES} ảnh. Đã bỏ qua ${skippedImagesOverLimit} ảnh.`);
+      appAlert('Giới hạn ảnh', `Tối đa ${MAX_IMAGE_FILES} ảnh. Đã bỏ qua ${skippedImagesOverLimit} ảnh.`);
     }
   };
 
@@ -375,7 +376,7 @@ export default function EditPostScreen() {
       const ImagePicker = require('expo-image-picker');
       const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!permission.granted) {
-        Alert.alert('Quyền truy cập', 'Bạn cần cấp quyền thư viện để chọn ảnh/video.');
+        appAlert('Quyền truy cập', 'Bạn cần cấp quyền thư viện để chọn ảnh/video.');
         return;
       }
 
@@ -392,7 +393,7 @@ export default function EditPostScreen() {
 
       appendSelectedAssets(result.assets || []);
     } catch {
-      Alert.alert('Thông báo', 'Thiết bị chưa hỗ trợ mở thư viện trong môi trường hiện tại.');
+      appAlert('Thông báo', 'Thiết bị chưa hỗ trợ mở thư viện trong môi trường hiện tại.');
     }
   };
 
@@ -401,7 +402,7 @@ export default function EditPostScreen() {
       const ImagePicker = require('expo-image-picker');
       const permission = await ImagePicker.requestCameraPermissionsAsync();
       if (!permission.granted) {
-        Alert.alert('Quyền truy cập', 'Bạn cần cấp quyền camera để chụp ảnh/quay video.');
+        appAlert('Quyền truy cập', 'Bạn cần cấp quyền camera để chụp ảnh/quay video.');
         return;
       }
 
@@ -419,7 +420,7 @@ export default function EditPostScreen() {
 
       appendSelectedAssets([asset]);
     } catch {
-      Alert.alert('Thông báo', 'Thiết bị chưa hỗ trợ mở camera trong môi trường hiện tại.');
+      appAlert('Thông báo', 'Thiết bị chưa hỗ trợ mở camera trong môi trường hiện tại.');
     }
   };
 
@@ -531,13 +532,13 @@ export default function EditPostScreen() {
 
   const submitPost = async () => {
     if (!postId) {
-      Alert.alert('Lỗi', 'Không tìm thấy mã bài viết để cập nhật.');
+      appAlert('Lỗi', 'Không tìm thấy mã bài viết để cập nhật.');
       return;
     }
 
     if (!canSubmit || isUploading) {
       if (!isUploading) {
-        Alert.alert('Thông báo', 'Hãy nhập nội dung hoặc thêm ảnh');
+        appAlert('Thông báo', 'Hãy nhập nội dung hoặc thêm ảnh');
       }
       return;
     }
@@ -592,7 +593,7 @@ export default function EditPostScreen() {
 
       setErrorMessage(null);
 
-      Alert.alert('Thành công', 'Cập nhật bài viết thành công!', [
+      appAlert('Thành công', 'Cập nhật bài viết thành công!', [
         {
           text: 'OK',
           onPress: () => router.back(),
@@ -854,7 +855,7 @@ export default function EditPostScreen() {
           <Text style={[styles.toolText, { color: isDark ? '#ddd' : '#333' }]}>Thư viện</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.toolBtn} onPress={() => Alert.alert('Emoji', 'Sẽ bổ sung emoji picker ở bước tiếp theo.') }>
+        <TouchableOpacity style={styles.toolBtn} onPress={() => appAlert('Emoji', 'Sẽ bổ sung emoji picker ở bước tiếp theo.') }>
           <Ionicons name="happy-outline" size={20} color="#0084ff" />
           <Text style={[styles.toolText, { color: isDark ? '#ddd' : '#333' }]}>Emoji</Text>
         </TouchableOpacity>

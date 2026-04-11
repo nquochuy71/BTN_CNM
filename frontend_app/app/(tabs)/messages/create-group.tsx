@@ -15,6 +15,7 @@ import {
     useColorScheme,
     View,
 } from 'react-native';
+import { appAlert } from '@/src/utils/appAlertAdapter';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 interface Friend {
@@ -66,7 +67,7 @@ export default function CreateGroupScreen() {
       }
     } catch (e: any) {
       console.log('Error fetching friends:', e);
-      Alert.alert('Lỗi', 'Không thể tải danh sách bạn bè.');
+      appAlert('Lỗi', 'Không thể tải danh sách bạn bè.');
     } finally {
       setLoading(false);
     }
@@ -101,7 +102,7 @@ export default function CreateGroupScreen() {
       }
     } catch (e: any) {
       console.log('Error createGroup', e);
-      Alert.alert('Lỗi', e?.response?.data?.message || e.message || 'Không thể tạo nhóm chat.');
+      appAlert('Lỗi', e?.response?.data?.message || e.message || 'Không thể tạo nhóm chat.');
     } finally {
       setCreating(false);
     }

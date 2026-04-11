@@ -12,8 +12,13 @@ export class AuthController {
   @Public()
   @UseGuards(LocalAuthGuard)
   @Post('/login')
-  async login(@Req() req: Request, @Res({ passthrough: true }) response: Response) {
-    return this.authService.login(req.user as Account, response);
+  async login(
+    @Req() req: Request,
+    @Body() body: { platform?: string },
+    @Res({ passthrough: true }) response: Response
+  ) {
+    const platform = body?.platform || 'web';
+    return this.authService.login(req.user as Account, response, platform);
   }
 
   @Public()
@@ -24,13 +29,128 @@ export class AuthController {
       firstName: string;
       lastName: string;
       phone: string;
-      email: string;
       password: string;
       confirmPassword: string;
+      platform?: string;
     },
     @Res({ passthrough: true }) response: Response
   ) {
-    return this.authService.signup(signupData, response);
+    return this.authService.signup(signupData, response, signupData.platform);
+  }
+
+  @Public()
+  @Post('/check-phone')
+  async checkPhone(@Body() body: { phone: string }) {
+    return this.authService.checkPhoneExists(body.phone);
+  }
+
+  // ==================== MFA VERIFICATION SETUP ====================
+
+  @Get('/mfa/status')
+  async getMfaStatus(@UserInfo() user: any) {
+    return this.authService.getMfaStatus(user._id.toString());
+  }
+
+  @Post('/mfa/skip')
+  async skipVerification(@UserInfo() user: any) {
+    return this.authService.skipVerification(user._id.toString());
+  }
+
+  // MFA Method 1: Email
+  @Post('/mfa/email/send-otp')
+  async setupEmailSendOtp(@Body() body: { email: string }, @UserInfo() user: any) {
+    return this.authService.setupEmailSendOtp(user._id.toString(), body.email);
+  }
+
+  @Post('/mfa/email/verify')
+  async setupEmailVerify(@Body() body: { otp: string }, @UserInfo() user: any) {
+    return this.authService.setupEmailVerifyOtp(user._id.toString(), body.otp);
+  }
+
+  // MFA Method 2: TOTP
+  @Post('/mfa/totp/generate')
+  async setupTotpGenerate(@UserInfo() user: any) {
+    return this.authService.setupTotpGenerate(user._id.toString());
+  }
+
+  @Post('/mfa/totp/verify')
+  async setupTotpVerify(@Body() body: { token: string }, @UserInfo() user: any) {
+    return this.authService.setupTotpVerify(user._id.toString(), body.token);
+  }
+
+  // MFA Method 3: RSA
+  @Post('/mfa/rsa/generate')
+  async setupRsaGenerate(@UserInfo() user: any) {
+    return this.authService.setupRsaGenerate(user._id.toString());
+  }
+
+  // MFA Reset: TOTP (verify current code → new secret)
+  @Post('/mfa/totp/reset')
+  async resetTotp(@Body() body: { currentToken: string }, @UserInfo() user: any) {
+    return this.authService.resetTotpWithVerification(user._id.toString(), body.currentToken);
+  }
+
+  // MFA Reset: Email (send OTP to current email)
+  @Post('/mfa/email/reset/send-otp')
+  async resetMfaEmailSendOtp(@UserInfo() user: any) {
+    return this.authService.resetMfaEmailSendOtp(user._id.toString());
+  }
+
+  // MFA Reset: Email (verify OTP → allow re-setup)
+  @Post('/mfa/email/reset/verify')
+  async resetMfaEmailVerify(@Body() body: { otp: string }, @UserInfo() user: any) {
+    return this.authService.resetMfaEmailVerify(user._id.toString(), body.otp);
+  }
+
+  // ==================== MFA LOGIN CHALLENGE ====================
+
+  @Public()
+  @Post('/mfa/challenge/email/send')
+  async mfaChallengeEmailSend(
+    @Body() body: { tempToken: string },
+    @Res({ passthrough: true }) response: Response
+  ) {
+    return this.authService.mfaChallengeEmail(body.tempToken, response);
+  }
+
+  @Public()
+  @Post('/mfa/challenge/email/verify')
+  async mfaChallengeEmailVerify(
+    @Body() body: { tempToken: string; otp: string },
+    @Res({ passthrough: true }) response: Response
+  ) {
+    return this.authService.mfaChallengeEmailVerify(body.tempToken, body.otp, response);
+  }
+
+  @Public()
+  @Post('/mfa/challenge/totp')
+  async mfaChallengeTotp(
+    @Body() body: { tempToken: string; token: string },
+    @Res({ passthrough: true }) response: Response
+  ) {
+    return this.authService.mfaChallengeTotp(body.tempToken, body.token, response);
+  }
+
+  @Public()
+  @Post('/mfa/challenge/rsa')
+  async mfaChallengeRsa(
+    @Body() body: { tempToken: string; signature: string; challenge: string },
+    @Res({ passthrough: true }) response: Response
+  ) {
+    return this.authService.mfaChallengeRsa(
+      body.tempToken,
+      body.signature,
+      body.challenge,
+      response
+    );
+  }
+
+  @Public()
+  @Post('/mfa/support')
+  async mfaSupportRequest(
+    @Body() body: { tempToken: string; reason: string; contactEmail: string; contactPhone?: string }
+  ) {
+    return this.authService.mfaSupportRequest(body.tempToken, body);
   }
 
   @Public()
@@ -72,21 +192,44 @@ export class AuthController {
 
   @Post('/logout')
   handleLogout(
-    @Body() body: { sessionId?: string },
+    @Body() body: { sessionId?: string; platform?: string },
     @UserInfo() user: any,
     @Res({ passthrough: true }) response: Response
   ) {
     const sessionId = body?.sessionId || user?._id?.toString();
-    return this.authService.logout(sessionId, response);
+    return this.authService.logout(sessionId, response, body?.platform);
+  }
+
+  // Unlock self-blocked account (requires phone + password verification)
+  @Public()
+  @UseGuards(LocalAuthGuard)
+  @Post('/unlock-account')
+  async unlockSelfBlockedAccount(
+    @Req() req: Request,
+    @Body() body: { platform?: string },
+    @Res({ passthrough: true }) response: Response
+  ) {
+    const platform = body?.platform || 'web';
+    return this.authService.unlockAndLogin(req.user as Account, response, platform);
+  }
+
+  // Unlock self-blocked account by token (no re-login required)
+  @Public()
+  @Post('/unlock-by-token')
+  async unlockByToken(
+    @Body() body: { unlockToken: string },
+    @Res({ passthrough: true }) response: Response
+  ) {
+    return this.authService.unlockByToken(body.unlockToken, response);
   }
 
   @Public()
   @Post('/refresh-token')
   refreshToken(
     @Res({ passthrough: true }) response: Response,
-    @Body() body: { sessionId: string }
+    @Body() body: { sessionId: string; platform?: string }
   ) {
-    return this.authService.processNewToken(body.sessionId, response);
+    return this.authService.processNewToken(body.sessionId, response, body.platform);
   }
 
   @Get('/profile')
@@ -105,19 +248,13 @@ export class AuthController {
 
   // Step 1: Xác thực mật khẩu cũ → gửi OTP qua email
   @Post('/change-password/verify-old')
-  async changePasswordVerifyOld(
-    @Body() body: { oldPassword: string },
-    @UserInfo() user: any
-  ) {
+  async changePasswordVerifyOld(@Body() body: { oldPassword: string }, @UserInfo() user: any) {
     return this.authService.changePasswordVerifyOld(user._id.toString(), body.oldPassword);
   }
 
   // Step 2: Xác thực OTP → trả về resetToken tạm thời
   @Post('/change-password/verify-otp')
-  async changePasswordVerifyOtp(
-    @Body() body: { otp: string },
-    @UserInfo() user: any
-  ) {
+  async changePasswordVerifyOtp(@Body() body: { otp: string }, @UserInfo() user: any) {
     return this.authService.changePasswordVerifyOtp(user._id.toString(), body.otp);
   }
 

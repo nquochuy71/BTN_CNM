@@ -6,7 +6,6 @@ import {
   TouchableOpacity,
   StyleSheet,
   ActivityIndicator,
-  Alert,
   KeyboardAvoidingView,
   ScrollView,
   Platform,
@@ -15,28 +14,59 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { validateSignUpForm, SignUpFormErrors } from '../../src/utils/validation';
 import PasswordStrengthIndicator from '../../src/components/auth/PasswordStrengthIndicator';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import authService from '../../src/services/authService';
+import { useAppAlert } from '../../src/hooks/useAppAlert';
+import { useI18n } from '../../src/i18n/useI18n';
+
+interface SignUpErrors {
+  lastName?: string;
+  firstName?: string;
+  phone?: string;
+  password?: string;
+  confirmPassword?: string;
+}
+
+function validateForm(data: {
+  lastName: string;
+  firstName: string;
+  phone: string;
+  password: string;
+  confirmPassword: string;
+}): SignUpErrors {
+  const errors: SignUpErrors = {};
+  if (!data.lastName?.trim()) errors.lastName = 'Vui lòng nhập họ';
+  else if (data.lastName.trim().length > 50) errors.lastName = 'Họ tối đa 50 ký tự';
+  if (!data.firstName?.trim()) errors.firstName = 'Vui lòng nhập tên';
+  else if (data.firstName.trim().length > 50) errors.firstName = 'Tên tối đa 50 ký tự';
+  const phone = (data.phone || '').replace(/\s+/g, '');
+  if (!phone) errors.phone = 'Vui lòng nhập số điện thoại';
+  else if (!/^(0[3|5|7|8|9])+([0-9]{8})$/.test(phone)) errors.phone = 'Số điện thoại không hợp lệ';
+  if (!data.password) errors.password = 'Vui lòng nhập mật khẩu';
+  else if (data.password.length < 6) errors.password = 'Mật khẩu phải có ít nhất 6 ký tự';
+  if (!data.confirmPassword) errors.confirmPassword = 'Vui lòng xác nhận mật khẩu';
+  else if (data.password !== data.confirmPassword) errors.confirmPassword = 'Mật khẩu xác nhận không khớp';
+  return errors;
+}
 
 export default function SignUpScreen() {
+  const { t } = useI18n();
+  const { showAlert } = useAppAlert();
   const [lastName, setLastName] = useState('');
   const [firstName, setFirstName] = useState('');
   const [phone, setPhone] = useState('');
-  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [fieldErrors, setFieldErrors] = useState<SignUpFormErrors>({});
+  const [fieldErrors, setFieldErrors] = useState<SignUpErrors>({});
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
 
   const firstNameInputRef = useRef<TextInput>(null);
   const phoneInputRef = useRef<TextInput>(null);
-  const emailInputRef = useRef<TextInput>(null);
   const passwordInputRef = useRef<TextInput>(null);
   const confirmPasswordInputRef = useRef<TextInput>(null);
 
@@ -55,19 +85,15 @@ export default function SignUpScreen() {
       setFirstName(value);
     } else if (field === 'phone') {
       setPhone(value);
-    } else if (field === 'email') {
-      setEmail(value);
     } else if (field === 'password') {
       setPassword(value);
     } else if (field === 'confirmPassword') {
       setConfirmPassword(value);
-      // Real-time validation for confirmPassword
       if (password) {
-        const errors = validateSignUpForm({
+        const errors = validateForm({
           lastName,
           firstName,
           phone,
-          email,
           password,
           confirmPassword: value,
         });
@@ -81,11 +107,10 @@ export default function SignUpScreen() {
 
   const handleBlur = (field: string) => {
     setTouched((prev) => ({ ...prev, [field]: true }));
-    const errors = validateSignUpForm({
+    const errors = validateForm({
       lastName,
       firstName,
       phone,
-      email,
       password,
       confirmPassword,
     });
@@ -93,22 +118,18 @@ export default function SignUpScreen() {
   };
 
   const handleSignUp = async () => {
-    // Validate all fields
-    const errors = validateSignUpForm({
+    const errors = validateForm({
       lastName,
       firstName,
       phone,
-      email,
       password,
       confirmPassword,
     });
 
-    // Mark all fields as touched
     setTouched({
       lastName: true,
       firstName: true,
       phone: true,
-      email: true,
       password: true,
       confirmPassword: true,
     });
@@ -124,45 +145,30 @@ export default function SignUpScreen() {
 
       await authService.signup({
         phone: phone.trim(),
-        email: email.trim(),
         password,
         confirmPassword,
         firstName: firstName.trim(),
         lastName: lastName.trim(),
       });
 
-      Alert.alert(
-        'Đăng ký thành công',
-        'Vui lòng nhập OTP để xác thực email trước khi sử dụng tài khoản.',
-      );
-      router.push({
-        pathname: '/(auth)/verify-otp',
-        params: {
-          mode: 'verify-email',
-          email: email.trim(),
-        },
+      showAlert({
+        title: 'Đăng ký thành công!',
+        message: 'Hãy thiết lập bảo mật cho tài khoản',
+        type: 'success',
       });
+      router.replace('/(auth)/verify-setup' as any);
     } catch (e: any) {
       const serverMessage =
-        e?.response?.data?.message || e?.message || 'Đăng ký thất bại. Vui lòng thử lại.';
+        e?.response?.data?.message || e?.message || t('auth.signup.fallbackError');
       setError(serverMessage);
 
-      // If server error mentions duplicated phone/email, highlight related fields
-      const serverMsg: string = e?.response?.data?.message || e?.message || '';
-      const lowerMsg = serverMsg.toLowerCase();
+      const lowerMsg = serverMessage.toLowerCase();
       if (lowerMsg.includes('số điện thoại') || lowerMsg.includes('phone')) {
         setFieldErrors((prev) => ({
           ...prev,
           phone: 'Số điện thoại đã được sử dụng',
         }));
         setTouched((prev) => ({ ...prev, phone: true }));
-      }
-      if (lowerMsg.includes('email')) {
-        setFieldErrors((prev) => ({
-          ...prev,
-          email: 'Email đã được sử dụng',
-        }));
-        setTouched((prev) => ({ ...prev, email: true }));
       }
     } finally {
       setIsLoading(false);
@@ -173,7 +179,6 @@ export default function SignUpScreen() {
     !lastName.trim() ||
     !firstName.trim() ||
     !phone.trim() ||
-    !email.trim() ||
     !password ||
     !confirmPassword;
   const hasClientErrors = Object.values(fieldErrors).some(Boolean);
@@ -200,12 +205,12 @@ export default function SignUpScreen() {
                   color="#000"
                 />
               </TouchableOpacity>
-              <Text style={styles.headerTitle}>Tạo tài khoản</Text>
+              <Text style={styles.headerTitle}>{t('auth.signup.header')}</Text>
               <View style={{ width: 24 }} />
             </View>
 
             {/* Subtitle */}
-            <Text style={styles.subtitle}>Điền thông tin để bắt đầu</Text>
+            <Text style={styles.subtitle}>{t('auth.signup.subtitle')}</Text>
 
             {/* Server Error Banner */}
             {error && (
@@ -222,7 +227,7 @@ export default function SignUpScreen() {
 
             {/* Last Name Input */}
             <View style={styles.inputWrapper}>
-              <Text style={styles.label}>Họ</Text>
+              <Text style={styles.label}>{t('auth.signup.lastName')}</Text>
               <View style={styles.inputContainer}>
                 <Ionicons
                   name="person-outline"
@@ -232,7 +237,7 @@ export default function SignUpScreen() {
                 />
                 <TextInput
                   style={styles.input}
-                  placeholder="Nhập họ của bạn"
+                  placeholder={t('auth.signup.lastNamePlaceholder')}
                   placeholderTextColor="#999"
                   value={lastName}
                   onChangeText={(text) =>
@@ -255,7 +260,7 @@ export default function SignUpScreen() {
 
             {/* First Name Input */}
             <View style={styles.inputWrapper}>
-              <Text style={styles.label}>Tên</Text>
+              <Text style={styles.label}>{t('auth.signup.firstName')}</Text>
               <View style={styles.inputContainer}>
                 <Ionicons
                   name="person-outline"
@@ -266,7 +271,7 @@ export default function SignUpScreen() {
                 <TextInput
                   ref={firstNameInputRef}
                   style={styles.input}
-                  placeholder="Nhập tên của bạn"
+                  placeholder={t('auth.signup.firstNamePlaceholder')}
                   placeholderTextColor="#999"
                   value={firstName}
                   onChangeText={(text) =>
@@ -289,7 +294,7 @@ export default function SignUpScreen() {
 
             {/* Phone Input */}
             <View style={styles.inputWrapper}>
-              <Text style={styles.label}>Số điện thoại</Text>
+              <Text style={styles.label}>{t('auth.signup.phone')}</Text>
               <View style={styles.inputContainer}>
                 <Ionicons
                   name="call-outline"
@@ -300,7 +305,7 @@ export default function SignUpScreen() {
                 <TextInput
                   ref={phoneInputRef}
                   style={styles.input}
-                  placeholder="Nhập số điện thoại"
+                  placeholder={t('auth.signup.phonePlaceholder')}
                   placeholderTextColor="#999"
                   value={phone}
                   onChangeText={(text) =>
@@ -310,7 +315,7 @@ export default function SignUpScreen() {
                   keyboardType="phone-pad"
                   returnKeyType="next"
                   onSubmitEditing={() =>
-                    emailInputRef.current?.focus()
+                    passwordInputRef.current?.focus()
                   }
                   editable={!isLoading}
                 />
@@ -322,46 +327,9 @@ export default function SignUpScreen() {
               )}
             </View>
 
-            {/* Email Input */}
-            <View style={styles.inputWrapper}>
-              <Text style={styles.label}>Email</Text>
-              <View style={styles.inputContainer}>
-                <Ionicons
-                  name="mail-outline"
-                  size={18}
-                  color="#666"
-                  style={styles.inputIcon}
-                />
-                <TextInput
-                  ref={emailInputRef}
-                  style={styles.input}
-                  placeholder="Nhập email"
-                  placeholderTextColor="#999"
-                  value={email}
-                  onChangeText={(text) =>
-                    handleFieldChange('email', text)
-                  }
-                  onBlur={() => handleBlur('email')}
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  returnKeyType="next"
-                  onSubmitEditing={() =>
-                    passwordInputRef.current?.focus()
-                  }
-                  editable={!isLoading}
-                />
-              </View>
-              {touched.email && fieldErrors.email && (
-                <Text style={styles.errorText}>
-                  {fieldErrors.email}
-                </Text>
-              )}
-            </View>
-
             {/* Password Input */}
             <View style={styles.inputWrapper}>
-              <Text style={styles.label}>Mật khẩu</Text>
+              <Text style={styles.label}>{t('auth.signup.password')}</Text>
               <View style={styles.inputContainer}>
                 <Ionicons
                   name="lock-closed-outline"
@@ -372,7 +340,7 @@ export default function SignUpScreen() {
                 <TextInput
                   ref={passwordInputRef}
                   style={styles.input}
-                  placeholder="Tối thiểu 6 ký tự"
+                  placeholder={t('auth.signup.passwordPlaceholder')}
                   placeholderTextColor="#999"
                   value={password}
                   onChangeText={(text) =>
@@ -413,7 +381,7 @@ export default function SignUpScreen() {
 
             {/* Confirm Password Input */}
             <View style={styles.inputWrapper}>
-              <Text style={styles.label}>Xác nhận mật khẩu</Text>
+              <Text style={styles.label}>{t('auth.signup.confirmPassword')}</Text>
               <View style={styles.inputContainer}>
                 <Ionicons
                   name="lock-closed-outline"
@@ -424,7 +392,7 @@ export default function SignUpScreen() {
                 <TextInput
                   ref={confirmPasswordInputRef}
                   style={styles.input}
-                  placeholder="Nhập lại mật khẩu"
+                  placeholder={t('auth.signup.confirmPasswordPlaceholder')}
                   placeholderTextColor="#999"
                   value={confirmPassword}
                   onChangeText={(text) =>
@@ -471,17 +439,17 @@ export default function SignUpScreen() {
               {isLoading ? (
                 <ActivityIndicator color="#fff" size="small" />
               ) : (
-                <Text style={styles.buttonText}>Đăng ký</Text>
+                <Text style={styles.buttonText}>{t('auth.signup.button')}</Text>
               )}
             </TouchableOpacity>
 
             {/* Login Link */}
             <View style={styles.loginLinkContainer}>
               <Text style={styles.loginLinkText}>
-                Đã có tài khoản?{' '}
+                {t('auth.signup.haveAccount')}{' '}
               </Text>
               <TouchableOpacity onPress={() => router.back()}>
-                <Text style={styles.loginLink}>Đăng nhập ngay</Text>
+                <Text style={styles.loginLink}>{t('auth.signup.loginNow')}</Text>
               </TouchableOpacity>
             </View>
           </ScrollView>

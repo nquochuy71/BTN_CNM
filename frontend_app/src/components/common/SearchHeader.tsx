@@ -5,6 +5,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { userService } from '../../services/userService';
 import { useRouter } from 'expo-router';
+import { useI18n } from '@/src/i18n/useI18n';
 
 interface SearchHeaderProps {
   searchText: string;
@@ -15,22 +16,24 @@ interface SearchHeaderProps {
   onSubmitSearch?: (query: string) => void;
 }
 
-const { width, height } = Dimensions.get('window');
+const { height } = Dimensions.get('window');
 
 export const SearchHeader: React.FC<SearchHeaderProps> = ({ 
   searchText, 
   setSearchText, 
   rightAction,
-  placeholder = "Tìm kiếm",
+  placeholder,
   enableDropdownSearch = true,
   onSubmitSearch,
 }) => {
+  const { t } = useI18n();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const [results, setResults] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [debouncedText, setDebouncedText] = useState(searchText);
   const [showDropdown, setShowDropdown] = useState(false);
+  const resolvedPlaceholder = placeholder ?? t('common.search');
 
   useEffect(() => {
     const handler = setTimeout(() => {
@@ -127,7 +130,7 @@ export const SearchHeader: React.FC<SearchHeaderProps> = ({
             </TouchableOpacity>
             <TextInput
               style={styles.searchInput}
-              placeholder={placeholder}
+              placeholder={resolvedPlaceholder}
               placeholderTextColor="rgba(255,255,255,0.8)"
               value={searchText}
               returnKeyType="search"
@@ -163,7 +166,7 @@ export const SearchHeader: React.FC<SearchHeaderProps> = ({
           {loading ? (
             <View style={styles.loadingContainer}>
               <ActivityIndicator size="small" color="#1e7bfd" />
-              <Text style={styles.loadingText}>Đang tìm kiếm...</Text>
+              <Text style={styles.loadingText}>{t('search.loadingUsers')}</Text>
             </View>
           ) : results.length > 0 ? (
             <FlatList
@@ -176,7 +179,7 @@ export const SearchHeader: React.FC<SearchHeaderProps> = ({
             />
           ) : (
             <View style={styles.emptyContainer}>
-              <Text style={styles.emptyText}>Không tìm thấy kết quả nào</Text>
+              <Text style={styles.emptyText}>{t('search.noResult')}</Text>
             </View>
           )}
         </View>

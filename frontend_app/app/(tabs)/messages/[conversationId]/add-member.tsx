@@ -16,6 +16,7 @@ import {
     useColorScheme,
     View,
 } from 'react-native';
+import { appAlert } from '@/src/utils/appAlertAdapter';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 interface Friend {
@@ -63,7 +64,7 @@ export default function AddMemberScreen() {
 
       setFriends(formattedFriends);
     } catch (error: any) {
-      Alert.alert('Lỗi', error?.message || 'Không thể tải dữ liệu thêm thành viên.');
+      appAlert('Lỗi', error?.message || 'Không thể tải dữ liệu thêm thành viên.');
     } finally {
       setLoading(false);
     }
@@ -115,12 +116,12 @@ export default function AddMemberScreen() {
     setSubmitting(false);
 
     if (failedUsers.length > 0) {
-      Alert.alert(
+      appAlert(
         'Thêm thành viên chưa hoàn tất',
         `Đã thêm: ${addedCount}\nĐã gửi duyệt: ${requestedCount}\nThất bại: ${failedUsers.length}`
       );
     } else {
-      Alert.alert(
+      appAlert(
         'Thành công',
         `Đã thêm trực tiếp: ${addedCount}\nĐã gửi yêu cầu duyệt: ${requestedCount}`
       );

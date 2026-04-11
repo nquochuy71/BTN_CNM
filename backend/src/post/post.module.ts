@@ -8,6 +8,7 @@ import { CloudinaryModule } from '../cloudinary/cloudinary.module';
 import { ReactionModule } from '../reaction/reaction.module';
 import { Reaction, ReactionSchema } from '../reaction/entities/reaction.entity';
 import { ConfigModule } from '@nestjs/config';
+import { RelationshipModule } from '../relationship/relationship.module';
 
 @Module({
   imports: [
@@ -19,6 +20,7 @@ import { ConfigModule } from '@nestjs/config';
     CloudinaryModule,
     ReactionModule,
     ConfigModule,
+    RelationshipModule,
   ],
   controllers: [PostController],
   providers: [PostService],

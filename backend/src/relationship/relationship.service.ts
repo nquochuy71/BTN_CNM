@@ -15,8 +15,191 @@ import { Account, AccountDocument } from '../account/entities/account.entity';
 export class RelationshipService {
   constructor(
     @InjectModel(Relationship.name) private readonly relationshipModel: Model<RelationshipDocument>,
-    @InjectModel(Conversation.name) private readonly conversationModel: Model<ConversationDocument>
+    @InjectModel(Conversation.name) private readonly conversationModel: Model<ConversationDocument>,
+    @InjectModel(Account.name) private readonly accountModel: Model<AccountDocument>
   ) {}
+
+  private escapeRegex(keyword: string): string {
+    return keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  private randomSample<T>(items: T[], count: number): T[] {
+    if (!items.length || count <= 0) return [];
+
+    const shuffled = [...items];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+
+    return shuffled.slice(0, Math.min(count, shuffled.length));
+  }
+
+  async getFriendSuggestions(
+    userId: string,
+    options?: { search?: string; limit?: number }
+  ): Promise<any[]> {
+    const limit = Math.min(Math.max(options?.limit || 10, 1), 50);
+    const me = new Types.ObjectId(userId);
+
+    // Loại các tài khoản đã có quan hệ với user hiện tại (friend/pending/blocked) + chính mình.
+    const relationships = await this.relationshipModel
+      .find({
+        $or: [
+          {
+            $and: [
+              { userId: me },
+              {
+                $or: [
+                  { status: RelationshipStatus.ACCEPTED },
+                  { status: RelationshipStatus.PENDING },
+                  { status: RelationshipStatus.BLOCKED },
+                ],
+              },
+            ],
+          },
+          {
+            $and: [
+              { friendId: me },
+              {
+                $or: [
+                  { status: RelationshipStatus.ACCEPTED },
+                  { status: RelationshipStatus.PENDING },
+                  { status: RelationshipStatus.BLOCKED },
+                ],
+              },
+            ],
+          },
+        ],
+      })
+      .select('userId friendId')
+      .lean();
+
+    const excludedUserIds = new Set<string>([me.toString()]);
+    relationships.forEach((rel: any) => {
+      if (rel.userId.toString() === me.toString()) {
+        excludedUserIds.add(rel.friendId.toString());
+      } else {
+        excludedUserIds.add(rel.userId.toString());
+      }
+    });
+
+    const filter: Record<string, unknown> = {
+      _id: {
+        $nin: Array.from(excludedUserIds).map((id) => new Types.ObjectId(id)),
+      },
+      isDeleted: false,
+      isActive: true,
+    };
+
+    if (options?.search?.trim()) {
+      const keyword = options.search.trim();
+      const searchRegex = new RegExp(this.escapeRegex(keyword), 'i');
+      filter.$or = [
+        { phone: searchRegex },
+        { firstName: searchRegex },
+        { lastName: searchRegex },
+        { username: searchRegex },
+      ];
+    }
+
+    const candidates = await this.accountModel
+      .find(filter)
+      .select('_id firstName lastName username avatar phone')
+      .lean();
+
+    if (!candidates.length) {
+      return [];
+    }
+
+    const friendIds = await this.getFriendIds(userId);
+    const friendIdSet = new Set(friendIds);
+
+    const normalizedCandidates = candidates.map((item: any) => {
+      const id = item._id.toString();
+      const name = `${item.firstName || ''} ${item.lastName || ''}`.trim();
+      return {
+        _id: id,
+        id,
+        firstName: item.firstName,
+        lastName: item.lastName,
+        username: item.username,
+        avatar: item.avatar,
+        phone: item.phone,
+        name,
+        mutualFriends: 0,
+        mutualFriendsCount: 0,
+      };
+    });
+
+    if (!friendIds.length) {
+      return this.randomSample(normalizedCandidates, limit);
+    }
+
+    const candidateObjectIds = normalizedCandidates.map((c) => new Types.ObjectId(c.id));
+    const friendObjectIds = friendIds.map((id) => new Types.ObjectId(id));
+
+    // Tìm tất cả kết nối ACCEPTED giữa candidate và danh sách bạn của current user để đếm bạn chung.
+    const mutualLinks = await this.relationshipModel
+      .find({
+        status: RelationshipStatus.ACCEPTED,
+        $or: [
+          {
+            userId: { $in: candidateObjectIds },
+            friendId: { $in: friendObjectIds },
+          },
+          {
+            friendId: { $in: candidateObjectIds },
+            userId: { $in: friendObjectIds },
+          },
+        ],
+      })
+      .select('userId friendId')
+      .lean();
+
+    const mutualCountByCandidateId = new Map<string, number>();
+    mutualLinks.forEach((rel: any) => {
+      const userIdInRel = rel.userId.toString();
+      const friendIdInRel = rel.friendId.toString();
+
+      let candidateId = '';
+      if (friendIdSet.has(friendIdInRel)) {
+        candidateId = userIdInRel;
+      } else if (friendIdSet.has(userIdInRel)) {
+        candidateId = friendIdInRel;
+      }
+
+      if (!candidateId) return;
+      mutualCountByCandidateId.set(
+        candidateId,
+        (mutualCountByCandidateId.get(candidateId) || 0) + 1
+      );
+    });
+
+    const candidatesWithMutual = normalizedCandidates.map((candidate) => {
+      const mutualCount = mutualCountByCandidateId.get(candidate.id) || 0;
+      return {
+        ...candidate,
+        mutualFriends: mutualCount,
+        mutualFriendsCount: mutualCount,
+      };
+    });
+
+    const mutualPool = candidatesWithMutual.filter((item) => item.mutualFriends > 0);
+
+    // Rule: 5 có bạn chung + 5 ngẫu nhiên. Nếu không có bạn chung thì random toàn bộ.
+    if (mutualPool.length === 0) {
+      return this.randomSample(candidatesWithMutual, limit);
+    }
+
+    const mutualPicked = this.randomSample(mutualPool, Math.min(5, limit, mutualPool.length));
+    const pickedIds = new Set(mutualPicked.map((item) => item.id));
+    const remainingPool = candidatesWithMutual.filter((item) => !pickedIds.has(item.id));
+    const randomPicked = this.randomSample(remainingPool, Math.max(0, limit - mutualPicked.length));
+
+    const merged = [...mutualPicked, ...randomPicked];
+    return this.randomSample(merged, merged.length).slice(0, limit);
+  }
 
   // Tạo lời mời kết bạn
   async addFriend(createRelationshipDto: CreateRelationshipDto) {
@@ -209,6 +392,24 @@ export class RelationshipService {
     }
 
     return results;
+  }
+
+  // Lấy danh sách ID bạn bè (chỉ ID, không populate)
+  async getFriendIds(userId: string): Promise<string[]> {
+    const relationships = await this.relationshipModel
+      .find({
+        $or: [
+          { userId: userId, status: RelationshipStatus.ACCEPTED },
+          { friendId: userId, status: RelationshipStatus.ACCEPTED },
+        ],
+      })
+      .select('userId friendId')
+      .lean()
+      .exec();
+
+    return relationships.map((rel: any) =>
+      rel.userId.toString() === userId ? rel.friendId.toString() : rel.userId.toString()
+    );
   }
 
   // Lấy danh sách bạn bè hiện tại của người dùng

@@ -8,6 +8,7 @@ import {
   StyleSheet,
   AlertButton,
 } from 'react-native';
+import { appAlert } from '@/src/utils/appAlertAdapter';
 
 export type PostMenuAction = 'view-detail' | 'edit' | 'delete' | 'report' | 'copy-link' | 'hide-post';
 
@@ -56,7 +57,7 @@ export const PostMoreMenu = React.forwardRef<
 
     const handleDeletePress = async () => {
       closeMenu();
-      Alert.alert(
+      appAlert(
         'Xoá bài viết',
         'Bạn có chắc muốn xoá bài viết này? Hành động này không thể được hoàn tác.',
         [
@@ -74,7 +75,7 @@ export const PostMoreMenu = React.forwardRef<
                   onAction?.('delete');
                 }
               } catch {
-                Alert.alert('Lỗi', 'Không thể xoá bài viết. Vui lòng thử lại.');
+                appAlert('Lỗi', 'Không thể xoá bài viết. Vui lòng thử lại.');
               }
             },
             style: 'destructive',

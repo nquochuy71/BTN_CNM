@@ -116,6 +116,16 @@ class ConversationService {
     });
     return response.data;
   }
+
+  async findOrCreateDirectConversation(
+    targetUserId: string,
+  ): Promise<ConversationResponseData> {
+    const response = await axios.post<APIResponse<ConversationResponseData>>(
+      "/conversation/alone",
+      { targetUserId },
+    );
+    return response.data.data;
+  }
 }
 
 export const conversationService = new ConversationService();

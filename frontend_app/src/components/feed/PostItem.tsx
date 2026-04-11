@@ -14,6 +14,7 @@ import {
   Modal,
   FlatList,
 } from 'react-native';
+import { appAlert } from '@/src/utils/appAlertAdapter';
 import * as Clipboard from 'expo-clipboard';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { Ionicons } from '@expo/vector-icons';
@@ -671,19 +672,19 @@ export const PostItem = React.memo(({
   const handleCopyLink = async () => {
     try {
       await Clipboard.setStringAsync(buildPostLink());
-      Alert.alert('Thành công', 'Đã sao chép liên kết bài viết');
+      appAlert('Thành công', 'Đã sao chép liên kết bài viết');
     } catch {
-      Alert.alert('Lỗi', 'Không thể sao chép liên kết. Vui lòng thử lại.');
+      appAlert('Lỗi', 'Không thể sao chép liên kết. Vui lòng thử lại.');
     }
   };
 
   const handleHidePost = () => {
     removePost(post._id);
-    Alert.alert('Đã ẩn bài viết', 'Bài viết sẽ không còn hiển thị trong bảng tin của bạn.');
+    appAlert('Đã ẩn bài viết', 'Bài viết sẽ không còn hiển thị trong bảng tin của bạn.');
   };
 
   const handleDeletePost = async () => {
-    Alert.alert(
+    appAlert(
       'Xoá bài viết',
       'Bạn có chắc muốn xoá bài viết này? Hành động này không thể được hoàn tác.',
       [
@@ -700,10 +701,10 @@ export const PostItem = React.memo(({
               await postService.delete(post._id);
               removePost(post._id);
               onPostDeleted?.(post._id);
-              Alert.alert('Thành công', 'Bài viết đã được xoá');
+              appAlert('Thành công', 'Bài viết đã được xoá');
             } catch (error: any) {
               const errorMsg = error.response?.data?.message || 'Không thể xoá bài viết';
-              Alert.alert('Lỗi', errorMsg);
+              appAlert('Lỗi', errorMsg);
             } finally {
               setIsDeleting(false);
             }
@@ -718,20 +719,20 @@ export const PostItem = React.memo(({
     const submitReport = async (reason: string) => {
       try {
         await postService.reportPost(post._id, reason);
-        Alert.alert('Cảm ơn bạn', 'Báo cáo đã được gửi thành công.');
+        appAlert('Cảm ơn bạn', 'Báo cáo đã được gửi thành công.');
       } catch (error: any) {
         const status = error?.response?.status;
         if (status === 404) {
-          Alert.alert('Thông báo', 'Backend chưa hỗ trợ endpoint báo cáo bài viết.');
+          appAlert('Thông báo', 'Backend chưa hỗ trợ endpoint báo cáo bài viết.');
           return;
         }
 
         const errorMessage = error?.response?.data?.message || 'Không thể gửi báo cáo lúc này.';
-        Alert.alert('Lỗi', errorMessage);
+        appAlert('Lỗi', errorMessage);
       }
     };
 
-    Alert.alert(
+    appAlert(
       'Báo cáo bài viết',
       'Vui lòng chọn lý do báo cáo:',
       [
@@ -1038,7 +1039,7 @@ export const PostItem = React.memo(({
         <TouchableOpacity
           style={[styles.actionButton, styles.actionInlineContent]}
           onPress={() => {
-            Alert.alert(
+            appAlert(
               'Chia sẻ',
               'Tính năng chia sẻ sẽ được cập nhật trong phiên bản tiếp theo',
               [{ text: 'OK' }]

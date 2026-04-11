@@ -1,16 +1,122 @@
-import { io, Socket } from 'socket.io-client';
-import { API_CONFIG } from '../config/api.config';
-import { emitConversationDeleted, emitNewMessage, emitUnreadReset } from './message-emitter';
+import { io, Socket } from "socket.io-client";
+import { API_CONFIG } from "../config/api.config";
+import {
+  CHAT_SOCKET_EVENTS,
+  type NormalizedSocketAck,
+  normalizeSocketAck,
+  type SocketAckRaw,
+} from "../contracts/chat.contract";
+import {
+  emitConversationCreated,
+  emitConversationDeleted,
+  emitNewMessage,
+  emitUnreadReset,
+} from "./message-emitter";
 
 const CHAT_SOCKET_URL = API_CONFIG.SOCKET_URLs.CHAT;
+
+type SocketAckCallback<T = any> = (res: NormalizedSocketAck<T>) => void;
 
 class ChatSocket {
   private socket: Socket | null = null;
   private currentUserId: string | null = null;
+  private dualListenerRegistry = new Map<
+    string,
+    Map<Function, (data: any) => void>
+  >();
+
+  private emitWithAck<T = any>(
+    event: string,
+    payload: any,
+    callback?: SocketAckCallback<T>,
+  ) {
+    if (!this.socket) {
+      callback?.(
+        normalizeSocketAck<T>({
+          success: false,
+          error: "Socket not connected",
+        }),
+      );
+      return;
+    }
+
+    this.socket.emit(event, payload, (raw: SocketAckRaw) => {
+      callback?.(normalizeSocketAck<T>(raw));
+    });
+  }
+
+  private onDualEvent(
+    eventA: string,
+    eventB: string,
+    callback: (data: any) => void,
+  ) {
+    if (!this.socket) return;
+
+    const key = `${eventA}|${eventB}`;
+    const callbackMap =
+      this.dualListenerRegistry.get(key) ??
+      new Map<Function, (data: any) => void>();
+
+    if (callbackMap.has(callback)) {
+      return;
+    }
+
+    let lastSignature = "";
+    let lastTs = 0;
+    const wrapper = (data: any) => {
+      const now = Date.now();
+      let signature = "";
+      try {
+        signature = JSON.stringify(data);
+      } catch {
+        signature = String(data);
+      }
+
+      if (signature && signature === lastSignature && now - lastTs < 80) {
+        return;
+      }
+
+      lastSignature = signature;
+      lastTs = now;
+      callback(data);
+    };
+
+    callbackMap.set(callback, wrapper);
+    this.dualListenerRegistry.set(key, callbackMap);
+    this.socket.on(eventA, wrapper);
+    this.socket.on(eventB, wrapper);
+  }
+
+  private offDualEvent(
+    eventA: string,
+    eventB: string,
+    callback: (data: any) => void,
+  ) {
+    if (!this.socket) return;
+
+    const key = `${eventA}|${eventB}`;
+    const callbackMap = this.dualListenerRegistry.get(key);
+    if (!callbackMap) {
+      return;
+    }
+
+    const wrapper = callbackMap.get(callback);
+    if (!wrapper) {
+      return;
+    }
+
+    this.socket.off(eventA, wrapper);
+    this.socket.off(eventB, wrapper);
+    callbackMap.delete(callback);
+
+    if (callbackMap.size === 0) {
+      this.dualListenerRegistry.delete(key);
+    }
+  }
 
   connect(userId: string, token: string) {
     if (this.socket && this.socket.connected && this.currentUserId === userId) {
-      console.log('[ChatSocket] Already connected for user:', userId);
+      console.log("[ChatSocket] Already connected for user:", userId);
       return;
     }
 
@@ -18,13 +124,13 @@ class ChatSocket {
       this.disconnect();
     }
 
-    console.log('[ChatSocket] Connecting for user:', userId);
+    console.log("[ChatSocket] Connecting for user:", userId);
     this.currentUserId = userId;
 
     this.socket = io(CHAT_SOCKET_URL, {
       query: { userId },
       auth: { token },
-      transports: ['websocket'],
+      transports: ["websocket"],
       reconnection: true,
       reconnectionAttempts: 5,
     });
@@ -35,40 +141,56 @@ class ChatSocket {
   private setupListeners() {
     if (!this.socket) return;
 
-    this.socket.on('connect', () => {
-      console.log('[ChatSocket] ✅ Connected with socket ID:', this.socket?.id);
+    this.socket.on("connect", () => {
+      console.log("[ChatSocket] ✅ Connected with socket ID:", this.socket?.id);
     });
 
-    this.socket.on('disconnect', (reason) => {
-      console.log('[ChatSocket] ❌ Disconnected:', reason);
+    this.socket.on("disconnect", (reason) => {
+      console.log("[ChatSocket] ❌ Disconnected:", reason);
     });
 
-    this.socket.on('connect_error', (err) => {
-      console.error('[ChatSocket] 🔴 Connection error:', err);
+    this.socket.on("connect_error", (err) => {
+      console.error("[ChatSocket] 🔴 Connection error:", err);
     });
 
     // Setup socket listeners to emit through event emitter
-    this.socket.on('message:new', (data: any) => {
-      console.log('[ChatSocket] Received message:new from server');
+    this.socket.on(CHAT_SOCKET_EVENTS.listen.messageNew, (data: any) => {
+      console.log("[ChatSocket] Received message:new from server");
       emitNewMessage(data);
     });
 
-    this.socket.on('conversation:unread:reset', (data: any) => {
-      console.log('[ChatSocket] Received conversation:unread:reset from server');
-      emitUnreadReset(data);
+    this.socket.on(
+      CHAT_SOCKET_EVENTS.listen.conversationUnreadReset,
+      (data: any) => {
+        console.log(
+          "[ChatSocket] Received conversation:unread:reset from server",
+        );
+        emitUnreadReset(data);
+      },
+    );
+
+    this.socket.on(
+      CHAT_SOCKET_EVENTS.listen.conversationDeleted,
+      (data: any) => {
+        console.log("[ChatSocket] Received conversation:deleted from server");
+        emitConversationDeleted(data);
+      },
+    );
+
+    this.socket.on(
+      CHAT_SOCKET_EVENTS.listen.conversationCreated,
+      (data: any) => {
+        console.log("[ChatSocket] Received conversation:created from server");
+        emitConversationCreated(data);
+      },
+    );
+
+    this.socket.on(CHAT_SOCKET_EVENTS.listen.typingStart, (data: any) => {
+      console.log("[ChatSocket] Received typing:start from server");
     });
 
-    this.socket.on('conversation:deleted', (data: any) => {
-      console.log('[ChatSocket] Received conversation:deleted from server');
-      emitConversationDeleted(data);
-    });
-
-    this.socket.on('typing:start', (data: any) => {
-      console.log('[ChatSocket] Received typing:start from server');
-    });
-
-    this.socket.on('typing:stop', (data: any) => {
-      console.log('[ChatSocket] Received typing:stop from server');
+    this.socket.on(CHAT_SOCKET_EVENTS.listen.typingStop, (data: any) => {
+      console.log("[ChatSocket] Received typing:stop from server");
     });
   }
 
@@ -83,129 +205,656 @@ class ChatSocket {
   // --- Listeners ---
   onMessageNew(callback: (data: any) => void) {
     // Just add listener, don't remove (allow multiple listeners)
-    this.socket?.on('message:new', callback);
-    console.log('[ChatSocket] Listener added: message:new');
+    this.socket?.on(CHAT_SOCKET_EVENTS.listen.messageNew, callback);
+    console.log("[ChatSocket] Listener added: message:new");
   }
 
   offMessageNew(callback: (data: any) => void) {
-    this.socket?.off('message:new', callback);
-    console.log('[ChatSocket] Listener removed: message:new');
+    this.socket?.off(CHAT_SOCKET_EVENTS.listen.messageNew, callback);
+    console.log("[ChatSocket] Listener removed: message:new");
   }
 
-  onTypingStart(callback: (data: { conversationId: string; userId: string }) => void) {
-    this.socket?.on('typing:start', callback);
+  onTypingStart(
+    callback: (data: { conversationId: string; userId: string }) => void,
+  ) {
+    this.socket?.on(CHAT_SOCKET_EVENTS.listen.typingStart, callback);
   }
 
-  offTypingStart(callback: (data: { conversationId: string; userId: string }) => void) {
-    this.socket?.off('typing:start', callback);
+  offTypingStart(
+    callback: (data: { conversationId: string; userId: string }) => void,
+  ) {
+    this.socket?.off(CHAT_SOCKET_EVENTS.listen.typingStart, callback);
   }
 
-  onTypingStop(callback: (data: { conversationId: string; userId: string }) => void) {
-    this.socket?.on('typing:stop', callback);
+  onTypingStop(
+    callback: (data: { conversationId: string; userId: string }) => void,
+  ) {
+    this.socket?.on(CHAT_SOCKET_EVENTS.listen.typingStop, callback);
   }
 
-  offTypingStop(callback: (data: { conversationId: string; userId: string }) => void) {
-    this.socket?.off('typing:stop', callback);
+  offTypingStop(
+    callback: (data: { conversationId: string; userId: string }) => void,
+  ) {
+    this.socket?.off(CHAT_SOCKET_EVENTS.listen.typingStop, callback);
   }
 
   onUserOnline(callback: (data: any) => void) {
-    this.socket?.on('user:online', callback);
+    this.socket?.on(CHAT_SOCKET_EVENTS.listen.userOnline, callback);
   }
 
   onUserOffline(callback: (data: any) => void) {
-    this.socket?.on('user:offline', callback);
+    this.socket?.on(CHAT_SOCKET_EVENTS.listen.userOffline, callback);
   }
 
-  onConversationRead(callback: (data: { conversationId: string; userId: string; unreadCount?: number }) => void) {
-    this.socket?.on('conversation:read', callback);
+  onConversationRead(
+    callback: (data: {
+      conversationId: string;
+      userId: string;
+      unreadCount?: number;
+    }) => void,
+  ) {
+    this.socket?.on(CHAT_SOCKET_EVENTS.listen.conversationRead, callback);
   }
 
-  offConversationRead(callback: (data: { conversationId: string; userId: string; unreadCount?: number }) => void) {
-    this.socket?.off('conversation:read', callback);
+  offConversationRead(
+    callback: (data: {
+      conversationId: string;
+      userId: string;
+      unreadCount?: number;
+    }) => void,
+  ) {
+    this.socket?.off(CHAT_SOCKET_EVENTS.listen.conversationRead, callback);
   }
 
-  onConversationUnreadReset(callback: (data: { conversationId: string; unreadCount: number }) => void) {
-    this.socket?.on('conversation:unread:reset', callback);
-    console.log('[ChatSocket] Listener added: conversation:unread:reset');
+  onConversationUnreadReset(
+    callback: (data: { conversationId: string; unreadCount: number }) => void,
+  ) {
+    this.socket?.on(
+      CHAT_SOCKET_EVENTS.listen.conversationUnreadReset,
+      callback,
+    );
+    console.log("[ChatSocket] Listener added: conversation:unread:reset");
   }
 
-  offConversationUnreadReset(callback: (data: { conversationId: string; unreadCount: number }) => void) {
-    this.socket?.off('conversation:unread:reset', callback);
-    console.log('[ChatSocket] Listener removed: conversation:unread:reset');
+  offConversationUnreadReset(
+    callback: (data: { conversationId: string; unreadCount: number }) => void,
+  ) {
+    this.socket?.off(
+      CHAT_SOCKET_EVENTS.listen.conversationUnreadReset,
+      callback,
+    );
+    console.log("[ChatSocket] Listener removed: conversation:unread:reset");
   }
 
   onConversationNicknameUpdated(callback: (data: any) => void) {
-    this.socket?.on('conversation:nicknameUpdated', callback);
+    this.socket?.on(
+      CHAT_SOCKET_EVENTS.listen.conversationNicknameUpdated,
+      callback,
+    );
   }
 
   offConversationNicknameUpdated(callback: (data: any) => void) {
-    this.socket?.off('conversation:nicknameUpdated', callback);
+    this.socket?.off(
+      CHAT_SOCKET_EVENTS.listen.conversationNicknameUpdated,
+      callback,
+    );
+  }
+
+  onConversationSettingsUpdated(callback: (data: any) => void) {
+    this.socket?.on(
+      CHAT_SOCKET_EVENTS.listen.conversationSettingsUpdated,
+      callback,
+    );
+  }
+
+  offConversationSettingsUpdated(callback: (data: any) => void) {
+    this.socket?.off(
+      CHAT_SOCKET_EVENTS.listen.conversationSettingsUpdated,
+      callback,
+    );
+  }
+
+  onQuickReactionUpdated(callback: (data: any) => void) {
+    this.onDualEvent(
+      CHAT_SOCKET_EVENTS.listen.conversationQuickReactionUpdated,
+      CHAT_SOCKET_EVENTS.listen.conversationQuickReactionUpdatedLegacy,
+      callback,
+    );
+  }
+
+  offQuickReactionUpdated(callback: (data: any) => void) {
+    this.offDualEvent(
+      CHAT_SOCKET_EVENTS.listen.conversationQuickReactionUpdated,
+      CHAT_SOCKET_EVENTS.listen.conversationQuickReactionUpdatedLegacy,
+      callback,
+    );
+  }
+
+  onThemeUpdated(callback: (data: any) => void) {
+    this.onDualEvent(
+      CHAT_SOCKET_EVENTS.listen.conversationThemeUpdated,
+      CHAT_SOCKET_EVENTS.listen.conversationThemeUpdatedLegacy,
+      callback,
+    );
+  }
+
+  offThemeUpdated(callback: (data: any) => void) {
+    this.offDualEvent(
+      CHAT_SOCKET_EVENTS.listen.conversationThemeUpdated,
+      CHAT_SOCKET_EVENTS.listen.conversationThemeUpdatedLegacy,
+      callback,
+    );
+  }
+
+  onMessagePinned(callback: (data: any) => void) {
+    this.socket?.on(CHAT_SOCKET_EVENTS.listen.messagePinned, callback);
+  }
+
+  offMessagePinned(callback: (data: any) => void) {
+    this.socket?.off(CHAT_SOCKET_EVENTS.listen.messagePinned, callback);
+  }
+
+  onMessageUnpinned(callback: (data: any) => void) {
+    this.socket?.on(CHAT_SOCKET_EVENTS.listen.messageUnpinned, callback);
+  }
+
+  offMessageUnpinned(callback: (data: any) => void) {
+    this.socket?.off(CHAT_SOCKET_EVENTS.listen.messageUnpinned, callback);
+  }
+
+  onMessageEdited(callback: (data: any) => void) {
+    this.socket?.on(CHAT_SOCKET_EVENTS.listen.messageEdited, callback);
+  }
+
+  offMessageEdited(callback: (data: any) => void) {
+    this.socket?.off(CHAT_SOCKET_EVENTS.listen.messageEdited, callback);
+  }
+
+  onMessageRecalled(callback: (data: any) => void) {
+    this.socket?.on(CHAT_SOCKET_EVENTS.listen.messageRecalled, callback);
+  }
+
+  offMessageRecalled(callback: (data: any) => void) {
+    this.socket?.off(CHAT_SOCKET_EVENTS.listen.messageRecalled, callback);
+  }
+
+  onMessageDeleted(callback: (data: any) => void) {
+    this.socket?.on(CHAT_SOCKET_EVENTS.listen.messageDeleted, callback);
+  }
+
+  offMessageDeleted(callback: (data: any) => void) {
+    this.socket?.off(CHAT_SOCKET_EVENTS.listen.messageDeleted, callback);
+  }
+
+  onConversationMemberAdded(callback: (data: any) => void) {
+    this.socket?.on(
+      CHAT_SOCKET_EVENTS.listen.conversationMemberAdded,
+      callback,
+    );
+  }
+
+  offConversationMemberAdded(callback: (data: any) => void) {
+    this.socket?.off(
+      CHAT_SOCKET_EVENTS.listen.conversationMemberAdded,
+      callback,
+    );
+  }
+
+  onConversationMemberRemoved(callback: (data: any) => void) {
+    this.socket?.on(
+      CHAT_SOCKET_EVENTS.listen.conversationMemberRemoved,
+      callback,
+    );
+  }
+
+  offConversationMemberRemoved(callback: (data: any) => void) {
+    this.socket?.off(
+      CHAT_SOCKET_EVENTS.listen.conversationMemberRemoved,
+      callback,
+    );
+  }
+
+  onConversationMemberLeft(callback: (data: any) => void) {
+    this.socket?.on(CHAT_SOCKET_EVENTS.listen.conversationMemberLeft, callback);
+  }
+
+  offConversationMemberLeft(callback: (data: any) => void) {
+    this.socket?.off(
+      CHAT_SOCKET_EVENTS.listen.conversationMemberLeft,
+      callback,
+    );
+  }
+
+  onConversationAdminUpdated(callback: (data: any) => void) {
+    this.socket?.on(
+      CHAT_SOCKET_EVENTS.listen.conversationAdminUpdated,
+      callback,
+    );
+  }
+
+  offConversationAdminUpdated(callback: (data: any) => void) {
+    this.socket?.off(
+      CHAT_SOCKET_EVENTS.listen.conversationAdminUpdated,
+      callback,
+    );
+  }
+
+  onGroupJoinRequested(callback: (data: any) => void) {
+    this.socket?.on(CHAT_SOCKET_EVENTS.listen.groupJoinRequested, callback);
+  }
+
+  offGroupJoinRequested(callback: (data: any) => void) {
+    this.socket?.off(CHAT_SOCKET_EVENTS.listen.groupJoinRequested, callback);
+  }
+
+  onGroupJoinApproved(callback: (data: any) => void) {
+    this.socket?.on(CHAT_SOCKET_EVENTS.listen.groupJoinApproved, callback);
+  }
+
+  offGroupJoinApproved(callback: (data: any) => void) {
+    this.socket?.off(CHAT_SOCKET_EVENTS.listen.groupJoinApproved, callback);
+  }
+
+  onGroupJoinRejected(callback: (data: any) => void) {
+    this.socket?.on(CHAT_SOCKET_EVENTS.listen.groupJoinRejected, callback);
+  }
+
+  offGroupJoinRejected(callback: (data: any) => void) {
+    this.socket?.off(CHAT_SOCKET_EVENTS.listen.groupJoinRejected, callback);
   }
 
   // --- Emitters ---
-  joinRoom(conversationId: string) {
-    console.log('[ChatSocket] Joining room:', conversationId);
-    this.socket?.emit('room', { conversationId });
+  isConnected() {
+    return Boolean(this.socket?.connected);
   }
 
-  sendMessage(data: any, callback?: (res: any) => void) {
-    this.socket?.emit('message', data, callback);
+  joinRoom(conversationId: string) {
+    console.log("[ChatSocket] Joining room:", conversationId);
+    this.socket?.emit(CHAT_SOCKET_EVENTS.emit.room, { conversationId });
+  }
+
+  sendMessage(data: any, callback?: SocketAckCallback) {
+    this.emitWithAck(CHAT_SOCKET_EVENTS.emit.message, data, callback);
   }
 
   emitTypingStart(conversationId: string) {
-    this.socket?.emit('typing:start', { conversationId });
+    this.socket?.emit(CHAT_SOCKET_EVENTS.emit.typingStart, { conversationId });
   }
 
   emitTypingStop(conversationId: string) {
-    this.socket?.emit('typing:stop', { conversationId });
+    this.socket?.emit(CHAT_SOCKET_EVENTS.emit.typingStop, { conversationId });
   }
 
-  changeNickname(data: { conversationId: string; targetUserId: string; nickname: string }, callback?: (res: any) => void) {
-    this.socket?.emit('conversation:changeNickname', data, callback);
+  changeNickname(
+    data: { conversationId: string; targetUserId: string; nickname: string },
+    callback?: SocketAckCallback,
+  ) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.conversationChangeNickname,
+      data,
+      callback,
+    );
   }
 
-  addMember(conversationId: string, newUserId: string, callback?: (res: any) => void) {
-    this.socket?.emit('conversation:member:add', { conversationId, newUserId }, callback);
+  addMember(
+    conversationId: string,
+    newUserId: string,
+    callback?: SocketAckCallback,
+  ) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.conversationMemberAdd,
+      { conversationId, newUserId },
+      callback,
+    );
+  }
+
+  removeMember(
+    conversationId: string,
+    targetUserId: string,
+    callback?: SocketAckCallback,
+  ) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.conversationMemberRemove,
+      { conversationId, targetUserId },
+      callback,
+    );
+  }
+
+  updateAdminStatus(
+    conversationId: string,
+    targetUserId: string,
+    isAdmin: boolean,
+    callback?: SocketAckCallback,
+  ) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.conversationAdmin,
+      { conversationId, targetUserId, isAdmin },
+      callback,
+    );
   }
 
   updateGroupSettings(
     conversationId: string,
-    settings: { allowMembersToAdd?: boolean; onlyAdminCanChat?: boolean; requireApproval?: boolean },
-    callback?: (res: any) => void
+    settings: {
+      allowMembersToAdd?: boolean;
+      onlyAdminCanChat?: boolean;
+      requireApproval?: boolean;
+      allowMembersToChangeName?: boolean;
+      allowMembersToPin?: boolean;
+    },
+    callback?: SocketAckCallback,
   ) {
-    this.socket?.emit('conversation:settings', { conversationId, settings }, callback);
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.conversationSettings,
+      { conversationId, settings },
+      callback,
+    );
   }
 
-  getJoinRequests(conversationId: string, callback?: (res: any) => void) {
-    this.socket?.emit('group:getJoinRequests', { conversationId }, callback);
+  requestJoinGroup(
+    conversationId: string,
+    description?: string,
+    callback?: SocketAckCallback,
+  ) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.groupRequestJoin,
+      { conversationId, description },
+      callback,
+    );
   }
 
-  approveJoinRequest(conversationId: string, requestUserId: string, callback?: (res: any) => void) {
-    this.socket?.emit('group:approveJoin', { conversationId, requestUserId }, callback);
+  getJoinRequests(conversationId: string, callback?: SocketAckCallback) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.groupGetJoinRequests,
+      { conversationId },
+      callback,
+    );
   }
 
-  rejectJoinRequest(conversationId: string, requestUserId: string, callback?: (res: any) => void) {
-    this.socket?.emit('group:rejectJoin', { conversationId, requestUserId }, callback);
+  approveJoinRequest(
+    conversationId: string,
+    requestUserId: string,
+    callback?: SocketAckCallback,
+  ) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.groupApproveJoin,
+      { conversationId, requestUserId },
+      callback,
+    );
   }
 
-  deleteConversation(conversationId: string, callback?: (res: any) => void) {
-    this.socket?.emit('conversation:delete', { conversationId }, callback);
+  rejectJoinRequest(
+    conversationId: string,
+    requestUserId: string,
+    callback?: SocketAckCallback,
+  ) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.groupRejectJoin,
+      { conversationId, requestUserId },
+      callback,
+    );
   }
 
-  leaveGroup(conversationId: string, callback?: (res: any) => void) {
-    this.socket?.emit('conversation:leave', { conversationId }, callback);
+  deleteConversation(conversationId: string, callback?: SocketAckCallback) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.conversationDelete,
+      { conversationId },
+      callback,
+    );
+  }
+
+  leaveGroup(conversationId: string, callback?: SocketAckCallback) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.conversationLeave,
+      { conversationId },
+      callback,
+    );
+  }
+
+  changeQuickReaction(
+    conversationId: string,
+    quickReactionEmoji: string,
+    callback?: SocketAckCallback,
+  ) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.conversationChangeQuickReaction,
+      { conversationId, quickReactionEmoji },
+      callback,
+    );
+  }
+
+  changeTheme(
+    conversationId: string,
+    themeId: string,
+    callback?: SocketAckCallback,
+  ) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.conversationChangeTheme,
+      { conversationId, themeId },
+      callback,
+    );
+  }
+
+  pinMessage(
+    conversationId: string,
+    messageId: string,
+    callback?: SocketAckCallback,
+  ) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.messagePin,
+      { conversationId, messageId },
+      callback,
+    );
+  }
+
+  unpinMessage(conversationId: string, callback?: SocketAckCallback) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.messageUnpin,
+      { conversationId },
+      callback,
+    );
+  }
+
+  getPinnedMessage(conversationId: string, callback?: SocketAckCallback) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.conversationGetPinnedMessage,
+      { conversationId },
+      callback,
+    );
+  }
+
+  editMessage(
+    conversationId: string,
+    messageId: string,
+    content: string,
+    callback?: SocketAckCallback,
+  ) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.messageEdit,
+      { conversationId, messageId, content },
+      callback,
+    );
+  }
+
+  recallMessage(
+    conversationId: string,
+    messageId: string,
+    recallType: "EVERYONE" | "SELF" = "EVERYONE",
+    callback?: SocketAckCallback,
+  ) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.messageRecall,
+      { conversationId, messageId, recallType },
+      callback,
+    );
+  }
+
+  deleteMessage(
+    conversationId: string,
+    messageId: string,
+    callback?: SocketAckCallback,
+  ) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.messageDelete,
+      { conversationId, messageId },
+      callback,
+    );
   }
 
   onConversationDeleted(callback: (data: { conversationId: string }) => void) {
-    this.socket?.on('conversation:deleted', callback);
+    this.socket?.on(CHAT_SOCKET_EVENTS.listen.conversationDeleted, callback);
   }
 
   offConversationDeleted(callback: (data: { conversationId: string }) => void) {
-    this.socket?.off('conversation:deleted', callback);
+    this.socket?.off(CHAT_SOCKET_EVENTS.listen.conversationDeleted, callback);
   }
 
-  markRead(conversationId: string, messageId?: string) {
-    this.socket?.emit('message:read', { conversationId, messageId });
+  markRead(
+    conversationId: string,
+    messageId?: string,
+    callback?: SocketAckCallback,
+  ) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.messageRead,
+      { conversationId, messageId },
+      callback,
+    );
+  }
+
+  reactToMessage(
+    data: { conversationId: string; messageId: string; emotionType: string },
+    callback?: SocketAckCallback,
+  ) {
+    this.emitWithAck(CHAT_SOCKET_EVENTS.emit.messageReact, data, callback);
+  }
+
+  unreactMessage(
+    data: { conversationId: string; messageId: string },
+    callback?: SocketAckCallback,
+  ) {
+    this.emitWithAck(CHAT_SOCKET_EVENTS.emit.messageUnreact, data, callback);
+  }
+
+  onMessageReacted(callback: (data: any) => void) {
+    this.socket?.on(CHAT_SOCKET_EVENTS.listen.messageReacted, callback);
+  }
+
+  offMessageReacted(callback: (data: any) => void) {
+    this.socket?.off(CHAT_SOCKET_EVENTS.listen.messageReacted, callback);
+  }
+
+  // --- Mute / Pin Conversation ---
+
+  toggleMuteConversation(conversationId: string, callback?: SocketAckCallback) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.conversationToggleMute,
+      { conversationId },
+      callback,
+    );
+  }
+
+  muteConversation(
+    conversationId: string,
+    isMuted: boolean,
+    callback?: SocketAckCallback,
+  ) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.conversationMute,
+      { conversationId, isMuted },
+      callback,
+    );
+  }
+
+  pinConversation(conversationId: string, callback?: SocketAckCallback) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.conversationPin,
+      { conversationId },
+      callback,
+    );
+  }
+
+  unpinConversation(conversationId: string, callback?: SocketAckCallback) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.conversationUnpin,
+      { conversationId },
+      callback,
+    );
+  }
+
+  onConversationMuteUpdated(callback: (data: any) => void) {
+    this.socket?.on(
+      CHAT_SOCKET_EVENTS.listen.conversationMuteUpdated,
+      callback,
+    );
+  }
+
+  offConversationMuteUpdated(callback: (data: any) => void) {
+    this.socket?.off(
+      CHAT_SOCKET_EVENTS.listen.conversationMuteUpdated,
+      callback,
+    );
+  }
+
+  onConversationPinned(callback: (data: any) => void) {
+    this.socket?.on(CHAT_SOCKET_EVENTS.listen.conversationPinned, callback);
+  }
+
+  offConversationPinned(callback: (data: any) => void) {
+    this.socket?.off(CHAT_SOCKET_EVENTS.listen.conversationPinned, callback);
+  }
+
+  // --- Group Name / Avatar ---
+
+  changeGroupName(
+    conversationId: string,
+    name: string,
+    callback?: SocketAckCallback,
+  ) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.conversationName,
+      { conversationId, name },
+      callback,
+    );
+  }
+
+  changeGroupAvatar(
+    conversationId: string,
+    avatar: string,
+    callback?: SocketAckCallback,
+  ) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.conversationAvatar,
+      { conversationId, avatar },
+      callback,
+    );
+  }
+
+  onConversationNameUpdated(callback: (data: any) => void) {
+    this.socket?.on(
+      CHAT_SOCKET_EVENTS.listen.conversationNameUpdated,
+      callback,
+    );
+  }
+
+  offConversationNameUpdated(callback: (data: any) => void) {
+    this.socket?.off(
+      CHAT_SOCKET_EVENTS.listen.conversationNameUpdated,
+      callback,
+    );
+  }
+
+  onConversationAvatarUpdated(callback: (data: any) => void) {
+    this.socket?.on(
+      CHAT_SOCKET_EVENTS.listen.conversationAvatarUpdated,
+      callback,
+    );
+  }
+
+  offConversationAvatarUpdated(callback: (data: any) => void) {
+    this.socket?.off(
+      CHAT_SOCKET_EVENTS.listen.conversationAvatarUpdated,
+      callback,
+    );
   }
 }
 

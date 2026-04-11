@@ -74,7 +74,7 @@ const getReactionEmoji = (type: string): string => {
 
 export default function UserProfileScreen() {
   const router = useRouter();
-  const { userId } = useLocalSearchParams();
+  const { userId, source, fromConversationId } = useLocalSearchParams();
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
   const insets = useSafeAreaInsets();
@@ -97,6 +97,20 @@ export default function UserProfileScreen() {
   const reactionButtonRef = useRef<TouchableOpacity>(null);
   const [actionLoading, setActionLoading] = useState(false);
   const [isAvatarLoadFailed, setIsAvatarLoadFailed] = useState(false);
+
+  const normalizedSource = Array.isArray(source) ? source[0] : source;
+  const normalizedConversationId = Array.isArray(fromConversationId)
+    ? fromConversationId[0]
+    : fromConversationId;
+
+  const handleBackNavigation = () => {
+    if (normalizedSource === 'member-list' && normalizedConversationId) {
+      router.replace(`/(tabs)/messages/${normalizedConversationId}/member-list` as any);
+      return;
+    }
+
+    router.back();
+  };
 
   // Consider it a self profile view if userId matches currentUser
   const isSelf = userId === currentUser?._id || userId === 'me';
@@ -574,7 +588,7 @@ export default function UserProfileScreen() {
       
       {/* 1. Transparent Header Overlay */}
       <View style={[styles.headerOverlay, { paddingTop: Math.max(insets.top, Platform.OS === 'android' ? 10 : 0) }]}>
-        <TouchableOpacity style={styles.headerIcon} onPress={() => router.back()}>
+        <TouchableOpacity style={styles.headerIcon} onPress={handleBackNavigation}>
           <Ionicons name="arrow-back" size={24} color="#fff" />
         </TouchableOpacity>
         <View style={styles.headerRightIcons}>

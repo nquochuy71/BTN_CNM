@@ -8,6 +8,7 @@ import { HashtagService } from '../hashtag/hashtag.service';
 import { HashtagEntityType } from '../hashtag/entities/hashtag-mapping.entity';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
 import { ReactionService } from '../reaction/reaction.service';
+import { RelationshipService } from '../relationship/relationship.service';
 
 interface ReactInfo {
   isReact: boolean;
@@ -27,7 +28,8 @@ export class PostService {
     private postModel: Model<PostDocument>,
     private hashtagService: HashtagService,
     private reactionService: ReactionService,
-    private cloudinaryService: CloudinaryService
+    private cloudinaryService: CloudinaryService,
+    private relationshipService: RelationshipService
   ) {}
 
   async create(createPostDto: CreatePostDto, user: any): Promise<Post> {
@@ -130,21 +132,50 @@ export class PostService {
   async findNewsFeed(
     currentUserId: string,
     page = 1,
-    limit = 10,
-    friendIds: string[] = []
+    limit = 10
   ): Promise<{ data: PostWithReactInfo[]; total: number; page: number; totalPages: number }> {
     const currentUserObjId = new Types.ObjectId(currentUserId);
+
+    // Resolve friend IDs server-side (no longer trusting client)
+    const friendIds = await this.relationshipService.getFriendIds(currentUserId);
     const friendObjIds = friendIds.map((id) => new Types.ObjectId(id));
 
+    // Get friends-of-friends for expanded PUBLIC feed
+    const fofSets = await Promise.all(
+      friendIds.map((fId) => this.relationshipService.getFriendIds(fId))
+    );
+    const fofIdSet = new Set<string>();
+    for (const fofList of fofSets) {
+      for (const id of fofList) {
+        if (id !== currentUserId && !friendIds.includes(id)) {
+          fofIdSet.add(id);
+        }
+      }
+    }
+    const fofObjIds = Array.from(fofIdSet).map((id) => new Types.ObjectId(id));
+
     const skip = (page - 1) * limit;
+
+    // Build filter: own posts + friends' posts (PUBLIC + FRIEND) + friends-of-friends' PUBLIC posts
+    const orConditions: any[] = [
+      { userId: currentUserObjId }, // own posts (all privacy)
+    ];
+
+    if (friendObjIds.length > 0) {
+      orConditions.push(
+        { privacy: PostPrivacy.PUBLIC, userId: { $in: friendObjIds } },
+        { privacy: PostPrivacy.FRIEND, userId: { $in: friendObjIds } }
+      );
+    }
+
+    if (fofObjIds.length > 0) {
+      orConditions.push({ privacy: PostPrivacy.PUBLIC, userId: { $in: fofObjIds } });
+    }
+
     const filter = {
       isDeleted: false,
       isActive: true,
-      $or: [
-        { privacy: PostPrivacy.PUBLIC },
-        { privacy: PostPrivacy.FRIEND, userId: { $in: friendObjIds } },
-        { userId: currentUserObjId },
-      ],
+      $or: orConditions,
     };
 
     try {
@@ -163,7 +194,6 @@ export class PostService {
           .exec(),
         this.postModel.countDocuments(filter),
       ]);
-
 
       const postIds = data.map((p) => p._id);
       const postIdStrings = postIds.map((id) => id.toString());
@@ -211,24 +241,31 @@ export class PostService {
   async findVideoReels(
     currentUserId: string,
     page = 1,
-    limit = 10,
-    friendIds: string[] = []
+    limit = 10
   ): Promise<{ data: PostWithReactInfo[]; total: number; page: number; totalPages: number }> {
     const currentUserObjId = new Types.ObjectId(currentUserId);
+
+    // Resolve friend IDs server-side
+    const friendIds = await this.relationshipService.getFriendIds(currentUserId);
     const friendObjIds = friendIds.map((id) => new Types.ObjectId(id));
 
     // Fallback: Chronological Video Feed
     const skip = (page - 1) * limit;
 
+    const orConditions: any[] = [{ userId: currentUserObjId }];
+
+    if (friendObjIds.length > 0) {
+      orConditions.push(
+        { privacy: PostPrivacy.PUBLIC, userId: { $in: friendObjIds } },
+        { privacy: PostPrivacy.FRIEND, userId: { $in: friendObjIds } }
+      );
+    }
+
     const filter = {
       isDeleted: false,
       isActive: true,
       'media.mediaType': 'VIDEO',
-      $or: [
-        { privacy: PostPrivacy.PUBLIC },
-        { privacy: PostPrivacy.FRIEND, userId: { $in: friendObjIds } },
-        { userId: currentUserObjId },
-      ],
+      $or: orConditions,
     };
 
     const [data, total] = await Promise.all([
@@ -299,20 +336,24 @@ export class PostService {
     userId: string,
     page = 1,
     limit = 10,
-    currentUserId?: string,
-    friendIds: string[] = []
+    currentUserId?: string
   ): Promise<{ data: Post[]; total: number; page: number; totalPages: number }> {
     const skip = (page - 1) * limit;
     const targetUserObjId = new Types.ObjectId(userId);
+
+    // Resolve friendship server-side
+    const isOwnProfile = currentUserId === userId;
+    let isFriend = false;
+    if (currentUserId && !isOwnProfile) {
+      const friendIds = await this.relationshipService.getFriendIds(currentUserId);
+      isFriend = friendIds.includes(userId);
+    }
 
     // Build privacy filter based on viewer:
     // 1. Own profile: see all posts
     // 2. Friend viewing: see PUBLIC + FRIEND posts
     // 3. Non-friend viewing: see PUBLIC posts only
     let privacyFilter: Record<string, unknown>;
-
-    const isOwnProfile = currentUserId === userId;
-    const isFriend = currentUserId && friendIds.includes(userId);
 
     if (isOwnProfile) {
       // Own profile - see all posts

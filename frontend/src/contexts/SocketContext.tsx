@@ -35,7 +35,7 @@ export const SocketProvider = ({ children }: { children: ReactNode }) => {
   const [socketRelationship, setSocketRelationship] = useState<Socket | null>(null);
   const [socketReaction, setSocketReaction] = useState<Socket | null>(null);
   const [isConnected, setIsConnected] = useState(false);
-  const { user } = useAuthStore();
+  const { user, loginNonce, logout: authLogout } = useAuthStore();
   const router = useRouter();
 
   // Track if online status listener is already setup
@@ -48,29 +48,29 @@ export const SocketProvider = ({ children }: { children: ReactNode }) => {
       return;
     }
 
-    console.log("🔌 Creating sockets with userId:", userId);
+    console.log("🔌 Creating sockets with userId:", userId, "nonce:", loginNonce);
 
     // Chat socket
     const socketIo = io(process.env.NEXT_PUBLIC_SOCKET_URL + "/chat", {
-      query: { userId },
+      query: { userId, loginNonce: loginNonce || '' },
       transports: ["websocket"],
       reconnection: true,
     });
     const socketCallIo = io(process.env.NEXT_PUBLIC_SOCKET_URL + "/call", {
-      query: { userId },
+      query: { userId, loginNonce: loginNonce || '' },
       autoConnect: false,
     });
 
     // Relationship socket
     const socketRelationshipIo = io(process.env.NEXT_PUBLIC_SOCKET_URL + "/relationship", {
-      query: { userId },
+      query: { userId, loginNonce: loginNonce || '' },
       transports: ["websocket"],
       reconnection: true,
     });
 
     // Reaction socket
     const socketReactionIo = io(process.env.NEXT_PUBLIC_SOCKET_URL + "/reaction", {
-      query: { userId },
+      query: { userId, loginNonce: loginNonce || '' },
       transports: ["websocket"],
       reconnection: true,
     });
@@ -95,6 +95,38 @@ export const SocketProvider = ({ children }: { children: ReactNode }) => {
     socketIo.on("disconnect", () => {
       console.log("💬 Chat socket disconnected");
       setIsConnected(false);
+    });
+
+    // Listen for force-logout from server (another device logged in)
+    socketIo.on("session:force-logout", (data: { reason: string; newNonce?: string }) => {
+      // If same nonce → this is our own session reconnecting, ignore
+      const myNonce = useAuthStore.getState().loginNonce;
+      if (data.newNonce && data.newNonce === myNonce) {
+        console.log("🔄 Ignoring force-logout (same nonce, reconnect)");
+        return;
+      }
+
+      console.log("🚨 Force logout:", data.reason);
+
+      // 1. Clear auth state (Zustand + localStorage)
+      authLogout();
+
+      // 2. Delete httpOnly cookies via Next.js API route
+      fetch("/api/auth/session", { method: "DELETE" }).catch(() => { });
+
+      // 3. Also clear JS-accessible cookies directly
+      document.cookie = "accessToken=; path=/; max-age=0";
+      document.cookie = "sessionId=; path=/; max-age=0";
+
+      // 4. Disconnect all sockets immediately
+      socketIo.disconnect();
+      socketCallIo.disconnect();
+      socketRelationshipIo.disconnect();
+      socketReactionIo.disconnect();
+
+      // 5. Show notification and redirect
+      toast.error(data.reason || "Tài khoản đã được đăng nhập trên thiết bị khác.");
+      router.push("/auth/login");
     });
 
     socketRelationshipIo.on("connect", () => {
@@ -193,7 +225,7 @@ export const SocketProvider = ({ children }: { children: ReactNode }) => {
       socketReactionIo.disconnect();
       socketCallIo.disconnect();
     };
-  }, [user?.id]);
+  }, [user?.id, loginNonce]);
 
 
   return (

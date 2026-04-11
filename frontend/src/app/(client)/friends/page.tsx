@@ -1,7 +1,7 @@
 ﻿'use client';
 
 import { useEffect, useState } from 'react';
-import { Box, Typography, IconButton, Divider, List, ListItemButton, ListItemIcon, ListItemText, useTheme } from '@mui/material';
+import { Box, Typography, IconButton, Divider, List, ListItemButton, ListItemIcon, ListItemText, useTheme, TextField, InputAdornment, Button } from '@mui/material';
 import {
     Home as HomeIcon,
     PersonAdd as PersonAddIcon,
@@ -9,12 +9,18 @@ import {
     People as PeopleIcon,
     Cake as CakeIcon,
     Settings as SettingsIcon,
+    Search as SearchIcon,
+    RefreshRounded as RefreshRoundedIcon,
 } from '@mui/icons-material';
 import Header from '@/components/home/Header';
 import CardFriendShowAllComponent from '@/components/friends/CardFriendShowAll';
-import { useAccountsByPage } from '@/queries/useAccountQueries';
 import { useAuthStore } from '@/stores/useAuthStore';
-import { useDisplayListFriends, useReceivedRequestFriends, useSentRequestFriends } from '@/queries/useRelationshipQueries';
+import {
+    useDisplayListFriends,
+    useFriendSuggestions,
+    useReceivedRequestFriends,
+    useSentRequestFriends,
+} from '@/queries/useRelationshipQueries';
 import CardFriendSentRequestComponent from '@/components/friends/CardFriendSentRequest';
 import { QUERY_KEYS } from '@/constants/query-keys';
 import { useQueryClient } from '@tanstack/react-query';
@@ -36,22 +42,44 @@ const menuItems = [
 
 export default function FriendsPage() {
     const [tabValue, setTabValue] = useState(0);
+    const [searchInput, setSearchInput] = useState('');
+    const [searchQuery, setSearchQuery] = useState('');
+    const [suggestionRefreshKey, setSuggestionRefreshKey] = useState(0);
     const { user } = useAuthStore();
     const theme = useTheme();
     const isDark = theme.palette.mode === 'dark';
     const queryClient = useQueryClient();
     const { socketRelationship } = useSocket();
 
-    const { data: allAccounts, isLoading: isLoadingAccounts } = useAccountsByPage(user?.id || "", { page: 1, size: 12 });
+    const { data: friendSuggestions, isLoading: isLoadingFriendSuggestions } = useFriendSuggestions(
+        user?.id || "",
+        {
+            search: searchQuery || undefined,
+            limit: 10,
+            refreshKey: suggestionRefreshKey,
+        }
+    );
     const { data: sentRequests, isLoading: isLoadingSentRequests } = useSentRequestFriends(user?.id || "");
     const { data: listFriends, isLoading: isLoadingListFriends } = useDisplayListFriends(user?.id || "");
     const { data: receivedRequests, isLoading: isLoadingReceivedRequests } = useReceivedRequestFriends(user?.id || "");
 
+    // Reset search when switching tabs
     useEffect(() => {
-        queryClient.invalidateQueries({
-            queryKey: [QUERY_KEYS.ACCOUNTS_PAGINATED],
-        });
-    }, [tabValue, queryClient]);
+        setSearchInput('');
+        setSearchQuery('');
+    }, [tabValue]);
+
+    useEffect(() => {
+        const timeoutId = setTimeout(() => {
+            setSearchQuery(searchInput.trim());
+        }, 300);
+
+        return () => clearTimeout(timeoutId);
+    }, [searchInput]);
+
+    const handleRefreshSuggestions = () => {
+        setSuggestionRefreshKey((prev) => prev + 1);
+    };
 
     // Listen for friend events via socket
     useEffect(() => {
@@ -210,27 +238,74 @@ export default function FriendsPage() {
                                 <Typography variant="h6" fontWeight={600} color="text.primary">
                                     Những người bạn có thể biết
                                 </Typography>
-                                <Link href="/friends?tab=suggestions" style={{ textDecoration: 'none' }}>
-                                    <Typography
+                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+                                    <Button
+                                        size="small"
+                                        startIcon={<RefreshRoundedIcon sx={{ fontSize: 18 }} />}
+                                        onClick={handleRefreshSuggestions}
                                         sx={{
+                                            textTransform: 'none',
+                                            borderRadius: 2,
+                                            bgcolor: isDark ? 'rgba(255,255,255,0.08)' : '#e7f3ff',
                                             color: 'primary.main',
-                                            fontSize: 15,
-                                            cursor: 'pointer',
-                                            '&:hover': { textDecoration: 'underline' }
+                                            fontWeight: 600,
+                                            '&:hover': {
+                                                bgcolor: isDark ? 'rgba(255,255,255,0.15)' : '#dbeafe',
+                                            },
                                         }}
                                     >
-                                        Xem tất cả
-                                    </Typography>
-                                </Link>
+                                        Làm mới
+                                    </Button>
+
+                                    <Link href="/friends?tab=suggestions" style={{ textDecoration: 'none' }}>
+                                        <Typography
+                                            sx={{
+                                                color: 'primary.main',
+                                                fontSize: 15,
+                                                cursor: 'pointer',
+                                                '&:hover': { textDecoration: 'underline' }
+                                            }}
+                                        >
+                                            Xem tất cả
+                                        </Typography>
+                                    </Link>
+                                </Box>
                             </Box>
 
-                            {!isLoadingAccounts && allAccounts?.items && allAccounts.items.length > 0 ? (
+                            <TextField
+                                fullWidth
+                                size="small"
+                                placeholder="Tìm kiếm theo số điện thoại, tên, username..."
+                                value={searchInput}
+                                onChange={(e) => setSearchInput(e.target.value)}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                        setSearchQuery(searchInput.trim());
+                                    }
+                                }}
+                                InputProps={{
+                                    startAdornment: (
+                                        <InputAdornment position="start">
+                                            <SearchIcon sx={{ color: 'text.secondary' }} />
+                                        </InputAdornment>
+                                    ),
+                                }}
+                                sx={{
+                                    mb: 2,
+                                    '& .MuiOutlinedInput-root': {
+                                        borderRadius: 3,
+                                        bgcolor: isDark ? 'rgba(255,255,255,0.05)' : '#f0f2f5',
+                                    }
+                                }}
+                            />
+
+                            {!isLoadingFriendSuggestions && friendSuggestions?.data && friendSuggestions.data.length > 0 ? (
                                 <Box sx={{
                                     display: 'grid',
                                     gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))',
                                     gap: 2
                                 }}>
-                                    {allAccounts.items.slice(0, 10).map((account, index) => (
+                                    {friendSuggestions?.data?.slice(0, 10).map((account, index) => (
                                         <CardFriendShowAllComponent key={index} friend={account} />
                                     ))}
                                 </Box>
@@ -245,17 +320,63 @@ export default function FriendsPage() {
                     {/* Tab 2: Gợi ý */}
                     {tabValue === 2 && (
                         <Box>
-                            <Typography variant="h6" fontWeight={600} color="text.primary" sx={{ mb: 2 }}>
-                                Những người bạn có thể biết
-                            </Typography>
+                            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
+                                <Typography variant="h6" fontWeight={600} color="text.primary">
+                                    Những người bạn có thể biết
+                                </Typography>
+                                <Button
+                                    size="small"
+                                    startIcon={<RefreshRoundedIcon sx={{ fontSize: 18 }} />}
+                                    onClick={handleRefreshSuggestions}
+                                    sx={{
+                                        textTransform: 'none',
+                                        borderRadius: 2,
+                                        bgcolor: isDark ? 'rgba(255,255,255,0.08)' : '#e7f3ff',
+                                        color: 'primary.main',
+                                        fontWeight: 600,
+                                        '&:hover': {
+                                            bgcolor: isDark ? 'rgba(255,255,255,0.15)' : '#dbeafe',
+                                        },
+                                    }}
+                                >
+                                    Làm mới
+                                </Button>
+                            </Box>
 
-                            {!isLoadingAccounts && allAccounts?.items && allAccounts.items.length > 0 ? (
+                            <TextField
+                                fullWidth
+                                size="small"
+                                placeholder="Tìm kiếm theo số điện thoại, tên, username..."
+                                value={searchInput}
+                                onChange={(e) => setSearchInput(e.target.value)}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                        setSearchQuery(searchInput.trim());
+                                    }
+                                }}
+                                InputProps={{
+                                    startAdornment: (
+                                        <InputAdornment position="start">
+                                            <SearchIcon sx={{ color: 'text.secondary' }} />
+                                        </InputAdornment>
+                                    ),
+                                }}
+                                sx={{
+                                    mb: 2,
+                                    '& .MuiOutlinedInput-root': {
+                                        borderRadius: 3,
+                                        bgcolor: isDark ? 'rgba(255,255,255,0.05)' : '#f0f2f5',
+                                    }
+                                }}
+                            />
+
+                            {!isLoadingFriendSuggestions && friendSuggestions?.data && friendSuggestions.data.length > 0 ? (
                                 <Box sx={{
                                     display: 'grid',
                                     gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))',
                                     gap: 2
                                 }}>
-                                    {allAccounts.items.map((account, index) => (
+                                    {friendSuggestions.data.slice(0, 10).map((account, index) => (
                                         <CardFriendShowAllComponent key={index} friend={account} />
                                     ))}
                                 </Box>

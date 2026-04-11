@@ -14,6 +14,7 @@ import {
   useColorScheme,
   View,
 } from 'react-native';
+import { appAlert } from '@/src/utils/appAlertAdapter';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -295,11 +296,11 @@ export default function CreatePostScreen() {
     });
 
     if (skippedLongVideos > 0) {
-      Alert.alert('Giới hạn video', `Đã bỏ qua ${skippedLongVideos} video dài hơn ${MAX_VIDEO_DURATION_SECONDS}s.`);
+      appAlert('Giới hạn video', `Đã bỏ qua ${skippedLongVideos} video dài hơn ${MAX_VIDEO_DURATION_SECONDS}s.`);
     }
 
     if (skippedImagesOverLimit > 0) {
-      Alert.alert('Giới hạn ảnh', `Tối đa ${MAX_IMAGE_FILES} ảnh. Đã bỏ qua ${skippedImagesOverLimit} ảnh.`);
+      appAlert('Giới hạn ảnh', `Tối đa ${MAX_IMAGE_FILES} ảnh. Đã bỏ qua ${skippedImagesOverLimit} ảnh.`);
     }
   };
 
@@ -308,7 +309,7 @@ export default function CreatePostScreen() {
       const ImagePicker = require('expo-image-picker');
       const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!permission.granted) {
-        Alert.alert('Quyền truy cập', 'Bạn cần cấp quyền thư viện để chọn ảnh/video.');
+        appAlert('Quyền truy cập', 'Bạn cần cấp quyền thư viện để chọn ảnh/video.');
         return;
       }
 
@@ -325,7 +326,7 @@ export default function CreatePostScreen() {
 
       appendSelectedAssets(result.assets || []);
     } catch {
-      Alert.alert('Thông báo', 'Thiết bị chưa hỗ trợ mở thư viện trong môi trường hiện tại.');
+      appAlert('Thông báo', 'Thiết bị chưa hỗ trợ mở thư viện trong môi trường hiện tại.');
     }
   };
 
@@ -334,7 +335,7 @@ export default function CreatePostScreen() {
       const ImagePicker = require('expo-image-picker');
       const permission = await ImagePicker.requestCameraPermissionsAsync();
       if (!permission.granted) {
-        Alert.alert('Quyền truy cập', 'Bạn cần cấp quyền camera để chụp ảnh/quay video.');
+        appAlert('Quyền truy cập', 'Bạn cần cấp quyền camera để chụp ảnh/quay video.');
         return;
       }
 
@@ -352,7 +353,7 @@ export default function CreatePostScreen() {
 
       appendSelectedAssets([asset]);
     } catch {
-      Alert.alert('Thông báo', 'Thiết bị chưa hỗ trợ mở camera trong môi trường hiện tại.');
+      appAlert('Thông báo', 'Thiết bị chưa hỗ trợ mở camera trong môi trường hiện tại.');
     }
   };
 
@@ -438,7 +439,7 @@ export default function CreatePostScreen() {
   const submitPost = async () => {
     if (!canSubmit || isUploading) {
       if (!isUploading) {
-        Alert.alert('Thông báo', 'Hãy nhập nội dung hoặc thêm ảnh');
+        appAlert('Thông báo', 'Hãy nhập nội dung hoặc thêm ảnh');
       }
       return;
     }
@@ -465,7 +466,7 @@ export default function CreatePostScreen() {
       setMedias([]);
       setErrorMessage(null);
 
-      Alert.alert('Thành công', 'Đăng bài thành công!', [
+      appAlert('Thành công', 'Đăng bài thành công!', [
         {
           text: 'OK',
           onPress: () => router.replace('/(tabs)/feed'),
@@ -681,7 +682,7 @@ export default function CreatePostScreen() {
           <Text style={[styles.toolText, { color: isDark ? '#ddd' : '#333' }]}>Thư viện</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.toolBtn} onPress={() => Alert.alert('Emoji', 'Sẽ bổ sung emoji picker ở bước tiếp theo.') }>
+        <TouchableOpacity style={styles.toolBtn} onPress={() => appAlert('Emoji', 'Sẽ bổ sung emoji picker ở bước tiếp theo.') }>
           <Ionicons name="happy-outline" size={20} color="#0084ff" />
           <Text style={[styles.toolText, { color: isDark ? '#ddd' : '#333' }]}>Emoji</Text>
         </TouchableOpacity>

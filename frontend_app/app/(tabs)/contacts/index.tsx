@@ -254,7 +254,15 @@ export default function ContactsScreen() {
       />
 
       {/* Custom Tabs */}
-      <View style={[styles.tabsContainer, { borderBottomColor: isDark ? '#333' : '#e5e5e5' }]}>
+      <View
+        style={[
+          styles.tabsContainer,
+          {
+            backgroundColor: isDark ? '#000' : '#fff',
+            borderBottomColor: isDark ? '#333' : '#e5e5e5',
+          },
+        ]}
+      >
         <TouchableOpacity
           style={[styles.tabItem, activeTab === 'friends' && styles.tabItemActive]}
           onPress={() => setActiveTab('friends')}
@@ -294,7 +302,6 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   tabsContainer: {
     flexDirection: 'row',
-    backgroundColor: '#fff', // Or matches theme
     borderBottomWidth: 1,
   },
   tabItem: {

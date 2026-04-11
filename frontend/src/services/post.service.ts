@@ -35,15 +35,10 @@ class PostService {
   /**
    * Get news feed posts (public + friends' posts + own posts)
    */
-  async getNewsFeed(params?: {
-    page?: number;
-    limit?: number;
-    friendIds?: string[];
-  }) {
+  async getNewsFeed(params?: { page?: number; limit?: number }) {
     const queryParams = {
       page: params?.page,
       limit: params?.limit,
-      friendIds: params?.friendIds?.join(","),
     };
     const response = await axios.get<APIResponse<PostPageResponse>>(
       `/${PREFIX}/news-feed`,
@@ -58,13 +53,11 @@ class PostService {
   async searchFeed(params?: {
     page?: number;
     limit?: number;
-    friendIds?: string[];
     keyword?: string;
   }) {
     const queryParams = {
       page: params?.page,
       limit: params?.limit,
-      friendIds: params?.friendIds?.join(","),
       keyword: params?.keyword,
     };
     const response = await axios.get<APIResponse<PostPageResponse>>(
@@ -78,12 +71,11 @@ class PostService {
    */
   async getPostsByUserId(
     userId: string,
-    params?: { page?: number; limit?: number; friendIds?: string[] },
+    params?: { page?: number; limit?: number },
   ) {
     const queryParams = {
       page: params?.page,
       limit: params?.limit,
-      friendIds: params?.friendIds?.join(","),
     };
     const response = await axios.get<APIResponse<PostPageResponse>>(
       `/${PREFIX}/user/${userId}`,
@@ -140,15 +132,10 @@ class PostService {
   /**
    * Get video reels (posts with VIDEO media only)
    */
-  async getVideoReels(params?: {
-    page?: number;
-    limit?: number;
-    friendIds?: string[];
-  }) {
+  async getVideoReels(params?: { page?: number; limit?: number }) {
     const queryParams = {
       page: params?.page,
       limit: params?.limit,
-      friendIds: params?.friendIds?.join(","),
     };
     const response = await axios.get<APIResponse<PostPageResponse>>(
       `/${PREFIX}/reels`,

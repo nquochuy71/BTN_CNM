@@ -3,11 +3,13 @@ import { Box, Card, CardContent, Typography, Avatar, Button, useTheme } from '@m
 import { FriendType } from '@/types/account';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useSocket } from '@/contexts/SocketContext';
+import { useRouter } from 'next/navigation';
 
 
 export default function CardListFriendComponent({ friend }: { friend: FriendType }) {
     const { user } = useAuthStore();
     const { socketRelationship } = useSocket();
+    const router = useRouter();
     const theme = useTheme();
     const isDark = theme.palette.mode === 'dark';
 
@@ -21,7 +23,10 @@ export default function CardListFriendComponent({ friend }: { friend: FriendType
     return (
         <Card key={friend._id} sx={{ borderRadius: 2, boxShadow: isDark ? 'none' : '0 1px 2px rgba(0,0,0,0.1)' }}>
             <CardContent sx={{ p: 0 }}>
-                <Box sx={{ position: 'relative', pb: '100%', bgcolor: hoverBg, borderRadius: '8px 8px 0 0', overflow: 'hidden' }}>
+                <Box
+                    onClick={() => router.push(`/profile/${friend.username}`)}
+                    sx={{ position: 'relative', pb: '100%', bgcolor: hoverBg, borderRadius: '8px 8px 0 0', overflow: 'hidden', cursor: 'pointer' }}
+                >
                     <Avatar
                         src={friend.avatar || ""}
                         sx={{
@@ -35,7 +40,13 @@ export default function CardListFriendComponent({ friend }: { friend: FriendType
                     />
                 </Box>
                 <Box sx={{ p: 2 }}>
-                    <Typography fontWeight={600} fontSize={15} color="text.primary" sx={{ mb: 0.5 }}>
+                    <Typography
+                        onClick={() => router.push(`/profile/${friend.username}`)}
+                        fontWeight={600}
+                        fontSize={15}
+                        color="text.primary"
+                        sx={{ mb: 0.5, cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}
+                    >
                         {friend.firstName + " " + friend.lastName}
                     </Typography>
                     <Typography variant="body2" color="text.secondary" fontSize={13} sx={{ mb: 1.5 }}>

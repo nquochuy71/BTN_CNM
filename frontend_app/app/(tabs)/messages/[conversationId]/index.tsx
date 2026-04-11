@@ -7,8 +7,10 @@ import { emitConversationDeleted, emitLocalConversationRead, onNewMessage } from
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { parseSystemMessage } from '@/src/utils/messageParser';
 import { Ionicons } from '@expo/vector-icons';
+import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -16,10 +18,12 @@ import {
   Dimensions,
   FlatList,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   Linking,
   Modal,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -27,10 +31,12 @@ import {
   useColorScheme,
   View
 } from 'react-native';
+import { appAlert } from '@/src/utils/appAlertAdapter';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 const CHAT_MAX_UPLOAD_FILES = 10;
 const CHAT_IMAGE_SIZE = Math.min(260, Math.round(Dimensions.get('window').width * 0.65));
+const MESSAGE_EDIT_WINDOW_MS = 15 * 60 * 1000;
 
 interface MessageAttachment {
   url: string;
@@ -39,19 +45,51 @@ interface MessageAttachment {
   mediaType: 'IMAGE' | 'VIDEO' | 'RAW';
 }
 
+interface MessageEmotion {
+  userId: string | { _id: string; username?: string; avatar?: string; fullname?: string };
+  emotionType: string;
+}
+
+interface ReplyToInfo {
+  _id: string;
+  content: string;
+  type: string;
+  senderId: string | { _id: string };
+  attachments?: MessageAttachment[];
+  createdAt: string;
+}
+
 interface Message {
   _id: string;
+  conversationId?: string;
   content: string;
   senderId: string | { _id: string };
   type: string;
   createdAt: string;
+  isEdited?: boolean;
+  isRecalled?: boolean;
+  isDeleted?: boolean;
+  recalledAt?: string;
   attachments?: MessageAttachment[];
+  replyTo?: ReplyToInfo;
+  emotions?: MessageEmotion[];
   sender?: {
     firstName: string;
     lastName: string;
     avatar: string;
   };
 }
+
+
+const EMOJI_CATEGORIES = [
+  { name: 'Mặt cười', icon: '😀', emojis: ['😀', '😃', '😄', '😁', '😆', '😅', '🤣', '😂', '🙂', '😊', '😇', '🥰', '😍', '🤩', '😘', '😗', '😚', '😙', '🥲', '😋', '😛', '😜', '🤪', '😝', '🤑', '🤗', '🤭', '🤫', '🤔', '🫡', '🤐', '🤨', '😐', '😑', '😶', '🫥', '😏', '😒', '🙄', '😬', '😮‍💨', '🤥', '😌', '😔', '😪', '🤤', '😴', '😷', '🤒', '🤕', '🤢', '🤮', '🥵', '🥶', '🥴', '😵', '🤯', '🤠', '🥳', '🥸', '😎', '🤓', '🧐'] },
+  { name: 'Cử chỉ', icon: '👋', emojis: ['👋', '🤚', '🖐️', '✋', '🖖', '🫱', '🫲', '🫳', '🫴', '👌', '🤌', '🤏', '✌️', '🤞', '🫰', '🤟', '🤘', '🤙', '👈', '👉', '👆', '🖕', '👇', '☝️', '🫵', '👍', '👎', '✊', '👊', '🤛', '🤜', '👏', '🙌', '🫶', '👐', '🤲', '🤝', '🙏', '💪', '🦾', '🦿', '🦵', '🦶', '💅', '🤳'] },
+  { name: 'Trái tim', icon: '❤️', emojis: ['❤️', '🧡', '💛', '💚', '💙', '💜', '🖤', '🤍', '🤎', '💔', '❤️‍🔥', '❤️‍🩹', '❣️', '💕', '💞', '💓', '💗', '💖', '💘', '💝', '💟', '♥️', '🫀', '💋', '💌', '💐', '🌹', '🥀', '🌺', '🌸', '🌼', '🌻'] },
+  { name: 'Động vật', icon: '🐶', emojis: ['🐶', '🐱', '🐭', '🐹', '🐰', '🦊', '🐻', '🐼', '🐻‍❄️', '🐨', '🐯', '🦁', '🐮', '🐷', '🐸', '🐵', '🙈', '🙉', '🙊', '🐒', '🐔', '🐧', '🐦', '🐤', '🦆', '🦅', '🦉', '🦇', '🐺', '🐗', '🐴', '🦄', '🐝', '🪱', '🐛', '🦋', '🐌', '🐞', '🐜'] },
+  { name: 'Đồ ăn', icon: '🍔', emojis: ['🍏', '🍎', '🍐', '🍊', '🍋', '🍌', '🍉', '🍇', '🍓', '🫐', '🍈', '🍒', '🍑', '🥭', '🍍', '🥥', '🥝', '🍅', '🍆', '🥑', '🥦', '🥬', '🥒', '🌶️', '🫑', '🌽', '🥕', '🧄', '🧅', '🥔', '🍠', '🥐', '🥯', '🍞', '🥖', '🥨', '🧀', '🥚', '🍳', '🧈', '🥞', '🧇', '🥓', '🥩', '🍗', '🍖', '🌭', '🍔', '🍟', '🍕', '🫔', '🌮', '🌯', '🥙'] },
+  { name: 'Hoạt động', icon: '⚽', emojis: ['⚽', '🏀', '🏈', '⚾', '🥎', '🎾', '🏐', '🏉', '🥏', '🎱', '🪀', '🏓', '🏸', '🏒', '🥅', '⛳', '🪁', '🏹', '🎣', '🤿', '🥊', '🥋', '🎽', '🛹', '🛼', '🛷', '⛸️', '🥌', '🎿', '⛷️', '🏂', '🪂', '🏋️', '🤼', '🤸', '⛹️', '🤺', '🏊', '🚣', '🧗', '🚴', '🏆', '🥇', '🥈', '🥉', '🏅', '🎖️', '🎗️'] },
+  { name: 'Đồ vật', icon: '💡', emojis: ['⌚', '📱', '💻', '⌨️', '🖥️', '🖨️', '🖱️', '🖲️', '💽', '💾', '💿', '📀', '📷', '📹', '🎥', '📽️', '📞', '☎️', '📺', '📻', '🎙️', '🎚️', '🎛️', '🧭', '⏱️', '⏲️', '⏰', '🕰️', '💡', '🔦', '🕯️', '💰', '💳', '💎', '⚖️', '🔧', '🔨', '⚒️', '🛠️', '⛏️', '🪚', '🔩', '🪛', '🔑', '🗝️'] },
+];
 
 const TypingIndicator = () => {
   const [dots, setDots] = React.useState('');
@@ -82,7 +120,7 @@ export default function ChatDetailScreen() {
   const initialMemberCount = Number(Array.isArray(params.memberCount) ? params.memberCount[0] : params.memberCount) || 0;
   const initialGroupAvatarsRaw = Array.isArray(params.groupAvatars) ? params.groupAvatars[0] : params.groupAvatars;
   const { name: initialName, avatar: initialAvatar, status: initialStatus } = params;
-  
+
   const { user } = useAuthStore();
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
@@ -95,14 +133,36 @@ export default function ChatDetailScreen() {
   const [viewerVisible, setViewerVisible] = useState(false);
   const [viewerImages, setViewerImages] = useState<string[]>([]);
   const [viewerIndex, setViewerIndex] = useState(0);
+  const [selectedMessage, setSelectedMessage] = useState<Message | null>(null);
+  const [isMessageActionVisible, setMessageActionVisible] = useState(false);
+  const [isEditModalVisible, setEditModalVisible] = useState(false);
+  const [editingContent, setEditingContent] = useState('');
+  const [isSubmittingEdit, setSubmittingEdit] = useState(false);
+  const [pinnedMessage, setPinnedMessage] = useState<Message | null>(null);
+  const [isPinnedLoading, setPinnedLoading] = useState(false);
+  const [pinningMessageId, setPinningMessageId] = useState<string | null>(null);
+  const [isUnpinning, setUnpinning] = useState(false);
+  const [isLoadingOlder, setLoadingOlder] = useState(false);
+  const [hasMoreOlderMessages, setHasMoreOlderMessages] = useState(true);
   const [conversationId, setConversationId] = useState(params.conversationId);
+  const [replyToMessage, setReplyToMessage] = useState<Message | null>(null);
+  const [showReactionPicker, setShowReactionPicker] = useState(false);
+  const [reactionTargetMessageId, setReactionTargetMessageId] = useState<string | null>(null);
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [emojiCategoryIndex, setEmojiCategoryIndex] = useState(0);
   const flatListRef = useRef<FlatList>(null);
   const handledBlockedAccessRef = useRef(false);
+  const hasInitialAutoScrolledRef = useRef(false);
 
   const resolveSenderId = (sender: Message['senderId']) => {
     if (!sender) return '';
     if (typeof sender === 'string') return sender;
     return sender._id || '';
+  };
+
+  const getMessageCreatedAt = (message: Message) => {
+    const timestamp = new Date(message.createdAt || '').getTime();
+    return Number.isFinite(timestamp) ? timestamp : 0;
   };
 
   const normalizeUploadMimeType = (asset: any) => {
@@ -181,6 +241,78 @@ export default function ChatDetailScreen() {
   const displayAvatar = initialAvatar || (isGroupConversation ? conversation?.avatar || 'https://ui-avatars.com/api/?name=Group&background=random' : otherParticipant?.avatar);
   const isOnline = isGroupConversation ? false : (conversation ? otherParticipant?.status === 'ACTIVE' : initialStatus === 'ACTIVE');
   const targetUserId = otherParticipant?._id;
+  const currentUserId = String(user?._id || '');
+  const creatorId = String(conversation?.creator?._id || conversation?.creator || '');
+  const isCreator = Boolean(currentUserId && creatorId && currentUserId === creatorId);
+  const onlyCreatorCanChat = Boolean(isGroupConversation && conversation?.settings?.onlyAdminCanChat);
+  const canCurrentUserCompose = !onlyCreatorCanChat || isCreator;
+  const activeQuickReaction = String(conversation?.quickReaction || '👍');
+
+  const isCurrentUserMessage = useCallback(
+    (message: Message) => resolveSenderId(message.senderId) === String(user?._id || ''),
+    [user?._id]
+  );
+
+  const canEditMessageWithGuard = useCallback(
+    (message: Message) => {
+      if (!message || !isCurrentUserMessage(message)) return false;
+      if (message.type === 'SYSTEM' || message.isDeleted || message.isRecalled) return false;
+      if (!(message.content || '').trim()) return false;
+
+      const ageMs = Date.now() - getMessageCreatedAt(message);
+      return ageMs >= 0 && ageMs <= MESSAGE_EDIT_WINDOW_MS;
+    },
+    [isCurrentUserMessage]
+  );
+
+  const canRecallMessageWithGuard = useCallback(
+    (message: Message) => {
+      if (!message || !isCurrentUserMessage(message)) return false;
+      return message.type !== 'SYSTEM' && !message.isDeleted && !message.isRecalled;
+    },
+    [isCurrentUserMessage]
+  );
+
+  const canPinMessageWithGuard = (message: Message) => {
+    if (!message) return false;
+    return message.type !== 'SYSTEM' && !message.isDeleted && !message.isRecalled;
+  };
+
+  const getPinnedPreviewText = (message: Message | null) => {
+    if (!message) return '';
+    const text = (message.content || '').trim();
+    if (text) return text;
+    if (Array.isArray(message.attachments) && message.attachments.length > 0) {
+      return 'Tin nhắn đính kèm';
+    }
+    return 'Tin nhắn đã ghim';
+  };
+
+  const fetchPinnedMessage = useCallback(
+    (silent: boolean = true) => {
+      if (!conversationId) return;
+
+      if (!silent) {
+        setPinnedLoading(true);
+      }
+
+      chatSocket.getPinnedMessage(String(conversationId), (res: any) => {
+        if (!silent) {
+          setPinnedLoading(false);
+        }
+
+        if (!res?.success) {
+          if (!silent) {
+            appAlert('Lỗi', res?.error || 'Không thể tải tin nhắn đã ghim.');
+          }
+          return;
+        }
+
+        setPinnedMessage((res?.pinnedMessage as Message) || null);
+      });
+    },
+    [conversationId]
+  );
 
   useEffect(() => {
     if (!isGroupConversation || !displayAvatar) return;
@@ -208,7 +340,7 @@ export default function ChatDetailScreen() {
       emitConversationDeleted({ conversationId: String(blockedConversationId) });
     }
 
-    Alert.alert('Không thể truy cập', 'Bạn đã rời nhóm hoặc không còn là thành viên của nhóm này.', [
+    appAlert('Không thể truy cập', 'Bạn đã rời nhóm hoặc không còn là thành viên của nhóm này.', [
       {
         text: 'OK',
         onPress: () => {
@@ -221,22 +353,22 @@ export default function ChatDetailScreen() {
 
   const startCall = (callType: 'video' | 'audio') => {
     if (!conversationId) {
-      Alert.alert('Không thể gọi', 'Thiếu conversationId.');
+      appAlert('Không thể gọi', 'Thiếu conversationId.');
       return;
     }
 
     if (!callSocket.isConnected()) {
-      Alert.alert('Không thể gọi', 'Kết nối cuộc gọi chưa sẵn sàng, vui lòng thử lại sau vài giây.');
+      appAlert('Không thể gọi', 'Kết nối cuộc gọi chưa sẵn sàng, vui lòng thử lại sau vài giây.');
       return;
     }
 
     if (conversation?.isGroup) {
-      Alert.alert('Chưa hỗ trợ', 'Hiện chỉ hỗ trợ cuộc gọi 1:1.');
+      appAlert('Chưa hỗ trợ', 'Hiện chỉ hỗ trợ cuộc gọi 1:1.');
       return;
     }
 
     if (!targetUserId) {
-      Alert.alert('Không thể gọi', 'Không tìm thấy người nhận cuộc gọi.');
+      appAlert('Không thể gọi', 'Không tìm thấy người nhận cuộc gọi.');
       return;
     }
 
@@ -254,26 +386,89 @@ export default function ChatDetailScreen() {
     if (!cId) return;
     try {
       const res = await messageService.getMessages(cId);
-      if (res && res.data) {
-        setMessages(res.data.sort((a: any, b: any) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()));
+      const incoming = Array.isArray(res?.data)
+        ? res.data
+        : Array.isArray(res)
+          ? res
+          : [];
+
+      const sortedMessages = incoming.sort(
+        (a: any, b: any) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+      );
+
+      setMessages(sortedMessages);
+
+      if (typeof res?.pagination?.hasMore === 'boolean') {
+        setHasMoreOlderMessages(res.pagination.hasMore);
+      } else {
+        setHasMoreOlderMessages(incoming.length >= 20);
       }
     } catch (error) {
       console.error('Failed to fetch messages:', error);
+      setHasMoreOlderMessages(false);
     } finally {
       setLoading(false);
     }
   }, [conversationId]);
 
+  const loadOlderMessages = useCallback(async () => {
+    if (!conversationId || isLoadingOlder || !hasMoreOlderMessages || messages.length === 0) {
+      return;
+    }
+
+    const oldestMessageId = String(messages[0]?._id || '');
+    if (!oldestMessageId) return;
+
+    try {
+      setLoadingOlder(true);
+      const res = await messageService.getMessages(String(conversationId), 1, 20, oldestMessageId);
+      const incoming = Array.isArray(res?.data)
+        ? res.data
+        : Array.isArray(res)
+          ? res
+          : [];
+
+      const sortedIncoming = incoming.sort(
+        (a: any, b: any) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+      );
+
+      if (sortedIncoming.length > 0) {
+        setMessages((prev) => {
+          const existingIds = new Set(prev.map((message) => String(message._id || '')));
+          const olderUnique = sortedIncoming.filter(
+            (message: any) => !existingIds.has(String(message?._id || ''))
+          );
+
+          if (olderUnique.length === 0) {
+            return prev;
+          }
+
+          return [...olderUnique, ...prev];
+        });
+      }
+
+      if (typeof res?.pagination?.hasMore === 'boolean') {
+        setHasMoreOlderMessages(res.pagination.hasMore);
+      } else {
+        setHasMoreOlderMessages(sortedIncoming.length >= 20);
+      }
+    } catch (error) {
+      console.error('Failed to load older messages:', error);
+    } finally {
+      setLoadingOlder(false);
+    }
+  }, [conversationId, hasMoreOlderMessages, isLoadingOlder, messages]);
+
   const fetchConversationInfo = useCallback(async () => {
     if (!conversationId && !isNewFromContact) return;
-    
+
     try {
       if (isNewFromContact && params.conversationId) {
         // Here params.conversationId is actually the target user's ID
         const targetUserId = params.conversationId;
         console.log('[ChatDetail] Creating/getting conversation with user:', targetUserId);
         const res = await conversationService.getOrCreateAloneConversation(targetUserId);
-        
+
         if (res && res._id) {
           if (!isCurrentUserActiveMember(res)) {
             handleBlockedGroupAccess(res._id);
@@ -306,12 +501,12 @@ export default function ChatDetailScreen() {
     fetchConversationInfo().then((info) => {
       if (info && info._id) {
         fetchMessages(info._id);
-        
+
         // Ensure socket is connected and join room
         const timer = setTimeout(() => {
           chatSocket.joinRoom(info._id);
           chatSocket.markRead(info._id); // Mark as read khi vào cuộc trò chuyện
-          
+
           // Emit local event to immediately reset unreadCount in messages list
           emitLocalConversationRead(info._id);
         }, 100);
@@ -325,16 +520,35 @@ export default function ChatDetailScreen() {
   }, [fetchConversationInfo, fetchMessages]);
 
   useEffect(() => {
+    hasInitialAutoScrolledRef.current = false;
+    setHasMoreOlderMessages(true);
+    setLoadingOlder(false);
+  }, [conversationId]);
+
+  useEffect(() => {
     const handleNewMessage = (msg: any) => {
       // Kiểm tra nếu tin nhắn là cho cuộc trò chuyện này
       if (msg.conversationId === conversationId) {
         console.log('[ChatDetail] New message received:', msg);
         setMessages(prev => {
+          // Skip if message already exists (from optimistic send or duplicate)
+          if (prev.some(m => m._id === msg._id)) return prev;
+
+          // If this is our own message, replace the oldest temp message
+          const isMyMessage = resolveSenderId(msg.senderId) === String(user?._id || '');
+          if (isMyMessage) {
+            const tempIndex = prev.findIndex(m => String(m._id).startsWith('temp-'));
+            if (tempIndex >= 0) {
+              const updated = [...prev];
+              updated[tempIndex] = msg;
+              // No scroll needed — handleSendMessage already scrolled to bottom
+              return updated;
+            }
+          }
+
           const updated = [...prev, msg];
-          // Auto scroll to end khi có tin nhắn mới
-          // Delay để đảm bảo FlatList đã render
           setTimeout(() => {
-            flatListRef.current?.scrollToEnd({ animated: true });
+            flatListRef.current?.scrollToEnd({ animated: false });
           }, 50);
           return updated;
         });
@@ -355,7 +569,7 @@ export default function ChatDetailScreen() {
 
     // Use emitter for message:new events
     const unsubscribeMessage = onNewMessage(handleNewMessage);
-    
+
     // Keep socket methods for typing and sending
     chatSocket.onTypingStart(handleTypingStart);
     chatSocket.onTypingStop(handleTypingStop);
@@ -370,30 +584,608 @@ export default function ChatDetailScreen() {
     };
   }, [conversationId, user?._id]);
 
+  useEffect(() => {
+    const handleSettingsUpdated = (data: any) => {
+      const incomingConversation = data?.conversation;
+      const incomingConversationId = String(incomingConversation?._id || data?.conversationId || '');
+
+      if (!incomingConversationId || incomingConversationId !== String(conversationId || '')) {
+        return;
+      }
+
+      if (incomingConversation) {
+        setConversation(incomingConversation);
+        return;
+      }
+
+      if (data?.settings && typeof data.settings === 'object') {
+        setConversation((prev: any) => ({
+          ...(prev || {}),
+          settings: {
+            ...(prev?.settings || {}),
+            ...data.settings,
+          },
+        }));
+      }
+    };
+
+    chatSocket.onConversationSettingsUpdated(handleSettingsUpdated);
+    return () => {
+      chatSocket.offConversationSettingsUpdated(handleSettingsUpdated);
+    };
+  }, [conversationId]);
+
+  useEffect(() => {
+    const sameConversation = (id: any) => String(id || '') === String(conversationId || '');
+
+    const applyIncomingConversation = (incomingConversation: any) => {
+      if (!incomingConversation) return;
+
+      const incomingConversationId = String(incomingConversation?._id || '');
+      if (!sameConversation(incomingConversationId)) {
+        return;
+      }
+
+      if (!isCurrentUserActiveMember(incomingConversation)) {
+        handleBlockedGroupAccess(incomingConversationId);
+        return;
+      }
+
+      setConversation(incomingConversation);
+    };
+
+    const handleMemberAdded = (data: any) => {
+      applyIncomingConversation(data?.conversation);
+    };
+
+    const handleMemberRemoved = (data: any) => {
+      const removedUserId = String(data?.removedUserId || '');
+      if (removedUserId && removedUserId === String(user?._id || '')) {
+        handleBlockedGroupAccess(String(conversationId || ''));
+        return;
+      }
+
+      applyIncomingConversation(data?.conversation);
+    };
+
+    const handleMemberLeft = (data: any) => {
+      const leftUserId = String(data?.leftUserId || '');
+      if (leftUserId && leftUserId === String(user?._id || '')) {
+        handleBlockedGroupAccess(String(conversationId || ''));
+        return;
+      }
+
+      applyIncomingConversation(data?.conversation);
+    };
+
+    const handleAdminUpdated = (data: any) => {
+      applyIncomingConversation(data);
+    };
+
+    const handleJoinApproved = (data: any) => {
+      applyIncomingConversation(data?.conversation);
+    };
+
+    chatSocket.onConversationMemberAdded(handleMemberAdded);
+    chatSocket.onConversationMemberRemoved(handleMemberRemoved);
+    chatSocket.onConversationMemberLeft(handleMemberLeft);
+    chatSocket.onConversationAdminUpdated(handleAdminUpdated);
+    chatSocket.onGroupJoinApproved(handleJoinApproved);
+
+    return () => {
+      chatSocket.offConversationMemberAdded(handleMemberAdded);
+      chatSocket.offConversationMemberRemoved(handleMemberRemoved);
+      chatSocket.offConversationMemberLeft(handleMemberLeft);
+      chatSocket.offConversationAdminUpdated(handleAdminUpdated);
+      chatSocket.offGroupJoinApproved(handleJoinApproved);
+    };
+  }, [conversationId, user?._id, isCurrentUserActiveMember, handleBlockedGroupAccess]);
+
+  useEffect(() => {
+    const handleQuickReactionUpdated = (data: any) => {
+      if (String(data?.conversationId || '') !== String(conversationId || '')) {
+        return;
+      }
+
+      const quickReactionEmoji = data?.quickReactionEmoji;
+      if (!quickReactionEmoji) return;
+
+      setConversation((prev: any) => ({
+        ...(prev || {}),
+        quickReaction: quickReactionEmoji,
+      }));
+    };
+
+    chatSocket.onQuickReactionUpdated(handleQuickReactionUpdated);
+    return () => {
+      chatSocket.offQuickReactionUpdated(handleQuickReactionUpdated);
+    };
+  }, [conversationId]);
+
+  useEffect(() => {
+    const sameConversation = (incomingConversationId: any) =>
+      String(incomingConversationId || '') === String(conversationId || '');
+
+    const handleMessageEdited = (data: any) => {
+      const editedMessageId = String(data?.messageId || '');
+      if (!editedMessageId) return;
+
+      setMessages((prev) => {
+        let matched = false;
+        const next = prev.map((message) => {
+          if (String(message._id || '') !== editedMessageId) return message;
+          matched = true;
+          return {
+            ...message,
+            content: data?.content ?? message.content,
+            isEdited: data?.isEdited !== false,
+          };
+        });
+
+        return matched ? next : prev;
+      });
+    };
+
+    const handleMessageRecalled = (data: any) => {
+      if (!sameConversation(data?.conversationId)) return;
+
+      const recalledMessageId = String(data?.messageId || '');
+      if (!recalledMessageId) return;
+
+      setMessages((prev) =>
+        prev.map((message) => {
+          if (String(message._id || '') !== recalledMessageId) return message;
+          return {
+            ...message,
+            content: data?.content || 'Tin nhắn đã được thu hồi',
+            isRecalled: true,
+            recalledAt: data?.recalledAt || message.recalledAt,
+          };
+        })
+      );
+
+      setPinnedMessage((prev) =>
+        String(prev?._id || '') === recalledMessageId ? null : prev
+      );
+    };
+
+    const handleMessageDeleted = (data: any) => {
+      const deletedConversationId = data?.conversationId || data?.message?.conversationId;
+      if (!sameConversation(deletedConversationId)) return;
+
+      const deletedMessageId = String(data?._id || data?.message?._id || data?.messageId || '');
+      if (!deletedMessageId) return;
+
+      setMessages((prev) =>
+        prev.map((message) => {
+          if (String(message._id || '') !== deletedMessageId) return message;
+          return {
+            ...message,
+            content: data?.content || 'Tin nhắn đã bị xóa',
+            attachments: [],
+            isDeleted: true,
+          };
+        })
+      );
+
+      setPinnedMessage((prev) =>
+        String(prev?._id || '') === deletedMessageId ? null : prev
+      );
+    };
+
+    const handleMessagePinned = (data: any) => {
+      if (!sameConversation(data?.conversationId)) return;
+      setPinnedMessage((data?.pinnedMessage as Message) || null);
+    };
+
+    const handleMessageUnpinned = (data: any) => {
+      if (!sameConversation(data?.conversationId)) return;
+      setPinnedMessage(null);
+    };
+
+    chatSocket.onMessageEdited(handleMessageEdited);
+    chatSocket.onMessageRecalled(handleMessageRecalled);
+    chatSocket.onMessageDeleted(handleMessageDeleted);
+    chatSocket.onMessagePinned(handleMessagePinned);
+    chatSocket.onMessageUnpinned(handleMessageUnpinned);
+
+    return () => {
+      chatSocket.offMessageEdited(handleMessageEdited);
+      chatSocket.offMessageRecalled(handleMessageRecalled);
+      chatSocket.offMessageDeleted(handleMessageDeleted);
+      chatSocket.offMessagePinned(handleMessagePinned);
+      chatSocket.offMessageUnpinned(handleMessageUnpinned);
+    };
+  }, [conversationId]);
+
+  useEffect(() => {
+    if (!conversationId || !conversation) return;
+    fetchPinnedMessage(false);
+  }, [conversationId, conversation, fetchPinnedMessage]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (conversationId && conversation) {
+        fetchPinnedMessage(true);
+      }
+
+      return () => undefined;
+    }, [conversationId, conversation, fetchPinnedMessage])
+  );
+
+  // Listen for message reactions
+  useEffect(() => {
+    const handleMessageReacted = (data: any) => {
+      const reactedMessageId = String(data?.messageId || '');
+      if (!reactedMessageId) return;
+      setMessages(prev => prev.map(msg =>
+        String(msg._id) === reactedMessageId
+          ? { ...msg, emotions: data.emotions || [] }
+          : msg
+      ));
+    };
+
+    chatSocket.onMessageReacted(handleMessageReacted);
+    return () => chatSocket.offMessageReacted(handleMessageReacted);
+  }, []);
+
+  const EMOTION_TYPES = [
+    { type: 'LIKE', emoji: '👍' },
+    { type: 'LOVE', emoji: '❤️' },
+    { type: 'FUNNY', emoji: '😂' },
+    { type: 'WOW', emoji: '😮' },
+    { type: 'SAD', emoji: '😢' },
+    { type: 'ANGRY', emoji: '😡' },
+  ];
+
+  const getEmotionEmoji = (emotionType: string) => {
+    return EMOTION_TYPES.find(e => e.type === emotionType)?.emoji || '👍';
+  };
+
+  const handleReactToMessage = (messageId: string, emotionType: string) => {
+    if (!conversationId) return;
+    // Optimistic update
+    setMessages(prev => prev.map(msg => {
+      if (String(msg._id) !== messageId) return msg;
+      const currentEmotions = msg.emotions || [];
+      const myReactionIndex = currentEmotions.findIndex(e => {
+        const uid = typeof e.userId === 'string' ? e.userId : e.userId?._id;
+        return uid === String(user?._id || '');
+      });
+      let newEmotions: MessageEmotion[];
+      if (myReactionIndex >= 0 && currentEmotions[myReactionIndex].emotionType === emotionType) {
+        // Toggle off - remove reaction
+        newEmotions = currentEmotions.filter((_, i) => i !== myReactionIndex);
+      } else if (myReactionIndex >= 0) {
+        // Change reaction type
+        newEmotions = currentEmotions.map((e, i) => i === myReactionIndex ? { ...e, emotionType } : e);
+      } else {
+        // Add reaction
+        newEmotions = [...currentEmotions, { userId: user?._id || '', emotionType }];
+      }
+      return { ...msg, emotions: newEmotions };
+    }));
+
+    chatSocket.reactToMessage({ conversationId, messageId, emotionType }, (res: any) => {
+      if (!res.success) {
+        console.error('Failed to react:', res.error);
+      }
+    });
+    setShowReactionPicker(false);
+    setReactionTargetMessageId(null);
+    // Close the message action modal if open (when reacting from quick reaction row)
+    setMessageActionVisible(false);
+    setSelectedMessage(null);
+  };
+
+  const openReactionPicker = (messageId: string) => {
+    setReactionTargetMessageId(messageId);
+    setShowReactionPicker(true);
+    setMessageActionVisible(false);
+  };
+
+  const startReplyToMessage = (message: Message) => {
+    setReplyToMessage(message);
+    setMessageActionVisible(false);
+    setSelectedMessage(null);
+  };
+
+  const closeMessageAction = () => {
+    setMessageActionVisible(false);
+    setSelectedMessage(null);
+  };
+
+  const openMessageAction = (message: Message) => {
+    setSelectedMessage(message);
+    setMessageActionVisible(true);
+  };
+
+  const openEditModal = () => {
+    if (!selectedMessage) return;
+
+    if (!canEditMessageWithGuard(selectedMessage)) {
+      appAlert('Không thể chỉnh sửa', 'Bạn chỉ có thể chỉnh sửa tin nhắn của mình trong vòng 15 phút.');
+      return;
+    }
+
+    setEditingContent(selectedMessage.content || '');
+    setMessageActionVisible(false);
+    setEditModalVisible(true);
+  };
+
+  const submitEditMessage = () => {
+    if (!conversationId || !selectedMessage) return;
+
+    const nextContent = editingContent.trim();
+    if (!nextContent) {
+      appAlert('Nội dung trống', 'Vui lòng nhập nội dung tin nhắn cần chỉnh sửa.');
+      return;
+    }
+
+    if (nextContent === (selectedMessage.content || '').trim()) {
+      setEditModalVisible(false);
+      return;
+    }
+
+    if (!canEditMessageWithGuard(selectedMessage)) {
+      appAlert('Không thể chỉnh sửa', 'Tin nhắn đã quá thời gian cho phép hoặc không đủ quyền.');
+      return;
+    }
+
+    setSubmittingEdit(true);
+    chatSocket.editMessage(String(conversationId), selectedMessage._id, nextContent, (res: any) => {
+      setSubmittingEdit(false);
+
+      if (!res?.success) {
+        appAlert('Chỉnh sửa thất bại', res?.error || 'Không thể chỉnh sửa tin nhắn này.');
+        return;
+      }
+
+      setMessages((prev) =>
+        prev.map((message) => {
+          if (String(message._id || '') !== String(selectedMessage._id || '')) return message;
+          return {
+            ...message,
+            content: nextContent,
+            isEdited: true,
+          };
+        })
+      );
+
+      setEditModalVisible(false);
+      closeMessageAction();
+    });
+  };
+
+  const recallSelectedMessage = () => {
+    if (!conversationId || !selectedMessage) return;
+
+    if (!canRecallMessageWithGuard(selectedMessage)) {
+      appAlert('Không thể thu hồi', 'Bạn chỉ có thể thu hồi tin nhắn của mình chưa bị xóa/thu hồi.');
+      return;
+    }
+
+    appAlert('Thu hồi tin nhắn', 'Bạn có muốn thu hồi tin nhắn này với mọi người?', [
+      { text: 'Hủy', style: 'cancel' },
+      {
+        text: 'Thu hồi',
+        style: 'destructive',
+        onPress: () => {
+          chatSocket.recallMessage(String(conversationId), selectedMessage._id, 'EVERYONE', (res: any) => {
+            if (!res?.success) {
+              const errorMessage = String(res?.error || '');
+              if (errorMessage.toLowerCase().includes('đã được thu hồi')) {
+                setMessages((prev) =>
+                  prev.map((message) => {
+                    if (String(message._id || '') !== String(selectedMessage._id || '')) return message;
+                    return {
+                      ...message,
+                      content: 'Tin nhắn đã được thu hồi',
+                      isRecalled: true,
+                    };
+                  })
+                );
+                closeMessageAction();
+                return;
+              }
+
+              appAlert('Thu hồi thất bại', res?.error || 'Không thể thu hồi tin nhắn.');
+              return;
+            }
+
+            setMessages((prev) =>
+              prev.map((message) => {
+                if (String(message._id || '') !== String(selectedMessage._id || '')) return message;
+                return {
+                  ...message,
+                  content: 'Tin nhắn đã được thu hồi',
+                  isRecalled: true,
+                };
+              })
+            );
+
+            if (String(pinnedMessage?._id || '') === String(selectedMessage._id || '')) {
+              setPinnedMessage(null);
+            }
+
+            closeMessageAction();
+          });
+        },
+      },
+    ]);
+  };
+
+  const pinSelectedMessage = () => {
+    if (!conversationId || !selectedMessage) return;
+
+    if (!canPinMessageWithGuard(selectedMessage)) {
+      appAlert('Không thể ghim', 'Tin nhắn hệ thống hoặc đã xóa/thu hồi không thể ghim.');
+      return;
+    }
+
+    if (String(pinnedMessage?._id || '') === String(selectedMessage._id || '')) {
+      appAlert('Đã ghim', 'Tin nhắn này đã được ghim trước đó.');
+      closeMessageAction();
+      return;
+    }
+
+    setPinningMessageId(selectedMessage._id);
+    chatSocket.pinMessage(String(conversationId), selectedMessage._id, (res: any) => {
+      setPinningMessageId(null);
+
+      if (!res?.success) {
+        appAlert('Ghim thất bại', res?.error || 'Không thể ghim tin nhắn này.');
+        return;
+      }
+
+      setPinnedMessage((res?.pinnedMessage as Message) || selectedMessage);
+      closeMessageAction();
+    });
+  };
+
+  const unpinCurrentMessage = (fromMenu: boolean = false) => {
+    if (!conversationId) return;
+
+    if (!pinnedMessage?._id) {
+      appAlert('Thông báo', 'Hiện chưa có tin nhắn nào đang được ghim.');
+      if (fromMenu) {
+        closeMessageAction();
+      }
+      return;
+    }
+
+    setUnpinning(true);
+    chatSocket.unpinMessage(String(conversationId), (res: any) => {
+      setUnpinning(false);
+
+      if (!res?.success) {
+        const errorMessage = String(res?.error || '').toLowerCase();
+        const isIdempotentError =
+          errorMessage.includes('không') && errorMessage.includes('ghim') ||
+          errorMessage.includes('not found') ||
+          errorMessage.includes('no pinned');
+
+        if (isIdempotentError) {
+          setPinnedMessage(null);
+          if (fromMenu) {
+            closeMessageAction();
+          }
+          return;
+        }
+
+        appAlert('Bỏ ghim thất bại', res?.error || 'Không thể bỏ ghim tin nhắn.');
+        return;
+      }
+
+      setPinnedMessage(null);
+      if (fromMenu) {
+        closeMessageAction();
+      }
+    });
+  };
+
+  const jumpToPinnedMessage = () => {
+    if (!pinnedMessage?._id) {
+      appAlert('Thông báo', 'Hiện chưa có tin nhắn nào đang ghim.');
+      return;
+    }
+
+    const index = messages.findIndex((message) => String(message._id || '') === String(pinnedMessage._id || ''));
+    if (index < 0) {
+      appAlert('Không tìm thấy', 'Tin nhắn đã ghim chưa có trong danh sách hiện tại.');
+      return;
+    }
+
+    flatListRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0.5 });
+  };
+
   const handleSendMessage = () => {
+    if (!canCurrentUserCompose) {
+      return;
+    }
+
     if (messageText.trim() && conversationId) {
-      const payload = {
+      const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const content = messageText.trim();
+
+      // Optimistic: add message to UI immediately
+      const optimisticMsg: Message = {
+        _id: tempId,
         conversationId,
-        content: messageText,
+        content,
+        senderId: user?._id || '',
+        type: 'TEXT',
+        createdAt: new Date().toISOString(),
+        sender: {
+          firstName: user?.firstName || '',
+          lastName: user?.lastName || '',
+          avatar: user?.avatar || '',
+        },
+        ...(replyToMessage ? {
+          replyTo: {
+            _id: replyToMessage._id,
+            content: replyToMessage.content,
+            type: replyToMessage.type,
+            senderId: replyToMessage.senderId,
+            createdAt: replyToMessage.createdAt,
+          },
+        } : {}),
+      };
+
+      setMessages(prev => [...prev, optimisticMsg]);
+      setMessageText('');
+      setReplyToMessage(null);
+      setTimeout(() => flatListRef.current?.scrollToEnd({ animated: false }), 50);
+      chatSocket.emitTypingStop(conversationId);
+
+      const payload: any = {
+        conversationId,
+        content,
         type: 'TEXT',
         senderId: user?._id,
       };
+      if (replyToMessage) {
+        payload.replyTo = replyToMessage._id;
+      }
 
-      // Gửi qua socket để nhanh hơn (hoặc dùng API tùy kiến trúc)
       chatSocket.sendMessage(payload, (res: any) => {
         if (!res.success) {
-          console.error('Failed to send message:', res.error);
+          setMessages(prev => prev.filter(m => m._id !== tempId));
+          appAlert('Gửi thất bại', 'Không thể gửi tin nhắn.');
         }
+        // Real message arrives via message:new socket event which replaces the temp message
       });
-
-      setMessageText('');
-      chatSocket.emitTypingStop(conversationId);
     }
   };
 
+  const handleSendQuickReaction = () => {
+    if (!canCurrentUserCompose || !conversationId || isUploadingMedia) {
+      return;
+    }
+
+    const payload = {
+      conversationId,
+      content: activeQuickReaction,
+      type: 'TEXT',
+      senderId: user?._id,
+    };
+
+    chatSocket.sendMessage(payload, (res: any) => {
+      if (!res?.success) {
+        console.error('Failed to send quick reaction:', res?.error || res);
+      }
+    });
+
+    chatSocket.emitTypingStop(conversationId);
+  };
+
   const handlePickAndSendMedia = async () => {
+    if (!canCurrentUserCompose) {
+      return;
+    }
+
     if (!conversationId) {
-      Alert.alert('Không thể gửi file', 'Thiếu thông tin cuộc trò chuyện.');
+      appAlert('Không thể gửi file', 'Thiếu thông tin cuộc trò chuyện.');
       return;
     }
 
@@ -401,7 +1193,7 @@ export default function ChatDetailScreen() {
       const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
 
       if (!permission.granted) {
-        Alert.alert('Quyền truy cập', 'Bạn cần cấp quyền thư viện để chọn ảnh/video.');
+        appAlert('Quyền truy cập', 'Bạn cần cấp quyền thư viện để chọn ảnh/video.');
         return;
       }
 
@@ -431,7 +1223,7 @@ export default function ChatDetailScreen() {
         }));
 
       if (files.length === 0) {
-        Alert.alert('Không thể gửi file', 'Không đọc được dữ liệu file đã chọn.');
+        appAlert('Không thể gửi file', 'Không đọc được dữ liệu file đã chọn.');
         return;
       }
 
@@ -442,30 +1234,53 @@ export default function ChatDetailScreen() {
           : await chatUploadService.uploadMultipleFiles(files);
 
       if (!uploadResults || uploadResults.length === 0) {
-        Alert.alert('Upload thất bại', 'Không nhận được dữ liệu upload từ máy chủ.');
+        appAlert('Upload thất bại', 'Không nhận được dữ liệu upload từ máy chủ.');
         return;
       }
 
       const hasVideo = uploadResults.some((item) => item.mediaType === 'VIDEO');
       const messageType = hasVideo ? 'VIDEO' : 'IMAGE';
 
+      const attachments = uploadResults.map((item) => ({
+        url: item.url,
+        fileName: item.fileName,
+        fileSize: item.fileSize,
+        mediaType: item.mediaType,
+      }));
+
+      // Optimistic: add media message to UI immediately
+      const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const optimisticMsg: Message = {
+        _id: tempId,
+        conversationId,
+        content: messageText.trim(),
+        senderId: user?._id || '',
+        type: messageType,
+        createdAt: new Date().toISOString(),
+        attachments,
+        sender: {
+          firstName: user?.firstName || '',
+          lastName: user?.lastName || '',
+          avatar: user?.avatar || '',
+        },
+      };
+      setMessages(prev => [...prev, optimisticMsg]);
+      setTimeout(() => flatListRef.current?.scrollToEnd({ animated: false }), 50);
+
       const payload = {
         conversationId,
         senderId: user?._id,
         type: messageType,
         content: messageText.trim(),
-        attachments: uploadResults.map((item) => ({
-          url: item.url,
-          fileName: item.fileName,
-          fileSize: item.fileSize,
-          mediaType: item.mediaType,
-        })),
+        attachments,
       };
 
       chatSocket.sendMessage(payload, (res: any) => {
         if (!res?.success) {
+          // Remove optimistic message on failure
+          setMessages(prev => prev.filter(m => m._id !== tempId));
           console.error('Failed to send media message:', res?.error || res);
-          Alert.alert('Không thể gửi', 'Gửi tin nhắn media thất bại. Vui lòng thử lại.');
+          appAlert('Không thể gửi', 'Gửi tin nhắn media thất bại. Vui lòng thử lại.');
         }
       });
 
@@ -483,7 +1298,7 @@ export default function ChatDetailScreen() {
         response: error?.response?.data,
       });
 
-      Alert.alert(
+      appAlert(
         'Upload thất bại',
         backendMessage || 'Không thể upload ảnh/video. Vui lòng thử lại.'
       );
@@ -492,7 +1307,90 @@ export default function ChatDetailScreen() {
     }
   };
 
+  const handlePickAndSendDocument = async () => {
+    if (!canCurrentUserCompose || !conversationId) return;
+
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: '*/*',
+        copyToCacheDirectory: true,
+        multiple: true,
+      });
+
+      if (result.canceled || !result.assets?.length) return;
+
+      const files: ChatUploadFile[] = result.assets.slice(0, CHAT_MAX_UPLOAD_FILES).map((asset, index) => ({
+        uri: asset.uri,
+        name: asset.name || `document-${Date.now()}-${index}`,
+        type: asset.mimeType || 'application/octet-stream',
+      }));
+
+      if (files.length === 0) return;
+
+      setIsUploadingMedia(true);
+      const uploadResults =
+        files.length === 1
+          ? [await chatUploadService.uploadSingleFile(files[0])]
+          : await chatUploadService.uploadMultipleFiles(files);
+
+      if (!uploadResults?.length) {
+        appAlert('Upload thất bại', 'Không nhận được dữ liệu upload từ máy chủ.');
+        return;
+      }
+
+      const attachments = uploadResults.map((item) => ({
+        url: item.url,
+        fileName: item.fileName,
+        fileSize: item.fileSize,
+        mediaType: item.mediaType || 'RAW',
+      }));
+
+      // Optimistic: add file message to UI immediately
+      const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const optimisticMsg: Message = {
+        _id: tempId,
+        conversationId,
+        content: '',
+        senderId: user?._id || '',
+        type: 'FILE',
+        createdAt: new Date().toISOString(),
+        attachments,
+        sender: {
+          firstName: user?.firstName || '',
+          lastName: user?.lastName || '',
+          avatar: user?.avatar || '',
+        },
+      };
+      setMessages(prev => [...prev, optimisticMsg]);
+      setTimeout(() => flatListRef.current?.scrollToEnd({ animated: false }), 50);
+
+      const payload = {
+        conversationId,
+        senderId: user?._id,
+        type: 'FILE',
+        content: '',
+        attachments,
+      };
+
+      chatSocket.sendMessage(payload, (res: any) => {
+        if (!res?.success) {
+          setMessages(prev => prev.filter(m => m._id !== tempId));
+          appAlert('Không thể gửi', 'Gửi file thất bại. Vui lòng thử lại.');
+        }
+      });
+    } catch (error: any) {
+      console.error('Failed to pick/upload document:', error);
+      appAlert('Upload thất bại', error?.message || 'Không thể upload file. Vui lòng thử lại.');
+    } finally {
+      setIsUploadingMedia(false);
+    }
+  };
+
   const handleInputFocus = () => {
+    if (!canCurrentUserCompose) {
+      return;
+    }
+
     if (conversationId) {
       chatSocket.emitTypingStart(conversationId);
     }
@@ -510,7 +1408,7 @@ export default function ChatDetailScreen() {
 
       return (
         <View style={styles.systemMessageContainer}>
-           <Text style={styles.systemMessageText}>{contentDisplay}</Text>
+          <Text style={styles.systemMessageText}>{contentDisplay}</Text>
         </View>
       );
     }
@@ -519,8 +1417,16 @@ export default function ChatDetailScreen() {
     const attachments = Array.isArray(item.attachments) ? item.attachments : [];
     const imageAttachments = attachments.filter((att) => att.mediaType === 'IMAGE');
     const videoAttachments = attachments.filter((att) => att.mediaType === 'VIDEO');
+    const fileAttachments = attachments.filter((att) => att.mediaType === 'RAW');
     const textContent = (item.content || '').trim();
     const imageUrls = imageAttachments.map((attachment) => attachment.url).filter(Boolean);
+    const emotions = item.emotions || [];
+
+    // Group emotions by type for display
+    const emotionGroups = emotions.reduce<Record<string, number>>((acc, e) => {
+      acc[e.emotionType] = (acc[e.emotionType] || 0) + 1;
+      return acc;
+    }, {});
 
     const handleOpenMediaLink = async (url: string) => {
       if (!url) return;
@@ -528,83 +1434,251 @@ export default function ChatDetailScreen() {
       try {
         await Linking.openURL(url);
       } catch {
-        Alert.alert('Không thể mở media', 'Không thể mở tệp media này.');
+        appAlert('Không thể mở media', 'Không thể mở tệp media này.');
       }
     };
 
+    // Resolve replyTo sender name
+    const getReplyToSenderName = () => {
+      if (!item.replyTo) return '';
+      const replySenderId = typeof item.replyTo.senderId === 'string' ? item.replyTo.senderId : item.replyTo.senderId?._id;
+      if (replySenderId === user?._id) return 'chính mình';
+      // Try to find from participants
+      const participant = conversation?.participants?.find((p: any) => p.user?._id === replySenderId);
+      if (participant) return `${participant.user.firstName} ${participant.user.lastName}`;
+      return '';
+    };
+
+    // Resolve sender avatar for received messages
+    const getSenderAvatar = (): string | null => {
+      if (isMe) return '';
+      // Check item.sender first (populated by backend)
+      if (item.sender?.avatar) return item.sender.avatar;
+      // Try from conversation participants
+      const senderId = resolveSenderId(item.senderId);
+      const participant = conversation?.participants?.find((p: any) => String(p?.user?._id || '') === senderId);
+      if (participant?.user?.avatar) return participant.user.avatar;
+      // No avatar - return null to render initials
+      return null;
+    };
+
+    const getSenderInitial = () => {
+      const senderId = resolveSenderId(item.senderId);
+      const participant = conversation?.participants?.find((p: any) => String(p?.user?._id || '') === senderId);
+      const firstName = participant?.user?.firstName || item.sender?.firstName || '';
+      return (firstName || 'U').charAt(0).toUpperCase();
+    };
+
+    const getSenderName = () => {
+      if (isMe) return '';
+      if (item.sender) return `${item.sender.firstName || ''} ${item.sender.lastName || ''}`.trim();
+      const senderId = resolveSenderId(item.senderId);
+      const participant = conversation?.participants?.find((p: any) => String(p?.user?._id || '') === senderId);
+      if (participant?.user) return `${participant.user.firstName || ''} ${participant.user.lastName || ''}`.trim();
+      return '';
+    };
+
+    const senderAvatar = getSenderAvatar();
+    const senderName = getSenderName();
+
     return (
-      <View
-        style={[
-          styles.messageContainer,
-          isMe ? styles.userMessageContainer : styles.otherMessageContainer,
-        ]}
-      >
-        {!!textContent && (
-          <View
-            style={[
-              styles.messageBubble,
-              {
-                backgroundColor: isMe ? '#0084ff' : isDark ? '#333' : '#f0f0f0',
-              },
-            ]}
-          >
-            <Text
+      <View style={[
+        styles.messageRow,
+        isMe ? styles.messageRowMe : styles.messageRowOther,
+      ]}>
+        {/* Avatar for received messages */}
+        {!isMe && (
+          senderAvatar ? (
+            <Image
+              source={{ uri: senderAvatar }}
+              style={styles.messageAvatar}
+            />
+          ) : (
+            <View style={[styles.messageAvatar, styles.messageAvatarInitials]}>
+              <Text style={styles.messageAvatarInitialsText}>{getSenderInitial()}</Text>
+            </View>
+          )
+        )}
+        <TouchableOpacity
+          activeOpacity={1}
+          delayLongPress={260}
+          onLongPress={() => openMessageAction(item)}
+          style={[
+            styles.messageContainer,
+            isMe ? styles.userMessageContainer : styles.otherMessageContainer,
+          ]}
+        >
+          {/* Sender name for group chats */}
+          {!isMe && isGroupConversation && senderName ? (
+            <Text style={[styles.senderNameText, { color: isDark ? '#aaa' : '#666' }]}>{senderName}</Text>
+          ) : null}
+          {/* Reply-to preview */}
+          {item.replyTo && (
+            <View
               style={[
-                styles.messageText,
-                { color: isMe ? '#fff' : isDark ? '#fff' : '#000' },
+                styles.replyPreview,
+                {
+                  backgroundColor: isMe ? 'rgba(255,255,255,0.15)' : isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)',
+                  alignSelf: isMe ? 'flex-end' : 'flex-start',
+                },
               ]}
             >
-              {textContent}
-            </Text>
-          </View>
-        )}
-
-        {imageAttachments.length > 0 && (
-          <View style={styles.mediaListContainer}>
-            {imageAttachments.map((attachment, index) => (
-              <TouchableOpacity
-                key={`${item._id}-image-${index}`}
-                activeOpacity={0.92}
-                onPress={() => openImageViewer(imageUrls, index)}
-              >
-                <Image
-                  source={{ uri: attachment.url }}
-                  style={styles.imageAttachment}
-                  resizeMode="contain"
-                />
-              </TouchableOpacity>
-            ))}
-          </View>
-        )}
-
-        {videoAttachments.length > 0 && (
-          <View style={styles.mediaListContainer}>
-            {videoAttachments.map((attachment, index) => (
-              <TouchableOpacity
-                key={`${item._id}-video-${index}`}
-                style={styles.videoAttachmentCard}
-                onPress={() => {
-                  void handleOpenMediaLink(attachment.url);
-                }}
-              >
-                <Ionicons name="play-circle" size={18} color={isMe ? '#fff' : '#0084ff'} />
+              <View style={[styles.replyPreviewAccent, { backgroundColor: isMe ? 'rgba(255,255,255,0.5)' : '#0084ff' }]} />
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.replyPreviewLabel, { color: isMe ? 'rgba(255,255,255,0.8)' : '#0084ff' }]} numberOfLines={1}>
+                  Trả lời {getReplyToSenderName()}
+                </Text>
                 <Text
-                  style={[
-                    styles.videoAttachmentText,
-                    { color: isMe ? '#fff' : isDark ? '#fff' : '#000' },
-                  ]}
+                  style={[styles.replyPreviewText, { color: isMe ? 'rgba(255,255,255,0.7)' : isDark ? '#aaa' : '#666' }]}
                   numberOfLines={1}
                 >
-                  {attachment.fileName || 'Video đính kèm'}
+                  {item.replyTo.type === 'IMAGE' ? '📷 Hình ảnh' : item.replyTo.type === 'VIDEO' ? '🎬 Video' : item.replyTo.type === 'FILE' ? '📎 File đính kèm' : item.replyTo.content || 'Tin nhắn đính kèm'}
                 </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        )}
+              </View>
+            </View>
+          )}
 
-        <Text style={[styles.messageTime, { color: isDark ? '#999' : '#666' }]}>
-          {new Date(item.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
-        </Text>
+          {!!textContent && (
+            <View
+              style={[
+                styles.messageBubble,
+                {
+                  backgroundColor: isMe ? '#0084ff' : isDark ? '#333' : '#f0f0f0',
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.messageText,
+                  item.isRecalled && styles.recalledMessageText,
+                  { color: isMe ? '#fff' : isDark ? '#fff' : '#000' },
+                ]}
+              >
+                {textContent}
+              </Text>
+            </View>
+          )}
+
+          {imageAttachments.length > 0 && (
+            <View style={styles.mediaListContainer}>
+              {imageAttachments.map((attachment, index) => (
+                <TouchableOpacity
+                  key={`${item._id}-image-${index}`}
+                  activeOpacity={0.92}
+                  onPress={() => openImageViewer(imageUrls, index)}
+                >
+                  <Image
+                    source={{ uri: attachment.url }}
+                    style={styles.imageAttachment}
+                    resizeMode="contain"
+                  />
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
+
+          {videoAttachments.length > 0 && (
+            <View style={styles.mediaListContainer}>
+              {videoAttachments.map((attachment, index) => (
+                <TouchableOpacity
+                  key={`${item._id}-video-${index}`}
+                  style={styles.videoAttachmentCard}
+                  onPress={() => {
+                    void handleOpenMediaLink(attachment.url);
+                  }}
+                >
+                  <Ionicons name="play-circle" size={18} color={isMe ? '#fff' : '#0084ff'} />
+                  <Text
+                    style={[
+                      styles.videoAttachmentText,
+                      { color: isMe ? '#fff' : isDark ? '#fff' : '#000' },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {attachment.fileName || 'Video đính kèm'}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
+
+          {fileAttachments.length > 0 && (
+            <View style={styles.mediaListContainer}>
+              {fileAttachments.map((attachment, index) => {
+                const fileName = attachment.fileName || 'File đính kèm';
+                const ext = fileName.includes('.') ? fileName.split('.').pop()?.toUpperCase() || '' : '';
+                const fileSizeStr = attachment.fileSize
+                  ? attachment.fileSize > 1024 * 1024
+                    ? `${(attachment.fileSize / (1024 * 1024)).toFixed(1)} MB`
+                    : `${Math.round(attachment.fileSize / 1024)} KB`
+                  : '';
+                return (
+                  <TouchableOpacity
+                    key={`${item._id}-file-${index}`}
+                    style={[
+                      styles.fileAttachmentCard,
+                      {
+                        backgroundColor: isMe ? 'rgba(255,255,255,0.15)' : isDark ? '#2a2a2a' : '#f5f5f5',
+                        borderColor: isMe ? 'rgba(255,255,255,0.2)' : isDark ? '#444' : '#e0e0e0',
+                      },
+                    ]}
+                    onPress={() => { void handleOpenMediaLink(attachment.url); }}
+                    activeOpacity={0.7}
+                  >
+                    <View style={[
+                      styles.fileAttachmentIcon,
+                      { backgroundColor: isMe ? 'rgba(255,255,255,0.2)' : isDark ? '#374151' : '#e5e7eb' },
+                    ]}>
+                      <Ionicons name="document-text" size={20} color={isMe ? '#fff' : '#2563eb'} />
+                    </View>
+                    <View style={styles.fileAttachmentInfo}>
+                      <Text
+                        style={[styles.fileAttachmentName, { color: isMe ? '#fff' : isDark ? '#fff' : '#111' }]}
+                        numberOfLines={1}
+                      >
+                        {fileName}
+                      </Text>
+                      <Text style={[styles.fileAttachmentMeta, { color: isMe ? 'rgba(255,255,255,0.6)' : isDark ? '#888' : '#999' }]}>
+                        {[ext, fileSizeStr].filter(Boolean).join(' · ')}
+                      </Text>
+                    </View>
+                    <Ionicons name="download-outline" size={18} color={isMe ? 'rgba(255,255,255,0.6)' : isDark ? '#888' : '#999'} />
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          )}
+
+          <View style={styles.messageMetaRow}>
+            {item.isEdited ? (
+              <Text style={[styles.messageMetaText, { color: isDark ? '#999' : '#666' }]}>Đã chỉnh sửa</Text>
+            ) : null}
+            <Text style={[styles.messageTime, { color: isDark ? '#999' : '#666' }]}>
+              {new Date(item.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
+            </Text>
+          </View>
+
+          {/* Emoji reactions row */}
+          {Object.keys(emotionGroups).length > 0 && (
+            <View style={[styles.reactionsRow, { alignSelf: isMe ? 'flex-end' : 'flex-start' }]}>
+              {Object.entries(emotionGroups).map(([type, count]) => (
+                <TouchableOpacity
+                  key={type}
+                  style={[
+                    styles.reactionBadge,
+                    { backgroundColor: isDark ? '#2a2a2a' : '#f0f0f0' },
+                  ]}
+                  onPress={() => handleReactToMessage(item._id, type)}
+                >
+                  <Text style={styles.reactionBadgeEmoji}>{getEmotionEmoji(type)}</Text>
+                  {count > 1 && (
+                    <Text style={[styles.reactionBadgeCount, { color: isDark ? '#ccc' : '#666' }]}>{count}</Text>
+                  )}
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
+        </TouchableOpacity>
       </View>
     );
   };
@@ -638,114 +1712,434 @@ export default function ChatDetailScreen() {
         <TouchableOpacity style={styles.headerButton} onPress={() => startCall('video')}>
           <Ionicons name="videocam" size={20} color="#0084ff" />
         </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.headerButton}
-            onPress={() => {
-                const infoAvatar = isGroupConversation
-                  ? (conversation?.avatar || (typeof initialAvatar === 'string' ? initialAvatar : '') || '')
-                  : (displayAvatar || '');
+        <TouchableOpacity
+          style={styles.headerButton}
+          onPress={() => {
+            const infoAvatar = isGroupConversation
+              ? (conversation?.avatar || (typeof initialAvatar === 'string' ? initialAvatar : '') || '')
+              : (displayAvatar || '');
 
-                if (infoAvatar) {
-                  Image.prefetch(infoAvatar).catch(() => undefined);
-                }
+            if (infoAvatar) {
+              Image.prefetch(infoAvatar).catch(() => undefined);
+            }
 
-                router.push({
-                  pathname: `/(tabs)/messages/${conversationId}/info`,
-                  params: {
-                    name: displayName || '',
-                    avatar: infoAvatar,
-                    isGroup: isGroupConversation ? 'true' : 'false',
-                    groupAvatars: isGroupConversation ? JSON.stringify(groupAvatarUrisForInfo) : undefined,
-                  },
-                } as any);
-            }}
-          >
+            router.push({
+              pathname: `/(tabs)/messages/${conversationId}/info`,
+              params: {
+                name: displayName || '',
+                avatar: infoAvatar,
+                isGroup: isGroupConversation ? 'true' : 'false',
+                groupAvatars: isGroupConversation ? JSON.stringify(groupAvatarUrisForInfo) : undefined,
+              },
+            } as any);
+          }}
+        >
           <Ionicons name="information-circle" size={22} color="#0084ff" />
         </TouchableOpacity>
       </View>
 
-      {/* Messages List */}
-      {loading ? (
-        <View style={styles.centerContainer}>
-          <ActivityIndicator size="small" color="#0084ff" />
-        </View>
-      ) : (
-        <FlatList
-          ref={flatListRef}
-          data={messages}
-          renderItem={renderMessageItem}
-          keyExtractor={(item) => item._id}
-          contentContainerStyle={styles.messagesList}
-          // Auto scroll to end only on initial load, new messages handle their own scroll
-          onLayout={() => {
-            if (messages.length > 0) {
-              flatListRef.current?.scrollToEnd({ animated: false });
-            }
-          }}
-        />
-      )}
-
-      {/* Typing Indicator */}
-      {isTyping && (
-        <View style={styles.typingIndicator}>
-          <TypingIndicator />
-        </View>
-      )}
-
-      {/* Message Input */}
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 20 : 0}
-      >
+      {(isPinnedLoading || pinnedMessage) ? (
         <View
           style={[
-            styles.inputContainer,
+            styles.pinnedBar,
             {
-              backgroundColor: isDark ? '#1a1a1a' : '#fff',
-              borderTopColor: isDark ? '#333' : '#e5e5e5',
+              backgroundColor: isDark ? '#171717' : '#f8fbff',
+              borderBottomColor: isDark ? '#333' : '#dbe7f5',
             },
           ]}
         >
           <TouchableOpacity
-            style={styles.actionButton}
-            onPress={() => {
-              void handlePickAndSendMedia();
-            }}
-            disabled={isUploadingMedia}
+            style={styles.pinnedMain}
+            activeOpacity={0.8}
+            onPress={jumpToPinnedMessage}
+            disabled={!pinnedMessage}
           >
-            {isUploadingMedia ? (
-              <ActivityIndicator size="small" color="#0084ff" />
-            ) : (
-              <Ionicons name="images" size={26} color="#0084ff" />
-            )}
+            <Ionicons name="pin" size={16} color="#0084ff" />
+            <View style={styles.pinnedTextWrap}>
+              <Text style={[styles.pinnedTitle, { color: isDark ? '#e5e7eb' : '#1f2937' }]}>Tin nhắn đã ghim</Text>
+              <Text
+                style={[styles.pinnedContent, { color: isDark ? '#9ca3af' : '#4b5563' }]}
+                numberOfLines={1}
+              >
+                {isPinnedLoading ? 'Đang tải tin nhắn ghim...' : getPinnedPreviewText(pinnedMessage)}
+              </Text>
+            </View>
           </TouchableOpacity>
 
-          <TextInput
+          {pinnedMessage ? (
+            <TouchableOpacity
+              style={styles.unpinButton}
+              onPress={() => unpinCurrentMessage(false)}
+              disabled={isUnpinning}
+            >
+              {isUnpinning ? (
+                <ActivityIndicator size="small" color="#0084ff" />
+              ) : (
+                <Ionicons name="close-circle-outline" size={20} color={isDark ? '#cbd5e1' : '#475569'} />
+              )}
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      ) : null}
+
+      {/* Messages List */}
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
+      >
+        {loading ? (
+          <View style={styles.centerContainer}>
+            <ActivityIndicator size="small" color="#0084ff" />
+          </View>
+        ) : (
+          <FlatList
+            ref={flatListRef}
+            data={messages}
+            renderItem={renderMessageItem}
+            keyExtractor={(item) => item._id}
+            contentContainerStyle={styles.messagesList}
+            maintainVisibleContentPosition={{ minIndexForVisible: 1 }}
+            windowSize={11}
+            maxToRenderPerBatch={10}
+            initialNumToRender={20}
+            removeClippedSubviews={Platform.OS === 'android'}
+            ListHeaderComponent={
+              isLoadingOlder ? (
+                <View style={styles.loadOlderWrap}>
+                  <ActivityIndicator size="small" color="#0084ff" />
+                  <Text style={[styles.loadOlderText, { color: isDark ? '#9ca3af' : '#6b7280' }]}>Đang tải tin nhắn cũ...</Text>
+                </View>
+              ) : hasMoreOlderMessages && messages.length > 0 ? (
+                <TouchableOpacity style={styles.loadOlderButton} onPress={() => void loadOlderMessages()}>
+                  <Text style={styles.loadOlderButtonText}>Tải thêm tin nhắn cũ</Text>
+                </TouchableOpacity>
+              ) : null
+            }
+            onContentSizeChange={() => {
+              if (!hasInitialAutoScrolledRef.current && messages.length > 0) {
+                hasInitialAutoScrolledRef.current = true;
+                requestAnimationFrame(() => {
+                  flatListRef.current?.scrollToEnd({ animated: false });
+                });
+              }
+            }}
+            onScroll={({ nativeEvent }) => {
+              if (nativeEvent.contentOffset.y <= 24) {
+                void loadOlderMessages();
+              }
+            }}
+            scrollEventThrottle={120}
+            onScrollToIndexFailed={(info) => {
+              // Fallback when target item has not been measured yet.
+              flatListRef.current?.scrollToOffset({
+                offset: Math.max(0, info.averageItemLength * info.index),
+                animated: true,
+              });
+            }}
+          />
+        )}
+
+        {/* Typing Indicator */}
+        {isTyping && (
+          <View style={styles.typingIndicator}>
+            <TypingIndicator />
+          </View>
+        )}
+
+        {/* Message Input */}
+        {canCurrentUserCompose ? (
+          <>
+            {/* Reply preview bar */}
+            {replyToMessage && (
+              <View
+                style={[
+                  styles.replyBar,
+                  {
+                    backgroundColor: isDark ? '#1f1f1f' : '#f0f2f5',
+                    borderTopColor: isDark ? '#333' : '#e5e5e5',
+                  },
+                ]}
+              >
+                <View style={styles.replyBarAccent} />
+                <View style={styles.replyBarContent}>
+                  <Text style={[styles.replyBarLabel, { color: '#0084ff' }]} numberOfLines={1}>
+                    Trả lời{' '}
+                    {isCurrentUserMessage(replyToMessage)
+                      ? 'chính mình'
+                      : replyToMessage.sender
+                        ? `${replyToMessage.sender.firstName} ${replyToMessage.sender.lastName}`
+                        : ''}
+                  </Text>
+                  <Text style={[styles.replyBarText, { color: isDark ? '#ccc' : '#666' }]} numberOfLines={1}>
+                    {replyToMessage.content || 'Tin nhắn đính kèm'}
+                  </Text>
+                </View>
+                <TouchableOpacity onPress={() => setReplyToMessage(null)} style={styles.replyBarClose}>
+                  <Ionicons name="close" size={20} color={isDark ? '#ccc' : '#666'} />
+                </TouchableOpacity>
+              </View>
+            )}
+
+            <View
+              style={[
+                styles.inputContainer,
+                {
+                  backgroundColor: isDark ? '#1a1a1a' : '#fff',
+                  borderTopColor: isDark ? '#333' : '#e5e5e5',
+                },
+              ]}
+            >
+              <TouchableOpacity
+                style={styles.actionButton}
+                onPress={() => { void handlePickAndSendMedia(); }}
+                disabled={isUploadingMedia}
+              >
+                {isUploadingMedia ? (
+                  <ActivityIndicator size="small" color="#0084ff" />
+                ) : (
+                  <Ionicons name="images" size={24} color="#0084ff" />
+                )}
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.actionButton}
+                onPress={() => { void handlePickAndSendDocument(); }}
+                disabled={isUploadingMedia}
+              >
+                <Ionicons name="document-attach" size={24} color="#0084ff" />
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.actionButton}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  setShowEmojiPicker(prev => !prev);
+                }}
+              >
+                <Ionicons name={showEmojiPicker ? 'keypad' : 'happy-outline'} size={24} color="#0084ff" />
+              </TouchableOpacity>
+
+              <TextInput
+                style={[
+                  styles.messageInput,
+                  {
+                    backgroundColor: isDark ? '#333' : '#f0f2f5',
+                    color: isDark ? '#fff' : '#000',
+                  },
+                ]}
+                placeholder="Nhập tin nhắn..."
+                placeholderTextColor={isDark ? '#888' : '#999'}
+                value={messageText}
+                onChangeText={setMessageText}
+                onFocus={() => {
+                  setShowEmojiPicker(false);
+                  handleInputFocus();
+                }}
+                onBlur={handleInputBlur}
+                multiline
+              />
+
+              {messageText.trim() ? (
+                <TouchableOpacity
+                  onPress={handleSendMessage}
+                  style={[styles.sendButton, isUploadingMedia && { opacity: 0.5 }]}
+                  disabled={isUploadingMedia}
+                >
+                  <Ionicons name="send" size={22} color="#0084ff" />
+                </TouchableOpacity>
+              ) : (
+                <TouchableOpacity
+                  onPress={handleSendQuickReaction}
+                  style={[styles.quickReactionButton, isUploadingMedia && { opacity: 0.5 }]}
+                  disabled={isUploadingMedia}
+                >
+                  <Text style={styles.quickReactionButtonText}>{activeQuickReaction}</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+
+            {/* Emoji Picker Panel */}
+            {showEmojiPicker && (
+              <View style={[styles.emojiPickerContainer, { backgroundColor: isDark ? '#1a1a1a' : '#fff', borderTopColor: isDark ? '#333' : '#e5e5e5' }]}>
+                <View style={styles.emojiCategoryTabs}>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                    {EMOJI_CATEGORIES.map((cat, idx) => (
+                      <TouchableOpacity
+                        key={cat.name}
+                        style={[
+                          styles.emojiCategoryTab,
+                          emojiCategoryIndex === idx && styles.emojiCategoryTabActive,
+                        ]}
+                        onPress={() => setEmojiCategoryIndex(idx)}
+                      >
+                        <Text style={styles.emojiCategoryIcon}>{cat.icon}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </ScrollView>
+                </View>
+                <ScrollView style={styles.emojiGrid} keyboardShouldPersistTaps="always">
+                  <View style={styles.emojiGridInner}>
+                    {EMOJI_CATEGORIES[emojiCategoryIndex].emojis.map((emoji, idx) => (
+                      <TouchableOpacity
+                        key={`${emoji}-${idx}`}
+                        style={styles.emojiItem}
+                        onPress={() => setMessageText(prev => prev + emoji)}
+                      >
+                        <Text style={styles.emojiItemText}>{emoji}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </ScrollView>
+              </View>
+            )}
+          </>
+        ) : (
+          <View
             style={[
-              styles.messageInput,
+              styles.lockedInputContainer,
               {
-                backgroundColor: isDark ? '#333' : '#f0f2f5',
-                color: isDark ? '#fff' : '#000',
+                backgroundColor: isDark ? '#1a1a1a' : '#fff',
+                borderTopColor: isDark ? '#333' : '#e5e5e5',
               },
             ]}
-            placeholder="Nhập tin nhắn..."
-            placeholderTextColor={isDark ? '#888' : '#999'}
-            value={messageText}
-            onChangeText={setMessageText}
-            onFocus={handleInputFocus}
-            onBlur={handleInputBlur}
-            multiline
-          />
-
-          <TouchableOpacity 
-            onPress={handleSendMessage} 
-            style={[styles.sendButton, (!messageText.trim() || isUploadingMedia) && { opacity: 0.5 }]}
-            disabled={!messageText.trim() || isUploadingMedia}
           >
-            <Ionicons name="send" size={22} color="#0084ff" />
-          </TouchableOpacity>
-        </View>
+            <Ionicons name="lock-closed" size={16} color={isDark ? '#d1d5db' : '#4b5563'} />
+            <Text style={[styles.lockedInputText, { color: isDark ? '#d1d5db' : '#4b5563' }]}>
+              Nhóm đang bật chế độ chỉ trưởng nhóm được nhắn tin.
+            </Text>
+          </View>
+        )}
       </KeyboardAvoidingView>
+
+      <Modal
+        visible={isMessageActionVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={closeMessageAction}
+      >
+        <View style={styles.actionModalOverlay}>
+          <View style={[styles.actionModalCard, { backgroundColor: isDark ? '#1f1f1f' : '#fff' }]}>
+            <Text style={[styles.actionModalTitle, { color: isDark ? '#f3f4f6' : '#111827' }]}>Tùy chọn tin nhắn</Text>
+
+            {/* Quick reaction row */}
+            {selectedMessage && !selectedMessage.isRecalled && !selectedMessage.isDeleted && selectedMessage.type !== 'SYSTEM' && (
+              <View style={styles.quickReactionRow}>
+                {EMOTION_TYPES.map((emotion) => (
+                  <TouchableOpacity
+                    key={emotion.type}
+                    style={styles.quickReactionItem}
+                    onPress={() => selectedMessage && handleReactToMessage(selectedMessage._id, emotion.type)}
+                  >
+                    <Text style={styles.quickReactionEmoji}>{emotion.emoji}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
+
+            {/* Reply option */}
+            {selectedMessage && !selectedMessage.isRecalled && !selectedMessage.isDeleted && selectedMessage.type !== 'SYSTEM' && (
+              <TouchableOpacity style={styles.actionRow} onPress={() => selectedMessage && startReplyToMessage(selectedMessage)}>
+                <Ionicons name="arrow-undo-outline" size={18} color="#2563eb" />
+                <Text style={[styles.actionText, { color: isDark ? '#f3f4f6' : '#111827' }]}>Trả lời</Text>
+              </TouchableOpacity>
+            )}
+
+            {selectedMessage && canEditMessageWithGuard(selectedMessage) ? (
+              <TouchableOpacity style={styles.actionRow} onPress={openEditModal}>
+                <Ionicons name="create-outline" size={18} color="#2563eb" />
+                <Text style={[styles.actionText, { color: isDark ? '#f3f4f6' : '#111827' }]}>Chỉnh sửa tin nhắn</Text>
+              </TouchableOpacity>
+            ) : null}
+
+            {selectedMessage && canRecallMessageWithGuard(selectedMessage) ? (
+              <TouchableOpacity style={styles.actionRow} onPress={recallSelectedMessage}>
+                <Ionicons name="return-up-back-outline" size={18} color="#ef4444" />
+                <Text style={[styles.actionText, { color: isDark ? '#f3f4f6' : '#111827' }]}>Thu hồi tin nhắn</Text>
+              </TouchableOpacity>
+            ) : null}
+
+            {selectedMessage && canPinMessageWithGuard(selectedMessage) ? (
+              String(pinnedMessage?._id || '') === String(selectedMessage._id || '') ? (
+                <TouchableOpacity
+                  style={styles.actionRow}
+                  onPress={() => unpinCurrentMessage(true)}
+                  disabled={isUnpinning}
+                >
+                  {isUnpinning ? (
+                    <ActivityIndicator size="small" color="#2563eb" />
+                  ) : (
+                    <Ionicons name="remove-circle-outline" size={18} color="#2563eb" />
+                  )}
+                  <Text style={[styles.actionText, { color: isDark ? '#f3f4f6' : '#111827' }]}>Bỏ ghim tin nhắn</Text>
+                </TouchableOpacity>
+              ) : (
+                <TouchableOpacity
+                  style={styles.actionRow}
+                  onPress={pinSelectedMessage}
+                  disabled={pinningMessageId === selectedMessage._id}
+                >
+                  {pinningMessageId === selectedMessage._id ? (
+                    <ActivityIndicator size="small" color="#2563eb" />
+                  ) : (
+                    <Ionicons name="attach-outline" size={18} color="#2563eb" />
+                  )}
+                  <Text style={[styles.actionText, { color: isDark ? '#f3f4f6' : '#111827' }]}>Ghim tin nhắn</Text>
+                </TouchableOpacity>
+              )
+            ) : null}
+
+            <TouchableOpacity style={[styles.actionRow, styles.actionRowCancel]} onPress={closeMessageAction}>
+              <Ionicons name="close-outline" size={18} color={isDark ? '#d1d5db' : '#6b7280'} />
+              <Text style={[styles.actionText, { color: isDark ? '#d1d5db' : '#6b7280' }]}>Đóng</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={isEditModalVisible} transparent animationType="fade" onRequestClose={() => setEditModalVisible(false)}>
+        <View style={styles.actionModalOverlay}>
+          <View style={[styles.editModalCard, { backgroundColor: isDark ? '#1f1f1f' : '#fff' }]}>
+            <Text style={[styles.actionModalTitle, { color: isDark ? '#f3f4f6' : '#111827' }]}>Chỉnh sửa tin nhắn</Text>
+            <TextInput
+              value={editingContent}
+              onChangeText={setEditingContent}
+              multiline
+              style={[
+                styles.editInput,
+                {
+                  color: isDark ? '#f3f4f6' : '#111827',
+                  borderColor: isDark ? '#374151' : '#d1d5db',
+                  backgroundColor: isDark ? '#111827' : '#f9fafb',
+                },
+              ]}
+              placeholder="Nhập nội dung mới..."
+              placeholderTextColor={isDark ? '#6b7280' : '#9ca3af'}
+            />
+
+            <View style={styles.editActionRow}>
+              <TouchableOpacity
+                style={[styles.editButton, styles.editCancelButton]}
+                onPress={() => setEditModalVisible(false)}
+                disabled={isSubmittingEdit}
+              >
+                <Text style={styles.editCancelText}>Hủy</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.editButton, styles.editSubmitButton, isSubmittingEdit && { opacity: 0.6 }]}
+                onPress={submitEditMessage}
+                disabled={isSubmittingEdit}
+              >
+                {isSubmittingEdit ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <Text style={styles.editSubmitText}>Lưu</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       <Modal visible={viewerVisible} transparent animationType="fade" onRequestClose={closeImageViewer}>
         <View style={styles.viewerOverlay}>
@@ -808,13 +2202,87 @@ const styles = StyleSheet.create({
   headerTitle: { fontSize: 16, fontWeight: '700' },
   headerSubtitle: { fontSize: 12 },
   headerButton: { padding: 8 },
-  messagesList: { paddingHorizontal: 12, paddingVertical: 12 },
-  messageContainer: { marginBottom: 12, alignItems: 'flex-end' },
+  pinnedBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  pinnedMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  pinnedTextWrap: {
+    flex: 1,
+  },
+  pinnedTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  pinnedContent: {
+    marginTop: 2,
+    fontSize: 12,
+  },
+  unpinButton: {
+    marginLeft: 8,
+    padding: 4,
+  },
+  messagesList: { paddingHorizontal: 4, paddingVertical: 12 },
+  loadOlderWrap: {
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  loadOlderText: {
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  loadOlderButton: {
+    alignSelf: 'center',
+    marginBottom: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: 'rgba(0,132,255,0.14)',
+  },
+  loadOlderButtonText: {
+    color: '#0084ff',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  messageContainer: { marginBottom: 2, alignItems: 'flex-end', flexShrink: 1, maxWidth: '90%' },
   userMessageContainer: { alignItems: 'flex-end' },
   otherMessageContainer: { alignItems: 'flex-start' },
-  messageBubble: { maxWidth: '75%', paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20 },
+  messageRow: { flexDirection: 'row', marginBottom: 10, paddingHorizontal: 8 },
+  messageRowMe: { justifyContent: 'flex-end' },
+  messageRowOther: { justifyContent: 'flex-start' },
+  messageAvatar: { width: 32, height: 32, borderRadius: 16, marginRight: 8, marginTop: 4 },
+  messageAvatarInitials: { alignItems: 'center', justifyContent: 'center', backgroundColor: '#e5efff' },
+  messageAvatarInitialsText: { fontSize: 13, fontWeight: '700', color: '#1d4ed8' },
+  senderNameText: { fontSize: 11, marginBottom: 2, marginLeft: 4 },
+  messageBubble: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20 },
   messageText: { fontSize: 15, lineHeight: 20 },
-  messageTime: { fontSize: 11, marginTop: 4, marginHorizontal: 4 },
+  recalledMessageText: {
+    fontStyle: 'italic',
+    opacity: 0.9,
+  },
+  messageMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 4,
+    marginHorizontal: 4,
+  },
+  messageMetaText: {
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  messageTime: { fontSize: 11 },
   mediaListContainer: { marginTop: 6, gap: 6 },
   imageAttachment: {
     width: CHAT_IMAGE_SIZE,
@@ -833,16 +2301,117 @@ const styles = StyleSheet.create({
     maxWidth: 220,
   },
   videoAttachmentText: { fontSize: 13, flexShrink: 1 },
-  inputContainer: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8, paddingVertical: 10, borderTopWidth: 1 },
-  actionButton: { padding: 8 },
-  messageInput: { flex: 1, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20, fontSize: 15, maxHeight: 100, marginHorizontal: 4 },
-  sendButton: { padding: 8 },
+  inputContainer: { flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: 8, paddingTop: 6, paddingBottom: 14, borderTopWidth: 1 },
+  lockedInputContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    borderTopWidth: 1,
+  },
+  lockedInputText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  actionButton: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center' },
+  messageInput: { flex: 1, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20, fontSize: 15, maxHeight: 100, marginHorizontal: 6, minHeight: 36 },
+  quickReactionButton: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  quickReactionButtonText: {
+    fontSize: 23,
+  },
+  sendButton: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center' },
   centerContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   typingIndicator: { paddingHorizontal: 16, paddingVertical: 4 },
   typingText: { fontSize: 13, fontStyle: 'italic', fontWeight: '500' },
   typingContainer: { flexDirection: 'row', alignItems: 'center' },
   systemMessageContainer: { marginVertical: 12, alignItems: 'center', paddingHorizontal: 16 },
   systemMessageText: { fontSize: 13, color: '#888', textAlign: 'center' },
+  actionModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.38)',
+    justifyContent: 'flex-end',
+  },
+  actionModalCard: {
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: 24,
+  },
+  actionModalTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    marginBottom: 12,
+  },
+  actionRow: {
+    minHeight: 42,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 10,
+  },
+  actionRowCancel: {
+    marginTop: 6,
+  },
+  actionText: {
+    fontSize: 15,
+    fontWeight: '500',
+  },
+  editModalCard: {
+    marginHorizontal: 20,
+    marginBottom: 80,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingTop: 14,
+    paddingBottom: 14,
+  },
+  editInput: {
+    minHeight: 92,
+    maxHeight: 180,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    textAlignVertical: 'top',
+    fontSize: 15,
+  },
+  editActionRow: {
+    marginTop: 12,
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 8,
+  },
+  editButton: {
+    minWidth: 84,
+    height: 38,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
+  editCancelButton: {
+    backgroundColor: '#e5e7eb',
+  },
+  editCancelText: {
+    color: '#374151',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  editSubmitButton: {
+    backgroundColor: '#2563eb',
+  },
+  editSubmitText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '700',
+  },
   viewerOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0, 0, 0, 0.92)',
@@ -884,5 +2453,175 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 14,
     fontWeight: '600',
+  },
+  // Reply bar above input
+  replyBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderTopWidth: 1,
+  },
+  replyBarAccent: {
+    width: 3,
+    height: '100%',
+    minHeight: 32,
+    backgroundColor: '#0084ff',
+    borderRadius: 2,
+    marginRight: 8,
+  },
+  replyBarContent: {
+    flex: 1,
+  },
+  replyBarLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  replyBarText: {
+    fontSize: 12,
+    marginTop: 2,
+  },
+  replyBarClose: {
+    padding: 6,
+  },
+  // Reply preview in message bubble
+  replyPreview: {
+    maxWidth: '80%',
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginBottom: 4,
+  },
+  replyPreviewAccent: {
+    width: 3,
+    borderRadius: 2,
+    marginRight: 8,
+  },
+  replyPreviewLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    marginBottom: 2,
+  },
+  replyPreviewText: {
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  // File attachment card
+  fileAttachmentCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    maxWidth: 260,
+    gap: 10,
+  },
+  fileAttachmentIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fileAttachmentInfo: {
+    flex: 1,
+    minWidth: 0,
+  },
+  fileAttachmentName: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  fileAttachmentMeta: {
+    fontSize: 11,
+    marginTop: 2,
+  },
+  // Emoji reactions row
+  reactionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 4,
+    marginTop: 4,
+    marginHorizontal: 4,
+  },
+  reactionBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 12,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    gap: 2,
+  },
+  reactionBadgeEmoji: {
+    fontSize: 14,
+  },
+  reactionBadgeCount: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  // Quick reaction row in action modal
+  quickReactionRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 12,
+    paddingVertical: 8,
+    marginBottom: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(128,128,128,0.2)',
+  },
+  quickReactionItem: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(0,132,255,0.08)',
+  },
+  quickReactionEmoji: {
+    fontSize: 22,
+  },
+  // Emoji Picker
+  emojiPickerContainer: {
+    height: 260,
+    borderTopWidth: 1,
+  },
+  emojiCategoryTabs: {
+    flexDirection: 'row',
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(128,128,128,0.2)',
+  },
+  emojiCategoryTab: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 16,
+    marginRight: 4,
+  },
+  emojiCategoryTabActive: {
+    backgroundColor: 'rgba(0,132,255,0.12)',
+  },
+  emojiCategoryIcon: {
+    fontSize: 20,
+  },
+  emojiGrid: {
+    flex: 1,
+    paddingHorizontal: 4,
+  },
+  emojiGridInner: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    paddingVertical: 4,
+  },
+  emojiItem: {
+    width: '12.5%',
+    aspectRatio: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emojiItemText: {
+    fontSize: 26,
   },
 });
