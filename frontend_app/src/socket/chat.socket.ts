@@ -1,16 +1,17 @@
 import { io, Socket } from "socket.io-client";
 import { API_CONFIG } from "../config/api.config";
 import {
-  CHAT_SOCKET_EVENTS,
-  type NormalizedSocketAck,
-  normalizeSocketAck,
-  type SocketAckRaw,
+    CHAT_SOCKET_EVENTS,
+    type NormalizedSocketAck,
+    normalizeSocketAck,
+    type SocketAckRaw,
 } from "../contracts/chat.contract";
 import {
-  emitConversationCreated,
-  emitConversationDeleted,
-  emitNewMessage,
-  emitUnreadReset,
+    emitConversationCreated,
+    emitConversationDeleted,
+    emitConversationNicknameUpdated,
+    emitNewMessage,
+    emitUnreadReset,
 } from "./message-emitter";
 
 const CHAT_SOCKET_URL = API_CONFIG.SOCKET_URLs.CHAT;
@@ -182,6 +183,14 @@ class ChatSocket {
       (data: any) => {
         console.log("[ChatSocket] Received conversation:created from server");
         emitConversationCreated(data);
+      },
+    );
+
+    this.socket.on(
+      CHAT_SOCKET_EVENTS.listen.conversationNicknameUpdated,
+      (data: any) => {
+        console.log("[ChatSocket] Received conversation:nicknameUpdated from server");
+        emitConversationNicknameUpdated(data);
       },
     );
 
