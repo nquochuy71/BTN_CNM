@@ -82,6 +82,15 @@ export class Message {
   @Prop({ type: Types.ObjectId, ref: 'Message' })
   replyTo?: Types.ObjectId; // Tin nhắn được reply
 
+  @Prop({ type: Boolean, default: false })
+  isForwarded?: boolean;
+
+  @Prop({ type: Types.ObjectId, ref: 'Account' })
+  originalSenderId?: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'Message' })
+  originalMessageId?: Types.ObjectId;
+
   @Prop({ type: Types.ObjectId, ref: 'Post' })
   postId?: Types.ObjectId; // ID của bài viết được chia sẻ (cho type=POST)
 

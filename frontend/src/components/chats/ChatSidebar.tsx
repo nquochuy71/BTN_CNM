@@ -38,6 +38,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { QUERY_KEYS } from '@/constants/query-keys';
 import { toast } from 'sonner';
 import CreateGroupDialog from "@/components/shared/CreateGroupDialog";
+import { getAvatarFallback, normalizeAvatarUrl } from '@/utils/avatarFallback';
 
 
 interface ChatSidebarProps {
@@ -227,75 +228,102 @@ export default function ChatSidebar({
         };
     };
 
-    const renderGroupAvatar = (conversation: ConversationResponseData) => {
-        // Hiển thị TẤT CẢ thành viên (bao gồm cả user)
-        const allParticipants = conversation.participants;
+    const getParticipantAvatarData = (participant: {
+        user: {
+            _id: string;
+            avatar?: string;
+            firstName?: string;
+            lastName?: string;
+            username?: string;
+        };
+    }) => {
+        const avatar = normalizeAvatarUrl(participant.user.avatar);
+        const fallback = getAvatarFallback({
+            firstName: participant.user.firstName,
+            lastName: participant.user.lastName,
+            username: participant.user.username,
+            seed: participant.user._id,
+        });
 
-        if (conversation.avatar) {
-            return (
-                <Avatar
-                    src={conversation.avatar}
-                    sx={{ width: 48, height: 48 }}
-                />
-            );
+        return { avatar, fallback };
+    };
+
+    const renderGroupAvatar = (conversation: ConversationResponseData) => {
+        const allParticipants = conversation.participants;
+        const groupAvatar = normalizeAvatarUrl(conversation.avatar);
+
+        if (groupAvatar) {
+            return <Avatar src={groupAvatar} sx={{ width: 48, height: 48 }} />;
         }
 
         const itemSize = 22;
+        const renderParticipantAvatar = (
+            participant: {
+                user: {
+                    _id: string;
+                    avatar?: string;
+                    firstName?: string;
+                    lastName?: string;
+                    username?: string;
+                };
+            },
+            position: Record<string, unknown>
+        ) => {
+            const { avatar, fallback } = getParticipantAvatarData(participant);
 
-        // 2 người: 2 góc
+            return (
+                <Avatar
+                    key={participant.user._id}
+                    src={avatar || undefined}
+                    sx={{
+                        width: itemSize,
+                        height: itemSize,
+                        position: 'absolute',
+                        ...position,
+                        border: '2px solid white',
+                        boxSizing: 'content-box',
+                        bgcolor: avatar ? 'transparent' : fallback.backgroundColor,
+                        color: '#ffffff',
+                        fontWeight: 700,
+                        fontSize: 10,
+                    }}
+                >
+                    {!avatar && fallback.initials}
+                </Avatar>
+            );
+        };
+
         if (allParticipants.length === 2) {
             const positions = [
                 { top: 0, left: 0 },
                 { bottom: 0, right: 0 },
             ];
+
             return (
                 <Box sx={{ position: 'relative', width: 48, height: 48 }}>
-                    {allParticipants.map((p, idx) => (
-                        <Avatar
-                            key={p.user._id}
-                            src={p.user.avatar}
-                            sx={{
-                                width: itemSize,
-                                height: itemSize,
-                                position: 'absolute',
-                                ...positions[idx],
-                                border: '2px solid white',
-                                boxSizing: 'content-box',
-                            }}
-                        />
-                    ))}
+                    {allParticipants.map((participant, idx) =>
+                        renderParticipantAvatar(participant, positions[idx])
+                    )}
                 </Box>
             );
         }
 
-        // 3 người: 3 góc tam giác
         if (allParticipants.length === 3) {
             const positions = [
                 { top: 0, left: '50%', transform: 'translateX(-50%)' },
                 { bottom: 0, left: 0 },
                 { bottom: 0, right: 0 },
             ];
+
             return (
                 <Box sx={{ position: 'relative', width: 48, height: 48 }}>
-                    {allParticipants.map((p, idx) => (
-                        <Avatar
-                            key={p.user._id}
-                            src={p.user.avatar}
-                            sx={{
-                                width: itemSize,
-                                height: itemSize,
-                                position: 'absolute',
-                                ...positions[idx],
-                                border: '2px solid white',
-                                boxSizing: 'content-box',
-                            }}
-                        />
-                    ))}
+                    {allParticipants.map((participant, idx) =>
+                        renderParticipantAvatar(participant, positions[idx])
+                    )}
                 </Box>
             );
         }
 
-        // 4 người: 4 góc, đủ 4 avatar
         if (allParticipants.length === 4) {
             const positions = [
                 { top: 0, left: 0 },
@@ -303,27 +331,16 @@ export default function ChatSidebar({
                 { bottom: 0, left: 0 },
                 { bottom: 0, right: 0 },
             ];
+
             return (
                 <Box sx={{ position: 'relative', width: 48, height: 48 }}>
-                    {allParticipants.map((p, idx) => (
-                        <Avatar
-                            key={p.user._id}
-                            src={p.user.avatar}
-                            sx={{
-                                width: itemSize,
-                                height: itemSize,
-                                position: 'absolute',
-                                ...positions[idx],
-                                border: '2px solid white',
-                                boxSizing: 'content-box',
-                            }}
-                        />
-                    ))}
+                    {allParticipants.map((participant, idx) =>
+                        renderParticipantAvatar(participant, positions[idx])
+                    )}
                 </Box>
             );
         }
 
-        // 5+ người: 4 góc, 3 avatar + số còn lại
         const positions = [
             { top: 0, left: 0 },
             { top: 0, right: 0 },
@@ -334,21 +351,9 @@ export default function ChatSidebar({
 
         return (
             <Box sx={{ position: 'relative', width: 48, height: 48 }}>
-                {allParticipants.slice(0, 3).map((p, idx) => (
-                    <Avatar
-                        key={p.user._id}
-                        src={p.user.avatar}
-                        sx={{
-                            width: itemSize,
-                            height: itemSize,
-                            position: 'absolute',
-                            ...positions[idx],
-                            border: '2px solid white',
-                            boxSizing: 'content-box',
-                        }}
-                    />
-                ))}
-                {/* Góc thứ 4: số còn lại */}
+                {allParticipants.slice(0, 3).map((participant, idx) =>
+                    renderParticipantAvatar(participant, positions[idx])
+                )}
                 <Box
                     sx={{
                         position: 'absolute',
@@ -538,6 +543,13 @@ export default function ChatSidebar({
                                     ? (conversation.nickname || 'Nhóm chat')
                                     : `${chatUser?.firstName || ''} ${chatUser?.lastName || ''}`;
                             const displayName = isAlone ? fullName : isGroup ? fullName : (otherNickname || fullName);
+                            const directAvatar = normalizeAvatarUrl(chatUser?.avatar);
+                            const directAvatarFallback = getAvatarFallback({
+                                firstName: chatUser?.firstName,
+                                lastName: chatUser?.lastName,
+                                username: chatUser?.username,
+                                seed: chatUser?._id || chatUser?.username,
+                            });
                             const isSelected = conversation._id === selectedConversationId;
                             const status = !isGroup && chatUser
                                 ? getUserStatus(chatUser._id, chatUser.status, chatUser.lastActive)
@@ -608,19 +620,17 @@ export default function ChatSidebar({
                                                     }}
                                                 >
                                                     <Avatar
-                                                        src={chatUser?.avatar}
+                                                        src={directAvatar || undefined}
                                                         sx={{
                                                             width: 48,
                                                             height: 48,
-                                                            bgcolor: chatUser?.avatar ? 'transparent' : '#1d4ed8',
+                                                            bgcolor: directAvatar ? 'transparent' : directAvatarFallback.backgroundColor,
                                                             color: 'white',
                                                             fontSize: 18,
                                                             fontWeight: 600,
                                                         }}
                                                     >
-                                                        {chatUser?.avatar
-                                                            ? null
-                                                            : (chatUser?.username?.[0] || chatUser?.firstName?.[0] || 'U').toUpperCase()}
+                                                        {!directAvatar ? directAvatarFallback.initials : null}
                                                     </Avatar>
                                                 </Badge>
                                             )}
@@ -679,6 +689,22 @@ export default function ChatSidebar({
                                                         const lastMsg = conversation.lastMessage;
                                                         if (!lastMsg) return 'Bắt đầu cuộc trò chuyện mới';
                                                         const prefix = lastMsg.senderId === user?.id ? 'Bạn: ' : '';
+
+                                                        if (lastMsg.isForwarded) {
+                                                            if (lastMsg.senderId === user?.id) {
+                                                                return 'Bạn đã chuyển tiếp 1 tin nhắn';
+                                                            }
+
+                                                            const sender = conversation.participants.find(
+                                                                (participant) => participant.user._id === lastMsg.senderId,
+                                                            )?.user;
+                                                            const senderName = sender
+                                                                ? (`${sender.firstName || ''} ${sender.lastName || ''}`.trim() || sender.username || 'Ai đó')
+                                                                : 'Ai đó';
+
+                                                            return `${senderName} đã chuyển tiếp 1 tin nhắn`;
+                                                        }
+
                                                         switch (lastMsg.type) {
                                                             case 'IMAGE': return `${prefix}đã gửi một ảnh`;
                                                             case 'VIDEO': return `${prefix}đã gửi một video`;

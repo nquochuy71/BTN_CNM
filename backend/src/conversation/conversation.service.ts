@@ -44,7 +44,7 @@ export class ConversationService {
         'participants.user': new Types.ObjectId(userId),
       })
       .populate('participants.user', 'firstName lastName username avatar status lastActive')
-      .populate('lastMessage', 'content type createdAt senderId')
+      .populate('lastMessage', 'content type createdAt senderId attachments isForwarded')
       .populate('pinnedMessage')
       .populate('joinRequests.user', 'firstName lastName username avatar')
       .sort({ lastMessageAt: -1 })
@@ -174,7 +174,7 @@ export class ConversationService {
     let conversations: Conversation[] = await this.conversationModel
       .find(filter)
       .populate('participants.user', 'firstName lastName username avatar status lastActive')
-      .populate('lastMessage', 'content type createdAt senderId')
+      .populate('lastMessage', 'content type createdAt senderId attachments isForwarded')
       .populate('joinRequests.user', 'firstName lastName username avatar')
       .sort(sortOption)
       .exec();
@@ -239,7 +239,7 @@ export class ConversationService {
     return await this.conversationModel
       .findById(id)
       .populate('participants.user', 'firstName lastName username avatar status lastActive')
-      .populate('lastMessage', 'content type createdAt senderId')
+      .populate('lastMessage', 'content type createdAt senderId attachments isForwarded')
       .populate('pinnedMessage')
       .exec();
   }

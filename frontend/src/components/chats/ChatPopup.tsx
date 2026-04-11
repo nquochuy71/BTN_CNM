@@ -34,6 +34,7 @@ import { useAuthStore } from '@/stores/useAuthStore';
 import { useOnlineStatusStore } from '@/stores/useOnlineStatusStore';
 import { useSocket } from '@/contexts/SocketContext';
 import { renderContentWithMentionsPlain } from '@/utils/hashtagParser';
+import { getAvatarFallback, normalizeAvatarUrl } from '@/utils/avatarFallback';
 
 
 interface ChatPopupProps {
@@ -369,20 +370,39 @@ export default function ChatPopup({ conversations, isLoading, userId }: ChatPopu
                             // For GROUP: use group info
                             let displayName = '';
                             let displayAvatar = '';
+                            let chatUser:
+                                | {
+                                    _id: string;
+                                    firstName?: string;
+                                    lastName?: string;
+                                    username?: string;
+                                    avatar?: string;
+                                    status?: string;
+                                    lastActive?: string;
+                                }
+                                | undefined;
                             let status: { isOnline: boolean; lastActive: string | undefined } = { isOnline: false, lastActive: undefined };
 
                             if (isGroup) {
                                 displayName = conversation.nickname || 'Nhóm chat';
-                                displayAvatar = conversation.avatar || '';
+                                displayAvatar = normalizeAvatarUrl(conversation.avatar);
                                 // Groups don't have online status
                             } else {
                                 const otherParticipant = conversation.participants.find((p) => p.user?._id !== user?.id);
-                                const chatUser = otherParticipant?.user;
+                                chatUser = otherParticipant?.user;
                                 const nickname = otherParticipant?.nickname;
                                 displayName = (!nickname || nickname === "") ? `${chatUser?.firstName || ''} ${chatUser?.lastName || ''}` : nickname;
-                                displayAvatar = chatUser?.avatar || '';
+                                displayAvatar = normalizeAvatarUrl(chatUser?.avatar);
                                 status = chatUser?._id ? getUserStatus(chatUser._id, chatUser.status, chatUser.lastActive) : { isOnline: false, lastActive: undefined };
                             }
+
+                            const avatarFallback = getAvatarFallback({
+                                firstName: chatUser?.firstName,
+                                lastName: chatUser?.lastName,
+                                fullName: displayName,
+                                username: chatUser?.username,
+                                seed: isGroup ? conversation._id : chatUser?._id || conversation._id,
+                            });
 
                             return (
                                 <ListItemButton
@@ -422,9 +442,18 @@ export default function ChatPopup({ conversations, isLoading, userId }: ChatPopu
                                             }}
                                         >
                                             <Avatar
-                                                src={displayAvatar || ""}
-                                                sx={{ width: 56, height: 56 }}
-                                            />
+                                                src={displayAvatar || undefined}
+                                                sx={{
+                                                    width: 56,
+                                                    height: 56,
+                                                    bgcolor: displayAvatar ? 'transparent' : avatarFallback.backgroundColor,
+                                                    color: '#ffffff',
+                                                    fontWeight: 700,
+                                                    fontSize: 18,
+                                                }}
+                                            >
+                                                {!displayAvatar ? avatarFallback.initials : null}
+                                            </Avatar>
                                         </Badge>
                                     </ListItemAvatar>
                                     <ListItemText
@@ -470,6 +499,20 @@ export default function ChatPopup({ conversations, isLoading, userId }: ChatPopu
                                                         };
 
                                                         const prefix = getSenderPrefix();
+
+                                                        if (lastMsg.isForwarded) {
+                                                            if (lastMsg.senderId === user?.id) {
+                                                                return 'Bạn đã chuyển tiếp 1 tin nhắn';
+                                                            }
+
+                                                            const sender = conversation.participants.find(
+                                                                (participant) => participant.user._id === lastMsg.senderId,
+                                                            )?.user;
+                                                            const senderName = sender
+                                                                ? (`${sender.firstName || ''} ${sender.lastName || ''}`.trim() || sender.username || 'Ai đó')
+                                                                : 'Ai đó';
+                                                            return `${senderName} đã chuyển tiếp 1 tin nhắn`;
+                                                        }
 
                                                         switch (lastMsg.type) {
                                                             case 'IMAGE':
