@@ -95,6 +95,7 @@ import CreateGroupDialog from "@/components/shared/CreateGroupDialog";
 import PollIcon from "@mui/icons-material/Poll";
 import SearchMessages from "./SearchMessages";
 import AddMemberDialog from "@/components/shared/AddMemberDialog";
+import ForwardMessageDialog from "./ForwardMessageDialog";
 import { getAvatarFallback, normalizeAvatarUrl } from "@/utils/avatarFallback";
 
 const ReactQuill = dynamic(() => import("react-quill-new"), { ssr: false });
@@ -516,6 +517,8 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
     const [recallMessageModalOpen, setRecallMessageModalOpen] = useState(false);
     const [recallMessageId, setRecallMessageId] = useState<string | null>(null);
     const [recallMessageSenderId, setRecallMessageSenderId] = useState<string | null>(null);
+    const [forwardDialogOpen, setForwardDialogOpen] = useState(false);
+    const [forwardMessage, setForwardMessage] = useState<MessageResponse | null>(null);
 
     // State for confirm dialogs (leave group / delete history)
     const [leaveGroupDialogOpen, setLeaveGroupDialogOpen] = useState(false);
@@ -708,6 +711,60 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         return formatLastActiveDetailed(otherUserStatus.lastActive);
     }, [otherUserStatus]);
 
+    const resolveSenderId = useCallback((senderId: unknown): string => {
+        if (!senderId) return '';
+        if (typeof senderId === 'string') return senderId;
+        if (typeof senderId === 'object' && senderId !== null) {
+            const senderObj = senderId as { _id?: string; toString?: () => string };
+            return senderObj._id?.toString() || senderObj.toString?.() || '';
+        }
+        return String(senderId);
+    }, []);
+
+    const getSenderDisplayName = useCallback((senderId: unknown): string => {
+        const senderIdStr = resolveSenderId(senderId);
+        if (!senderIdStr) return 'Ai đó';
+        if (senderIdStr === userId) return 'Bạn';
+
+        const sender = selectedConversation.participants?.find(
+            (participant) => participant.user._id === senderIdStr
+        );
+
+        if (sender?.user) {
+            return `${sender.user.firstName || ''} ${sender.user.lastName || ''}`.trim()
+                || sender.user.username
+                || 'Ai đó';
+        }
+
+        return displayName || 'Ai đó';
+    }, [resolveSenderId, userId, selectedConversation.participants, displayName]);
+
+    const getForwardedLabel = useCallback((message: MessageResponse): string => {
+        const senderName = getSenderDisplayName(message.senderId);
+        if (senderName === 'Bạn') return 'Bạn đã chuyển tiếp 1 tin nhắn';
+        return `${senderName} đã chuyển tiếp 1 tin nhắn`;
+    }, [getSenderDisplayName]);
+
+    const getMessageAvatarData = useCallback((senderId: string) => {
+        if (selectedConversation.type !== 'GROUP') {
+            return {
+                avatarUrl: displayAvatar,
+                fallback: directFallbackAvatar,
+            };
+        }
+
+        const sender = selectedConversation.participants?.find((participant) => participant.user._id === senderId)?.user;
+        const avatarUrl = normalizeAvatarUrl(sender?.avatar);
+        const fallback = getAvatarFallback({
+            firstName: sender?.firstName,
+            lastName: sender?.lastName,
+            username: sender?.username,
+            seed: sender?._id || senderId || selectedConversation._id,
+        });
+
+        return { avatarUrl, fallback };
+    }, [selectedConversation.type, selectedConversation.participants, selectedConversation._id, displayAvatar, directFallbackAvatar]);
+
     // Check if user is still active member of the group (not kicked/left)
     const isActiveMember = useMemo(() => {
         if (selectedConversation.type !== 'GROUP') return true;
@@ -739,11 +796,11 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         if (!allMessages || allMessages.length === 0) return null;
         for (let i = allMessages.length - 1; i >= 0; i--) {
             const m = allMessages[i];
-            const sId = typeof m.senderId === 'object' ? (m.senderId as any)?._id : m.senderId;
-            if (sId?.toString() === userId) return m._id;
+            const sId = resolveSenderId(m.senderId);
+            if (sId === userId) return m._id;
         }
         return null;
-    }, [allMessages, userId]);    // Calculate firstItemIndex for Virtuoso's prepended items support
+    }, [allMessages, userId, resolveSenderId]);    // Calculate firstItemIndex for Virtuoso's prepended items support
     // When pages are prepended (older messages), firstItemIndex decreases
     const firstItemIndex = useMemo(() => {
         if (!chatData?.pageParams || chatData.pageParams.length <= 1) return 10000;
@@ -1191,7 +1248,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                     socketChat.emit("conversation:markRead", { conversationId: selectedConversation._id });
 
                     // If this is our own message, remove the oldest pending optimistic (temp_*) message (FIFO)
-                    const isSelf = msg.senderId?.toString() === userId;
+                    const isSelf = resolveSenderId(msg.senderId) === userId;
                     let pages = oldData.pages;
                     if (isSelf) {
                         const nextTempId = pendingOptimisticIdsRef.current.length > 0
@@ -1383,9 +1440,9 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                         pages: oldData.pages.map((page) => ({
                             ...page,
                             data: page.data.map((msg) => {
-                                const sId = typeof msg.senderId === 'object' ? (msg.senderId as any)?._id : msg.senderId;
-                                if (sId?.toString() === userId && ((msg as any).status === 'SENT' || (msg as any).status === 'DELIVERED')) {
-                                    return { ...msg, status: 'READ' } as any;
+                                const sId = resolveSenderId(msg.senderId);
+                                if (sId === userId && (msg.status === 'SENT' || msg.status === 'DELIVERED')) {
+                                    return { ...msg, status: 'READ' };
                                 }
                                 return msg;
                             }),
@@ -1411,11 +1468,16 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                         ...oldData,
                         pages: oldData.pages.map((page) => ({
                             ...page,
-                            data: page.data.map((msg) =>
-                                msg._id === data.messageId
-                                    ? { ...msg, status: data.status } as any
-                                    : msg
-                            ),
+                            data: page.data.map((msg) => {
+                                if (msg._id !== data.messageId) return msg;
+
+                                const nextStatus =
+                                    data.status === 'SENT' || data.status === 'DELIVERED' || data.status === 'READ'
+                                        ? data.status
+                                        : msg.status;
+
+                                return { ...msg, status: nextStatus };
+                            }),
                         })),
                     };
                 }
@@ -1442,7 +1504,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
             socketChat.off("message:read:updated", handleReadStatusUpdated);
             socketChat.off("message:status:updated", handleMessageStatusUpdated);
         };
-    }, [socketChat, selectedConversation._id, queryClient, handleMessageReacted, handleMessageEdited, userId]);
+    }, [socketChat, selectedConversation._id, queryClient, handleMessageReacted, handleMessageEdited, userId, resolveSenderId]);
 
     // Load more messages when scrolling to top (older messages)
     const handleStartReached = useCallback(() => {
@@ -1562,6 +1624,18 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         setMenuOpenTime(0);
     };
 
+    const handleOpenForwardDialog = () => {
+        if (!menuAnchor.message) return;
+        setForwardMessage(menuAnchor.message);
+        setForwardDialogOpen(true);
+        handleCloseMenu();
+    };
+
+    const handleCloseForwardDialog = () => {
+        setForwardDialogOpen(false);
+        setForwardMessage(null);
+    };
+
     const handleReply = useCallback((message: MessageResponse) => {
         setReplyMsg(message);
     }, []);
@@ -1573,7 +1647,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
     const handleOpenRecallModal = () => {
         if (menuAnchor.message) {
             setRecallMessageId(menuAnchor.message._id);
-            setRecallMessageSenderId(menuAnchor.message.senderId.toString());
+            setRecallMessageSenderId(resolveSenderId(menuAnchor.message.senderId));
             setRecallMessageModalOpen(true);
             handleCloseMenu();
         }
@@ -1631,7 +1705,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
     };
 
     const handleStartEdit = (message: MessageResponse) => {
-        if (message.senderId.toString() !== userId) return;
+        if (resolveSenderId(message.senderId) !== userId) return;
         setEditingMessageId(message._id);
         setEditContent(message.content);
         handleCloseMenu();
@@ -2138,12 +2212,13 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                     sx={{ color: "#92400e", fontWeight: 600 }}
                                 >
                                     {(() => {
+                                        const pinnedSenderId = resolveSenderId(pinnedMessage.senderId);
                                         // Get sender name
-                                        if (pinnedMessage.senderId === userId) {
+                                        if (pinnedSenderId === userId) {
                                             return "Bạn";
                                         }
                                         const sender = selectedConversation.participants?.find(
-                                            p => p.user._id === pinnedMessage.senderId
+                                            p => p.user._id === pinnedSenderId
                                         );
                                         if (sender?.user) {
                                             return sender.user.firstName && sender.user.lastName
@@ -2262,7 +2337,8 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                 }}
                                 itemContent={(index, message) => {
                                     const actualIndex = index - firstItemIndex;
-                                    const isOwn = message.senderId?.toString() === userId;
+                                    const messageSenderId = resolveSenderId(message.senderId);
+                                    const isOwn = messageSenderId === userId;
 
                                     // Grouping Logic - Time thresholds
                                     const prevMessage = allMessages[actualIndex - 1];
@@ -2275,8 +2351,10 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                     const prevTime = prevMessage ? new Date(prevMessage.createdAt).getTime() : 0;
                                     const nextTime = nextMessage ? new Date(nextMessage.createdAt).getTime() : 0;
 
-                                    const isSameSenderPrev = prevMessage?.senderId?.toString() === message.senderId?.toString();
-                                    const isSameSenderNext = nextMessage?.senderId?.toString() === message.senderId?.toString();
+                                    const prevSenderId = prevMessage ? resolveSenderId(prevMessage.senderId) : '';
+                                    const nextSenderId = nextMessage ? resolveSenderId(nextMessage.senderId) : '';
+                                    const isSameSenderPrev = prevSenderId === messageSenderId;
+                                    const isSameSenderNext = nextSenderId === messageSenderId;
 
                                     // Time Divider calculation (shows centered timestamp above messages)
                                     let showTimeDivider = false;
@@ -2484,21 +2562,13 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                 }}
                                             >
                                                 {!isOwn && (() => {
-                                                    const participant = selectedConversation.type === 'GROUP'
-                                                        ? selectedConversation.participants?.find(p => p.user._id === message.senderId?.toString())
-                                                        : null;
-                                                    const rawAvatar = participant?.user.avatar || selectedConversation.avatar;
-                                                    const avatarUrl = normalizeAvatarUrl(rawAvatar);
-                                                    const fallbackName = participant
-                                                        ? `${participant.user.firstName || ''} ${participant.user.lastName || ''}`.trim() || participant.user.username || 'User'
-                                                        : selectedConversation.nickname || 'User';
-                                                    const fb = getAvatarFallback({ fullName: fallbackName });
+                                                    const { avatarUrl, fallback } = getMessageAvatarData(messageSenderId);
                                                     return (
                                                         <Avatar
                                                             src={avatarUrl || undefined}
-                                                            sx={{ width: 28, height: 28, visibility: showAvatar ? "visible" : "hidden", bgcolor: !avatarUrl ? fb.backgroundColor : undefined, fontSize: 12, fontWeight: 700 }}
+                                                            sx={{ width: 28, height: 28, visibility: showAvatar ? "visible" : "hidden", bgcolor: !avatarUrl ? fallback.backgroundColor : undefined, fontSize: 12, fontWeight: 700 }}
                                                         >
-                                                            {!avatarUrl ? fb.initials : null}
+                                                            {!avatarUrl ? fallback.initials : null}
                                                         </Avatar>
                                                     );
                                                 })()}
@@ -2754,15 +2824,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                 }}
                                             >
                                                 {!isOwn && (() => {
-                                                    const participant = selectedConversation.type === 'GROUP'
-                                                        ? selectedConversation.participants?.find(p => p.user._id === message.senderId?.toString())
-                                                        : null;
-                                                    const rawAvatar = participant?.user.avatar || selectedConversation.avatar;
-                                                    const avatarUrl = normalizeAvatarUrl(rawAvatar);
-                                                    const fallbackName = participant
-                                                        ? `${participant.user.firstName || ''} ${participant.user.lastName || ''}`.trim() || participant.user.username || 'User'
-                                                        : selectedConversation.nickname || 'User';
-                                                    const fb = getAvatarFallback({ fullName: fallbackName });
+                                                    const { avatarUrl, fallback } = getMessageAvatarData(messageSenderId);
                                                     return (
                                                         <Box sx={{ position: 'relative', mb: 0.5 }}>
                                                             <Avatar
@@ -2771,16 +2833,16 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                     width: 28,
                                                                     height: 28,
                                                                     visibility: showAvatar ? "visible" : "hidden",
-                                                                    bgcolor: !avatarUrl ? fb.backgroundColor : undefined,
+                                                                    bgcolor: !avatarUrl ? fallback.backgroundColor : undefined,
                                                                     fontSize: 12,
                                                                     fontWeight: 700,
                                                                 }}
                                                             >
-                                                                {!avatarUrl ? fb.initials : null}
+                                                                {!avatarUrl ? fallback.initials : null}
                                                             </Avatar>
                                                             {/* Key icon cho chủ nhóm */}
                                                             {selectedConversation.type === "GROUP" &&
-                                                                selectedConversation.creator === message.senderId.toString() && (
+                                                                selectedConversation.creator === messageSenderId && (
                                                                     <Box
                                                                         sx={{
                                                                             position: 'absolute',
@@ -2811,6 +2873,42 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                         alignItems: isOwn ? "flex-end" : "flex-start",
                                                     }}
                                                 >
+                                                    {/* Sender name for GROUP messages (not own message) */}
+                                                    {!isOwn && selectedConversation.type === 'GROUP' && isGroupStart && (() => {
+                                                        const sender = selectedConversation.participants?.find(
+                                                            p => p.user._id === messageSenderId
+                                                        );
+                                                        const senderName = sender
+                                                            ? `${sender.user.firstName || ''} ${sender.user.lastName || ''}`.trim() || sender.user.username
+                                                            : 'Unknown';
+                                                        return (
+                                                            <Typography
+                                                                fontSize={12}
+                                                                color="#65676b"
+                                                                sx={{ mb: 0.25, ml: 1 }}
+                                                            >
+                                                                {senderName}
+                                                            </Typography>
+                                                        );
+                                                    })()}
+                                                    {message.isForwarded && !message.isRecalled && (
+                                                        <Box
+                                                            sx={{
+                                                                display: 'flex',
+                                                                alignItems: 'center',
+                                                                gap: 0.5,
+                                                                mb: 0.35,
+                                                                ml: isOwn ? 0 : 1,
+                                                                maxWidth: '100%',
+                                                                color: '#7589a3',
+                                                            }}
+                                                        >
+                                                            <ForwardIcon sx={{ fontSize: 12, color: '#7589a3' }} />
+                                                            <Typography fontSize={12} color="#7589a3" sx={{ lineHeight: 1.2 }}>
+                                                                {getForwardedLabel(message)}
+                                                            </Typography>
+                                                        </Box>
+                                                    )}
                                                     <Box sx={{
                                                         position: 'relative',
                                                         display: 'flex',
@@ -2818,10 +2916,12 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                         alignItems: 'center',
                                                         gap: 0.5,
                                                         maxWidth: '100%',
+                                                        '&:hover .message-actions': { opacity: 1 },
                                                     }}>
                                                         {/* 3-Action box - show on hover */}
                                                         {!message.isRecalled && (
                                                             <Box
+                                                                className="message-actions"
                                                                 sx={{
                                                                     display: 'flex',
                                                                     flexDirection: isOwn ? 'row' : 'row-reverse',
@@ -2829,7 +2929,6 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                     gap: 0.25,
                                                                     opacity: 0,
                                                                     flexShrink: 0,
-                                                                    '.MuiBox-root:hover > &': { opacity: 1 },
                                                                     transition: 'opacity 0.15s',
                                                                 }}
                                                             >
@@ -2866,24 +2965,6 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                 pb: (message.emotions && message.emotions.length > 0) ? '10px' : 0,
                                                             }}
                                                         >
-                                                            {/* Sender name for GROUP messages (not own message) */}
-                                                            {!isOwn && selectedConversation.type === 'GROUP' && isGroupStart && (() => {
-                                                                const sender = selectedConversation.participants?.find(
-                                                                    p => p.user._id === message.senderId?.toString()
-                                                                );
-                                                                const senderName = sender
-                                                                    ? `${sender.user.firstName || ''} ${sender.user.lastName || ''}`.trim() || sender.user.username
-                                                                    : 'Unknown';
-                                                                return (
-                                                                    <Typography
-                                                                        fontSize={12}
-                                                                        color="#65676b"
-                                                                        sx={{ mb: 0.25, ml: 1 }}
-                                                                    >
-                                                                        {senderName}
-                                                                    </Typography>
-                                                                );
-                                                            })()}
                                                             {/* Reply-to preview moved inside the message Paper for unified design */}
                                                             {message.type === 'EMOJI' ? (
                                                                 // EMOJI type - display emoji only, no bubble
@@ -2917,7 +2998,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                     <Typography fontSize={15} sx={{ lineHeight: 1.4, fontStyle: 'italic' }}>
                                                                         {message.recallType === 'EVERYONE'
                                                                             ? 'Tin nhắn đã bị thu hồi'
-                                                                            : message.senderId === userId
+                                                                            : isOwn
                                                                                 ? 'Bạn đã gỡ tin nhắn này'
                                                                                 : message.content}
                                                                     </Typography>
@@ -3333,6 +3414,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                 <Paper
                                                                     sx={{
                                                                         px: 1.75,
+                                                                        pl: message.isForwarded ? 1.35 : 1.75,
                                                                         py: 0.85,
                                                                         bgcolor: isOwn ? chatTheme.messageBgOwn : chatTheme.messageBgOther,
                                                                         color: (() => {
@@ -3354,7 +3436,8 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                             : `${isGroupStart ? '18px' : '4px'} 18px 18px ${isGroupEnd ? '18px' : '4px'}`,
                                                                         wordBreak: "break-word",
                                                                         boxShadow: "none",
-                                                                        border: editingMessageId === message._id ? '2px solid #0068ff' : 'none',
+                                                                        borderLeft: message.isForwarded ? '2px solid #4b93ff' : undefined,
+                                                                        outline: editingMessageId === message._id ? '2px solid #0068ff' : 'none',
                                                                         width: 'fit-content',
                                                                         maxWidth: "100%",
                                                                     }}
@@ -3376,7 +3459,10 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                             }}
                                                                             onClick={(e) => {
                                                                                 e.stopPropagation();
-                                                                                const replyId = typeof message.replyTo === 'object' ? (message.replyTo as any)._id : null;
+                                                                                const replyId =
+                                                                                    message.replyTo && typeof message.replyTo === 'object' && '_id' in message.replyTo
+                                                                                        ? (message.replyTo as { _id?: string })._id
+                                                                                        : null;
                                                                                 if (replyId) {
                                                                                     handleSearchMessageClick(replyId);
                                                                                 }
@@ -3398,9 +3484,9 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                                                 >
                                                                                     Trả lời {(() => {
                                                                                         const reply = message.replyTo;
-                                                                                        const replySenderId = typeof reply.senderId === 'object' ? reply.senderId?._id : reply.senderId;
-                                                                                        if (replySenderId?.toString() === userId) return 'chính mình';
-                                                                                        const sender = selectedConversation.participants?.find(p => p.user._id === replySenderId?.toString());
+                                                                                        const replySenderId = resolveSenderId(reply.senderId);
+                                                                                        if (replySenderId === userId) return 'chính mình';
+                                                                                        const sender = selectedConversation.participants?.find(p => p.user._id === replySenderId);
                                                                                         return sender ? `${sender.user.firstName || ''} ${sender.user.lastName || ''}`.trim() || sender.user.username : 'Ai đó';
                                                                                     })()}
                                                                                 </Typography>
@@ -3549,7 +3635,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                                         </Typography>
                                                         {isOwn && message._id === lastOwnMessageId && (
                                                             (() => {
-                                                                const status = (message as any).status || 'SENT';
+                                                                const status = message.status || 'SENT';
                                                                 if (status === 'READ') {
                                                                     return <DoneAllIcon sx={{ fontSize: 14, color: '#0068ff' }} />;
                                                                 } else if (status === 'DELIVERED') {
@@ -3726,19 +3812,19 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                         }
                     }}
                 >
-                    {menuAnchor.message?.senderId === userId && menuAnchor.message?.type !== 'EMOJI' && canEditOrDelete && !menuAnchor.message?.isRecalled && (
+                    {resolveSenderId(menuAnchor.message?.senderId) === userId && menuAnchor.message?.type !== 'EMOJI' && canEditOrDelete && !menuAnchor.message?.isRecalled && (
                         <MenuItem onClick={() => menuAnchor.message && handleStartEdit(menuAnchor.message)} sx={{ py: 1.25, px: 2, fontSize: 14, gap: 1.5, '&:hover': { bgcolor: '#f0f2f5' } }}>
                             <EditIcon sx={{ fontSize: 20, color: '#555e6d' }} />
                             Chỉnh sửa
                         </MenuItem>
                     )}
-                    {menuAnchor.message?.senderId === userId && canEditOrDelete && !menuAnchor.message?.isRecalled && (
+                    {resolveSenderId(menuAnchor.message?.senderId) === userId && canEditOrDelete && !menuAnchor.message?.isRecalled && (
                         <MenuItem onClick={handleOpenRecallModal} sx={{ py: 1.25, px: 2, fontSize: 14, gap: 1.5, '&:hover': { bgcolor: '#f0f2f5' } }}>
                             <DeleteIcon sx={{ fontSize: 20, color: '#555e6d' }} />
                             Thu hồi
                         </MenuItem>
                     )}
-                    <MenuItem onClick={handleCloseMenu} sx={{ py: 1.25, px: 2, fontSize: 14, gap: 1.5, '&:hover': { bgcolor: '#f0f2f5' } }}>
+                    <MenuItem onClick={handleOpenForwardDialog} sx={{ py: 1.25, px: 2, fontSize: 14, gap: 1.5, '&:hover': { bgcolor: '#f0f2f5' } }}>
                         <ForwardIcon sx={{ fontSize: 20, color: '#555e6d' }} />
                         Chuyển tiếp
                     </MenuItem>
@@ -3961,9 +4047,9 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                 <Box sx={{ flex: 1, minWidth: 2, pl: 1, pr: 1.5, py: 0.75 }}>
                                     <Typography fontSize={12} color="#0068ff" fontWeight={700} lineHeight={1.3}>
                                         Trả lời {(() => {
-                                            const senderId = typeof replyMsg.senderId === 'object' ? replyMsg.senderId._id : replyMsg.senderId;
+                                            const senderId = resolveSenderId(replyMsg.senderId);
                                             if (senderId === userId) return 'chính mình';
-                                            const sender = selectedConversation.participants?.find(p => p.user._id === senderId?.toString());
+                                            const sender = selectedConversation.participants?.find(p => p.user._id === senderId);
                                             return sender ? `${sender.user.firstName || ''} ${sender.user.lastName || ''}`.trim() || sender.user.username : '';
                                         })()}
                                     </Typography>
@@ -4514,6 +4600,13 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                 conversationId={selectedConversation._id}
                 isSender={recallMessageSenderId === userId}
                 socketChat={socketChat}
+            />
+
+            <ForwardMessageDialog
+                open={forwardDialogOpen}
+                onClose={handleCloseForwardDialog}
+                userId={userId}
+                messageToForward={forwardMessage}
             />
 
             {/* Chat Info Sidebar */}
