@@ -5,33 +5,35 @@ import { callSocket } from '@/src/socket/call.socket';
 import { chatSocket } from '@/src/socket/chat.socket';
 import { emitConversationDeleted, emitLocalConversationRead, onNewMessage } from '@/src/socket/message-emitter';
 import { useAuthStore } from '@/src/store/useAuthStore';
+import { appAlert } from '@/src/utils/appAlertAdapter';
 import { parseSystemMessage } from '@/src/utils/messageParser';
 import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect } from '@react-navigation/native';
 import * as DocumentPicker from 'expo-document-picker';
+import * as FileSystem from 'expo-file-system';
+import * as FileSystemLegacy from 'expo-file-system/legacy';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useFocusEffect } from '@react-navigation/native';
+import * as Sharing from 'expo-sharing';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
-  Dimensions,
-  FlatList,
-  Image,
-  Keyboard,
-  KeyboardAvoidingView,
-  Linking,
-  Modal,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  useColorScheme,
-  View
+    ActivityIndicator,
+    Dimensions,
+    FlatList,
+    Image,
+    Keyboard,
+    KeyboardAvoidingView,
+    Linking,
+    Modal,
+    Platform,
+    ScrollView,
+    StyleSheet,
+    Text,
+    TextInput,
+    TouchableOpacity,
+    useColorScheme,
+    View
 } from 'react-native';
-import { appAlert } from '@/src/utils/appAlertAdapter';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 const CHAT_MAX_UPLOAD_FILES = 10;
@@ -42,7 +44,7 @@ interface MessageAttachment {
   url: string;
   fileName?: string;
   fileSize?: number;
-  mediaType: 'IMAGE' | 'VIDEO' | 'RAW';
+  mediaType?: 'IMAGE' | 'VIDEO' | 'RAW' | 'FILE' | 'DOCUMENT' | string;
 }
 
 interface MessageEmotion {
@@ -1402,6 +1404,133 @@ export default function ChatDetailScreen() {
     }
   };
 
+  const inferFileNameFromUrl = (url?: string) => {
+    if (!url) return '';
+
+    try {
+      const withoutQuery = url.split('?')[0];
+      const rawSegment = withoutQuery.split('/').pop() || '';
+      return decodeURIComponent(rawSegment).trim();
+    } catch {
+      return '';
+    }
+  };
+
+  const resolveAttachmentFileName = (attachment: MessageAttachment) => {
+    const explicitName = String(
+      attachment?.fileName ||
+      (attachment as any)?.name ||
+      (attachment as any)?.originalName ||
+      '',
+    ).trim();
+
+    return explicitName || inferFileNameFromUrl(attachment?.url) || 'File đính kèm';
+  };
+
+  const inferMimeTypeFromFileName = (fileName: string) => {
+    const ext = (fileName.split('.').pop() || '').toLowerCase();
+    const mimeByExt: Record<string, string> = {
+      pdf: 'application/pdf',
+      doc: 'application/msword',
+      docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      xls: 'application/vnd.ms-excel',
+      xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      ppt: 'application/vnd.ms-powerpoint',
+      pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      txt: 'text/plain',
+      csv: 'text/csv',
+      zip: 'application/zip',
+      rar: 'application/vnd.rar',
+      '7z': 'application/x-7z-compressed',
+      mp3: 'audio/mpeg',
+      wav: 'audio/wav',
+      mp4: 'video/mp4',
+      mov: 'video/quicktime',
+      jpg: 'image/jpeg',
+      jpeg: 'image/jpeg',
+      png: 'image/png',
+      webp: 'image/webp',
+    };
+
+    return mimeByExt[ext] || 'application/octet-stream';
+  };
+
+  const sanitizeFileName = (fileName: string) => {
+    const cleaned = fileName
+      .replace(/[<>:"/\\|?*\x00-\x1F]/g, '_')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    return cleaned || `file-${Date.now()}`;
+  };
+
+  const handleDownloadAttachment = async (attachment: MessageAttachment) => {
+    const sourceUrl = String(attachment?.url || '').trim();
+    if (!sourceUrl) {
+      appAlert('Không thể tải file', 'Tệp đính kèm không hợp lệ.');
+      return;
+    }
+
+    const displayName = resolveAttachmentFileName(attachment);
+    const safeFileName = sanitizeFileName(displayName);
+    const targetDir =
+      FileSystemLegacy.cacheDirectory ||
+      FileSystemLegacy.documentDirectory ||
+      FileSystem.Paths?.cache?.uri ||
+      FileSystem.Paths?.document?.uri;
+
+    if (!targetDir) {
+      appAlert('Không thể tải file', 'Không truy cập được bộ nhớ tạm của ứng dụng.');
+      return;
+    }
+
+    const downloadedUri = `${targetDir}${Date.now()}-${safeFileName}`;
+
+    try {
+      const result = await FileSystemLegacy.downloadAsync(sourceUrl, downloadedUri);
+
+      if (!result?.uri) {
+        throw new Error('Không nhận được dữ liệu file sau khi tải.');
+      }
+
+      if (Platform.OS === 'android' && FileSystemLegacy.StorageAccessFramework) {
+        const permission = await FileSystemLegacy.StorageAccessFramework.requestDirectoryPermissionsAsync();
+
+        if (permission.granted && permission.directoryUri) {
+          const destinationUri = await FileSystemLegacy.StorageAccessFramework.createFileAsync(
+            permission.directoryUri,
+            safeFileName,
+            inferMimeTypeFromFileName(safeFileName),
+          );
+
+          const base64Data = await FileSystemLegacy.readAsStringAsync(result.uri, {
+            encoding: FileSystemLegacy.EncodingType.Base64,
+          });
+
+          await FileSystemLegacy.writeAsStringAsync(destinationUri, base64Data, {
+            encoding: FileSystemLegacy.EncodingType.Base64,
+          });
+
+          appAlert('Tải thành công', `Đã lưu ${displayName}.`);
+          return;
+        }
+      }
+
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(result.uri, {
+          mimeType: inferMimeTypeFromFileName(safeFileName),
+          dialogTitle: `Lưu ${displayName}`,
+        });
+        return;
+      }
+
+      appAlert('Tải thành công', `Đã tải ${displayName}.`);
+    } catch (error: any) {
+      console.error('Failed to download attachment:', error);
+      appAlert('Tải thất bại', error?.message || 'Không thể tải tệp này.');
+    }
+  };
+
   const renderMessageItem = ({ item }: { item: Message }) => {
     if (item.type === 'SYSTEM') {
       const contentDisplay = parseSystemMessage(item.content, conversation?.participants || [], user?._id);
@@ -1415,9 +1544,72 @@ export default function ChatDetailScreen() {
 
     const isMe = resolveSenderId(item.senderId) === user?._id;
     const attachments = Array.isArray(item.attachments) ? item.attachments : [];
-    const imageAttachments = attachments.filter((att) => att.mediaType === 'IMAGE');
-    const videoAttachments = attachments.filter((att) => att.mediaType === 'VIDEO');
-    const fileAttachments = attachments.filter((att) => att.mediaType === 'RAW');
+    const messageType = String(item.type || '').toUpperCase();
+    const normalizeAttachmentType = (attachment: MessageAttachment) =>
+      String(attachment?.mediaType || '').toUpperCase();
+    const getAttachmentKindByName = (attachment: MessageAttachment) => {
+      const lowerFileName = resolveAttachmentFileName(attachment).toLowerCase();
+      const isImageByName = /\.(png|jpe?g|gif|webp|bmp|heic|heif|svg)$/.test(lowerFileName);
+      const isVideoByName = /\.(mp4|mov|avi|mkv|webm|m4v|3gp)$/.test(lowerFileName);
+
+      if (isImageByName) return 'IMAGE';
+      if (isVideoByName) return 'VIDEO';
+      return 'FILE';
+    };
+
+    const imageAttachments = attachments.filter((att) => {
+      if (messageType === 'FILE') {
+        return false;
+      }
+
+      if (messageType !== 'IMAGE' && messageType !== 'VIDEO' && getAttachmentKindByName(att) === 'FILE') {
+        return false;
+      }
+
+      const mediaType = normalizeAttachmentType(att);
+      return mediaType === 'IMAGE' || (!mediaType && messageType === 'IMAGE');
+    });
+
+    const videoAttachments = attachments.filter((att) => {
+      if (messageType === 'FILE') {
+        return false;
+      }
+
+      if (messageType !== 'IMAGE' && messageType !== 'VIDEO' && getAttachmentKindByName(att) === 'FILE') {
+        return false;
+      }
+
+      const mediaType = normalizeAttachmentType(att);
+      return mediaType === 'VIDEO' || (!mediaType && messageType === 'VIDEO');
+    });
+
+    const fileAttachments = attachments.filter((att) => {
+      if (messageType === 'FILE') {
+        return true;
+      }
+
+      if (messageType !== 'IMAGE' && messageType !== 'VIDEO' && getAttachmentKindByName(att) === 'FILE') {
+        return true;
+      }
+
+      const mediaType = normalizeAttachmentType(att);
+      if (mediaType === 'IMAGE' || mediaType === 'VIDEO') {
+        return false;
+      }
+
+      if (!mediaType) {
+        if (messageType === 'IMAGE' || messageType === 'VIDEO') {
+          return false;
+        }
+
+        const lowerFileName = resolveAttachmentFileName(att).toLowerCase();
+        const isImageByName = /\.(png|jpe?g|gif|webp|bmp|heic|heif|svg)$/.test(lowerFileName);
+        const isVideoByName = /\.(mp4|mov|avi|mkv|webm|m4v|3gp)$/.test(lowerFileName);
+        return !isImageByName && !isVideoByName;
+      }
+
+      return mediaType === 'RAW' || mediaType === 'FILE' || mediaType === 'DOCUMENT' || mediaType === 'DOC';
+    });
     const textContent = (item.content || '').trim();
     const imageUrls = imageAttachments.map((attachment) => attachment.url).filter(Boolean);
     const emotions = item.emotions || [];
@@ -1605,21 +1797,42 @@ export default function ChatDetailScreen() {
           {fileAttachments.length > 0 && (
             <View style={styles.mediaListContainer}>
               {fileAttachments.map((attachment, index) => {
-                const fileName = attachment.fileName || 'File đính kèm';
+                const fileName = resolveAttachmentFileName(attachment);
                 const ext = fileName.includes('.') ? fileName.split('.').pop()?.toUpperCase() || '' : '';
                 const fileSizeStr = attachment.fileSize
                   ? attachment.fileSize > 1024 * 1024
                     ? `${(attachment.fileSize / (1024 * 1024)).toFixed(1)} MB`
                     : `${Math.round(attachment.fileSize / 1024)} KB`
                   : '';
+
+                const fileCardColors = isMe
+                  ? {
+                    backgroundColor: '#dbeafe',
+                    borderColor: '#bfdbfe',
+                    iconBackgroundColor: '#bfdbfe',
+                    iconColor: '#1d4ed8',
+                    nameColor: '#0f172a',
+                    metaColor: '#475569',
+                    actionColor: '#1d4ed8',
+                  }
+                  : {
+                    backgroundColor: isDark ? '#2a2a2a' : '#f5f5f5',
+                    borderColor: isDark ? '#444' : '#e0e0e0',
+                    iconBackgroundColor: isDark ? '#374151' : '#e5e7eb',
+                    iconColor: '#2563eb',
+                    nameColor: isDark ? '#fff' : '#111',
+                    metaColor: isDark ? '#888' : '#999',
+                    actionColor: isDark ? '#888' : '#999',
+                  };
+
                 return (
                   <TouchableOpacity
                     key={`${item._id}-file-${index}`}
                     style={[
                       styles.fileAttachmentCard,
                       {
-                        backgroundColor: isMe ? 'rgba(255,255,255,0.15)' : isDark ? '#2a2a2a' : '#f5f5f5',
-                        borderColor: isMe ? 'rgba(255,255,255,0.2)' : isDark ? '#444' : '#e0e0e0',
+                        backgroundColor: fileCardColors.backgroundColor,
+                        borderColor: fileCardColors.borderColor,
                       },
                     ]}
                     onPress={() => { void handleOpenMediaLink(attachment.url); }}
@@ -1627,22 +1840,29 @@ export default function ChatDetailScreen() {
                   >
                     <View style={[
                       styles.fileAttachmentIcon,
-                      { backgroundColor: isMe ? 'rgba(255,255,255,0.2)' : isDark ? '#374151' : '#e5e7eb' },
+                      { backgroundColor: fileCardColors.iconBackgroundColor },
                     ]}>
-                      <Ionicons name="document-text" size={20} color={isMe ? '#fff' : '#2563eb'} />
+                      <Ionicons name="document-text" size={20} color={fileCardColors.iconColor} />
                     </View>
                     <View style={styles.fileAttachmentInfo}>
                       <Text
-                        style={[styles.fileAttachmentName, { color: isMe ? '#fff' : isDark ? '#fff' : '#111' }]}
+                        style={[styles.fileAttachmentName, { color: fileCardColors.nameColor }]}
                         numberOfLines={1}
                       >
                         {fileName}
                       </Text>
-                      <Text style={[styles.fileAttachmentMeta, { color: isMe ? 'rgba(255,255,255,0.6)' : isDark ? '#888' : '#999' }]}>
+                      <Text style={[styles.fileAttachmentMeta, { color: fileCardColors.metaColor }]}>
                         {[ext, fileSizeStr].filter(Boolean).join(' · ')}
                       </Text>
                     </View>
-                    <Ionicons name="download-outline" size={18} color={isMe ? 'rgba(255,255,255,0.6)' : isDark ? '#888' : '#999'} />
+                    <TouchableOpacity
+                      onPress={() => { void handleDownloadAttachment(attachment); }}
+                      style={styles.fileAttachmentDownloadButton}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      activeOpacity={0.7}
+                    >
+                      <Ionicons name="download-outline" size={18} color={fileCardColors.actionColor} />
+                    </TouchableOpacity>
                   </TouchableOpacity>
                 );
               })}
@@ -2514,10 +2734,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderRadius: 12,
     borderWidth: 1,
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
     paddingVertical: 10,
-    maxWidth: 260,
-    gap: 10,
+    minWidth: 220,
+    maxWidth: 290,
   },
   fileAttachmentIcon: {
     width: 36,
@@ -2525,10 +2745,13 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
+    marginRight: 10,
   },
   fileAttachmentInfo: {
-    flex: 1,
-    minWidth: 0,
+    minWidth: 130,
+    maxWidth: 190,
+    flexShrink: 1,
+    marginRight: 10,
   },
   fileAttachmentName: {
     fontSize: 13,
@@ -2537,6 +2760,13 @@ const styles = StyleSheet.create({
   fileAttachmentMeta: {
     fontSize: 11,
     marginTop: 2,
+  },
+  fileAttachmentDownloadButton: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   // Emoji reactions row
   reactionsRow: {

@@ -1,30 +1,29 @@
 import { conversationService } from '@/src/services/conversationService';
 import { messageService } from '@/src/services/messageService';
-import { relationshipService } from '@/src/services/relationshipService';
 import { chatSocket } from '@/src/socket/chat.socket';
 import { emitConversationDeleted } from '@/src/socket/message-emitter';
 import { useAuthStore } from '@/src/store/useAuthStore';
-import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useEffect, useMemo, useState } from 'react';
-import {
-  ActivityIndicator,
-  Dimensions,
-  FlatList,
-  Image,
-  Linking,
-  Modal,
-  ScrollView,
-  Share,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  useColorScheme,
-  View
-} from 'react-native';
-import * as Clipboard from 'expo-clipboard';
 import { appAlert } from '@/src/utils/appAlertAdapter';
+import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+    ActivityIndicator,
+    Dimensions,
+    FlatList,
+    Image,
+    Linking,
+    Modal,
+    ScrollView,
+    Share,
+    StyleSheet,
+    Text,
+    TextInput,
+    TouchableOpacity,
+    useColorScheme,
+    View
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 type GroupSettingsState = {
@@ -69,6 +68,8 @@ export default function ChatInfoScreen() {
   const [isNicknameModalVisible, setNicknameModalVisible] = useState(false);
   const [nicknameInput, setNicknameInput] = useState('');
   const [nicknameTargetId, setNicknameTargetId] = useState<string | null>(null);
+  const pendingNicknameUpdateRef = useRef<{ targetUserId: string; nickname: string } | null>(null);
+  const nicknameRequestTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isQuickReactionModalVisible, setQuickReactionModalVisible] = useState(false);
   const [isThemeModalVisible, setThemeModalVisible] = useState(false);
   const [isUpdatingQuickReaction, setUpdatingQuickReaction] = useState(false);
@@ -96,14 +97,6 @@ export default function ChatInfoScreen() {
     media: true, file: true, link: true,
   });
 
-  // Create group modal state
-  const [isCreateGroupModalVisible, setCreateGroupModalVisible] = useState(false);
-  const [createGroupFriends, setCreateGroupFriends] = useState<any[]>([]);
-  const [createGroupSelected, setCreateGroupSelected] = useState<string[]>([]);
-  const [createGroupSearch, setCreateGroupSearch] = useState('');
-  const [createGroupLoading, setCreateGroupLoading] = useState(false);
-  const [createGroupSubmitting, setCreateGroupSubmitting] = useState(false);
-
   // Share group link to conversations modal
   const [isShareLinkModalVisible, setShareLinkModalVisible] = useState(false);
   const [shareLinkConversations, setShareLinkConversations] = useState<any[]>([]);
@@ -113,6 +106,22 @@ export default function ChatInfoScreen() {
   const [shareLinkSending, setShareLinkSending] = useState(false);
 
   const MEDIA_THUMB_SIZE = Math.floor((Dimensions.get('window').width - 64) / 4);
+
+  const clearNicknamePendingState = () => {
+    pendingNicknameUpdateRef.current = null;
+    if (nicknameRequestTimeoutRef.current) {
+      clearTimeout(nicknameRequestTimeoutRef.current);
+      nicknameRequestTimeoutRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (nicknameRequestTimeoutRef.current) {
+        clearTimeout(nicknameRequestTimeoutRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!conversationId) return;
@@ -187,7 +196,8 @@ export default function ChatInfoScreen() {
 
       // Listen to nickname changes
       const handleNicknameUpdate = (data: any) => {
-        if (data.conversationId === conversationId) {
+        const incomingConversationId = String(data?.conversationId || '');
+        if (incomingConversationId === String(conversationId || '')) {
           setConversation((prev: any) => {
             if (!prev) return prev;
             return {
@@ -197,6 +207,17 @@ export default function ChatInfoScreen() {
               )
             };
           });
+
+          const pending = pendingNicknameUpdateRef.current;
+          if (
+            pending &&
+            String(data?.targetUserId || '') === pending.targetUserId &&
+            String(data?.nickname ?? '').trim() === pending.nickname
+          ) {
+            setIsLoading(false);
+            setNicknameModalVisible(false);
+            clearNicknamePendingState();
+          }
         }
       };
 
@@ -414,17 +435,39 @@ export default function ChatInfoScreen() {
       appAlert('Lỗi', 'Không tìm thấy thông tin người dùng.');
       return;
     }
+
+    const trimmedNickname = nicknameInput.trim();
+    clearNicknamePendingState();
+    pendingNicknameUpdateRef.current = {
+      targetUserId: String(theTargetId),
+      nickname: trimmedNickname,
+    };
+
+    nicknameRequestTimeoutRef.current = setTimeout(() => {
+      if (!pendingNicknameUpdateRef.current) {
+        return;
+      }
+
+      setIsLoading(false);
+      clearNicknamePendingState();
+    }, 10000);
+
     setIsLoading(true);
     chatSocket.changeNickname({
       conversationId,
       targetUserId: theTargetId,
-      nickname: nicknameInput.trim(),
+      nickname: trimmedNickname,
     }, (res: any) => {
+      if (res && !res.success) {
+        setIsLoading(false);
+        clearNicknamePendingState();
+        appAlert('Lỗi', res.error || 'Cập nhật biệt danh thất bại.');
+        return;
+      }
+
       setIsLoading(false);
       setNicknameModalVisible(false);
-      if (res && !res.success) {
-        appAlert('Lỗi', res.error || 'Cập nhật biệt danh thất bại.');
-      }
+      clearNicknamePendingState();
     });
   };
 
@@ -889,23 +932,14 @@ export default function ChatInfoScreen() {
             <View style={styles.sectionSpacing} />
             <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
               {renderOption('people-outline', 'Tạo nhóm với người này', () => {
-                if (!targetUserId || !user?._id) return;
-                setCreateGroupSelected([]);
-                setCreateGroupSearch('');
-                setCreateGroupModalVisible(true);
-                setCreateGroupLoading(true);
-                relationshipService.getFriends().then((data: any) => {
-                  const friends = (Array.isArray(data) ? data : [])
-                    .map((f: any) => ({
-                      id: String(f._id),
-                      name: `${f.firstName || ''} ${f.lastName || ''}`.trim() || f.username || 'Người dùng',
-                      avatar: f.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(f.firstName || 'U')}&background=random&size=80`,
-                    }))
-                    .filter((f: any) => f.id !== targetUserId && f.id !== user?._id);
-                  setCreateGroupFriends(friends);
-                }).catch(() => {
-                  setCreateGroupFriends([]);
-                }).finally(() => setCreateGroupLoading(false));
+                if (!targetUserId) return;
+
+                router.push({
+                  pathname: '/(tabs)/messages/create-group',
+                  params: {
+                    preselectUserId: String(targetUserId),
+                  },
+                } as any);
               })}
             </View>
 
@@ -1287,7 +1321,14 @@ export default function ChatInfoScreen() {
               />
             )}
             <View style={styles.modalButtons}>
-              <TouchableOpacity style={styles.modalButton} onPress={() => setNicknameModalVisible(false)} disabled={isLoading}>
+              <TouchableOpacity
+                style={styles.modalButton}
+                onPress={() => {
+                  setIsLoading(false);
+                  clearNicknamePendingState();
+                  setNicknameModalVisible(false);
+                }}
+              >
                 <Text style={styles.modalButtonCancel}>Hủy</Text>
               </TouchableOpacity>
               <TouchableOpacity style={styles.modalButton} onPress={handleChangeNickname} disabled={isLoading || !nicknameTargetId}>
@@ -1318,105 +1359,6 @@ export default function ChatInfoScreen() {
               </TouchableOpacity>
               <TouchableOpacity style={styles.modalButton} onPress={handleChangeGroupName} disabled={isUpdatingGroupName || !groupNameInput.trim()}>
                 {isUpdatingGroupName ? <ActivityIndicator size="small" color="#0084ff" /> : <Text style={styles.modalButtonSave}>Lưu</Text>}
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Create Group Member Picker Modal */}
-      <Modal visible={isCreateGroupModalVisible} transparent animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={[styles.createGroupModal, { backgroundColor: sectionBg }]}>
-            <Text style={[styles.modalTitle, { color: textColor }]}>Tạo nhóm mới</Text>
-            <Text style={[styles.modalSubtitle, { color: subTextColor }]}>
-              Nhóm sẽ có bạn, {otherParticipant ? `${otherParticipant.firstName || ''} ${otherParticipant.lastName || ''}`.trim() : name || 'người này'} và những người bạn chọn thêm.
-            </Text>
-
-            <TextInput
-              style={[styles.modalInput, { backgroundColor: isDark ? '#333' : '#f0f0f0', color: textColor, marginBottom: 8 }]}
-              placeholder="Tìm kiếm bạn bè..."
-              placeholderTextColor={subTextColor}
-              value={createGroupSearch}
-              onChangeText={setCreateGroupSearch}
-            />
-
-            {createGroupSelected.length > 0 && (
-              <Text style={[{ fontSize: 12, color: subTextColor, marginBottom: 8 }]}>
-                Đã chọn thêm: {createGroupSelected.length} người
-              </Text>
-            )}
-
-            {createGroupLoading ? (
-              <ActivityIndicator size="small" color="#0084ff" style={{ marginVertical: 20 }} />
-            ) : (
-              <FlatList
-                data={createGroupFriends.filter((f: any) => {
-                  const q = createGroupSearch.trim().toLowerCase();
-                  return !q || f.name.toLowerCase().includes(q);
-                })}
-                keyExtractor={(item: any) => item.id}
-                style={{ maxHeight: 300 }}
-                renderItem={({ item: friend }: any) => {
-                  const isSelected = createGroupSelected.includes(friend.id);
-                  return (
-                    <TouchableOpacity
-                      style={[styles.friendPickerRow, { borderBottomColor: separatorColor }]}
-                      onPress={() => {
-                        setCreateGroupSelected((prev: string[]) =>
-                          isSelected ? prev.filter((id: string) => id !== friend.id) : [...prev, friend.id]
-                        );
-                      }}
-                      activeOpacity={0.7}
-                    >
-                      <Image source={{ uri: friend.avatar }} style={styles.friendPickerAvatar} />
-                      <Text style={[styles.friendPickerName, { color: textColor }]}>{friend.name}</Text>
-                      <Ionicons
-                        name={isSelected ? 'checkmark-circle' : 'ellipse-outline'}
-                        size={24}
-                        color={isSelected ? '#0084ff' : subTextColor}
-                      />
-                    </TouchableOpacity>
-                  );
-                }}
-                ListEmptyComponent={
-                  <Text style={[{ textAlign: 'center', color: subTextColor, marginVertical: 20, fontSize: 13 }]}>
-                    Không có bạn bè nào để thêm
-                  </Text>
-                }
-              />
-            )}
-
-            <View style={styles.modalButtons}>
-              <TouchableOpacity style={styles.modalButton} onPress={() => setCreateGroupModalVisible(false)} disabled={createGroupSubmitting}>
-                <Text style={styles.modalButtonCancel}>Hủy</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.modalButton}
-                disabled={createGroupSubmitting}
-                onPress={async () => {
-                  if (!targetUserId || !user?._id) return;
-                  setCreateGroupSubmitting(true);
-                  try {
-                    const memberIds = [targetUserId, ...createGroupSelected];
-                    const otherName = otherParticipant
-                      ? `${otherParticipant.firstName || ''} ${otherParticipant.lastName || ''}`.trim()
-                      : name || 'User';
-                    const groupName = `${user.firstName || ''} ${user.lastName || ''}, ${otherName}`.trim();
-                    const result = await conversationService.createGroup(memberIds, groupName);
-                    const newConvId = result?._id || result?.conversation?._id;
-                    setCreateGroupModalVisible(false);
-                    if (newConvId) {
-                      router.replace(`/(tabs)/messages/${newConvId}` as any);
-                    }
-                  } catch (err: any) {
-                    appAlert('Lỗi', err?.message || 'Không thể tạo nhóm. Vui lòng thử lại.');
-                  } finally {
-                    setCreateGroupSubmitting(false);
-                  }
-                }}
-              >
-                {createGroupSubmitting ? <ActivityIndicator size="small" color="#0084ff" /> : <Text style={styles.modalButtonSave}>Tạo nhóm</Text>}
               </TouchableOpacity>
             </View>
           </View>

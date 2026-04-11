@@ -1,24 +1,24 @@
 import { SearchHeader } from '@/src/components/common/SearchHeader';
-import { relationshipService } from '@/src/services/relationshipService';
 import { conversationService } from '@/src/services/conversationService';
+import { relationshipService } from '@/src/services/relationshipService';
+import { onConversationNicknameUpdated } from '@/src/socket/message-emitter';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
-  Dimensions,
-  FlatList,
-  StatusBar,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  useColorScheme,
-  View
+    ActivityIndicator,
+    Dimensions,
+    FlatList,
+    StatusBar,
+    StyleSheet,
+    Text,
+    TouchableOpacity,
+    useColorScheme,
+    View
 } from 'react-native';
 
 import { ContactItem } from '@/src/components/contact/ContacItem';
 import { Colors } from '@/src/constants/colors';
-import { chatDB } from '@/src/db/database';
 import { Contact } from '@/src/types/contact';
 
 const { width } = Dimensions.get('window');
@@ -26,13 +26,18 @@ const { width } = Dimensions.get('window');
 // Mock data for groups since logic isn't requested/available
 const GROUPS_DATA: any[] = [];
 
+type ContactWithMeta = Contact & {
+  originalName: string;
+  nickname?: string;
+};
+
 export default function ContactsScreen() {
   const router = useRouter();
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
 
   const [searchText, setSearchText] = useState('');
-  const [contacts, setContacts] = useState<Contact[]>([]);
+  const [contacts, setContacts] = useState<ContactWithMeta[]>([]);
   const [groups, setGroups] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'friends' | 'groups'>('friends');
@@ -46,7 +51,7 @@ export default function ContactsScreen() {
       ]);
 
       if (Array.isArray(data)) {
-        const formattedContacts: Contact[] = data.map((friend: any) => {
+        const formattedContacts: ContactWithMeta[] = data.map((friend: any) => {
           let activeNickname = undefined;
           if (apiConvs && apiConvs.length > 0) {
             const conv = apiConvs.find((c: any) =>
@@ -63,6 +68,8 @@ export default function ContactsScreen() {
           return {
             id: friend._id,
             name: activeNickname || originalName, 
+            originalName,
+            nickname: activeNickname || '',
             avatar: friend.avatar || `https://ui-avatars.com/api/?name=${friend.username}&background=random`,
             isOnline: friend.isActive || false,
           };
@@ -84,12 +91,39 @@ export default function ContactsScreen() {
     fetchFriends();
   }, []);
 
+  useEffect(() => {
+    const unsubscribeNicknameUpdated = onConversationNicknameUpdated((data: any) => {
+      const targetUserId = String(data?.targetUserId || '');
+      if (!targetUserId) return;
+
+      const nextNickname = String(data?.nickname || '').trim();
+
+      setContacts((prev) =>
+        prev.map((contact) => {
+          if (String(contact.id) !== targetUserId) {
+            return contact;
+          }
+
+          return {
+            ...contact,
+            nickname: nextNickname,
+            name: nextNickname || contact.originalName,
+          };
+        })
+      );
+    });
+
+    return () => {
+      unsubscribeNicknameUpdated();
+    };
+  }, []);
+
   // Logic tìm kiếm thực tế
   const filteredContacts = useMemo(() => {
     return contacts.filter(c => c.name.toLowerCase().includes(searchText.toLowerCase()));
   }, [searchText, contacts]);
 
-  const renderItem = useCallback(({ item }: { item: Contact }) => (
+  const renderItem = useCallback(({ item }: { item: ContactWithMeta }) => (
     <ContactItem
       item={item}
       isDark={isDark}

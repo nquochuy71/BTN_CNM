@@ -3,7 +3,7 @@ import { chatDB } from '@/src/db/database';
 import { useI18n } from '@/src/i18n/useI18n';
 import { conversationService } from '@/src/services/conversationService';
 import { chatSocket } from '@/src/socket/chat.socket';
-import { onConversationCreated, onConversationDeleted, onLocalConversationRead, onNewMessage, onUnreadReset } from '@/src/socket/message-emitter';
+import { onConversationCreated, onConversationDeleted, onConversationNicknameUpdated, onLocalConversationRead, onNewMessage, onUnreadReset } from '@/src/socket/message-emitter';
 import { useAuthStore } from '@/src/store/useAuthStore'; // Sửa từ AuthContext sang useAuthStore
 import { parseSystemMessage } from '@/src/utils/messageParser';
 import { unreadCountCache } from '@/src/utils/unreadCountCache';
@@ -11,14 +11,14 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
-  FlatList,
-  Image,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  useColorScheme,
-  View,
+    ActivityIndicator,
+    FlatList,
+    Image,
+    StyleSheet,
+    Text,
+    TouchableOpacity,
+    useColorScheme,
+    View,
 } from 'react-native';
 
 interface Participant {
@@ -518,12 +518,73 @@ export default function MessagesScreen() {
       chatDB.cacheConversations([normalized]).catch(() => { });
     };
 
+    const handleConversationNicknameUpdated = (data: any) => {
+      const conversationId = String(data?.conversationId || '');
+      const targetUserId = String(data?.targetUserId || '');
+      if (!conversationId || !targetUserId) return;
+
+      const nextNickname = typeof data?.nickname === 'string' ? data.nickname : '';
+
+      setConversations((prev) =>
+        prev.map((conversation) => {
+          if (String(conversation._id) !== conversationId) {
+            return conversation;
+          }
+
+          const updatedParticipants = (conversation.participants || []).map((participant: any) => {
+            const participantUserId = String(participant?.user?._id || participant?.user || '');
+            if (participantUserId !== targetUserId) {
+              return participant;
+            }
+
+            return {
+              ...participant,
+              nickname: nextNickname,
+            };
+          });
+
+          return {
+            ...conversation,
+            participants: updatedParticipants,
+          };
+        })
+      );
+
+      chatDB.getConversation(conversationId)
+        .then((cachedConversation) => {
+          if (!cachedConversation) return;
+
+          const cachedParticipants = Array.isArray((cachedConversation as any).participants)
+            ? (cachedConversation as any).participants
+            : [];
+
+          const updatedCachedConversation = {
+            ...(cachedConversation as any),
+            participants: cachedParticipants.map((participant: any) => {
+              const participantUserId = String(participant?.user?._id || participant?.user || '');
+              if (participantUserId !== targetUserId) {
+                return participant;
+              }
+
+              return {
+                ...participant,
+                nickname: nextNickname,
+              };
+            }),
+          };
+
+          chatDB.cacheConversations([updatedCachedConversation]).catch(() => { });
+        })
+        .catch(() => { });
+    };
+
     // Subscribe to emitter events - these return cleanup functions that work reliably
     const unsubscribeMessage = onNewMessage(handleNewMessage);
     const unsubscribeUnread = onUnreadReset(handleUnreadReset);
     const unsubscribeLocalRead = onLocalConversationRead(handleLocalConversationRead);
     const unsubscribeConversationDeleted = onConversationDeleted(handleConversationDeleted);
     const unsubscribeConversationCreated = onConversationCreated(handleConversationCreated);
+    const unsubscribeConversationNicknameUpdated = onConversationNicknameUpdated(handleConversationNicknameUpdated);
 
     return () => {
       console.log('[MessageList] Cleaning up message emitter listeners');
@@ -532,6 +593,7 @@ export default function MessagesScreen() {
       unsubscribeLocalRead();
       unsubscribeConversationDeleted();
       unsubscribeConversationCreated();
+      unsubscribeConversationNicknameUpdated();
     };
   }, []);
 

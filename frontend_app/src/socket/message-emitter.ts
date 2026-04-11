@@ -15,6 +15,7 @@ export const MESSAGE_EVENTS = {
   CONVERSATION_READ: "conversation:read",
   CONVERSATION_DELETED: "conversation:deleted",
   CONVERSATION_CREATED: "conversation:created",
+  CONVERSATION_NICKNAME_UPDATED: "conversation:nickname:updated",
 };
 
 // Helper functions
@@ -68,4 +69,14 @@ export const onConversationCreated = (callback: (data: any) => void) => {
 
 export const emitConversationCreated = (data: any) => {
   messageEmitter.emit(MESSAGE_EVENTS.CONVERSATION_CREATED, data);
+};
+
+export const onConversationNicknameUpdated = (callback: (data: any) => void) => {
+  messageEmitter.on(MESSAGE_EVENTS.CONVERSATION_NICKNAME_UPDATED, callback);
+  return () =>
+    messageEmitter.off(MESSAGE_EVENTS.CONVERSATION_NICKNAME_UPDATED, callback);
+};
+
+export const emitConversationNicknameUpdated = (data: any) => {
+  messageEmitter.emit(MESSAGE_EVENTS.CONVERSATION_NICKNAME_UPDATED, data);
 };
