@@ -158,15 +158,19 @@ export class RelationshipService {
       .lean();
 
     const mutualCountByCandidateId = new Map<string, number>();
+    const mutualFriendIdsByCandidateId = new Map<string, Set<string>>();
     mutualLinks.forEach((rel: any) => {
       const userIdInRel = rel.userId.toString();
       const friendIdInRel = rel.friendId.toString();
 
       let candidateId = '';
+      let mutualFriendId = '';
       if (friendIdSet.has(friendIdInRel)) {
         candidateId = userIdInRel;
+        mutualFriendId = friendIdInRel;
       } else if (friendIdSet.has(userIdInRel)) {
         candidateId = friendIdInRel;
+        mutualFriendId = userIdInRel;
       }
 
       if (!candidateId) return;
@@ -174,14 +178,51 @@ export class RelationshipService {
         candidateId,
         (mutualCountByCandidateId.get(candidateId) || 0) + 1
       );
+      if (!mutualFriendIdsByCandidateId.has(candidateId)) {
+        mutualFriendIdsByCandidateId.set(candidateId, new Set());
+      }
+      mutualFriendIdsByCandidateId.get(candidateId)!.add(mutualFriendId);
     });
+
+    // Collect all unique mutual friend IDs to fetch their info
+    const allMutualFriendIds = new Set<string>();
+    mutualFriendIdsByCandidateId.forEach((ids) => {
+      ids.forEach((id) => allMutualFriendIds.add(id));
+    });
+
+    let mutualFriendInfoMap = new Map<
+      string,
+      { _id: string; firstName: string; lastName: string; avatar: string }
+    >();
+    if (allMutualFriendIds.size > 0) {
+      const mutualFriendInfos = await this.accountModel
+        .find({ _id: { $in: Array.from(allMutualFriendIds).map((id) => new Types.ObjectId(id)) } })
+        .select('_id firstName lastName avatar')
+        .lean();
+      mutualFriendInfos.forEach((info: any) => {
+        mutualFriendInfoMap.set(info._id.toString(), {
+          _id: info._id.toString(),
+          firstName: info.firstName || '',
+          lastName: info.lastName || '',
+          avatar: info.avatar || '',
+        });
+      });
+    }
 
     const candidatesWithMutual = normalizedCandidates.map((candidate) => {
       const mutualCount = mutualCountByCandidateId.get(candidate.id) || 0;
+      const mutualIds = mutualFriendIdsByCandidateId.get(candidate.id);
+      const mutualFriendsList = mutualIds
+        ? Array.from(mutualIds)
+            .slice(0, 3)
+            .map((id) => mutualFriendInfoMap.get(id))
+            .filter(Boolean)
+        : [];
       return {
         ...candidate,
         mutualFriends: mutualCount,
         mutualFriendsCount: mutualCount,
+        mutualFriendsList,
       };
     });
 

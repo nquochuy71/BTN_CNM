@@ -17,22 +17,22 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-    ActivityIndicator,
-    Dimensions,
-    FlatList,
-    Image,
-    Keyboard,
-    KeyboardAvoidingView,
-    Linking,
-    Modal,
-    Platform,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    useColorScheme,
-    View
+  ActivityIndicator,
+  Dimensions,
+  FlatList,
+  Image,
+  Keyboard,
+  KeyboardAvoidingView,
+  Linking,
+  Modal,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  useColorScheme,
+  View
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -457,12 +457,15 @@ export default function ChatDetailScreen() {
   const liveGroupMemberCount = activeGroupParticipants.length || (conversation?.participants?.length || 0);
   const displayGroupMemberCount = liveGroupMemberCount || initialMemberCount;
 
-  const displayName = initialName || (isGroupConversation ? conversation?.name : (activeNickname || (otherParticipant ? `${otherParticipant.firstName} ${otherParticipant.lastName}` : '')));
-  const displayStatus = isGroupConversation
-    ? `${displayGroupMemberCount} thành viên`
-    : (conversation ? (otherParticipant?.status === 'ACTIVE' ? 'Đang hoạt động' : 'Ngoại tuyến') : (initialStatus === 'ACTIVE' ? 'Đang hoạt động' : 'Ngoại tuyến'));
-  const displayAvatar = initialAvatar || (isGroupConversation ? conversation?.avatar || 'https://ui-avatars.com/api/?name=Group&background=random' : otherParticipant?.avatar);
-  const isOnline = isGroupConversation ? false : (conversation ? otherParticipant?.status === 'ACTIVE' : initialStatus === 'ACTIVE');
+  const isAloneConversation = conversation?.type === 'ALONE';
+  const displayName = isAloneConversation ? 'My Document' : (initialName || (isGroupConversation ? conversation?.name : (activeNickname || (otherParticipant ? `${otherParticipant.firstName} ${otherParticipant.lastName}` : ''))));
+  const displayStatus = isAloneConversation
+    ? 'Lưu trữ cá nhân'
+    : isGroupConversation
+      ? `${displayGroupMemberCount} thành viên`
+      : (conversation ? (otherParticipant?.status === 'ACTIVE' ? 'Đang hoạt động' : 'Ngoại tuyến') : (initialStatus === 'ACTIVE' ? 'Đang hoạt động' : 'Ngoại tuyến'));
+  const displayAvatar = isAloneConversation ? undefined : (initialAvatar || (isGroupConversation ? conversation?.avatar || 'https://ui-avatars.com/api/?name=Group&background=random' : otherParticipant?.avatar));
+  const isOnline = isAloneConversation ? false : (isGroupConversation ? false : (conversation ? otherParticipant?.status === 'ACTIVE' : initialStatus === 'ACTIVE'));
   const targetUserId = otherParticipant?._id;
   const currentUserId = String(user?._id || '');
   const creatorId = String(conversation?.creator?._id || conversation?.creator || '');
@@ -895,6 +898,53 @@ export default function ChatDetailScreen() {
       }
     };
   }, [conversationId, user?._id, scrollToLatest]);
+
+  // Listen for user online/offline status changes in chat detail
+  useEffect(() => {
+    const handleUserOnline = (data: any) => {
+      const onlineUserId = String(data?.userId || data?._id || '');
+      if (!onlineUserId) return;
+      setConversation((prev: any) => {
+        if (!prev || prev.type === 'GROUP') return prev;
+        const hasUser = prev.participants?.some((p: any) => String(p?.user?._id || '') === onlineUserId);
+        if (!hasUser) return prev;
+        return {
+          ...prev,
+          participants: prev.participants.map((p: any) =>
+            String(p?.user?._id || '') === onlineUserId
+              ? { ...p, user: { ...p.user, status: 'ACTIVE' } }
+              : p
+          ),
+        };
+      });
+    };
+
+    const handleUserOffline = (data: any) => {
+      const offlineUserId = String(data?.userId || data?._id || '');
+      if (!offlineUserId) return;
+      setConversation((prev: any) => {
+        if (!prev || prev.type === 'GROUP') return prev;
+        const hasUser = prev.participants?.some((p: any) => String(p?.user?._id || '') === offlineUserId);
+        if (!hasUser) return prev;
+        return {
+          ...prev,
+          participants: prev.participants.map((p: any) =>
+            String(p?.user?._id || '') === offlineUserId
+              ? { ...p, user: { ...p.user, status: 'OFFLINE' } }
+              : p
+          ),
+        };
+      });
+    };
+
+    chatSocket.onUserOnline(handleUserOnline);
+    chatSocket.onUserOffline(handleUserOffline);
+
+    return () => {
+      chatSocket.offUserOnline(handleUserOnline);
+      chatSocket.offUserOffline(handleUserOffline);
+    };
+  }, [conversationId]);
 
   useEffect(() => {
     const handleSettingsUpdated = (data: any) => {
@@ -2282,29 +2332,29 @@ export default function ChatDetailScreen() {
     const bubblePalette = hasReplyPreview
       ? (isMe
         ? {
-            backgroundColor: '#dbeafe',
-            borderColor: '#bfdbfe',
-            textColor: '#0f172a',
-            replyLabelColor: '#0369a1',
-            replyTextColor: '#475569',
-            dividerColor: '#bfdbfe',
-          }
+          backgroundColor: '#dbeafe',
+          borderColor: '#bfdbfe',
+          textColor: '#0f172a',
+          replyLabelColor: '#0369a1',
+          replyTextColor: '#475569',
+          dividerColor: '#bfdbfe',
+        }
         : {
-            backgroundColor: isDark ? '#2f2f2f' : '#ffffff',
-            borderColor: isDark ? '#3f3f46' : '#e5e7eb',
-            textColor: isDark ? '#f3f4f6' : '#111827',
-            replyLabelColor: '#0284c7',
-            replyTextColor: isDark ? '#cbd5e1' : '#6b7280',
-            dividerColor: isDark ? '#52525b' : '#e2e8f0',
-          })
+          backgroundColor: isDark ? '#2f2f2f' : '#ffffff',
+          borderColor: isDark ? '#3f3f46' : '#e5e7eb',
+          textColor: isDark ? '#f3f4f6' : '#111827',
+          replyLabelColor: '#0284c7',
+          replyTextColor: isDark ? '#cbd5e1' : '#6b7280',
+          dividerColor: isDark ? '#52525b' : '#e2e8f0',
+        })
       : {
-          backgroundColor: isMe ? '#0084ff' : isDark ? '#333' : '#f0f0f0',
-          borderColor: 'transparent',
-          textColor: isMe ? '#fff' : isDark ? '#fff' : '#000',
-          replyLabelColor: isMe ? 'rgba(255,255,255,0.8)' : '#0084ff',
-          replyTextColor: isMe ? 'rgba(255,255,255,0.7)' : isDark ? '#aaa' : '#666',
-          dividerColor: 'transparent',
-        };
+        backgroundColor: isMe ? '#0084ff' : isDark ? '#333' : '#f0f0f0',
+        borderColor: 'transparent',
+        textColor: isMe ? '#fff' : isDark ? '#fff' : '#000',
+        replyLabelColor: isMe ? 'rgba(255,255,255,0.8)' : '#0084ff',
+        replyTextColor: isMe ? 'rgba(255,255,255,0.7)' : isDark ? '#aaa' : '#666',
+        dividerColor: 'transparent',
+      };
 
     return (
       <View style={[
@@ -2337,7 +2387,36 @@ export default function ChatDetailScreen() {
           {!isMe && isGroupConversation && senderName ? (
             <Text style={[styles.senderNameText, { color: isDark ? '#aaa' : '#666' }]}>{senderName}</Text>
           ) : null}
-          {(item.replyTo || !!textContent) && (
+          {messageType === 'SHARE_GROUP' ? (
+            (() => {
+              const lines = (textContent || '').split('\n');
+              const groupName = lines[0] || 'Nhóm';
+              const inviteText = lines[1] || 'Bấm vào đây để tham gia nhóm';
+              const link = lines[2] || '';
+              return (
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  onPress={() => { if (link) Linking.openURL(link).catch(() => { }); }}
+                  style={styles.shareGroupCard}
+                >
+                  <View style={styles.shareGroupHeader}>
+                    <View style={styles.shareGroupIconWrap}>
+                      <Ionicons name="people" size={24} color="#fff" />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.shareGroupName} numberOfLines={2}>{groupName}</Text>
+                      <Text style={styles.shareGroupInvite} numberOfLines={1}>{inviteText}</Text>
+                    </View>
+                  </View>
+                  {link ? (
+                    <View style={styles.shareGroupFooter}>
+                      <Text style={styles.shareGroupLink}>Tham gia nhóm</Text>
+                    </View>
+                  ) : null}
+                </TouchableOpacity>
+              );
+            })()
+          ) : (item.replyTo || !!textContent) && (
             <View
               style={[
                 styles.messageBubble,
@@ -2561,6 +2640,23 @@ export default function ChatDetailScreen() {
         <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
           <Ionicons name="chevron-back" size={28} color="#0084ff" />
         </TouchableOpacity>
+        {/* Header Avatar */}
+        <View style={styles.headerAvatarContainer}>
+          {isAloneConversation ? (
+            <View style={[styles.headerAvatar, { backgroundColor: '#e5efff' }]}>
+              <Ionicons name="cloud-outline" size={20} color="#1d4ed8" />
+            </View>
+          ) : displayAvatar ? (
+            <Image source={{ uri: displayAvatar }} style={styles.headerAvatar} />
+          ) : (
+            <View style={[styles.headerAvatar, { backgroundColor: isDark ? '#2a4a7f' : '#e5efff' }]}>
+              <Text style={{ color: isDark ? '#fff' : '#1d4ed8', fontSize: 16, fontWeight: '700' }}>
+                {(displayName || 'U').charAt(0).toUpperCase()}
+              </Text>
+            </View>
+          )}
+          {isOnline && <View style={styles.headerOnlineBadge} />}
+        </View>
         <View style={styles.headerInfo}>
           <Text style={[styles.headerTitle, { color: isDark ? '#fff' : '#000' }]} numberOfLines={1}>
             {displayName || 'Đang tải...'}
@@ -3068,7 +3164,20 @@ const styles = StyleSheet.create({
     height: 60,
   },
   backButton: { padding: 8 },
-  headerInfo: { flex: 1, marginLeft: 4 },
+  headerAvatarContainer: { position: 'relative', marginRight: 8 },
+  headerAvatar: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  headerOnlineBadge: {
+    position: 'absolute',
+    right: 0,
+    bottom: 0,
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: '#44b700',
+    borderWidth: 2,
+    borderColor: '#fff',
+  },
+  headerInfo: { flex: 1, marginLeft: 0 },
   headerTitle: { fontSize: 16, fontWeight: '700' },
   headerSubtitle: { fontSize: 12 },
   headerButton: { padding: 8 },
@@ -3515,5 +3624,56 @@ const styles = StyleSheet.create({
   },
   emojiItemText: {
     fontSize: 26,
+  },
+  // Share Group Card
+  shareGroupCard: {
+    width: 260,
+    borderRadius: 12,
+    overflow: 'hidden',
+    backgroundColor: '#fff',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.12,
+    shadowRadius: 6,
+    elevation: 4,
+  },
+  shareGroupHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 14,
+    gap: 12,
+    background: 'linear-gradient(135deg, #0068ff, #00c6ff)',
+    backgroundColor: '#0068ff',
+  },
+  shareGroupIconWrap: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: 'rgba(255,255,255,0.25)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  shareGroupName: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#fff',
+  },
+  shareGroupInvite: {
+    fontSize: 12,
+    color: 'rgba(255,255,255,0.8)',
+    marginTop: 2,
+  },
+  shareGroupFooter: {
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderTopWidth: 1,
+    borderTopColor: '#e5e5e5',
+    backgroundColor: '#f8f9fa',
+    alignItems: 'center',
+  },
+  shareGroupLink: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#0068ff',
   },
 });

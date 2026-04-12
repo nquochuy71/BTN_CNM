@@ -11,14 +11,14 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-    ActivityIndicator,
-    FlatList,
-    Image,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    useColorScheme,
-    View,
+  ActivityIndicator,
+  FlatList,
+  Image,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  useColorScheme,
+  View,
 } from 'react-native';
 
 interface Participant {
@@ -357,6 +357,45 @@ export default function MessagesScreen() {
     };
   }, [user?._id]);
 
+  // Listen for user online/offline status changes
+  useEffect(() => {
+    const handleUserOnline = (data: any) => {
+      const onlineUserId = String(data?.userId || data?._id || '');
+      if (!onlineUserId || onlineUserId === String(user?._id || '')) return;
+      setConversations(prev => prev.map(conv => {
+        if (conv.isGroup || conv.type === 'GROUP') return conv;
+        const otherP = conv.participants.find(p => p.user._id === onlineUserId);
+        if (!otherP) return conv;
+        const updatedParticipants = conv.participants.map(p =>
+          p.user._id === onlineUserId ? { ...p, user: { ...p.user, status: 'ACTIVE' } } : p
+        );
+        return { ...conv, participants: updatedParticipants };
+      }));
+    };
+
+    const handleUserOffline = (data: any) => {
+      const offlineUserId = String(data?.userId || data?._id || '');
+      if (!offlineUserId || offlineUserId === String(user?._id || '')) return;
+      setConversations(prev => prev.map(conv => {
+        if (conv.isGroup || conv.type === 'GROUP') return conv;
+        const otherP = conv.participants.find(p => p.user._id === offlineUserId);
+        if (!otherP) return conv;
+        const updatedParticipants = conv.participants.map(p =>
+          p.user._id === offlineUserId ? { ...p, user: { ...p.user, status: 'OFFLINE' } } : p
+        );
+        return { ...conv, participants: updatedParticipants };
+      }));
+    };
+
+    chatSocket.onUserOnline(handleUserOnline);
+    chatSocket.onUserOffline(handleUserOffline);
+
+    return () => {
+      chatSocket.offUserOnline(handleUserOnline);
+      chatSocket.offUserOffline(handleUserOffline);
+    };
+  }, [user?._id]);
+
   useEffect(() => {
     // Setup event emitter listeners - these persist across screen transitions
     console.log('[MessageList] Setting up message emitter listeners');
@@ -610,6 +649,9 @@ export default function MessagesScreen() {
     if (searchText.trim()) {
       const searchLower = searchText.toLowerCase();
       list = list.filter(c => {
+        if (c.type === 'ALONE') {
+          return 'my document'.includes(searchLower) || 'cloud của tôi'.includes(searchLower);
+        }
         const otherParticipant = c.participants.find(p => p.user._id !== user?._id);
         const nickname = otherParticipant?.nickname;
         const name = c.isGroup ? (c.name || (c as any).nickname || t('messages.defaultGroupName')) : (nickname || `${otherParticipant?.user.firstName} ${otherParticipant?.user.lastName}`);
@@ -620,6 +662,7 @@ export default function MessagesScreen() {
   }, [conversations, selectedTab, searchText, t, user?._id]);
 
   const renderConversationItem = ({ item }: { item: Conversation }) => {
+    const isAlone = item.type === 'ALONE';
     const myParticipant = item.participants.find(p => p.user._id === user?._id);
     const otherParticipantParams = item.participants.find(p => p.user._id !== user?._id);
     const otherUser = otherParticipantParams?.user;
@@ -632,11 +675,13 @@ export default function MessagesScreen() {
       .filter(Boolean);
     const hasGroupAvatar = Boolean(item.isGroup && item.avatar && String(item.avatar).trim());
 
-    const displayName = item.isGroup ? (item.name || (item as any).nickname || t('messages.defaultGroupName')) : (activeNickname || `${otherUser?.firstName} ${otherUser?.lastName}`);
-    const displayAvatar = item.isGroup
-      ? (hasGroupAvatar ? item.avatar : undefined)
-      : (otherUser?.avatar || undefined);
-    const isOnline = !item.isGroup && otherUser?.status === 'ACTIVE';
+    const displayName = isAlone ? 'My Document' : item.isGroup ? (item.name || (item as any).nickname || t('messages.defaultGroupName')) : (activeNickname || `${otherUser?.firstName} ${otherUser?.lastName}`);
+    const displayAvatar = isAlone
+      ? undefined
+      : item.isGroup
+        ? (hasGroupAvatar ? item.avatar : undefined)
+        : (otherUser?.avatar || undefined);
+    const isOnline = !isAlone && !item.isGroup && otherUser?.status === 'ACTIVE';
 
     const lastMsgSenderId = typeof item.lastMessage?.senderId === 'object' && (item.lastMessage?.senderId as any)?._id
       ? String((item.lastMessage.senderId as any)._id)
@@ -683,7 +728,11 @@ export default function MessagesScreen() {
         } as any)}
       >
         <View style={styles.avatarContainer}>
-          {item.isGroup && !hasGroupAvatar ? (
+          {isAlone ? (
+            <View style={[styles.avatar, styles.avatarInitials, { backgroundColor: '#e5efff' }]}>
+              <Ionicons name="cloud-outline" size={28} color="#1d4ed8" />
+            </View>
+          ) : item.isGroup && !hasGroupAvatar ? (
             <View style={styles.groupCompositeAvatar}>
               {groupAvatarUris.slice(0, 3).map((uri, index) => (
                 <Image
@@ -691,7 +740,7 @@ export default function MessagesScreen() {
                   source={{ uri }}
                   style={[
                     styles.groupCompositeAvatarItem,
-                    index === 0 ? { left: 0, top: 6 } : index === 1 ? { left: 20, top: 6 } : { left: 10, top: 24 },
+                    index === 0 ? { left: 15, top: 0 } : index === 1 ? { left: 0, top: 22 } : { left: 28, top: 22 },
                   ]}
                 />
               ))}
@@ -858,12 +907,12 @@ const styles = StyleSheet.create({
   },
   groupCompositeAvatarItem: {
     position: 'absolute',
-    width: 26,
-    height: 26,
-    borderRadius: 13,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     borderWidth: 1.5,
     borderColor: '#fff',
-    backgroundColor: 'transparent',
+    backgroundColor: '#e5efff',
   },
   groupCompositeCountBadge: {
     position: 'absolute',
