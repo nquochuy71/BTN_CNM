@@ -1,17 +1,17 @@
 import { io, Socket } from "socket.io-client";
 import { API_CONFIG } from "../config/api.config";
 import {
-    CHAT_SOCKET_EVENTS,
-    type NormalizedSocketAck,
-    normalizeSocketAck,
-    type SocketAckRaw,
+  CHAT_SOCKET_EVENTS,
+  type NormalizedSocketAck,
+  normalizeSocketAck,
+  type SocketAckRaw,
 } from "../contracts/chat.contract";
 import {
-    emitConversationCreated,
-    emitConversationDeleted,
-    emitConversationNicknameUpdated,
-    emitNewMessage,
-    emitUnreadReset,
+  emitConversationCreated,
+  emitConversationDeleted,
+  emitConversationNicknameUpdated,
+  emitNewMessage,
+  emitUnreadReset,
 } from "./message-emitter";
 
 const CHAT_SOCKET_URL = API_CONFIG.SOCKET_URLs.CHAT;
@@ -189,7 +189,9 @@ class ChatSocket {
     this.socket.on(
       CHAT_SOCKET_EVENTS.listen.conversationNicknameUpdated,
       (data: any) => {
-        console.log("[ChatSocket] Received conversation:nicknameUpdated from server");
+        console.log(
+          "[ChatSocket] Received conversation:nicknameUpdated from server",
+        );
         emitConversationNicknameUpdated(data);
       },
     );
@@ -251,8 +253,16 @@ class ChatSocket {
     this.socket?.on(CHAT_SOCKET_EVENTS.listen.userOnline, callback);
   }
 
+  offUserOnline(callback: (data: any) => void) {
+    this.socket?.off(CHAT_SOCKET_EVENTS.listen.userOnline, callback);
+  }
+
   onUserOffline(callback: (data: any) => void) {
     this.socket?.on(CHAT_SOCKET_EVENTS.listen.userOffline, callback);
+  }
+
+  offUserOffline(callback: (data: any) => void) {
+    this.socket?.off(CHAT_SOCKET_EVENTS.listen.userOffline, callback);
   }
 
   onConversationRead(

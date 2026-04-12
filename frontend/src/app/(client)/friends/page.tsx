@@ -333,21 +333,28 @@ export default function FriendsPage() {
                                 }}
                             />
 
-                            {!isSuggestionLoading && suggestionDisplayData.length > 0 ? (
-                                <Box sx={{
-                                    display: 'grid',
-                                    gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))',
-                                    gap: 2
-                                }}>
-                                    {suggestionDisplayData.slice(0, 10).map((account) => (
-                                        <CardFriendShowAllComponent
-                                            key={account.id}
-                                            friend={account}
-                                            isPending={pendingRequestIdSet.has(account.id)}
-                                            isFriend={friendIdSet.has(account.id)}
-                                        />
-                                    ))}
-                                </Box>
+                            {!isLoadingFriendSuggestions && friendSuggestions?.data && friendSuggestions.data.length > 0 ? (
+                                (() => {
+                                    // Only show suggestions with mutual friends when no search query
+                                    const displaySuggestions = searchQuery
+                                        ? friendSuggestions.data.slice(0, 10)
+                                        : friendSuggestions.data.filter(s => s.mutualFriends > 0).slice(0, 10);
+                                    return displaySuggestions.length > 0 ? (
+                                        <Box sx={{
+                                            display: 'grid',
+                                            gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))',
+                                            gap: 2
+                                        }}>
+                                            {displaySuggestions.map((account, index) => (
+                                                <CardFriendShowAllComponent key={index} friend={account} />
+                                            ))}
+                                        </Box>
+                                    ) : (
+                                        <Typography variant="body2" color="text.secondary" sx={{ py: 4, textAlign: 'center' }}>
+                                            Tìm kiếm theo số điện thoại, tên hoặc username để tìm bạn bè
+                                        </Typography>
+                                    );
+                                })()
                             ) : (
                                 <Typography variant="body2" color="text.secondary" sx={{ py: 4, textAlign: 'center' }}>
                                     {suggestionEmptyText}
@@ -409,21 +416,27 @@ export default function FriendsPage() {
                                 }}
                             />
 
-                            {!isSuggestionLoading && suggestionDisplayData.length > 0 ? (
-                                <Box sx={{
-                                    display: 'grid',
-                                    gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))',
-                                    gap: 2
-                                }}>
-                                    {suggestionDisplayData.slice(0, 10).map((account) => (
-                                        <CardFriendShowAllComponent
-                                            key={account.id}
-                                            friend={account}
-                                            isPending={pendingRequestIdSet.has(account.id)}
-                                            isFriend={friendIdSet.has(account.id)}
-                                        />
-                                    ))}
-                                </Box>
+                            {!isLoadingFriendSuggestions && friendSuggestions?.data && friendSuggestions.data.length > 0 ? (
+                                (() => {
+                                    const displaySuggestions = searchQuery
+                                        ? friendSuggestions.data.slice(0, 10)
+                                        : friendSuggestions.data.filter(s => s.mutualFriends > 0).slice(0, 10);
+                                    return displaySuggestions.length > 0 ? (
+                                        <Box sx={{
+                                            display: 'grid',
+                                            gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))',
+                                            gap: 2
+                                        }}>
+                                            {displaySuggestions.map((account, index) => (
+                                                <CardFriendShowAllComponent key={index} friend={account} />
+                                            ))}
+                                        </Box>
+                                    ) : (
+                                        <Typography variant="body2" color="text.secondary" sx={{ py: 4, textAlign: 'center' }}>
+                                            Tìm kiếm theo số điện thoại, tên hoặc username để tìm bạn bè
+                                        </Typography>
+                                    );
+                                })()
                             ) : (
                                 <Typography variant="body2" color="text.secondary" sx={{ py: 4, textAlign: 'center' }}>
                                     {suggestionEmptyText}
