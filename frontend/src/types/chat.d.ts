@@ -54,7 +54,7 @@ export interface MessageResponse {
 
     conversationId: Types.ObjectId;
 
-    senderId: Types.ObjectId;
+    senderId: any; // ID người gửi (có thể được populate thông tin chi tiết)
 
     type: MessageType;
 

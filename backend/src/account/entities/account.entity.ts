@@ -77,8 +77,9 @@ export class Account {
   @Prop()
   password: string;
 
-  @Prop({ enum: ['USER', 'ADMIN'], default: 'USER' })
-  role: string; //USER, ADMIN
+  @Prop({ enum: ['USER', 'ADMIN', 'BOT'], default: 'USER' })
+  role: string; //USER, ADMIN, BOT
+
 
   @Prop()
   accessToken: string;

@@ -11,8 +11,8 @@
     "outDir": "./dist",
     "incremental": true,
     "skipLibCheck": true,
-    "strict": true, // Bật cái này là bao gồm cả strictNullChecks và strictPropertyInitialization
-    "strictPropertyInitialization": false, // Sau đó tắt riêng cái này nếu bạn lười thêm dấu !
+    "strict": true,
+    "strictPropertyInitialization": false,
     "forceConsistentCasingInFileNames": true,
     "noImplicitAny": false,
     "strictBindCallApply": false,

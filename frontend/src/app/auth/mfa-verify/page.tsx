@@ -12,6 +12,10 @@ import {
 import {
     LockOutlined as LockIcon,
     ArrowBack as BackIcon,
+    EmailOutlined as EmailIcon,
+    VpnKeyOutlined as TotpIcon,
+    SecurityOutlined as RsaIcon,
+    ChevronRight as ChevronIcon,
 } from "@mui/icons-material";
 import { authService } from "@/services/auth.service";
 import { useAuthStore } from "@/stores/useAuthStore";
@@ -73,7 +77,17 @@ function MfaVerifyContent() {
         }
         setTempToken(token);
         setMethods(m);
-        setActiveMethod(m[0]);
+
+        // Tự động gợi ý phương thức cũ nếu có
+        const lastMethod = localStorage.getItem("lastMfaMethod") as MfaMethod;
+        if (lastMethod && m.includes(lastMethod)) {
+            setActiveMethod(lastMethod);
+        } else if (m.length === 1) {
+            setActiveMethod(m[0]);
+        } else {
+            setActiveMethod(null);
+        }
+        
         setReady(true);
     }, [searchParams, router]);
 
@@ -95,6 +109,9 @@ function MfaVerifyContent() {
             email: data.payload?.email,
             avatar: data.payload?.avatar,
         });
+        if (activeMethod) {
+            localStorage.setItem("lastMfaMethod", activeMethod);
+        }
         toast.success("Xác thực thành công!");
         router.push(CLIENT_PATH.HOME);
     };
@@ -166,9 +183,21 @@ function MfaVerifyContent() {
     const otherMethods = methods.filter((m) => m !== activeMethod);
 
     const methodLabel: Record<MfaMethod, string> = {
-        email: "Email OTP",
+        email: "Xác thực qua Email",
         totp: "Authenticator (2FA)",
-        rsa: "Khoá RSA (.pem)",
+        rsa: "Khóa bảo mật RSA",
+    };
+
+    const methodDesc: Record<MfaMethod, string> = {
+        email: "Nhận mã OTP gửi qua email của bạn",
+        totp: "Dùng Microsoft/Google Authenticator",
+        rsa: "Sử dụng file .pem để xác nhận",
+    };
+
+    const methodIcon: Record<MfaMethod, React.ReactNode> = {
+        email: <EmailIcon sx={{ fontSize: 22, color: "#6b7280" }} />,
+        totp: <TotpIcon sx={{ fontSize: 22, color: "#6b7280" }} />,
+        rsa: <RsaIcon sx={{ fontSize: 22, color: "#6b7280" }} />,
     };
 
     const inputSx = {
@@ -187,7 +216,7 @@ function MfaVerifyContent() {
         "&:hover": { bgcolor: "#374151" },
     };
 
-    if (!ready || !activeMethod) return null;
+    if (!ready) return null;
 
     return (
         <Box sx={{ width: "100%", flex: 1, display: "flex", flexDirection: "column" }}>
@@ -219,7 +248,69 @@ function MfaVerifyContent() {
 
                 {/* Content */}
                 <Box sx={{ flex: 1, px: 4, py: 2 }}>
-                    {!showSupport ? (
+                    {showSupport ? (
+                        /* Support Form */
+                        <Stack spacing={2.5}>
+                            <Typography sx={{ fontSize: 18, fontWeight: 600, color: "#111827" }}>
+                                Yêu cầu hỗ trợ
+                            </Typography>
+                            <Typography sx={{ fontSize: 14, color: "#6b7280" }}>
+                                Mô tả vấn đề của bạn. Chúng tôi sẽ liên hệ trong 24h.
+                            </Typography>
+                            <TextField placeholder="Mô tả vấn đề (mất key, không truy cập được...)" value={supportReason}
+                                onChange={(e) => setSupportReason(e.target.value)} fullWidth multiline rows={3} size="small" sx={inputSx} />
+                            <TextField placeholder="Email liên hệ" value={supportEmail}
+                                onChange={(e) => setSupportEmail(e.target.value)} fullWidth size="small" sx={inputSx} />
+                            <Stack direction="row" spacing={1.5}>
+                                <Button onClick={() => setShowSupport(false)} variant="outlined" fullWidth
+                                    sx={{ textTransform: "none", borderRadius: "8px", py: 1.25, fontSize: 14, borderColor: "#d1d5db", color: "#374151" }}>
+                                    Quay lại
+                                </Button>
+                                <Button onClick={handleSupportSubmit} disabled={supportLoading} variant="contained" fullWidth sx={btnSx}>
+                                    {supportLoading ? <CircularProgress size={20} sx={{ color: "white" }} /> : "Gửi yêu cầu"}
+                                </Button>
+                            </Stack>
+                        </Stack>
+                    ) : !activeMethod ? (
+                        /* Method Selection View */
+                        <Stack spacing={2}>
+                            <Typography sx={{ fontSize: 15, color: "#6b7280", mb: 1, textAlign: "center" }}>
+                                Chọn một phương thức để xác nhận danh tính của bạn
+                            </Typography>
+                            {methods.map((m) => (
+                                <Box
+                                    key={m}
+                                    onClick={() => setActiveMethod(m)}
+                                    sx={{
+                                        display: "flex", alignItems: "center", px: 2.5, py: 2,
+                                        cursor: "pointer", borderRadius: "12px",
+                                        border: "1px solid #e5e7eb",
+                                        transition: "all 0.2s",
+                                        "&:hover": { bgcolor: "#f9fafb", borderColor: "#d1d5db", transform: "translateY(-1px)", boxShadow: "0 4px 12px rgba(0,0,0,0.05)" },
+                                    }}
+                                >
+                                    <Box sx={{
+                                        width: 40, height: 40, borderRadius: "50%", mr: 2,
+                                        bgcolor: "#f3f4f6", border: "1px solid #e5e7eb",
+                                        display: "flex", alignItems: "center", justifyContent: "center",
+                                        flexShrink: 0,
+                                    }}>
+                                        {methodIcon[m]}
+                                    </Box>
+                                    <Box sx={{ flex: 1 }}>
+                                        <Typography sx={{ fontSize: 15, fontWeight: 600, color: "#111827" }}>
+                                            {methodLabel[m]}
+                                        </Typography>
+                                        <Typography sx={{ fontSize: 12, color: "#6b7280" }}>
+                                            {methodDesc[m]}
+                                        </Typography>
+                                    </Box>
+                                    <ChevronIcon sx={{ fontSize: 20, color: "#9ca3af" }} />
+                                </Box>
+                            ))}
+                        </Stack>
+                    ) : (
+                        /* Verification Forms */
                         <Stack spacing={3}>
                             {/* Active method label */}
                             <Box sx={{ textAlign: "center" }}>
@@ -269,7 +360,7 @@ function MfaVerifyContent() {
                                 </Stack>
                             )}
 
-                            {/* === RSA === */}
+                             {/* === RSA === */}
                             {activeMethod === "rsa" && (
                                 <Stack spacing={2}>
                                     <Typography sx={{ fontSize: 15, color: "#374151", textAlign: "center" }}>
@@ -286,21 +377,18 @@ function MfaVerifyContent() {
                                 </Stack>
                             )}
 
-                            {/* Other methods */}
-                            {otherMethods.length > 0 && (
+                            {/* Back to selection if multiple methods exist */}
+                            {methods.length > 1 && (
                                 <Box sx={{ textAlign: "center", pt: 1 }}>
-                                    <Typography sx={{ fontSize: 13, color: "#9ca3af", mb: 1 }}>
+                                    <Button 
+                                        variant="text" 
+                                        size="small"
+                                        onClick={() => { setActiveMethod(null); setEmailSent(false); setEmailOtp(""); setTotpToken(""); setRsaFile(null); }}
+                                        sx={{ textTransform: "none", fontSize: 13, color: "#6b7280", fontWeight: 500, "&:hover": { color: "#111827", bgcolor: "#f3f4f6" } }}
+                                        startIcon={<BackIcon sx={{ fontSize: 16 }} />}
+                                    >
                                         Sử dụng phương thức khác
-                                    </Typography>
-                                    <Stack direction="row" spacing={1} justifyContent="center">
-                                        {otherMethods.map((m) => (
-                                            <Button key={m} variant="text" size="small"
-                                                onClick={() => { setActiveMethod(m); setEmailSent(false); setEmailOtp(""); setTotpToken(""); setRsaFile(null); }}
-                                                sx={{ textTransform: "none", fontSize: 13, color: "#6b7280", fontWeight: 500, "&:hover": { color: "#111827", bgcolor: "#f3f4f6" } }}>
-                                                {methodLabel[m]}
-                                            </Button>
-                                        ))}
-                                    </Stack>
+                                    </Button>
                                 </Box>
                             )}
 
@@ -311,29 +399,6 @@ function MfaVerifyContent() {
                                     Mất khóa hoặc không thể xác thực? Yêu cầu hỗ trợ
                                 </Button>
                             </Box>
-                        </Stack>
-                    ) : (
-                        /* Support Form */
-                        <Stack spacing={2.5}>
-                            <Typography sx={{ fontSize: 18, fontWeight: 600, color: "#111827" }}>
-                                Yêu cầu hỗ trợ
-                            </Typography>
-                            <Typography sx={{ fontSize: 14, color: "#6b7280" }}>
-                                Mô tả vấn đề của bạn. Chúng tôi sẽ liên hệ trong 24h.
-                            </Typography>
-                            <TextField placeholder="Mô tả vấn đề (mất key, không truy cập được...)" value={supportReason}
-                                onChange={(e) => setSupportReason(e.target.value)} fullWidth multiline rows={3} size="small" sx={inputSx} />
-                            <TextField placeholder="Email liên hệ" value={supportEmail}
-                                onChange={(e) => setSupportEmail(e.target.value)} fullWidth size="small" sx={inputSx} />
-                            <Stack direction="row" spacing={1.5}>
-                                <Button onClick={() => setShowSupport(false)} variant="outlined" fullWidth
-                                    sx={{ textTransform: "none", borderRadius: "8px", py: 1.25, fontSize: 14, borderColor: "#d1d5db", color: "#374151" }}>
-                                    Quay lại
-                                </Button>
-                                <Button onClick={handleSupportSubmit} disabled={supportLoading} variant="contained" fullWidth sx={btnSx}>
-                                    {supportLoading ? <CircularProgress size={20} sx={{ color: "white" }} /> : "Gửi yêu cầu"}
-                                </Button>
-                            </Stack>
                         </Stack>
                     )}
                 </Box>

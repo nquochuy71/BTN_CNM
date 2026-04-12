@@ -94,6 +94,7 @@ export class ChatService {
         .sort({ createdAt: sortDirection })
         .limit(limit)
         .populate('replyTo', 'content type senderId attachments createdAt')
+        .populate('senderId', 'firstName lastName username avatar role')
         .populate('pollData.options.voters', '_id firstName lastName avatar')
         .populate('originalSenderId', '_id firstName lastName avatar')
         .lean(),
@@ -135,6 +136,7 @@ export class ChatService {
       .sort({ createdAt: -1 })
       .limit(half)
       .populate('replyTo', 'content type senderId attachments createdAt')
+      .populate('senderId', 'firstName lastName username avatar role')
       .populate('pollData.options.voters', '_id firstName lastName avatar')
       .populate('originalSenderId', '_id firstName lastName avatar')
       .lean();
@@ -148,6 +150,7 @@ export class ChatService {
       .sort({ createdAt: 1 })
       .limit(half + 1) // +1 to include target
       .populate('replyTo', 'content type senderId attachments createdAt')
+      .populate('senderId', 'firstName lastName username avatar role')
       .populate('pollData.options.voters', '_id firstName lastName avatar')
       .populate('originalSenderId', '_id firstName lastName avatar')
       .lean();

@@ -10,9 +10,11 @@ import SearchIcon from '@mui/icons-material/Search';
 import ViewModuleIcon from '@mui/icons-material/ViewModule';
 import { ConversationResponseData } from '@/types/conversation';
 import { GroupAvatarComposite } from './GroupAvatarComposite';
+import { normalizeAvatarUrl, getAvatarFallback } from '@/utils/avatarFallback';
 
 export interface ChatHeaderProps {
     selectedConversation: ConversationResponseData;
+    userId: string;
     displayName: string;
     displayAvatar: string;
     otherUserStatus: { isOnline: boolean; lastActive?: string | Date };
@@ -31,6 +33,7 @@ export interface ChatHeaderProps {
 
 export function ChatHeader({
     selectedConversation,
+    userId,
     displayName,
     displayAvatar,
     otherUserStatus,
@@ -46,6 +49,16 @@ export function ChatHeader({
     setLightboxIndex,
     setLightboxOpen
 }: ChatHeaderProps) {
+    const otherParticipant = selectedConversation.participants?.find(
+        p => p.user._id !== userId
+    );
+    const directFallbackAvatar = getAvatarFallback({
+        firstName: otherParticipant?.user?.firstName,
+        lastName: otherParticipant?.user?.lastName,
+        username: otherParticipant?.user?.username,
+        seed: otherParticipant?.user?._id,
+    });
+    const groupHeaderAvatar = normalizeAvatarUrl(selectedConversation.avatar);
     return (
         <Box
             sx={{
@@ -104,13 +117,41 @@ export function ChatHeader({
                             },
                         }}
                     >
-                        <Avatar src={displayAvatar} sx={{ width: 44, height: 44 }} />
+                        <Avatar
+                            src={displayAvatar || undefined}
+                            sx={{
+                                width: 44,
+                                height: 44,
+                                bgcolor: displayAvatar ? 'transparent' : directFallbackAvatar.backgroundColor,
+                                color: '#ffffff',
+                                fontWeight: 700,
+                            }}
+                        >
+                            {!displayAvatar && directFallbackAvatar.initials}
+                        </Avatar>
                     </Badge>
                 )}
                 <Box>
-                    <Typography fontWeight={700} fontSize={16} color="#081c36">
-                        {displayName}
-                    </Typography>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                        <Typography fontWeight={700} fontSize={16} color="#081c36">
+                            {displayName}
+                        </Typography>
+                        {otherParticipant?.user?.username === 'ai_assistant' && (
+                            <Box sx={{
+                                bgcolor: '#0068ff',
+                                color: 'white',
+                                fontSize: '10px',
+                                fontWeight: 800,
+                                px: 1,
+                                py: 0.3,
+                                borderRadius: '4px',
+                                textTransform: 'uppercase',
+                                boxShadow: '0 2px 4px rgba(0, 104, 255, 0.2)'
+                            }}>
+                                AI Assistant
+                            </Box>
+                        )}
+                    </Box>
                     {selectedConversation.type === "GROUP" && selectedConversation.participants ? (
                         <Box
                             onClick={() => setSidebarOpen(true)}

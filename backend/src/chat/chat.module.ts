@@ -1,4 +1,7 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
+import { AiModule } from '../ai/ai.module';
+
+
 import { ChatService } from './chat.service';
 import { ChatController } from './chat.controller';
 import { MongooseModule } from '@nestjs/mongoose';
@@ -35,8 +38,12 @@ import { MediaUploadModule } from '../media-upload/media-upload.module';
     ReactionModule,
     HttpModule,
     MediaUploadModule,
+    forwardRef(() => AiModule),
   ],
+
   controllers: [ChatController],
   providers: [ChatGateway, ChatService],
+  exports: [ChatGateway, ChatService],
 })
+
 export class ChatModule {}
