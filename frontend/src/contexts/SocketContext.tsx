@@ -3,6 +3,7 @@
 
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useOnlineStatusStore } from '@/stores/useOnlineStatusStore';
+import { useAiStore } from '@/stores/useAiStore';
 import { createContext, useContext, useEffect, useState, ReactNode, useRef } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { toast } from 'sonner';
@@ -95,6 +96,15 @@ export const SocketProvider = ({ children }: { children: ReactNode }) => {
     socketIo.on("disconnect", () => {
       console.log("💬 Chat socket disconnected");
       setIsConnected(false);
+    });
+
+    // Global AI thinking state handlers
+    socketIo.on("ai_task:start", (data: { conversationId: string }) => {
+      useAiStore.getState().setThinking(data.conversationId, true);
+    });
+
+    socketIo.on("ai_task:end", (data: { conversationId: string }) => {
+      useAiStore.getState().setThinking(data.conversationId, false);
     });
 
     // Listen for force-logout from server (another device logged in)

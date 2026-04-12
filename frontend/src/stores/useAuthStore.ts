@@ -1,6 +1,7 @@
 import { UserLoginType } from "@/types/account";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { setCookie, deleteCookie } from "cookies-next";
 
 interface AuthState {
   user: UserLoginType | null;
@@ -28,7 +29,14 @@ export const useAuthStore = create<AuthState>()(
       sessionId: null,
       loginNonce: null,
 
-      setAccessToken: (token) => set({ accessToken: token }),
+      setAccessToken: (token) => {
+        set({ accessToken: token });
+        if (token) {
+          setCookie("access_token", token, { maxAge: 60 * 60 * 24 * 7 }); // 7 days
+        } else {
+          deleteCookie("access_token");
+        }
+      },
       setSessionId: (sessionId) => set({ sessionId }),
       setLoginNonce: (loginNonce) => set({ loginNonce }),
 
@@ -47,6 +55,7 @@ export const useAuthStore = create<AuthState>()(
       setLoading: (loading) => set({ isLoading: loading }),
 
       logout: () => {
+        deleteCookie("access_token");
         set({
           user: null,
           isAuthenticated: false,
@@ -69,3 +78,4 @@ export const useAuthStore = create<AuthState>()(
     },
   ),
 );
+

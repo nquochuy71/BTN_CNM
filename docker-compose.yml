@@ -1,16 +1,26 @@
 version: '3.8'
 
 services:
-  redis:
-    image: redis:7-alpine
-    container_name: zalo-redis
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: rabbitmq
     ports:
-      - "6379:6379"
-    command: redis-server --requirepass 123 --appendonly yes
+      - "5672:5672"   # RabbitMQ port
+      - "15672:15672" # Management UI
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
     volumes:
-      - redis_data:/data
-    restart: unless-stopped
+      - rabbitmq_data:/var/lib/rabbitmq
+
+  ollama:
+    image: ollama/ollama
+    container_name: ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
 
 volumes:
-  redis_data:
-    driver: local
+  rabbitmq_data:
+  ollama_data:

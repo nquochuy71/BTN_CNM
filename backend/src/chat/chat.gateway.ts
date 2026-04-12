@@ -27,6 +27,10 @@ import {
   MuteConversationDto,
   UpdateNicknameDto,
 } from '../conversation/dto/update-conversation.dto';
+import { ClientProxy } from '@nestjs/microservices';
+import { Inject, forwardRef } from '@nestjs/common';
+
+
 
 // Map để lưu userId -> Set<socketId> (support multiple connections per user)
 const userSockets = new Map<string, Set<string>>();
@@ -80,8 +84,10 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     private readonly conversationService: ConversationService,
     private readonly chatService: ChatService,
     @InjectModel(Account.name) private accountModel: Model<AccountDocument>,
-    @InjectModel(Message.name) private messageModel: Model<MessageDocument>
+    @InjectModel(Message.name) private messageModel: Model<MessageDocument>,
+    @Inject('AI_SERVICE') private readonly aiClient: ClientProxy,
   ) {}
+
 
   // Helper: Get user profile (name + avatar) for call notifications
   private async getSenderProfile(userId: string): Promise<{ name: string; avatar: string }> {
@@ -462,7 +468,24 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         savedMessage._id.toString()
       );
 
+      // AI Logic: Detect /ai command or check if recipient is AI Bot
+      const isAiCommand = data.content?.startsWith('/ai ');
+      const aiBotParticipant = conversation.participants.find((p: any) => p.user?.role === 'BOT' || p.user?.username === 'ai_assistant');
+      const isDirectChatWithAi = conversation.type === 'PRIVATE' && aiBotParticipant && (aiBotParticipant.user as any)._id?.toString() !== userId;
+
+      if (isAiCommand || isDirectChatWithAi) {
+
+        const prompt = isAiCommand ? data.content.replace('/ai ', '').trim() : data.content;
+        this.aiClient.emit('process_ai_chat', {
+          conversationId: data.conversationId,
+          prompt: prompt,
+          senderId: userId,
+        });
+      }
+
       return { success: true, message: savedMessage };
+
+
     } catch (err) {
       this.logger.error('Failed to save message', err);
       return { success: false, error: 'Failed to save message' };

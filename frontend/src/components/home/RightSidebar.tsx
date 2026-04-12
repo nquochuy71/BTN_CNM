@@ -5,8 +5,9 @@ import { Box, Typography, Avatar, Badge, useTheme } from '@mui/material';
 import { MoreHoriz as MoreIcon, VideoCall as VideoIcon, Search as SearchIcon } from '@mui/icons-material';
 import { useDisplayListFriends } from '@/queries/useRelationshipQueries';
 import { useAuthStore } from '@/stores/useAuthStore';
-import { useOnlineStatusStore, formatLastActive } from '@/stores/useOnlineStatusStore';
+import { useOnlineStatusStore, formatLastActive, formatLastActiveDetailed } from '@/stores/useOnlineStatusStore';
 import { useRouter } from 'next/navigation';
+import { useSocket } from '@/contexts/SocketContext';
 
 export default function RightSidebar() {
     const { user } = useAuthStore();
@@ -17,8 +18,7 @@ export default function RightSidebar() {
 
     // Online status store - just read, don't subscribe to socket here
     const onlineUsers = useOnlineStatusStore(state => state.onlineUsers);
-    const setUserOnline = useOnlineStatusStore(state => state.setUserOnline);
-    const setUserOffline = useOnlineStatusStore(state => state.setUserOffline);
+    const { isConnected } = useSocket();
 
     // Periodic tick to refresh relative times (every 60 seconds)
     const [, setTick] = useState(0);
@@ -29,26 +29,8 @@ export default function RightSidebar() {
 
     const hoverBg = isDark ? 'rgba(255,255,255,0.1)' : '#e4e6eb';
 
-    // Initialize status from friend data (only when friends load)
-    useEffect(() => {
-        if (friends?.data) {
-            friends.data.forEach(friend => {
-                // Only initialize if not already in store
-                const existing = useOnlineStatusStore.getState().onlineUsers[friend._id];
-                if (!existing) {
-                    if (friend.status === 'ACTIVE') {
-                        setUserOnline(friend._id);
-                    } else if (friend.status === 'HIDDEN') {
-                        // User has hidden activity status - show as offline without lastActive
-                        setUserOffline(friend._id, undefined);
-                    } else {
-                        // Offline user - set lastActive from API data
-                        setUserOffline(friend._id, friend.lastActive || undefined);
-                    }
-                }
-            });
-        }
-    }, [friends?.data, setUserOnline, setUserOffline]);
+    // We don't manually initialize from potentially stale DB status anymore.
+    // The SocketContext refreshOnlineUsers will populate the online list accurately.
 
     // Get status with real-time updates
     const getFriendStatus = (friendId: string, friendStatus: string, friendLastActive?: string) => {
@@ -59,15 +41,12 @@ export default function RightSidebar() {
                 lastActive: storeStatus.lastActive
             };
         }
-        // Handle HIDDEN status - show as offline without lastActive
-        if (friendStatus === 'HIDDEN') {
-            return {
-                isOnline: false,
-                lastActive: undefined
-            };
-        }
+        
+        // Chỉ tin DB status khi socket chưa kết nối xong
+        const isActuallyOnline = isConnected ? false : (friendStatus === 'ACTIVE');
+
         return {
-            isOnline: friendStatus === 'ACTIVE',
+            isOnline: isActuallyOnline,
             lastActive: friendLastActive
         };
     };
@@ -151,6 +130,7 @@ export default function RightSidebar() {
                 {!isLoadingFriends && friends?.data && friends.data.length > 0 &&
                     friends.data.map(friend => {
                         const status = getFriendStatus(friend._id, friend.status, friend.lastActive);
+                        // Dùng formatLastActive (ngắn gọn) thay vì Detailed cho sidebar
                         const lastActiveLabel = !status.isOnline ? formatLastActive(status.lastActive) : null;
 
                         return (
@@ -176,12 +156,10 @@ export default function RightSidebar() {
                                     variant="dot"
                                     sx={{
                                         '& .MuiBadge-badge': {
-                                            backgroundColor: status.isOnline ? '#31a24c' : (lastActiveLabel ? '#bdbdbd' : 'transparent'),
+                                            backgroundColor: status.isOnline ? '#31a24c' : 'transparent',
                                             border: status.isOnline
                                                 ? `2px solid ${theme.palette.background.paper}`
-                                                : lastActiveLabel
-                                                    ? `2px solid ${theme.palette.background.paper}`
-                                                    : 'none',
+                                                : 'none',
                                             width: 12,
                                             height: 12,
                                             borderRadius: '50%',

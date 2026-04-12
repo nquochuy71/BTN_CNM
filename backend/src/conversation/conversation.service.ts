@@ -238,7 +238,8 @@ export class ConversationService {
   async findById(id: string) {
     return await this.conversationModel
       .findById(id)
-      .populate('participants.user', 'firstName lastName username avatar status lastActive')
+      .populate('participants.user', 'firstName lastName username avatar status lastActive role')
+
       .populate('lastMessage', 'content type createdAt senderId attachments isForwarded')
       .populate('pinnedMessage')
       .exec();

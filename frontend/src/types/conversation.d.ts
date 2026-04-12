@@ -8,6 +8,7 @@ export interface ConversationParticipantUser {
     lastName?: string;
     username?: string;
     avatar?: string;
+    role?: string;
     status?: string;
     lastActive?: string;
 }
