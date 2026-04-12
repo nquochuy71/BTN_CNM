@@ -15,6 +15,7 @@ import * as FileSystemLegacy from 'expo-file-system/legacy';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Sharing from 'expo-sharing';
+import { useVideoPlayer, VideoView } from 'expo-video';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -133,6 +134,32 @@ const TypingIndicator = () => {
   );
 };
 
+function FullscreenVideoPlayer({ url, onClose }: { url: string; onClose: () => void }) {
+  const player = useVideoPlayer(url, (p) => {
+    p.play();
+  });
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+      <View style={{ flex: 1, backgroundColor: '#000' }}>
+        <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+          <TouchableOpacity
+            onPress={onClose}
+            style={{ position: 'absolute', top: 12, right: 16, zIndex: 10, backgroundColor: 'rgba(0,0,0,0.5)', borderRadius: 16, padding: 4 }}
+          >
+            <Ionicons name="close" size={26} color="#fff" />
+          </TouchableOpacity>
+          <VideoView
+            style={{ flex: 1 }}
+            player={player}
+            allowsFullscreen
+            allowsPictureInPicture
+          />
+        </SafeAreaView>
+      </View>
+    </Modal>
+  );
+}
+
 export default function ChatDetailScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<any>();
@@ -180,6 +207,7 @@ export default function ChatDetailScreen() {
   const [forwardConversations, setForwardConversations] = useState<any[]>([]);
   const [forwardSearch, setForwardSearch] = useState('');
   const [forwardLoading, setForwardLoading] = useState(false);
+  const [videoPlayerUrl, setVideoPlayerUrl] = useState<string | null>(null);
   const [forwardSentIds, setForwardSentIds] = useState<Set<string>>(new Set());
   const flatListRef = useRef<FlatList>(null);
   const pendingOutgoingRef = useRef<PendingOutgoingMessage[]>([]);
@@ -2536,6 +2564,8 @@ export default function ChatDetailScreen() {
                 <TouchableOpacity
                   activeOpacity={0.8}
                   onPress={() => { if (link) Linking.openURL(link).catch(() => { }); }}
+                  onLongPress={() => openMessageAction(item)}
+                  delayLongPress={260}
                   style={styles.shareGroupCard}
                 >
                   <View style={styles.shareGroupHeader}>
@@ -2640,7 +2670,7 @@ export default function ChatDetailScreen() {
                   style={styles.videoCard}
                   activeOpacity={0.85}
                   onPress={() => {
-                    void handleOpenMediaLink(attachment.url);
+                    if (attachment.url) setVideoPlayerUrl(attachment.url);
                   }}
                   onLongPress={() => openMessageAction(item)}
                   delayLongPress={260}
@@ -2714,6 +2744,8 @@ export default function ChatDetailScreen() {
                       },
                     ]}
                     onPress={() => { void handleOpenMediaLink(attachment.url); }}
+                    onLongPress={() => openMessageAction(item)}
+                    delayLongPress={260}
                     activeOpacity={0.7}
                   >
                     <View style={[
@@ -3338,10 +3370,10 @@ export default function ChatDetailScreen() {
       <Modal
         visible={reactionDetailVisible}
         transparent
-        animationType="slide"
+        animationType="fade"
         onRequestClose={() => setReactionDetailVisible(false)}
       >
-        <View style={styles.actionModalOverlay}>
+        <View style={styles.centeredModalOverlay}>
           <View style={[styles.reactionDetailModal, { backgroundColor: isDark ? '#1f1f1f' : '#fff' }]}>
             <View style={styles.reactionDetailHeader}>
               <Text style={[styles.reactionDetailTitle, { color: isDark ? '#fff' : '#000' }]}>Cảm xúc</Text>
@@ -3444,10 +3476,10 @@ export default function ChatDetailScreen() {
       <Modal
         visible={forwardModalVisible}
         transparent
-        animationType="slide"
+        animationType="fade"
         onRequestClose={() => setForwardModalVisible(false)}
       >
-        <View style={styles.actionModalOverlay}>
+        <View style={styles.centeredModalOverlay}>
           <View style={[styles.forwardModal, { backgroundColor: isDark ? '#1f1f1f' : '#fff' }]}>
             <View style={styles.forwardHeader}>
               <Text style={[styles.forwardTitle, { color: isDark ? '#fff' : '#000' }]}>Chuyển tiếp</Text>
@@ -3516,6 +3548,11 @@ export default function ChatDetailScreen() {
           </View>
         </View>
       </Modal>
+
+      {/* Fullscreen Video Player */}
+      {videoPlayerUrl ? (
+        <FullscreenVideoPlayer url={videoPlayerUrl} onClose={() => setVideoPlayerUrl(null)} />
+      ) : null}
 
     </SafeAreaView>
   );
@@ -3736,6 +3773,12 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.38)',
     justifyContent: 'flex-end',
+  },
+  centeredModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   actionModalCard: {
     borderTopLeftRadius: 16,
