@@ -13,27 +13,40 @@ import { useRouter } from 'next/navigation';
 
 
 
-export default function CardFriendShowAllComponent({ friend }: { friend: AccountCardFriendType }) {
+interface CardFriendShowAllProps {
+    friend: AccountCardFriendType;
+    isPending?: boolean;
+    isFriend?: boolean;
+}
+
+export default function CardFriendShowAllComponent({ friend, isPending = false, isFriend = false }: CardFriendShowAllProps) {
     const { user } = useAuthStore();
     const router = useRouter();
     const theme = useTheme();
     const isDark = theme.palette.mode === 'dark';
-    const [addFriend, setAddFriend] = useState<boolean>(false);
+    const [pendingOverride, setPendingOverride] = useState<boolean | null>(null);
     const [isLoading, setIsLoading] = useState<boolean>(false);
     const { socketRelationship } = useSocket();
+    const isPendingState = pendingOverride ?? isPending;
+    const isFriendState = isFriend;
 
     const handleAddFriend = (friendId: string) => {
-        if (isLoading || !socketRelationship) return;
+        if (isLoading || !socketRelationship || isFriendState) return;
 
         setIsLoading(true);
         // Optimistic update
-        setAddFriend(true);
+        setPendingOverride(true);
 
         socketRelationship.emit("friend:request", { userId: user?.id, friendId }, (response: { success: boolean; error?: string }) => {
             setIsLoading(false);
             if (!response?.success) {
+                const alreadySent = response?.error?.includes('Đã gửi lời mời kết bạn') || false;
+                if (alreadySent) {
+                    setPendingOverride(true);
+                    return;
+                }
                 // Revert on error
-                setAddFriend(false);
+                setPendingOverride(false);
                 toast.error(response?.error || 'Không thể gửi lời mời kết bạn');
             } else {
                 toast.success('Đã gửi lời mời kết bạn');
@@ -46,13 +59,13 @@ export default function CardFriendShowAllComponent({ friend }: { friend: Account
 
         setIsLoading(true);
         // Optimistic update
-        setAddFriend(false);
+        setPendingOverride(false);
 
         socketRelationship.emit("friend:cancel", { userId: user?.id, friendId, status: 'CANCELED' }, (response: { success: boolean; error?: string }) => {
             setIsLoading(false);
             if (!response?.success) {
                 // Revert on error
-                setAddFriend(true);
+                setPendingOverride(true);
                 toast.error(response?.error || 'Không thể hủy lời mời');
             } else {
                 toast.success('Đã hủy lời mời kết bạn');
@@ -115,7 +128,29 @@ export default function CardFriendShowAllComponent({ friend }: { friend: Account
                     </Typography>
 
 
-                    {!addFriend ?
+                    {isFriendState ? (
+                        <Button
+                            fullWidth
+                            disabled
+                            variant="contained"
+                            sx={{
+                                bgcolor: cancelBg,
+                                color: 'text.primary',
+                                textTransform: 'none',
+                                fontWeight: 600,
+                                fontSize: 14,
+                                py: 1,
+                                boxShadow: 'none',
+                                '&.Mui-disabled': {
+                                    bgcolor: cancelBg,
+                                    color: 'text.primary',
+                                    opacity: 1,
+                                },
+                            }}
+                        >
+                            Bạn bè
+                        </Button>
+                    ) : !isPendingState ?
                         // Chưa kết bạn
                         <Button
                             fullWidth

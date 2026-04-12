@@ -21,6 +21,7 @@ import {
     useReceivedRequestFriends,
     useSentRequestFriends,
 } from '@/queries/useRelationshipQueries';
+import { useSearchUsers } from '@/queries/useAccountQueries';
 import CardFriendSentRequestComponent from '@/components/friends/CardFriendSentRequest';
 import { QUERY_KEYS } from '@/constants/query-keys';
 import { useQueryClient } from '@tanstack/react-query';
@@ -59,15 +60,48 @@ export default function FriendsPage() {
             refreshKey: suggestionRefreshKey,
         }
     );
+    const isSearchingSuggestions = (tabValue === 0 || tabValue === 2) && searchQuery.trim().length > 0;
+    const { data: searchedUsers, isLoading: isLoadingSearchedUsers } = useSearchUsers(
+        isSearchingSuggestions ? searchQuery : '',
+        20,
+    );
     const { data: sentRequests, isLoading: isLoadingSentRequests } = useSentRequestFriends(user?.id || "");
     const { data: listFriends, isLoading: isLoadingListFriends } = useDisplayListFriends(user?.id || "");
     const { data: receivedRequests, isLoading: isLoadingReceivedRequests } = useReceivedRequestFriends(user?.id || "");
+    const normalizeId = (value: unknown): string => {
+        if (typeof value === 'string') return value;
+        if (value && typeof value === 'object' && 'toString' in value) {
+            return String((value as { toString: () => string }).toString());
+        }
+        return '';
+    };
 
-    // Reset search when switching tabs
-    useEffect(() => {
+    const sentRequestIdSet = new Set((sentRequests?.data || []).map((request) => normalizeId(request._id)).filter(Boolean));
+    const receivedRequestIdSet = new Set((receivedRequests?.data || []).map((request) => normalizeId(request._id)).filter(Boolean));
+    const pendingRequestIdSet = new Set([...sentRequestIdSet, ...receivedRequestIdSet]);
+    const friendIdSet = new Set((listFriends?.data || []).map((friend) => normalizeId(friend._id)).filter(Boolean));
+
+    const suggestionDisplayData = isSearchingSuggestions
+        ? (searchedUsers || [])
+            .filter((account) => normalizeId(account._id) !== normalizeId(user?.id))
+            .map((account) => ({
+                id: normalizeId(account._id),
+                name: `${account.firstName || ''} ${account.lastName || ''}`.trim() || account.username,
+                username: account.username,
+                mutualFriends: 0,
+                avatar: account.avatar,
+                time: '',
+            }))
+        : (friendSuggestions?.data || []);
+
+    const isSuggestionLoading = isSearchingSuggestions ? isLoadingSearchedUsers : isLoadingFriendSuggestions;
+    const suggestionEmptyText = isSearchingSuggestions ? 'Không tìm thấy người dùng nào' : 'Không có gợi ý nào';
+
+    const handleTabChange = (nextTab: number) => {
+        setTabValue(nextTab);
         setSearchInput('');
         setSearchQuery('');
-    }, [tabValue]);
+    };
 
     useEffect(() => {
         const timeoutId = setTimeout(() => {
@@ -155,7 +189,7 @@ export default function FriendsPage() {
                         {menuItems.map((item) => (
                             <ListItemButton
                                 key={item.id}
-                                onClick={() => setTabValue(item.id)}
+                                onClick={() => handleTabChange(item.id)}
                                 sx={{
                                     borderRadius: 2,
                                     mb: { xs: 0, md: 0.5 },
@@ -323,7 +357,7 @@ export default function FriendsPage() {
                                 })()
                             ) : (
                                 <Typography variant="body2" color="text.secondary" sx={{ py: 4, textAlign: 'center' }}>
-                                    {searchQuery ? 'Không tìm thấy kết quả phù hợp' : 'Tìm kiếm theo số điện thoại, tên hoặc username để tìm bạn bè'}
+                                    {suggestionEmptyText}
                                 </Typography>
                             )}
                         </Box>
@@ -405,7 +439,7 @@ export default function FriendsPage() {
                                 })()
                             ) : (
                                 <Typography variant="body2" color="text.secondary" sx={{ py: 4, textAlign: 'center' }}>
-                                    {searchQuery ? 'Không tìm thấy kết quả phù hợp' : 'Tìm kiếm theo số điện thoại, tên hoặc username để tìm bạn bè'}
+                                    {suggestionEmptyText}
                                 </Typography>
                             )}
                         </Box>
