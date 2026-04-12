@@ -1,9 +1,9 @@
+import { useI18n } from '@/src/i18n/useI18n';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { Tabs, usePathname, useRouter } from 'expo-router';
 import React, { useEffect, useRef } from 'react';
 import { Animated, StyleSheet, TouchableOpacity, useColorScheme, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useI18n } from '@/src/i18n/useI18n';
 
 interface TabButtonProps {
   tab: any;
@@ -181,6 +181,10 @@ export default function TabsLayout() {
   const colorScheme = useColorScheme();
   const router = useRouter();
   const pathname = usePathname();
+  const normalizedPathname = pathname || '';
+  const shouldHideTabBar =
+    /^\/messages\/.+/.test(normalizedPathname) ||
+    /^\/\(tabs\)\/messages\/.+/.test(normalizedPathname);
   const lastIncomingCallKeyRef = useRef<string | null>(null);
   const { user, isAuthenticated } = useAuthStore();
   const addReactionNotification = useNotificationStore((state) => state.addReactionNotification);
@@ -341,7 +345,7 @@ export default function TabsLayout() {
 
   return (
     <Tabs
-      tabBar={(props) => <CustomTabBar {...props} colorScheme={colorScheme} />}
+      tabBar={(props) => (shouldHideTabBar ? null : <CustomTabBar {...props} colorScheme={colorScheme} />)}
       screenOptions={{
         headerShown: false,
       }}

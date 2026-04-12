@@ -39,6 +39,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 const CHAT_MAX_UPLOAD_FILES = 10;
 const CHAT_IMAGE_SIZE = Math.min(260, Math.round(Dimensions.get('window').width * 0.65));
 const MESSAGE_EDIT_WINDOW_MS = 15 * 60 * 1000;
+const RECALLED_MESSAGE_CONTENT = 'Tin nhắn đã được thu hồi';
+const DELETED_MESSAGE_CONTENT = 'Tin nhắn đã bị xóa';
 
 interface MessageAttachment {
   url: string;
@@ -57,8 +59,15 @@ interface ReplyToInfo {
   content: string;
   type: string;
   senderId: string | { _id: string };
+  isRecalled?: boolean;
+  isDeleted?: boolean;
   attachments?: MessageAttachment[];
   createdAt: string;
+  sender?: {
+    firstName?: string;
+    lastName?: string;
+    avatar?: string;
+  };
 }
 
 interface Message {
@@ -81,6 +90,13 @@ interface Message {
     avatar: string;
   };
 }
+
+type PendingOutgoingMessage = {
+  tempId: string;
+  type: string;
+  content: string;
+  replyTo?: ReplyToInfo;
+};
 
 
 const EMOJI_CATEGORIES = [
@@ -153,13 +169,162 @@ export default function ChatDetailScreen() {
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [emojiCategoryIndex, setEmojiCategoryIndex] = useState(0);
   const flatListRef = useRef<FlatList>(null);
+  const pendingOutgoingRef = useRef<PendingOutgoingMessage[]>([]);
   const handledBlockedAccessRef = useRef(false);
   const hasInitialAutoScrolledRef = useRef(false);
+  const isNearBottomRef = useRef(true);
+  const isKeyboardVisibleRef = useRef(false);
+
+  const KeyboardContainer = KeyboardAvoidingView;
+
+  const scrollToLatest = useCallback((animated = false, withRetry = false) => {
+    requestAnimationFrame(() => {
+      flatListRef.current?.scrollToEnd({ animated });
+    });
+
+    if (withRetry) {
+      setTimeout(() => {
+        flatListRef.current?.scrollToEnd({ animated: false });
+      }, 90);
+
+      setTimeout(() => {
+        flatListRef.current?.scrollToEnd({ animated: false });
+      }, 180);
+    }
+  }, []);
 
   const resolveSenderId = (sender: Message['senderId']) => {
     if (!sender) return '';
     if (typeof sender === 'string') return sender;
     return sender._id || '';
+  };
+
+  const toReplyToInfo = (rawReply: any, fallbackMessages: Message[] = []): ReplyToInfo | undefined => {
+    if (!rawReply) return undefined;
+
+    const asStringId = typeof rawReply === 'string' ? rawReply : '';
+    const source =
+      (rawReply && typeof rawReply === 'object' ? rawReply : null) ||
+      (asStringId
+        ? fallbackMessages.find((message) => String(message?._id || '') === asStringId)
+        : null);
+
+    if (!source) {
+      if (asStringId) {
+        return {
+          _id: asStringId,
+          content: '...',
+          type: 'TEXT',
+          senderId: '',
+          createdAt: '',
+        };
+      }
+
+      return undefined;
+    }
+
+    const senderCandidate = source?.senderId ?? source?.sender;
+    const senderId =
+      typeof senderCandidate === 'string'
+        ? senderCandidate
+        : String(senderCandidate?._id || '');
+
+    return {
+      _id: String(source?._id || asStringId || ''),
+      content: String(source?.content || ''),
+      type: String(source?.type || 'TEXT'),
+      senderId: senderId,
+      isRecalled: Boolean(source?.isRecalled),
+      isDeleted: Boolean(source?.isDeleted),
+      attachments: Array.isArray(source?.attachments) ? source.attachments : undefined,
+      createdAt: String(source?.createdAt || ''),
+      sender: source?.sender,
+    };
+  };
+
+  const maskReplyReferenceState = (
+    replyInfo: ReplyToInfo | undefined,
+    fallbackMessages: Message[] = [],
+  ): ReplyToInfo | undefined => {
+    if (!replyInfo) return undefined;
+
+    const replyId = String(replyInfo._id || '');
+    const referencedMessage = replyId
+      ? fallbackMessages.find((message) => String(message._id || '') === replyId)
+      : null;
+
+    const isRecalled = Boolean(replyInfo.isRecalled || referencedMessage?.isRecalled);
+    const isDeleted = Boolean(replyInfo.isDeleted || referencedMessage?.isDeleted);
+
+    if (!isRecalled && !isDeleted) {
+      return replyInfo;
+    }
+
+    return {
+      ...replyInfo,
+      content: isRecalled ? RECALLED_MESSAGE_CONTENT : DELETED_MESSAGE_CONTENT,
+      type: 'TEXT',
+      attachments: [],
+      isRecalled,
+      isDeleted,
+    };
+  };
+
+  const patchReplyReferences = (
+    messageList: Message[],
+    targetMessageId: string,
+    replyPatch: Partial<ReplyToInfo>,
+  ): Message[] => {
+    if (!targetMessageId) return messageList;
+
+    let hasChanged = false;
+    const next = messageList.map((message) => {
+      const currentReply = message.replyTo;
+      if (!currentReply || String(currentReply._id || '') !== targetMessageId) {
+        return message;
+      }
+
+      hasChanged = true;
+      return {
+        ...message,
+        replyTo: {
+          ...currentReply,
+          ...replyPatch,
+        },
+      };
+    });
+
+    return hasChanged ? next : messageList;
+  };
+
+  const normalizeIncomingMessage = (rawMessage: any, fallbackMessages: Message[] = []): Message => {
+    const message = rawMessage && typeof rawMessage === 'object' ? rawMessage : {};
+
+    const normalizedSenderIdCandidate =
+      message?.senderId ??
+      message?.sender?._id ??
+      '';
+
+    const normalizedSenderId =
+      typeof normalizedSenderIdCandidate === 'string'
+        ? normalizedSenderIdCandidate
+        : { _id: String(normalizedSenderIdCandidate?._id || '') };
+
+    const replyCandidate =
+      message?.replyToMessage ??
+      message?.replyMessage ??
+      message?.quotedMessage ??
+      message?.replyTo;
+
+    const normalizedReply = toReplyToInfo(replyCandidate, fallbackMessages);
+
+    return {
+      ...message,
+      _id: String(message?._id || message?.id || `msg-${Date.now()}`),
+      senderId: normalizedSenderId,
+      attachments: Array.isArray(message?.attachments) ? message.attachments : [],
+      replyTo: maskReplyReferenceState(normalizedReply, fallbackMessages),
+    } as Message;
   };
 
   const getMessageCreatedAt = (message: Message) => {
@@ -181,6 +346,62 @@ export default function ChatDetailScreen() {
     const mimeType = normalizeUploadMimeType(asset);
     const extFromMime = mimeType.split('/')[1] || (asset?.type === 'video' ? 'mp4' : 'jpg');
     return `chat-media-${Date.now()}-${index}.${extFromMime}`;
+  };
+
+  const resolveReplyTargetForSend = (candidate: Message | null) => {
+    if (!candidate) return null;
+
+    const candidateSenderId = resolveSenderId(candidate.senderId);
+    const candidateContent = String(candidate.content || '').trim();
+    const candidateCreatedAt = getMessageCreatedAt(candidate);
+    const candidateType = String(candidate.type || 'TEXT').toUpperCase();
+    const candidateId = String(candidate._id || '').trim();
+
+    const findPersistedMatch = () => {
+      const persistedMatch = [...messages]
+        .reverse()
+        .find((message) => {
+          const messageId = String(message._id || '');
+          if (!messageId || messageId.startsWith('temp-')) return false;
+
+          const sameSender = resolveSenderId(message.senderId) === candidateSenderId;
+          const sameType = String(message.type || 'TEXT').toUpperCase() === candidateType;
+          const sameContent = String(message.content || '').trim() === candidateContent;
+
+          if (!(sameSender && sameType && sameContent)) {
+            return false;
+          }
+
+          const messageCreatedAt = getMessageCreatedAt(message);
+          if (!candidateCreatedAt || !messageCreatedAt) {
+            return true;
+          }
+
+          return Math.abs(messageCreatedAt - candidateCreatedAt) <= 2 * 60 * 1000;
+        });
+
+      return persistedMatch || null;
+    };
+
+    if (!candidateId || candidateId.startsWith('temp-')) {
+      const persisted = findPersistedMatch();
+      if (persisted) {
+        return {
+          id: String(persisted._id || ''),
+          message: normalizeIncomingMessage(persisted, messages),
+        };
+      }
+
+      return {
+        id: '',
+        message: normalizeIncomingMessage(candidate, messages),
+      };
+    }
+
+    return {
+      id: candidateId,
+      message: normalizeIncomingMessage(candidate, messages),
+    };
   };
 
   const openImageViewer = (imageUrls: string[], startIndex: number) => {
@@ -398,7 +619,11 @@ export default function ChatDetailScreen() {
         (a: any, b: any) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
       );
 
-      setMessages(sortedMessages);
+      const normalizedMessages = sortedMessages.map((message: any) =>
+        normalizeIncomingMessage(message, sortedMessages as Message[])
+      );
+
+      setMessages(normalizedMessages);
 
       if (typeof res?.pagination?.hasMore === 'boolean') {
         setHasMoreOlderMessages(res.pagination.hasMore);
@@ -434,10 +659,14 @@ export default function ChatDetailScreen() {
         (a: any, b: any) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
       );
 
-      if (sortedIncoming.length > 0) {
+      const normalizedOlderMessages = sortedIncoming.map((message: any) =>
+        normalizeIncomingMessage(message, [...messages, ...(sortedIncoming as Message[])])
+      );
+
+      if (normalizedOlderMessages.length > 0) {
         setMessages((prev) => {
           const existingIds = new Set(prev.map((message) => String(message._id || '')));
-          const olderUnique = sortedIncoming.filter(
+          const olderUnique = normalizedOlderMessages.filter(
             (message: any) => !existingIds.has(String(message?._id || ''))
           );
 
@@ -452,7 +681,7 @@ export default function ChatDetailScreen() {
       if (typeof res?.pagination?.hasMore === 'boolean') {
         setHasMoreOlderMessages(res.pagination.hasMore);
       } else {
-        setHasMoreOlderMessages(sortedIncoming.length >= 20);
+        setHasMoreOlderMessages(normalizedOlderMessages.length >= 20);
       }
     } catch (error) {
       console.error('Failed to load older messages:', error);
@@ -530,28 +759,109 @@ export default function ChatDetailScreen() {
   useEffect(() => {
     const handleNewMessage = (msg: any) => {
       // Kiểm tra nếu tin nhắn là cho cuộc trò chuyện này
-      if (msg.conversationId === conversationId) {
+      const incomingConversationId = String(msg?.conversationId || msg?.conversation?._id || '');
+
+      if (incomingConversationId === String(conversationId || '')) {
         console.log('[ChatDetail] New message received:', msg);
         setMessages(prev => {
-          // Skip if message already exists (from optimistic send or duplicate)
-          if (prev.some(m => m._id === msg._id)) return prev;
+          let normalizedIncoming = normalizeIncomingMessage(msg, prev);
+          const incomingType = String(normalizedIncoming.type || 'TEXT').toUpperCase();
+          const incomingContent = String(normalizedIncoming.content || '').trim();
+
+          let pendingMatchIndex = -1;
+          for (let i = pendingOutgoingRef.current.length - 1; i >= 0; i--) {
+            const pending = pendingOutgoingRef.current[i];
+            const sameType = String(pending.type || 'TEXT').toUpperCase() === incomingType;
+            const sameContent = String(pending.content || '').trim() === incomingContent;
+            if (sameType && sameContent) {
+              pendingMatchIndex = i;
+              break;
+            }
+          }
+
+          const pendingMatch =
+            pendingMatchIndex >= 0
+              ? pendingOutgoingRef.current.splice(pendingMatchIndex, 1)[0]
+              : undefined;
+
+          if (!normalizedIncoming.replyTo && pendingMatch?.replyTo) {
+            normalizedIncoming = {
+              ...normalizedIncoming,
+              replyTo: pendingMatch.replyTo,
+            };
+          }
+
+          // If message already exists, hydrate missing fields instead of dropping the update.
+          const existingIndex = prev.findIndex(
+            (message) => String(message._id || '') === String(normalizedIncoming._id || ''),
+          );
+
+          if (existingIndex >= 0) {
+            const existingMessage = prev[existingIndex];
+            const shouldHydrateReply = !existingMessage.replyTo && Boolean(normalizedIncoming.replyTo);
+            const shouldHydrateSender = !existingMessage.sender && Boolean(normalizedIncoming.sender);
+            const shouldHydrateAttachments =
+              (!existingMessage.attachments || existingMessage.attachments.length === 0) &&
+              Boolean(normalizedIncoming.attachments?.length);
+
+            if (!shouldHydrateReply && !shouldHydrateSender && !shouldHydrateAttachments) {
+              return prev;
+            }
+
+            const updated = [...prev];
+            updated[existingIndex] = {
+              ...existingMessage,
+              ...normalizedIncoming,
+              replyTo: normalizedIncoming.replyTo || existingMessage.replyTo,
+              sender: normalizedIncoming.sender || existingMessage.sender,
+              attachments:
+                (normalizedIncoming.attachments && normalizedIncoming.attachments.length > 0)
+                  ? normalizedIncoming.attachments
+                  : existingMessage.attachments,
+            };
+
+            return updated;
+          }
 
           // If this is our own message, replace the oldest temp message
-          const isMyMessage = resolveSenderId(msg.senderId) === String(user?._id || '');
+          const isMyMessage = resolveSenderId(normalizedIncoming.senderId) === String(user?._id || '');
           if (isMyMessage) {
-            const tempIndex = prev.findIndex(m => String(m._id).startsWith('temp-'));
+            let tempIndex = pendingMatch?.tempId
+              ? prev.findIndex((message) => String(message._id || '') === String(pendingMatch.tempId || ''))
+              : -1;
+
+            const tempCandidates = prev
+              .map((message, index) => ({ message, index }))
+              .filter(({ message }) => String(message._id || '').startsWith('temp-'))
+              .filter(({ message }) => {
+                const sameType = String(message.type || 'TEXT').toUpperCase() === incomingType;
+                const sameContent = String(message.content || '').trim() === incomingContent;
+                return sameType && sameContent;
+              });
+
+            if (tempIndex < 0) {
+              tempIndex = tempCandidates.length > 0
+                ? tempCandidates[tempCandidates.length - 1].index
+                : prev.findIndex(m => String(m._id).startsWith('temp-'));
+            }
+
             if (tempIndex >= 0) {
               const updated = [...prev];
-              updated[tempIndex] = msg;
+              const tempMessage = updated[tempIndex];
+              updated[tempIndex] = {
+                ...tempMessage,
+                ...normalizedIncoming,
+                replyTo: normalizedIncoming.replyTo || tempMessage.replyTo,
+              };
               // No scroll needed — handleSendMessage already scrolled to bottom
               return updated;
             }
           }
 
-          const updated = [...prev, msg];
-          setTimeout(() => {
-            flatListRef.current?.scrollToEnd({ animated: false });
-          }, 50);
+          const updated = [...prev, normalizedIncoming];
+          if (isNearBottomRef.current || isKeyboardVisibleRef.current) {
+            scrollToLatest(false, true);
+          }
           return updated;
         });
       }
@@ -584,7 +894,7 @@ export default function ChatDetailScreen() {
         chatSocket.emitTypingStop(conversationId);
       }
     };
-  }, [conversationId, user?._id]);
+  }, [conversationId, user?._id, scrollToLatest]);
 
   useEffect(() => {
     const handleSettingsUpdated = (data: any) => {
@@ -616,6 +926,33 @@ export default function ChatDetailScreen() {
       chatSocket.offConversationSettingsUpdated(handleSettingsUpdated);
     };
   }, [conversationId]);
+
+  useEffect(() => {
+    const handleKeyboardDidShow = () => {
+      isKeyboardVisibleRef.current = true;
+      isNearBottomRef.current = true;
+      scrollToLatest(false, true);
+    };
+
+    const handleKeyboardDidHide = () => {
+      isKeyboardVisibleRef.current = false;
+    };
+
+    const keyboardShowSub = Keyboard.addListener('keyboardDidShow', handleKeyboardDidShow);
+    const keyboardHideSub = Keyboard.addListener('keyboardDidHide', handleKeyboardDidHide);
+
+    return () => {
+      keyboardShowSub.remove();
+      keyboardHideSub.remove();
+    };
+  }, [scrollToLatest]);
+
+  useEffect(() => {
+    if (!messages.length) return;
+    if (isNearBottomRef.current || isKeyboardVisibleRef.current) {
+      scrollToLatest(false);
+    }
+  }, [messages.length, scrollToLatest]);
 
   useEffect(() => {
     const sameConversation = (id: any) => String(id || '') === String(conversationId || '');
@@ -734,17 +1071,40 @@ export default function ChatDetailScreen() {
       const recalledMessageId = String(data?.messageId || '');
       if (!recalledMessageId) return;
 
-      setMessages((prev) =>
-        prev.map((message) => {
+      const recalledContent = String(data?.content || RECALLED_MESSAGE_CONTENT);
+
+      setMessages((prev) => {
+        const updatedMessages = prev.map((message) => {
           if (String(message._id || '') !== recalledMessageId) return message;
           return {
             ...message,
-            content: data?.content || 'Tin nhắn đã được thu hồi',
+            content: recalledContent,
+            attachments: [],
             isRecalled: true,
+            isDeleted: false,
             recalledAt: data?.recalledAt || message.recalledAt,
           };
-        })
-      );
+        });
+
+        return patchReplyReferences(updatedMessages, recalledMessageId, {
+          content: recalledContent,
+          type: 'TEXT',
+          attachments: [],
+          isRecalled: true,
+          isDeleted: false,
+        });
+      });
+
+      setReplyToMessage((prev) => {
+        if (!prev || String(prev._id || '') !== recalledMessageId) return prev;
+        return {
+          ...prev,
+          content: recalledContent,
+          attachments: [],
+          isRecalled: true,
+          isDeleted: false,
+        };
+      });
 
       setPinnedMessage((prev) =>
         String(prev?._id || '') === recalledMessageId ? null : prev
@@ -758,17 +1118,39 @@ export default function ChatDetailScreen() {
       const deletedMessageId = String(data?._id || data?.message?._id || data?.messageId || '');
       if (!deletedMessageId) return;
 
-      setMessages((prev) =>
-        prev.map((message) => {
+      const deletedContent = String(data?.content || DELETED_MESSAGE_CONTENT);
+
+      setMessages((prev) => {
+        const updatedMessages = prev.map((message) => {
           if (String(message._id || '') !== deletedMessageId) return message;
           return {
             ...message,
-            content: data?.content || 'Tin nhắn đã bị xóa',
+            content: deletedContent,
             attachments: [],
             isDeleted: true,
+            isRecalled: false,
           };
-        })
-      );
+        });
+
+        return patchReplyReferences(updatedMessages, deletedMessageId, {
+          content: deletedContent,
+          type: 'TEXT',
+          attachments: [],
+          isDeleted: true,
+          isRecalled: false,
+        });
+      });
+
+      setReplyToMessage((prev) => {
+        if (!prev || String(prev._id || '') !== deletedMessageId) return prev;
+        return {
+          ...prev,
+          content: deletedContent,
+          attachments: [],
+          isDeleted: true,
+          isRecalled: false,
+        };
+      });
 
       setPinnedMessage((prev) =>
         String(prev?._id || '') === deletedMessageId ? null : prev
@@ -887,7 +1269,7 @@ export default function ChatDetailScreen() {
   };
 
   const startReplyToMessage = (message: Message) => {
-    setReplyToMessage(message);
+    setReplyToMessage(normalizeIncomingMessage(message, messages));
     setMessageActionVisible(false);
     setSelectedMessage(null);
   };
@@ -977,16 +1359,39 @@ export default function ChatDetailScreen() {
             if (!res?.success) {
               const errorMessage = String(res?.error || '');
               if (errorMessage.toLowerCase().includes('đã được thu hồi')) {
-                setMessages((prev) =>
-                  prev.map((message) => {
-                    if (String(message._id || '') !== String(selectedMessage._id || '')) return message;
+                const recalledMessageId = String(selectedMessage._id || '');
+                setMessages((prev) => {
+                  const updatedMessages = prev.map((message) => {
+                    if (String(message._id || '') !== recalledMessageId) return message;
                     return {
                       ...message,
-                      content: 'Tin nhắn đã được thu hồi',
+                      content: RECALLED_MESSAGE_CONTENT,
+                      attachments: [],
                       isRecalled: true,
+                      isDeleted: false,
                     };
-                  })
-                );
+                  });
+
+                  return patchReplyReferences(updatedMessages, recalledMessageId, {
+                    content: RECALLED_MESSAGE_CONTENT,
+                    type: 'TEXT',
+                    attachments: [],
+                    isRecalled: true,
+                    isDeleted: false,
+                  });
+                });
+
+                setReplyToMessage((prev) => {
+                  if (!prev || String(prev._id || '') !== recalledMessageId) return prev;
+                  return {
+                    ...prev,
+                    content: RECALLED_MESSAGE_CONTENT,
+                    attachments: [],
+                    isRecalled: true,
+                    isDeleted: false,
+                  };
+                });
+
                 closeMessageAction();
                 return;
               }
@@ -995,16 +1400,38 @@ export default function ChatDetailScreen() {
               return;
             }
 
-            setMessages((prev) =>
-              prev.map((message) => {
-                if (String(message._id || '') !== String(selectedMessage._id || '')) return message;
+            const recalledMessageId = String(selectedMessage._id || '');
+            setMessages((prev) => {
+              const updatedMessages = prev.map((message) => {
+                if (String(message._id || '') !== recalledMessageId) return message;
                 return {
                   ...message,
-                  content: 'Tin nhắn đã được thu hồi',
+                  content: RECALLED_MESSAGE_CONTENT,
+                  attachments: [],
                   isRecalled: true,
+                  isDeleted: false,
                 };
-              })
-            );
+              });
+
+              return patchReplyReferences(updatedMessages, recalledMessageId, {
+                content: RECALLED_MESSAGE_CONTENT,
+                type: 'TEXT',
+                attachments: [],
+                isRecalled: true,
+                isDeleted: false,
+              });
+            });
+
+            setReplyToMessage((prev) => {
+              if (!prev || String(prev._id || '') !== recalledMessageId) return prev;
+              return {
+                ...prev,
+                content: RECALLED_MESSAGE_CONTENT,
+                attachments: [],
+                isRecalled: true,
+                isDeleted: false,
+              };
+            });
 
             if (String(pinnedMessage?._id || '') === String(selectedMessage._id || '')) {
               setPinnedMessage(null);
@@ -1101,6 +1528,90 @@ export default function ChatDetailScreen() {
     flatListRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0.5 });
   };
 
+  const jumpToReplyMessage = async (replyTo?: ReplyToInfo) => {
+    const replyMessageId = String(replyTo?._id || '').trim();
+    if (!replyMessageId) {
+      return;
+    }
+
+    const localIndex = messages.findIndex(
+      (message) => String(message._id || '') === replyMessageId,
+    );
+
+    if (localIndex >= 0) {
+      flatListRef.current?.scrollToIndex({
+        index: localIndex,
+        animated: true,
+        viewPosition: 0.45,
+      });
+      return;
+    }
+
+    if (!conversationId) {
+      return;
+    }
+
+    try {
+      const aroundRes = await messageService.getMessagesAround(
+        String(conversationId),
+        replyMessageId,
+        40,
+      );
+
+      const aroundRaw = Array.isArray(aroundRes?.data)
+        ? aroundRes.data
+        : Array.isArray(aroundRes)
+          ? aroundRes
+          : [];
+
+      if (aroundRaw.length === 0) {
+        appAlert('Không tìm thấy', 'Không thể tải tin nhắn được trả lời.');
+        return;
+      }
+
+      const sortedAround = aroundRaw.sort(
+        (a: any, b: any) =>
+          new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
+      );
+
+      setMessages((prev) => {
+        const normalizedAround = sortedAround.map((message: any) =>
+          normalizeIncomingMessage(message, [...prev, ...(sortedAround as Message[])]),
+        );
+
+        const mergedById = new Map<string, Message>();
+        [...prev, ...normalizedAround].forEach((message) => {
+          const key = String(message._id || '');
+          if (!key) return;
+          mergedById.set(key, message);
+        });
+
+        const merged = Array.from(mergedById.values()).sort(
+          (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
+        );
+
+        const targetIndex = merged.findIndex(
+          (message) => String(message._id || '') === replyMessageId,
+        );
+
+        if (targetIndex >= 0) {
+          setTimeout(() => {
+            flatListRef.current?.scrollToIndex({
+              index: targetIndex,
+              animated: true,
+              viewPosition: 0.45,
+            });
+          }, 80);
+        }
+
+        return merged;
+      });
+    } catch (error) {
+      console.error('Failed to jump to replied message:', error);
+      appAlert('Không tìm thấy', 'Không thể tải tin nhắn được trả lời.');
+    }
+  };
+
   const handleSendMessage = () => {
     if (!canCurrentUserCompose) {
       return;
@@ -1109,6 +1620,8 @@ export default function ChatDetailScreen() {
     if (messageText.trim() && conversationId) {
       const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       const content = messageText.trim();
+      const replyTarget = resolveReplyTargetForSend(replyToMessage);
+      const replyPreview = replyTarget?.message;
 
       // Optimistic: add message to UI immediately
       const optimisticMsg: Message = {
@@ -1123,21 +1636,31 @@ export default function ChatDetailScreen() {
           lastName: user?.lastName || '',
           avatar: user?.avatar || '',
         },
-        ...(replyToMessage ? {
+        ...(replyPreview ? {
           replyTo: {
-            _id: replyToMessage._id,
-            content: replyToMessage.content,
-            type: replyToMessage.type,
-            senderId: replyToMessage.senderId,
-            createdAt: replyToMessage.createdAt,
+            _id: replyPreview._id,
+            content: replyPreview.content,
+            type: replyPreview.type,
+            senderId: replyPreview.senderId,
+            createdAt: replyPreview.createdAt,
+            attachments: replyPreview.attachments,
+            sender: replyPreview.sender,
           },
         } : {}),
       };
 
+      pendingOutgoingRef.current.push({
+        tempId,
+        type: 'TEXT',
+        content,
+        replyTo: optimisticMsg.replyTo,
+      });
+
+      isNearBottomRef.current = true;
       setMessages(prev => [...prev, optimisticMsg]);
       setMessageText('');
       setReplyToMessage(null);
-      setTimeout(() => flatListRef.current?.scrollToEnd({ animated: false }), 50);
+      scrollToLatest(false, true);
       chatSocket.emitTypingStop(conversationId);
 
       const payload: any = {
@@ -1146,15 +1669,45 @@ export default function ChatDetailScreen() {
         type: 'TEXT',
         senderId: user?._id,
       };
-      if (replyToMessage) {
-        payload.replyTo = replyToMessage._id;
+      if (replyTarget?.id) {
+        payload.replyTo = replyTarget.id;
       }
 
       chatSocket.sendMessage(payload, (res: any) => {
         if (!res.success) {
+          pendingOutgoingRef.current = pendingOutgoingRef.current.filter(
+            (pending) => pending.tempId !== tempId,
+          );
           setMessages(prev => prev.filter(m => m._id !== tempId));
           appAlert('Gửi thất bại', 'Không thể gửi tin nhắn.');
+          return;
         }
+
+        const ackMessage = res?.message;
+        if (ackMessage?._id) {
+          setMessages((prev) => {
+            const tempIndex = prev.findIndex((message) => String(message._id || '') === tempId);
+            if (tempIndex < 0) {
+              return prev;
+            }
+
+            const normalizedAck = normalizeIncomingMessage(ackMessage, prev);
+            const tempMessage = prev[tempIndex];
+            const updated = [...prev];
+            updated[tempIndex] = {
+              ...tempMessage,
+              ...normalizedAck,
+              replyTo: normalizedAck.replyTo || tempMessage.replyTo,
+            };
+
+            return updated;
+          });
+
+          pendingOutgoingRef.current = pendingOutgoingRef.current.filter(
+            (pending) => pending.tempId !== tempId,
+          );
+        }
+
         // Real message arrives via message:new socket event which replaces the temp message
       });
     }
@@ -1266,8 +1819,9 @@ export default function ChatDetailScreen() {
           avatar: user?.avatar || '',
         },
       };
+      isNearBottomRef.current = true;
       setMessages(prev => [...prev, optimisticMsg]);
-      setTimeout(() => flatListRef.current?.scrollToEnd({ animated: false }), 50);
+      scrollToLatest(false, true);
 
       const payload = {
         conversationId,
@@ -1363,8 +1917,9 @@ export default function ChatDetailScreen() {
           avatar: user?.avatar || '',
         },
       };
+      isNearBottomRef.current = true;
       setMessages(prev => [...prev, optimisticMsg]);
-      setTimeout(() => flatListRef.current?.scrollToEnd({ animated: false }), 50);
+      scrollToLatest(false, true);
 
       const payload = {
         conversationId,
@@ -1425,6 +1980,62 @@ export default function ChatDetailScreen() {
     ).trim();
 
     return explicitName || inferFileNameFromUrl(attachment?.url) || 'File đính kèm';
+  };
+
+  const resolveDisplayNameBySender = (
+    senderLike: any,
+    fallbackSender?: { firstName?: string; lastName?: string }
+  ) => {
+    const senderId =
+      typeof senderLike === 'string'
+        ? senderLike
+        : String(senderLike?._id || '');
+
+    if (senderId && senderId === String(user?._id || '')) {
+      const meName = `${user?.firstName || ''} ${user?.lastName || ''}`.trim();
+      return meName || 'Bạn';
+    }
+
+    const participant = conversation?.participants?.find(
+      (p: any) => String(p?.user?._id || '') === senderId
+    );
+
+    if (participant?.user) {
+      return `${participant.user.firstName || ''} ${participant.user.lastName || ''}`.trim();
+    }
+
+    if (fallbackSender) {
+      const fallbackName = `${fallbackSender.firstName || ''} ${fallbackSender.lastName || ''}`.trim();
+      if (fallbackName) return fallbackName;
+    }
+
+    return '';
+  };
+
+  const getReplyPreviewText = (replyLike: any) => {
+    if (replyLike?.isRecalled) return RECALLED_MESSAGE_CONTENT;
+    if (replyLike?.isDeleted) return DELETED_MESSAGE_CONTENT;
+
+    const replyType = String(replyLike?.type || '').toUpperCase();
+    const replyContent = String(replyLike?.content || '').trim();
+
+    if (replyType === 'IMAGE') return '📷 Hình ảnh';
+    if (replyType === 'VIDEO') return '🎬 Video';
+    if (replyType === 'FILE' || replyType === 'RAW') {
+      const firstAttachment = Array.isArray(replyLike?.attachments) ? replyLike.attachments[0] : null;
+      const fileName = firstAttachment ? resolveAttachmentFileName(firstAttachment) : '';
+      return fileName ? `📎 ${fileName}` : '📎 File đính kèm';
+    }
+
+    if (replyContent) return replyContent;
+
+    const firstAttachment = Array.isArray(replyLike?.attachments) ? replyLike.attachments[0] : null;
+    if (firstAttachment) {
+      const fileName = resolveAttachmentFileName(firstAttachment);
+      return fileName ? `📎 ${fileName}` : 'Tin nhắn đính kèm';
+    }
+
+    return 'Tin nhắn đính kèm';
   };
 
   const inferMimeTypeFromFileName = (fileName: string) => {
@@ -1633,12 +2244,7 @@ export default function ChatDetailScreen() {
     // Resolve replyTo sender name
     const getReplyToSenderName = () => {
       if (!item.replyTo) return '';
-      const replySenderId = typeof item.replyTo.senderId === 'string' ? item.replyTo.senderId : item.replyTo.senderId?._id;
-      if (replySenderId === user?._id) return 'chính mình';
-      // Try to find from participants
-      const participant = conversation?.participants?.find((p: any) => p.user?._id === replySenderId);
-      if (participant) return `${participant.user.firstName} ${participant.user.lastName}`;
-      return '';
+      return resolveDisplayNameBySender(item.replyTo.senderId, item.replyTo.sender);
     };
 
     // Resolve sender avatar for received messages
@@ -1672,6 +2278,33 @@ export default function ChatDetailScreen() {
 
     const senderAvatar = getSenderAvatar();
     const senderName = getSenderName();
+    const hasReplyPreview = Boolean(item.replyTo);
+    const bubblePalette = hasReplyPreview
+      ? (isMe
+        ? {
+            backgroundColor: '#dbeafe',
+            borderColor: '#bfdbfe',
+            textColor: '#0f172a',
+            replyLabelColor: '#0369a1',
+            replyTextColor: '#475569',
+            dividerColor: '#bfdbfe',
+          }
+        : {
+            backgroundColor: isDark ? '#2f2f2f' : '#ffffff',
+            borderColor: isDark ? '#3f3f46' : '#e5e7eb',
+            textColor: isDark ? '#f3f4f6' : '#111827',
+            replyLabelColor: '#0284c7',
+            replyTextColor: isDark ? '#cbd5e1' : '#6b7280',
+            dividerColor: isDark ? '#52525b' : '#e2e8f0',
+          })
+      : {
+          backgroundColor: isMe ? '#0084ff' : isDark ? '#333' : '#f0f0f0',
+          borderColor: 'transparent',
+          textColor: isMe ? '#fff' : isDark ? '#fff' : '#000',
+          replyLabelColor: isMe ? 'rgba(255,255,255,0.8)' : '#0084ff',
+          replyTextColor: isMe ? 'rgba(255,255,255,0.7)' : isDark ? '#aaa' : '#666',
+          dividerColor: 'transparent',
+        };
 
     return (
       <View style={[
@@ -1704,50 +2337,60 @@ export default function ChatDetailScreen() {
           {!isMe && isGroupConversation && senderName ? (
             <Text style={[styles.senderNameText, { color: isDark ? '#aaa' : '#666' }]}>{senderName}</Text>
           ) : null}
-          {/* Reply-to preview */}
-          {item.replyTo && (
-            <View
-              style={[
-                styles.replyPreview,
-                {
-                  backgroundColor: isMe ? 'rgba(255,255,255,0.15)' : isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)',
-                  alignSelf: isMe ? 'flex-end' : 'flex-start',
-                },
-              ]}
-            >
-              <View style={[styles.replyPreviewAccent, { backgroundColor: isMe ? 'rgba(255,255,255,0.5)' : '#0084ff' }]} />
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.replyPreviewLabel, { color: isMe ? 'rgba(255,255,255,0.8)' : '#0084ff' }]} numberOfLines={1}>
-                  Trả lời {getReplyToSenderName()}
-                </Text>
-                <Text
-                  style={[styles.replyPreviewText, { color: isMe ? 'rgba(255,255,255,0.7)' : isDark ? '#aaa' : '#666' }]}
-                  numberOfLines={1}
-                >
-                  {item.replyTo.type === 'IMAGE' ? '📷 Hình ảnh' : item.replyTo.type === 'VIDEO' ? '🎬 Video' : item.replyTo.type === 'FILE' ? '📎 File đính kèm' : item.replyTo.content || 'Tin nhắn đính kèm'}
-                </Text>
-              </View>
-            </View>
-          )}
-
-          {!!textContent && (
+          {(item.replyTo || !!textContent) && (
             <View
               style={[
                 styles.messageBubble,
+                hasReplyPreview && styles.messageBubbleWithReply,
                 {
-                  backgroundColor: isMe ? '#0084ff' : isDark ? '#333' : '#f0f0f0',
+                  backgroundColor: bubblePalette.backgroundColor,
+                  borderColor: bubblePalette.borderColor,
                 },
               ]}
             >
-              <Text
-                style={[
-                  styles.messageText,
-                  item.isRecalled && styles.recalledMessageText,
-                  { color: isMe ? '#fff' : isDark ? '#fff' : '#000' },
-                ]}
-              >
-                {textContent}
-              </Text>
+              {item.replyTo && (
+                <TouchableOpacity
+                  accessible
+                  accessibilityRole="button"
+                  accessibilityLabel="Nhảy tới tin nhắn được trả lời"
+                  style={[
+                    styles.replyPreview,
+                    styles.replyPreviewEmbedded,
+                    { borderBottomColor: bubblePalette.dividerColor },
+                  ]}
+                  onPress={() => { void jumpToReplyMessage(item.replyTo); }}
+                  activeOpacity={0.75}
+                >
+                  <View style={styles.replyPreviewAccent} />
+                  <View style={{ flex: 1 }}>
+                    <Text
+                      style={[styles.replyPreviewLabel, { color: bubblePalette.replyLabelColor }]}
+                      numberOfLines={1}
+                    >
+                      {getReplyToSenderName() || 'Tin nhắn đã trả lời'}
+                    </Text>
+                    <Text
+                      style={[styles.replyPreviewText, { color: bubblePalette.replyTextColor }]}
+                      numberOfLines={2}
+                      ellipsizeMode="tail"
+                    >
+                      {getReplyPreviewText(item.replyTo)}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              )}
+
+              {!!textContent && (
+                <Text
+                  style={[
+                    styles.messageText,
+                    item.isRecalled && styles.recalledMessageText,
+                    { color: bubblePalette.textColor },
+                  ]}
+                >
+                  {textContent}
+                </Text>
+              )}
             </View>
           )}
 
@@ -2003,7 +2646,7 @@ export default function ChatDetailScreen() {
       ) : null}
 
       {/* Messages List */}
-      <KeyboardAvoidingView
+      <KeyboardContainer
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
@@ -2015,11 +2658,12 @@ export default function ChatDetailScreen() {
         ) : (
           <FlatList
             ref={flatListRef}
+            style={styles.messagesListView}
             data={messages}
             renderItem={renderMessageItem}
             keyExtractor={(item) => item._id}
             contentContainerStyle={styles.messagesList}
-            maintainVisibleContentPosition={{ minIndexForVisible: 1 }}
+            maintainVisibleContentPosition={Platform.OS === 'ios' ? { minIndexForVisible: 1 } : undefined}
             windowSize={11}
             maxToRenderPerBatch={10}
             initialNumToRender={20}
@@ -2039,12 +2683,20 @@ export default function ChatDetailScreen() {
             onContentSizeChange={() => {
               if (!hasInitialAutoScrolledRef.current && messages.length > 0) {
                 hasInitialAutoScrolledRef.current = true;
-                requestAnimationFrame(() => {
-                  flatListRef.current?.scrollToEnd({ animated: false });
-                });
+                scrollToLatest(false, true);
+                return;
+              }
+
+              if (isNearBottomRef.current || isKeyboardVisibleRef.current) {
+                scrollToLatest(false);
               }
             }}
             onScroll={({ nativeEvent }) => {
+              const distanceToBottom =
+                nativeEvent.contentSize.height -
+                (nativeEvent.contentOffset.y + nativeEvent.layoutMeasurement.height);
+              isNearBottomRef.current = distanceToBottom <= 110;
+
               if (nativeEvent.contentOffset.y <= 24) {
                 void loadOlderMessages();
               }
@@ -2085,14 +2737,10 @@ export default function ChatDetailScreen() {
                 <View style={styles.replyBarContent}>
                   <Text style={[styles.replyBarLabel, { color: '#0084ff' }]} numberOfLines={1}>
                     Trả lời{' '}
-                    {isCurrentUserMessage(replyToMessage)
-                      ? 'chính mình'
-                      : replyToMessage.sender
-                        ? `${replyToMessage.sender.firstName} ${replyToMessage.sender.lastName}`
-                        : ''}
+                    {resolveDisplayNameBySender(replyToMessage.senderId, replyToMessage.sender) || 'tin nhắn'}
                   </Text>
                   <Text style={[styles.replyBarText, { color: isDark ? '#ccc' : '#666' }]} numberOfLines={1}>
-                    {replyToMessage.content || 'Tin nhắn đính kèm'}
+                    {getReplyPreviewText(replyToMessage)}
                   </Text>
                 </View>
                 <TouchableOpacity onPress={() => setReplyToMessage(null)} style={styles.replyBarClose}>
@@ -2155,6 +2803,8 @@ export default function ChatDetailScreen() {
                 onFocus={() => {
                   setShowEmojiPicker(false);
                   handleInputFocus();
+                  isNearBottomRef.current = true;
+                  scrollToLatest(true, true);
                 }}
                 onBlur={handleInputBlur}
                 multiline
@@ -2230,7 +2880,7 @@ export default function ChatDetailScreen() {
             </Text>
           </View>
         )}
-      </KeyboardAvoidingView>
+      </KeyboardContainer>
 
       <Modal
         visible={isMessageActionVisible}
@@ -2451,7 +3101,8 @@ const styles = StyleSheet.create({
     marginLeft: 8,
     padding: 4,
   },
-  messagesList: { paddingHorizontal: 4, paddingVertical: 12 },
+  messagesList: { paddingHorizontal: 4, paddingTop: 12, paddingBottom: 22 },
+  messagesListView: { flex: 1 },
   loadOlderWrap: {
     paddingVertical: 10,
     alignItems: 'center',
@@ -2486,6 +3137,13 @@ const styles = StyleSheet.create({
   messageAvatarInitialsText: { fontSize: 13, fontWeight: '700', color: '#1d4ed8' },
   senderNameText: { fontSize: 11, marginBottom: 2, marginLeft: 4 },
   messageBubble: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20 },
+  messageBubbleWithReply: {
+    borderWidth: 1,
+    borderRadius: 16,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    minWidth: 180,
+  },
   messageText: { fontSize: 15, lineHeight: 20 },
   recalledMessageText: {
     fontStyle: 'italic',
@@ -2521,7 +3179,7 @@ const styles = StyleSheet.create({
     maxWidth: 220,
   },
   videoAttachmentText: { fontSize: 13, flexShrink: 1 },
-  inputContainer: { flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: 8, paddingTop: 6, paddingBottom: 14, borderTopWidth: 1 },
+  inputContainer: { flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: 8, paddingTop: 6, paddingBottom: 8, borderTopWidth: 1 },
   lockedInputContainer: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2706,27 +3364,31 @@ const styles = StyleSheet.create({
   },
   // Reply preview in message bubble
   replyPreview: {
-    maxWidth: '80%',
     flexDirection: 'row',
     alignItems: 'stretch',
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    marginBottom: 4,
+  },
+  replyPreviewEmbedded: {
+    alignSelf: 'stretch',
+    marginBottom: 8,
+    paddingBottom: 7,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   replyPreviewAccent: {
     width: 3,
     borderRadius: 2,
     marginRight: 8,
+    backgroundColor: '#0ea5e9',
   },
   replyPreviewLabel: {
     fontSize: 12,
     fontWeight: '700',
     marginBottom: 2,
+    color: '#0369a1',
   },
   replyPreviewText: {
     fontSize: 12,
-    lineHeight: 16,
+    lineHeight: 17,
+    color: '#475569',
   },
   // File attachment card
   fileAttachmentCard: {
