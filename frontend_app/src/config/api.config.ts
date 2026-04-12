@@ -8,7 +8,7 @@ import { Platform } from "react-native";
 // ============ CONFIGURATION ============
 // Đọc IP và Port từ biến môi trường (.env), mặc định fallback
 
-const DEVICE_IP = process.env.EXPO_PUBLIC_DEVICE_IP || '192.168.1.179';
+const DEVICE_IP = process.env.EXPO_PUBLIC_DEVICE_IP || "192.168.1.179";
 
 const API_PORT = process.env.EXPO_PUBLIC_API_PORT || 8080;
 const DEV_SERVER =
@@ -94,6 +94,9 @@ export const getSocketUrl = (
 export const API_CONFIG = {
   // HTTP API
   API_BASE_URL: getApiBaseUrl(),
+
+  // Web frontend URL (for group invite links, etc.)
+  WEB_APP_URL: process.env.EXPO_PUBLIC_WEB_URL || `http://${DEVICE_IP}:3000`,
 
   // WebSocket
   SOCKET_BASE_URL: getSocketBaseUrl(),

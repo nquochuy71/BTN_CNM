@@ -740,10 +740,20 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
     }, [resolveSenderId, userId, selectedConversation.participants, displayName]);
 
     const getForwardedLabel = useCallback((message: MessageResponse): string => {
+        const originalSenderId = (message as any).originalSenderId;
+        if (originalSenderId) {
+            const origId = typeof originalSenderId === 'object' ? originalSenderId._id : originalSenderId;
+            if (origId === userId) return 'Chuyển tiếp từ bạn';
+            if (typeof originalSenderId === 'object' && originalSenderId.firstName) {
+                return `Chuyển tiếp từ ${originalSenderId.firstName} ${originalSenderId.lastName || ''}`.trim();
+            }
+            const origName = getSenderDisplayName(origId);
+            if (origName && origName !== 'Bạn') return `Chuyển tiếp từ ${origName}`;
+        }
         const senderName = getSenderDisplayName(message.senderId);
         if (senderName === 'Bạn') return 'Bạn đã chuyển tiếp 1 tin nhắn';
         return `${senderName} đã chuyển tiếp 1 tin nhắn`;
-    }, [getSenderDisplayName]);
+    }, [getSenderDisplayName, userId]);
 
     const getMessageAvatarData = useCallback((senderId: string) => {
         if (selectedConversation.type !== 'GROUP') {

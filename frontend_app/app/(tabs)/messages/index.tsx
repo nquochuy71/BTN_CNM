@@ -43,6 +43,8 @@ interface Conversation {
     content: string;
     createdAt: string;
     senderId: string;
+    type?: string;
+    isForwarded?: boolean;
   };
   unreadCount: number | { [userId: string]: number }; // Can be object from backend or number from local state
   isGroup: boolean;
@@ -687,9 +689,45 @@ export default function MessagesScreen() {
       ? String((item.lastMessage.senderId as any)._id)
       : String(item.lastMessage?.senderId || '');
     const isMe = lastMsgSenderId === String(user?._id || '');
+    const lastMsgType = item.lastMessage?.type || 'TEXT';
+
+    // Format last message based on type
     let lastMessageContentRaw = item.lastMessage?.content || t('messages.defaultStartConversation');
-    let lastMessageContentDisplay = parseSystemMessage(lastMessageContentRaw, item.participants || [], user?._id);
-    let isSystemNicknameMsg = lastMessageContentRaw !== lastMessageContentDisplay;
+    let lastMessageContentDisplay: string;
+    let isSystemNicknameMsg = false;
+
+    if (item.lastMessage?.isForwarded) {
+      lastMessageContentDisplay = '[Tin nhắn chuyển tiếp]';
+    } else {
+      switch (lastMsgType) {
+        case 'IMAGE':
+          lastMessageContentDisplay = '📷 Hình ảnh';
+          break;
+        case 'VIDEO':
+          lastMessageContentDisplay = '🎬 Video';
+          break;
+        case 'FILE':
+          lastMessageContentDisplay = '📎 File';
+          break;
+        case 'SHARE_GROUP':
+          lastMessageContentDisplay = '🔗 Đã chia sẻ link nhóm';
+          break;
+        case 'EMOJI':
+          lastMessageContentDisplay = lastMessageContentRaw || '😀';
+          break;
+        case 'STICKER':
+          lastMessageContentDisplay = '🏷️ Sticker';
+          break;
+        case 'RECALL':
+          lastMessageContentDisplay = 'Tin nhắn đã được thu hồi';
+          break;
+        default: {
+          lastMessageContentDisplay = parseSystemMessage(lastMessageContentRaw, item.participants || [], user?._id);
+          isSystemNicknameMsg = lastMessageContentRaw !== lastMessageContentDisplay;
+          break;
+        }
+      }
+    }
 
     // Xử lý hiển thị tên người gửi trong Group
     let groupSenderPrefix = '';

@@ -365,11 +365,24 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         }
       }
 
+      // Populate originalSenderId for forwarded messages
+      let populatedOriginalSender: any = undefined;
+      if (savedMessage.isForwarded && savedMessage.originalSenderId) {
+        const origUser = await this.accountModel
+          .findById(savedMessage.originalSenderId)
+          .select('_id firstName lastName avatar')
+          .lean();
+        if (origUser) {
+          populatedOriginalSender = origUser;
+        }
+      }
+
       const messageToEmit = {
         ...savedMessage.toObject(),
         conversationId: data.conversationId.toString(),
         _unreadCount: updatedUnreadCount?.unreadCount,
         ...(populatedReplyTo ? { replyTo: populatedReplyTo } : {}),
+        ...(populatedOriginalSender ? { originalSenderId: populatedOriginalSender } : {}),
       };
 
       // Only emit to active participants
