@@ -1,5 +1,5 @@
 'use client';
-import { Box, Card, CardContent, Typography, Avatar, Button, CircularProgress, useTheme } from '@mui/material';
+import { Box, Card, CardContent, Typography, Avatar, Button, CircularProgress, useTheme, AvatarGroup, Tooltip } from '@mui/material';
 
 import {
     PersonAdd as PersonAddIcon,
@@ -107,7 +107,24 @@ export default function CardFriendShowAllComponent({ friend, isPending = false, 
                         {friend.name}
                     </Typography>
                     <Typography variant="body2" color="text.secondary" fontSize={13} sx={{ mb: 1.5 }}>
-                        {friend.mutualFriends} bạn chung
+                        {friend.mutualFriends > 0 && friend.mutualFriendsList && friend.mutualFriendsList.length > 0 ? (
+                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                                <AvatarGroup max={3} sx={{
+                                    '& .MuiAvatar-root': { width: 20, height: 20, fontSize: 10, border: '1px solid #fff' },
+                                }}>
+                                    {friend.mutualFriendsList.map((mf) => (
+                                        <Tooltip key={mf._id} title={`${mf.firstName} ${mf.lastName}`.trim()}>
+                                            <Avatar src={mf.avatar || undefined} sx={{ width: 20, height: 20 }}>
+                                                {!mf.avatar ? (mf.firstName || 'U').charAt(0) : null}
+                                            </Avatar>
+                                        </Tooltip>
+                                    ))}
+                                </AvatarGroup>
+                                <span>{friend.mutualFriends} bạn chung</span>
+                            </Box>
+                        ) : (
+                            `${friend.mutualFriends} bạn chung`
+                        )}
                     </Typography>
 
 

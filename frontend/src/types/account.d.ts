@@ -35,11 +35,19 @@ export interface SearchUserType {
   lastActive?: string;
 }
 
+export interface MutualFriendInfo {
+  _id: string;
+  firstName: string;
+  lastName: string;
+  avatar: string;
+}
+
 export interface AccountCardFriendType {
   id: string;
   name: string;
   username?: string;
   mutualFriends: number;
+  mutualFriendsList?: MutualFriendInfo[];
   avatar?: string;
   time: string;
 }

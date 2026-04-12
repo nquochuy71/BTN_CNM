@@ -96,6 +96,7 @@ export class ChatService {
         .populate('replyTo', 'content type senderId attachments createdAt')
         .populate('senderId', 'firstName lastName username avatar role')
         .populate('pollData.options.voters', '_id firstName lastName avatar')
+        .populate('originalSenderId', '_id firstName lastName avatar')
         .lean(),
       this.messageModel.countDocuments(query), // Also count with query filter
     ]);
@@ -130,26 +131,28 @@ export class ChatService {
     const beforeMessages = await this.messageModel
       .find({
         $or: [{ conversationId: convId }, { conversationId: conversationId }],
-        createdAt: { $lt: targetMessage.createdAt }
+        createdAt: { $lt: targetMessage.createdAt },
       })
       .sort({ createdAt: -1 })
       .limit(half)
       .populate('replyTo', 'content type senderId attachments createdAt')
       .populate('senderId', 'firstName lastName username avatar role')
       .populate('pollData.options.voters', '_id firstName lastName avatar')
+      .populate('originalSenderId', '_id firstName lastName avatar')
       .lean();
 
     // Get messages after target (including target itself)
     const afterMessages = await this.messageModel
       .find({
         $or: [{ conversationId: convId }, { conversationId: conversationId }],
-        createdAt: { $gte: targetMessage.createdAt }
+        createdAt: { $gte: targetMessage.createdAt },
       })
       .sort({ createdAt: 1 })
       .limit(half + 1) // +1 to include target
       .populate('replyTo', 'content type senderId attachments createdAt')
       .populate('senderId', 'firstName lastName username avatar role')
       .populate('pollData.options.voters', '_id firstName lastName avatar')
+      .populate('originalSenderId', '_id firstName lastName avatar')
       .lean();
 
     // Combine: before (reversed to chronological) + after
