@@ -15,8 +15,10 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { HorizontalReactionPicker, type ReactionType } from '../../../../src/components/common/HorizontalReactionPicker';
+import { conversationService } from '../../../../src/services/conversationService';
 import { friendSocket, reactionSocket, socketCore } from '../../../../src/socket';
 import { useAuthStore } from '../../../../src/store/useAuthStore';
+import { appAlert } from '../../../../src/utils/appAlertAdapter';
 
 const { width } = Dimensions.get('window');
 
@@ -96,6 +98,7 @@ export default function UserProfileScreen() {
   const reactionButtonLayout = useRef<any>({});
   const reactionButtonRef = useRef<TouchableOpacity>(null);
   const [actionLoading, setActionLoading] = useState(false);
+  const [startingChat, setStartingChat] = useState(false);
   const [isAvatarLoadFailed, setIsAvatarLoadFailed] = useState(false);
 
   const normalizedSource = Array.isArray(source) ? source[0] : source;
@@ -472,6 +475,38 @@ export default function UserProfileScreen() {
     setRelationStatus('NONE'); // Optimistic UI
     friendSocket.emitDeclineFriend(String(currentUser._id), String(profileUser._id));
   };
+
+  const handleStartDirectMessage = useCallback(async () => {
+    if (isSelf || startingChat) return;
+
+    const targetId = String(profileUser?._id || userId || '');
+    const myId = String(currentUser?._id || '');
+    if (!targetId || targetId === 'me' || (myId && targetId === myId)) {
+      return;
+    }
+
+    try {
+      setStartingChat(true);
+      const response = await conversationService.getOrCreateAloneConversation(targetId);
+      const conversationId = response?._id || response?.data?._id;
+
+      if (!conversationId) {
+        throw new Error('Không thể tạo cuộc trò chuyện mới.');
+      }
+
+      router.push({
+        pathname: '/(tabs)/messages/[conversationId]',
+        params: { conversationId: String(conversationId) },
+      } as any);
+    } catch (error: any) {
+      appAlert(
+        'Không thể nhắn tin',
+        error?.response?.data?.message || error?.message || 'Vui lòng thử lại sau.'
+      );
+    } finally {
+      setStartingChat(false);
+    }
+  }, [currentUser?._id, isSelf, profileUser?._id, router, startingChat, userId]);
 
   // Handle reaction toggle for posts (using Socket.io for real-time)
   const handleToggleReaction = (postId: string, reactionType: ReactionType) => {
@@ -851,10 +886,14 @@ export default function UserProfileScreen() {
       {(!isSelf && relationStatus === 'FRIEND') && (
         <TouchableOpacity 
           style={styles.floatingMessageBtn}
+          onPress={() => {
+            void handleStartDirectMessage();
+          }}
+          disabled={startingChat}
           activeOpacity={0.85}
         >
           <Ionicons name="chatbubble-ellipses-outline" size={20} color="#0084ff" />
-          <Text style={styles.floatingMessageText}>Nhắn tin</Text>
+          <Text style={styles.floatingMessageText}>{startingChat ? 'Đang mở chat...' : 'Nhắn tin'}</Text>
         </TouchableOpacity>
       )}
 

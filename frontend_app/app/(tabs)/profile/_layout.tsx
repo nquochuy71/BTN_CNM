@@ -14,6 +14,7 @@ export default function ProfileLayout() {
       <Stack.Screen name="settings" />
       <Stack.Screen name="settings/blocked" />
       <Stack.Screen name="blocked" />
+      <Stack.Screen name="friends" />
       <Stack.Screen name="change-password" />
       <Stack.Screen name="privacy" />
     </Stack>
