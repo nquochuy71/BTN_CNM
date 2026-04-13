@@ -74,6 +74,12 @@ class RelationshipService extends BaseService<any> {
         const response = await axiosClient.get(`${this.endpoint}/friends`);
         return response.data?.data || response.data;
     }
+
+    // Lấy danh sách bạn bè theo userId
+    async getFriendsByUserId(userId: string) {
+        const response = await axiosClient.get(`${this.endpoint}/friends/${userId}`);
+        return response.data?.data || response.data;
+    }
 }
 
 export const relationshipService = new RelationshipService();
