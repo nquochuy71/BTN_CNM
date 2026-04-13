@@ -683,9 +683,9 @@ export const ChatInputArea: React.FC<ChatInputAreaProps> = ({
                     </Typography>
                 </Box>
                 {[
-                    { mode: 'DEFAULT', prefix: '/ai ', label: 'Trợ lý đa năng', desc: 'Hỏi bất cứ điều gì', icon: <RiRobot2Fill size={18} color="#fff" />, color: '#0068ff' },
-                    { mode: 'SUMMARY', prefix: '/ai tóm tắt: ', label: 'Tóm tắt', desc: 'Tùy chọn khoảng thời gian để tóm tắt', icon: <RiFileList3Fill size={18} color="#fff" />, color: '#10b981' },
-                    { mode: 'TRANSLATE', prefix: '/ai dịch: ', label: 'Dịch thuật', desc: 'Dịch tin nhắn sang ngôn ngữ khác', icon: <RiTranslate size={18} color="#fff" />, color: '#8b5cf6' },
+                    { mode: 'DEFAULT', prefix: '/ai ', label: 'Trợ lý đa năng', desc: 'Hỏi bất cứ điều gì', icon: <RiRobot2Fill size={18} />, avatarIcon: <RiRobot2Fill size={18} color="#fff" />, color: '#0068ff' },
+                    { mode: 'SUMMARY', prefix: '/ai tóm tắt: ', label: 'Tóm tắt', desc: 'Tùy chọn khoảng thời gian để tóm tắt', icon: <RiFileList3Fill size={18} />, avatarIcon: <RiFileList3Fill size={18} color="#fff" />, color: '#10b981' },
+                    { mode: 'TRANSLATE', prefix: '/ai dịch: ', label: 'Dịch thuật', desc: 'Dịch tin nhắn sang ngôn ngữ khác', icon: <RiTranslate size={18} />, avatarIcon: <RiTranslate size={18} color="#fff" />, color: '#8b5cf6' },
                 ].map((item) => (
                     <Box
                         key={item.mode}
@@ -720,7 +720,7 @@ export const ChatInputArea: React.FC<ChatInputAreaProps> = ({
                                 fontSize: 18,
                             }}
                         >
-                            {item.icon}
+                            {item.avatarIcon}
                         </Avatar>
                         <Box>
                             <Typography fontSize={14} fontWeight={600} color="#050505">
