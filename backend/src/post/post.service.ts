@@ -35,6 +35,40 @@ export class PostService {
     private relationshipService: RelationshipService
   ) {}
 
+  private isAccountSelfBlocked(selfBlockedAt?: Date | null, selfBlockExpireAt?: Date | null): boolean {
+    return !!(selfBlockedAt && selfBlockExpireAt && new Date() < new Date(selfBlockExpireAt));
+  }
+
+  private async getLockedUserIdsForViewer(
+    candidateUserIds: string[],
+    viewerId: string
+  ): Promise<Set<string>> {
+    const uniqueIds = Array.from(
+      new Set(candidateUserIds.filter((id) => id && id !== viewerId && Types.ObjectId.isValid(id)))
+    );
+
+    if (!uniqueIds.length) {
+      return new Set<string>();
+    }
+
+    const accounts = await this.accountModel
+      .find({ _id: { $in: uniqueIds.map((id) => new Types.ObjectId(id)) } })
+      .select('_id selfProfileBlocked selfBlockedAt selfBlockExpireAt')
+      .lean();
+
+    const lockedUserIds = new Set<string>();
+    for (const account of accounts as any[]) {
+      if (
+        account.selfProfileBlocked ||
+        this.isAccountSelfBlocked(account.selfBlockedAt, account.selfBlockExpireAt)
+      ) {
+        lockedUserIds.add(account._id.toString());
+      }
+    }
+
+    return lockedUserIds;
+  }
+
   async create(createPostDto: CreatePostDto, user: any): Promise<Post> {
     // Validate: phải có content hoặc media hoặc sharedPostId
     if (
@@ -141,7 +175,6 @@ export class PostService {
 
     // Resolve friend IDs server-side (no longer trusting client)
     const friendIds = await this.relationshipService.getFriendIds(currentUserId);
-    const friendObjIds = friendIds.map((id) => new Types.ObjectId(id));
 
     // Get friends-of-friends for expanded PUBLIC feed
     const fofSets = await Promise.all(
@@ -155,7 +188,18 @@ export class PostService {
         }
       }
     }
-    const fofObjIds = Array.from(fofIdSet).map((id) => new Types.ObjectId(id));
+
+    const lockedUserIds = await this.getLockedUserIdsForViewer(
+      [...friendIds, ...Array.from(fofIdSet)],
+      currentUserId
+    );
+
+    const friendObjIds = friendIds
+      .filter((id) => !lockedUserIds.has(id))
+      .map((id) => new Types.ObjectId(id));
+    const fofObjIds = Array.from(fofIdSet)
+      .filter((id) => !lockedUserIds.has(id))
+      .map((id) => new Types.ObjectId(id));
 
     const skip = (page - 1) * limit;
 
@@ -250,7 +294,10 @@ export class PostService {
 
     // Resolve friend IDs server-side
     const friendIds = await this.relationshipService.getFriendIds(currentUserId);
-    const friendObjIds = friendIds.map((id) => new Types.ObjectId(id));
+    const lockedUserIds = await this.getLockedUserIdsForViewer(friendIds, currentUserId);
+    const friendObjIds = friendIds
+      .filter((id) => !lockedUserIds.has(id))
+      .map((id) => new Types.ObjectId(id));
 
     // Fallback: Chronological Video Feed
     const skip = (page - 1) * limit;
