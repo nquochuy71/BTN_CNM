@@ -87,7 +87,7 @@ export class AccountController {
   }
 
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.accountService.findOne(id);
+  findOne(@Param('id') id: string, @UserInfo() userInfo: any) {
+    return this.accountService.findOne(id, userInfo?._id);
   }
 }

@@ -16,6 +16,22 @@ export class AccountService {
     @InjectModel(Relationship.name) private relationshipModel: Model<Relationship>
   ) {}
 
+  private isSelfBlockActive(selfBlockedAt?: Date | null, selfBlockExpireAt?: Date | null): boolean {
+    return !!(selfBlockedAt && selfBlockExpireAt && new Date() < new Date(selfBlockExpireAt));
+  }
+
+  private buildLockedProfile(account: any, isAccountLocked: boolean) {
+    return {
+      _id: account._id,
+      firstName: account.firstName,
+      lastName: account.lastName,
+      username: account.username,
+      avatar: account.avatar,
+      isProfileLocked: true,
+      lockReason: isAccountLocked ? 'ACCOUNT_LOCKED' : 'PROFILE_LOCKED',
+    };
+  }
+
   async saveFcmToken(userId: string, token: string) {
     await this.accountModel.updateOne(
       { _id: userId },
@@ -191,11 +207,28 @@ export class AccountService {
     return items;
   }
 
-  async findOne(id: string) {
-    return await this.accountModel
+  async findOne(id: string, requesterId?: string) {
+    const account = await this.accountModel
       .findById(id)
       .select('-password -accessToken -resetPasswordToken -resetPasswordExpires')
       .lean();
+
+    if (!account) {
+      return null;
+    }
+
+    const isOwner = requesterId && account._id.toString() === requesterId;
+    const isSelfBlocked = this.isSelfBlockActive(
+      (account as any).selfBlockedAt,
+      (account as any).selfBlockExpireAt
+    );
+
+    if (!isOwner && ((account as any).selfProfileBlocked || isSelfBlocked)) {
+      return this.buildLockedProfile(account, isSelfBlocked);
+    }
+
+    const { selfProfileBlocked, selfBlockedAt, selfBlockExpireAt, ...profileData } = account as any;
+    return profileData;
   }
 
   async findByUsername(username: string) {
@@ -314,19 +347,10 @@ export class AccountService {
 
     // If the profile is self-blocked and requester is not the owner
     const isOwner = requesterId && account._id.toString() === requesterId;
-    const isSelfBlocked =
-      account.selfBlockedAt && account.selfBlockExpireAt && new Date() < account.selfBlockExpireAt;
+    const isSelfBlocked = this.isSelfBlockActive(account.selfBlockedAt, account.selfBlockExpireAt);
 
     if (!isOwner && (account.selfProfileBlocked || isSelfBlocked)) {
-      return {
-        _id: account._id,
-        firstName: account.firstName,
-        lastName: account.lastName,
-        username: account.username,
-        avatar: account.avatar,
-        isProfileLocked: true,
-        lockReason: isSelfBlocked ? 'ACCOUNT_LOCKED' : 'PROFILE_LOCKED',
-      };
+      return this.buildLockedProfile(account, isSelfBlocked);
     }
 
     // Remove internal fields from response

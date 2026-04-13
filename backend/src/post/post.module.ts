@@ -9,12 +9,14 @@ import { ReactionModule } from '../reaction/reaction.module';
 import { Reaction, ReactionSchema } from '../reaction/entities/reaction.entity';
 import { ConfigModule } from '@nestjs/config';
 import { RelationshipModule } from '../relationship/relationship.module';
+import { Account, AccountSchema } from '../account/entities/account.entity';
 
 @Module({
   imports: [
     MongooseModule.forFeature([
       { name: Post.name, schema: PostSchema },
       { name: Reaction.name, schema: ReactionSchema },
+      { name: Account.name, schema: AccountSchema },
     ]),
     HashtagModule,
     CloudinaryModule,

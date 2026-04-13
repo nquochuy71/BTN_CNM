@@ -9,6 +9,7 @@ import { HashtagEntityType } from '../hashtag/entities/hashtag-mapping.entity';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
 import { ReactionService } from '../reaction/reaction.service';
 import { RelationshipService } from '../relationship/relationship.service';
+import { Account, AccountDocument } from '../account/entities/account.entity';
 
 interface ReactInfo {
   isReact: boolean;
@@ -26,6 +27,8 @@ export class PostService {
   constructor(
     @InjectModel(Post.name)
     private postModel: Model<PostDocument>,
+    @InjectModel(Account.name)
+    private accountModel: Model<AccountDocument>,
     private hashtagService: HashtagService,
     private reactionService: ReactionService,
     private cloudinaryService: CloudinaryService,
@@ -343,6 +346,26 @@ export class PostService {
 
     // Resolve friendship server-side
     const isOwnProfile = currentUserId === userId;
+    const targetAccount = await this.accountModel
+      .findById(userId)
+      .select('selfProfileBlocked selfBlockedAt selfBlockExpireAt')
+      .lean();
+
+    const isTargetSelfBlocked = !!(
+      targetAccount?.selfBlockedAt &&
+      targetAccount?.selfBlockExpireAt &&
+      new Date() < new Date(targetAccount.selfBlockExpireAt)
+    );
+
+    if (!isOwnProfile && (targetAccount?.selfProfileBlocked || isTargetSelfBlocked)) {
+      return {
+        data: [],
+        total: 0,
+        page,
+        totalPages: 0,
+      };
+    }
+
     let isFriend = false;
     if (currentUserId && !isOwnProfile) {
       const friendIds = await this.relationshipService.getFriendIds(currentUserId);
