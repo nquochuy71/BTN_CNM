@@ -508,6 +508,7 @@ export default function ChatDetailScreen() {
   const displayAvatar = isAloneConversation ? undefined : (isGroupConversation ? (conversation?.avatar || initialAvatar || undefined) : (initialAvatar || otherParticipant?.avatar));
   const isOnline = isAloneConversation ? false : (isGroupConversation ? false : (conversation ? otherParticipant?.status === 'ACTIVE' : initialStatus === 'ACTIVE'));
   const targetUserId = otherParticipant?._id;
+  const canOpenTargetProfile = Boolean(targetUserId && !isGroupConversation && !isAloneConversation);
   const currentUserId = String(user?._id || '');
   const creatorId = String(conversation?.creator?._id || conversation?.creator || '');
   const isCreator = Boolean(currentUserId && creatorId && currentUserId === creatorId);
@@ -544,6 +545,24 @@ export default function ChatDetailScreen() {
     if (!message) return false;
     return message.type !== 'SYSTEM' && !message.isDeleted && !message.isRecalled;
   };
+
+  const handleOpenChatPartnerProfile = useCallback(() => {
+    if (!canOpenTargetProfile || !targetUserId) return;
+
+    if (String(targetUserId) === String(user?._id || '')) {
+      router.push('/(tabs)/profile' as any);
+      return;
+    }
+
+    router.push({
+      pathname: '/(tabs)/profile/[userId]',
+      params: {
+        userId: String(targetUserId),
+        from: 'messages',
+        fromConversationId: String(conversationId || ''),
+      },
+    } as any);
+  }, [canOpenTargetProfile, conversationId, router, targetUserId, user?._id]);
 
   const getPinnedPreviewText = (message: Message | null) => {
     if (!message) return '';
@@ -2832,7 +2851,12 @@ export default function ChatDetailScreen() {
           <Ionicons name="chevron-back" size={28} color="#0084ff" />
         </TouchableOpacity>
         {/* Header Avatar */}
-        <View style={styles.headerAvatarContainer}>
+        <TouchableOpacity
+          style={styles.headerAvatarContainer}
+          activeOpacity={canOpenTargetProfile ? 0.72 : 1}
+          onPress={handleOpenChatPartnerProfile}
+          disabled={!canOpenTargetProfile}
+        >
           {isAloneConversation ? (
             <View style={[styles.headerAvatar, { backgroundColor: '#e5efff' }]}>
               <Ionicons name="cloud-outline" size={20} color="#1d4ed8" />
@@ -2864,15 +2888,20 @@ export default function ChatDetailScreen() {
             </View>
           )}
           {isOnline && <View style={styles.headerOnlineBadge} />}
-        </View>
-        <View style={styles.headerInfo}>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.headerInfo}
+          activeOpacity={canOpenTargetProfile ? 0.72 : 1}
+          onPress={handleOpenChatPartnerProfile}
+          disabled={!canOpenTargetProfile}
+        >
           <Text style={[styles.headerTitle, { color: isDark ? '#fff' : '#000' }]} numberOfLines={1}>
             {displayName || 'Đang tải...'}
           </Text>
           <Text style={[styles.headerSubtitle, { color: isOnline ? '#44b700' : isDark ? '#999' : '#666' }]}>
             {displayStatus}
           </Text>
-        </View>
+        </TouchableOpacity>
         <TouchableOpacity style={styles.headerButton} onPress={() => startCall('audio')}>
           <Ionicons name="call" size={20} color="#0084ff" />
         </TouchableOpacity>
