@@ -1057,7 +1057,7 @@ export default function NewChatInfoSidebar({
             </Box>
           ) : (() => {
             const dmAvatarUrl = normalizeAvatarUrl(localAvatar);
-            const dmFallbackName = conversation.nickname || 'User';
+            const dmFallbackName = displayName || conversation.nickname || 'User';
             const dmFb = getAvatarFallback({ fullName: dmFallbackName });
             return (
               <Avatar
