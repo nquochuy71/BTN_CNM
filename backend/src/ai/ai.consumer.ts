@@ -18,7 +18,7 @@ export class AiConsumer {
     private readonly chatGateway: ChatGateway,
     @Inject(forwardRef(() => ChatService))
     private readonly chatService: ChatService
-  ) {}
+  ) { }
 
   @EventPattern('process_ai_chat')
   async handleAiChat(

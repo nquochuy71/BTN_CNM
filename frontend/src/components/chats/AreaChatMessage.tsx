@@ -1335,7 +1335,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                 content: encodedContent,
                 replyTo: currentReplyMsg?._id,
             };
-            const tempId = addOptimisticMessage(activeAiMode ? `${activeAiMode.icon} ${activeAiMode.label}: ${currentMessage}` : encodedContent, currentReplyMsg);
+            const tempId = addOptimisticMessage(activeAiMode ? `🤖 ${activeAiMode.label}: ${currentMessage}` : encodedContent, currentReplyMsg);
             emitMessageWithAck(payload, (errorMessage) => {
                 removeOptimisticMessageById(tempId);
                 toast.error(errorMessage);
