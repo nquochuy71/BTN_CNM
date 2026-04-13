@@ -107,6 +107,19 @@ export const SocketProvider = ({ children }: { children: ReactNode }) => {
       useAiStore.getState().setThinking(data.conversationId, false);
     });
 
+    // AI streaming token handlers
+    socketIo.on("ai_stream:token", (data: { conversationId: string; streamId: string; token: string; done: boolean }) => {
+      if (data.done) {
+        useAiStore.getState().finishStream(data.conversationId);
+      } else if (data.token) {
+        useAiStore.getState().appendToken(data.conversationId, data.streamId, data.token);
+      }
+    });
+
+    socketIo.on("ai_stream:complete", (data: { conversationId: string; streamId: string; message: any }) => {
+      useAiStore.getState().clearStream(data.conversationId);
+    });
+
     // Listen for force-logout from server (another device logged in)
     socketIo.on("session:force-logout", (data: { reason: string; newNonce?: string }) => {
       // If same nonce → this is our own session reconnecting, ignore

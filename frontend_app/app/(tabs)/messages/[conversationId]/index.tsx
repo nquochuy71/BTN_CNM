@@ -3,7 +3,7 @@ import { conversationService } from '@/src/services/conversationService';
 import { messageService } from '@/src/services/messageService';
 import { callSocket } from '@/src/socket/call.socket';
 import { chatSocket } from '@/src/socket/chat.socket';
-import { emitConversationDeleted, emitLocalConversationRead, onNewMessage } from '@/src/socket/message-emitter';
+import { emitConversationDeleted, emitLocalConversationRead, onNewMessage, onAiTaskStart, onAiStreamToken, onAiStreamComplete, onAiTaskEnd } from '@/src/socket/message-emitter';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { appAlert } from '@/src/utils/appAlertAdapter';
 import { parseSystemMessage } from '@/src/utils/messageParser';
@@ -209,6 +209,13 @@ export default function ChatDetailScreen() {
   const [forwardLoading, setForwardLoading] = useState(false);
   const [videoPlayerUrl, setVideoPlayerUrl] = useState<string | null>(null);
   const [forwardSentIds, setForwardSentIds] = useState<Set<string>>(new Set());
+  // AI Chat state
+  const [showAiMenu, setShowAiMenu] = useState(false);
+  const [activeAiMode, setActiveAiMode] = useState<{ mode: string; prefix: string; label: string; iconName: string; color: string } | null>(null);
+  const [aiThinking, setAiThinking] = useState(false);
+  const [aiStreamContent, setAiStreamContent] = useState('');
+  const [aiStreaming, setAiStreaming] = useState(false);
+  const aiStreamContentRef = useRef('');
   const flatListRef = useRef<FlatList>(null);
   const pendingOutgoingRef = useRef<PendingOutgoingMessage[]>([]);
   const handledBlockedAccessRef = useRef(false);
@@ -564,10 +571,21 @@ export default function ChatDetailScreen() {
     } as any);
   }, [canOpenTargetProfile, conversationId, router, targetUserId, user?._id]);
 
+  const renderMentionText = (content: string, textColor: string) => {
+    const parts = content.split(/(@\[[^\]]+\])/g);
+    return parts.map((part, i) => {
+      const m = part.match(/^@\[([^\]:]+):([^\]]+)\]$/);
+      if (m) {
+        return <Text key={i} style={{ color: '#0068ff', fontWeight: '600' }}>@{m[2]}</Text>;
+      }
+      return <Text key={i}>{part}</Text>;
+    });
+  };
+
   const getPinnedPreviewText = (message: Message | null) => {
     if (!message) return '';
     const text = (message.content || '').trim();
-    if (text) return text;
+    if (text) return text.replace(/@\[([^\]:]+):([^\]]+)\]/g, '@$2');
     if (Array.isArray(message.attachments) && message.attachments.length > 0) {
       return 'Tin nhắn đính kèm';
     }
@@ -958,6 +976,58 @@ export default function ChatDetailScreen() {
       }
     };
   }, [conversationId, user?._id, scrollToLatest]);
+
+  // AI streaming listeners
+  useEffect(() => {
+    const unsubStart = onAiTaskStart((data: any) => {
+      if (data.conversationId === conversationId) {
+        setAiThinking(true);
+        setAiStreamContent('');
+        aiStreamContentRef.current = '';
+        setAiStreaming(false);
+      }
+    });
+    const unsubToken = onAiStreamToken((data: any) => {
+      if (data.conversationId === conversationId) {
+        if (data.done) {
+          setAiStreaming(false);
+        } else if (data.token) {
+          setAiThinking(false);
+          setAiStreaming(true);
+          aiStreamContentRef.current += data.token;
+          setAiStreamContent(aiStreamContentRef.current);
+          scrollToLatest(false, false);
+        }
+      }
+    });
+    const unsubComplete = onAiStreamComplete((data: any) => {
+      if (data.conversationId === conversationId) {
+        setAiStreaming(false);
+        setAiStreamContent('');
+        aiStreamContentRef.current = '';
+        // Add final message
+        if (data.message) {
+          setMessages(prev => {
+            const exists = prev.some(m => m._id === data.message._id);
+            if (exists) return prev;
+            return [...prev, data.message];
+          });
+          scrollToLatest(true, true);
+        }
+      }
+    });
+    const unsubEnd = onAiTaskEnd((data: any) => {
+      if (data.conversationId === conversationId) {
+        setAiThinking(false);
+      }
+    });
+    return () => {
+      unsubStart();
+      unsubToken();
+      unsubComplete();
+      unsubEnd();
+    };
+  }, [conversationId, scrollToLatest]);
 
   // Listen for user online/offline status changes in chat detail
   useEffect(() => {
@@ -1832,9 +1902,15 @@ export default function ChatDetailScreen() {
 
     if (messageText.trim() && conversationId) {
       const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      const content = messageText.trim();
+      const rawContent = messageText.trim();
+      const content = activeAiMode ? `${activeAiMode.prefix}${rawContent}` : rawContent;
       const replyTarget = resolveReplyTargetForSend(replyToMessage);
       const replyPreview = replyTarget?.message;
+
+      // If sending AI command, set thinking state
+      if (activeAiMode || content.toLowerCase().startsWith('/ai ')) {
+        setAiThinking(true);
+      }
 
       // Optimistic: add message to UI immediately
       const optimisticMsg: Message = {
@@ -1873,6 +1949,8 @@ export default function ChatDetailScreen() {
       setMessages(prev => [...prev, optimisticMsg]);
       setMessageText('');
       setReplyToMessage(null);
+      setActiveAiMode(null);
+      setShowAiMenu(false);
       scrollToLatest(false, true);
       chatSocket.emitTypingStop(conversationId);
 
@@ -2434,8 +2512,24 @@ export default function ChatDetailScreen() {
 
       return mediaType === 'RAW' || mediaType === 'FILE' || mediaType === 'DOCUMENT' || mediaType === 'DOC';
     });
-    const textContent = (item.content || '').trim();
+    const rawTextContent = (item.content || '').trim();
+    // Hide fallback labels when actual media attachments exist
+    const MEDIA_FALLBACK_LABELS = ['📷 Hình ảnh', '🎬 Video', '📎 File', '📎 File đính kèm', 'Hình ảnh', 'Video'];
+    const textContent = (imageAttachments.length > 0 || videoAttachments.length > 0) && MEDIA_FALLBACK_LABELS.includes(rawTextContent)
+      ? ''
+      : rawTextContent;
     const imageUrls = imageAttachments.map((attachment) => attachment.url).filter(Boolean);
+
+    // Detect AI bot messages
+    const isAiBot = (() => {
+      const si = (item as any).senderInfo;
+      if (si?.username === 'ai_assistant' || si?.role === 'BOT') return true;
+      if (item.sender?.firstName === 'Social Chat' && item.sender?.lastName === 'AI') return true;
+      const senderId = resolveSenderId(item.senderId);
+      const participant = conversation?.participants?.find((p: any) => String(p?.user?._id || '') === senderId);
+      if (participant?.user?.username === 'ai_assistant' || (participant?.user as any)?.role === 'BOT') return true;
+      return false;
+    })();
     const emotions = item.emotions || [];
 
     // Group emotions by type for display
@@ -2510,14 +2604,23 @@ export default function ChatDetailScreen() {
           replyTextColor: isDark ? '#cbd5e1' : '#6b7280',
           dividerColor: isDark ? '#52525b' : '#e2e8f0',
         })
-      : {
-        backgroundColor: isMe ? '#0084ff' : isDark ? '#333' : '#f0f0f0',
-        borderColor: 'transparent',
-        textColor: isMe ? '#fff' : isDark ? '#fff' : '#000',
-        replyLabelColor: isMe ? 'rgba(255,255,255,0.8)' : '#0084ff',
-        replyTextColor: isMe ? 'rgba(255,255,255,0.7)' : isDark ? '#aaa' : '#666',
-        dividerColor: 'transparent',
-      };
+      : isAiBot
+        ? {
+          backgroundColor: isDark ? '#1a2332' : '#ffffff',
+          borderColor: 'rgba(0, 104, 255, 0.3)',
+          textColor: isDark ? '#f3f4f6' : '#081c36',
+          replyLabelColor: '#0284c7',
+          replyTextColor: isDark ? '#cbd5e1' : '#6b7280',
+          dividerColor: isDark ? '#52525b' : '#e2e8f0',
+        }
+        : {
+          backgroundColor: isMe ? '#0084ff' : isDark ? '#333' : '#f0f0f0',
+          borderColor: 'transparent',
+          textColor: isMe ? '#fff' : isDark ? '#fff' : '#000',
+          replyLabelColor: isMe ? 'rgba(255,255,255,0.8)' : '#0084ff',
+          replyTextColor: isMe ? 'rgba(255,255,255,0.7)' : isDark ? '#aaa' : '#666',
+          dividerColor: 'transparent',
+        };
 
     return (
       <View style={[
@@ -2526,7 +2629,11 @@ export default function ChatDetailScreen() {
       ]}>
         {/* Avatar for received messages */}
         {!isMe && (
-          senderAvatar ? (
+          isAiBot ? (
+            <View style={[styles.messageAvatar, { backgroundColor: '#10b981', alignItems: 'center', justifyContent: 'center' }]}>
+              <Ionicons name="hardware-chip-outline" size={18} color="#fff" />
+            </View>
+          ) : senderAvatar ? (
             <Image
               source={{ uri: senderAvatar }}
               style={styles.messageAvatar}
@@ -2546,8 +2653,15 @@ export default function ChatDetailScreen() {
             isMe ? styles.userMessageContainer : styles.otherMessageContainer,
           ]}
         >
+          {/* AI bot label */}
+          {!isMe && isAiBot && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 2 }}>
+              <Ionicons name="hardware-chip-outline" size={11} color="#0068ff" />
+              <Text style={{ fontSize: 10, fontWeight: '700', color: '#0068ff' }}>Social Chat AI</Text>
+            </View>
+          )}
           {/* Sender name for group chats */}
-          {!isMe && isGroupConversation && senderName ? (
+          {!isMe && !isAiBot && isGroupConversation && senderName ? (
             <Text style={[styles.senderNameText, { color: isDark ? '#aaa' : '#666' }]}>{senderName}</Text>
           ) : null}
 
@@ -2612,6 +2726,7 @@ export default function ChatDetailScreen() {
                 {
                   backgroundColor: bubblePalette.backgroundColor,
                   borderColor: bubblePalette.borderColor,
+                  ...(isAiBot && !hasReplyPreview ? { borderWidth: 1 } : {}),
                 },
               ]}
             >
@@ -2655,7 +2770,7 @@ export default function ChatDetailScreen() {
                     { color: bubblePalette.textColor },
                   ]}
                 >
-                  {textContent}
+                  {renderMentionText(textContent, bubblePalette.textColor)}
                 </Text>
               )}
             </View>
@@ -3045,6 +3160,44 @@ export default function ChatDetailScreen() {
           />
         )}
 
+        {/* AI Streaming / Thinking Indicator */}
+        {(aiStreaming || aiThinking) && (
+          <View style={{ paddingHorizontal: 12, paddingVertical: 8 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, maxWidth: '80%' }}>
+              <View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: '#10b981', alignItems: 'center', justifyContent: 'center' }}>
+                <Ionicons name="hardware-chip-outline" size={16} color="#fff" />
+              </View>
+              <View style={{
+                backgroundColor: isDark ? '#262626' : '#fff',
+                borderRadius: 16,
+                paddingHorizontal: 14,
+                paddingVertical: 10,
+                borderWidth: 1,
+                borderColor: 'rgba(0,104,255,0.3)',
+                maxWidth: '100%',
+                flexShrink: 1,
+              }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 4 }}>
+                  <Ionicons name="hardware-chip-outline" size={10} color="#0068ff" />
+                  <Text style={{ fontSize: 10, fontWeight: '700', color: '#0068ff' }}>Social Chat AI</Text>
+                </View>
+                {aiStreamContent ? (
+                  <Text style={{ fontSize: 15, lineHeight: 20, color: isDark ? '#fff' : '#081c36' }}>
+                    {aiStreamContent}
+                    <Text style={{ color: '#0068ff', fontWeight: '700' }}>▎</Text>
+                  </Text>
+                ) : (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    {[0, 1, 2].map(i => (
+                      <View key={i} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: '#10b981', opacity: 0.5 }} />
+                    ))}
+                  </View>
+                )}
+              </View>
+            </View>
+          </View>
+        )}
+
         {/* Typing Indicator */}
         {isTyping && (
           <View style={styles.typingIndicator}>
@@ -3079,6 +3232,67 @@ export default function ChatDetailScreen() {
                 <TouchableOpacity onPress={() => setReplyToMessage(null)} style={styles.replyBarClose}>
                   <Ionicons name="close" size={20} color={isDark ? '#ccc' : '#666'} />
                 </TouchableOpacity>
+              </View>
+            )}
+
+            {/* AI Active Mode Indicator */}
+            {activeAiMode && !showAiMenu && (
+              <View style={{
+                flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 6,
+                backgroundColor: isDark ? '#1f2937' : '#eff6ff',
+                borderTopWidth: 1, borderTopColor: isDark ? '#374151' : '#dbeafe',
+              }}>
+                <View style={{
+                  width: 24, height: 24, borderRadius: 12,
+                  backgroundColor: activeAiMode.color, alignItems: 'center', justifyContent: 'center', marginRight: 8,
+                }}>
+                  <Ionicons name={activeAiMode.iconName as any} size={14} color="#fff" />
+                </View>
+                <Text style={{ fontSize: 13, fontWeight: '600', color: activeAiMode.color, flex: 1 }}>{activeAiMode.label}</Text>
+                <TouchableOpacity onPress={() => setActiveAiMode(null)}>
+                  <Ionicons name="close-circle" size={20} color={isDark ? '#9ca3af' : '#6b7280'} />
+                </TouchableOpacity>
+              </View>
+            )}
+
+            {/* AI Slash Command Menu */}
+            {showAiMenu && (
+              <View style={{
+                backgroundColor: isDark ? '#1f1f1f' : '#fff',
+                borderTopWidth: 1, borderTopColor: isDark ? '#333' : '#e5e5e5',
+                paddingVertical: 4,
+              }}>
+                <Text style={{
+                  fontSize: 11, fontWeight: '700', color: '#65676b',
+                  textTransform: 'uppercase', paddingHorizontal: 16, paddingVertical: 6,
+                }}>SOCIAL CHAT AI</Text>
+                {[
+                  { mode: 'DEFAULT', prefix: '/ai ', label: 'Trợ lý đa năng', desc: 'Hỏi bất cứ điều gì', iconName: 'hardware-chip-outline', color: '#0068ff' },
+                  { mode: 'SUMMARY', prefix: '/ai tóm tắt: ', label: 'Tóm tắt', desc: 'Tùy chọn khoảng thời gian để tóm tắt', iconName: 'document-text-outline', color: '#10b981' },
+                  { mode: 'TRANSLATE', prefix: '/ai dịch: ', label: 'Dịch thuật', desc: 'Dịch tin nhắn sang ngôn ngữ khác', iconName: 'language-outline', color: '#8b5cf6' },
+
+                ].map((item) => (
+                  <TouchableOpacity
+                    key={item.mode}
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 10 }}
+                    onPress={() => {
+                      setActiveAiMode(item);
+                      setShowAiMenu(false);
+                      setMessageText('');
+                    }}
+                  >
+                    <View style={{
+                      width: 36, height: 36, borderRadius: 18,
+                      backgroundColor: item.color, alignItems: 'center', justifyContent: 'center',
+                    }}>
+                      <Ionicons name={item.iconName as any} size={20} color="#fff" />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontSize: 14, fontWeight: '600', color: isDark ? '#fff' : '#050505' }}>{item.label}</Text>
+                      <Text style={{ fontSize: 12, color: '#65676b' }}>{item.desc}</Text>
+                    </View>
+                  </TouchableOpacity>
+                ))}
               </View>
             )}
 
@@ -3129,10 +3343,18 @@ export default function ChatDetailScreen() {
                     color: isDark ? '#fff' : '#000',
                   },
                 ]}
-                placeholder="Nhập tin nhắn..."
+                placeholder={activeAiMode ? `${activeAiMode.label}: Nhập câu hỏi...` : "Nhập tin nhắn..."}
                 placeholderTextColor={isDark ? '#888' : '#999'}
                 value={messageText}
-                onChangeText={setMessageText}
+                onChangeText={(text) => {
+                  setMessageText(text);
+                  const trimmed = text.trimStart();
+                  if (trimmed === '/' || trimmed === '/a' || trimmed === '/ai') {
+                    setShowAiMenu(true);
+                  } else {
+                    setShowAiMenu(false);
+                  }
+                }}
                 onFocus={() => {
                   setShowEmojiPicker(false);
                   handleInputFocus();

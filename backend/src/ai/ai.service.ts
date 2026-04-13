@@ -7,6 +7,7 @@ import { Model, Types } from 'mongoose';
 import { Message } from '../chat/entities/message.entity';
 import { Conversation } from '../conversation/entities/conversation.entity';
 import { Account } from '../account/entities/account.entity';
+import axios from 'axios';
 
 @Injectable()
 export class AiService {
@@ -18,28 +19,36 @@ export class AiService {
     private readonly configService: ConfigService,
     @InjectModel(Message.name) private readonly messageModel: Model<Message>,
     @InjectModel(Conversation.name) private readonly conversationModel: Model<Conversation>,
-    @InjectModel(Account.name) private readonly accountModel: Model<Account>,
+    @InjectModel(Account.name) private readonly accountModel: Model<Account>
   ) {
     this.ollamaUrl = this.configService.get<string>('OLLAMA_URL') || 'http://localhost:11434';
-
   }
 
-  async generateResponse(prompt: string, options: { system?: string; context?: string } = {}): Promise<string> {
+  async generateResponse(
+    prompt: string,
+    options: { system?: string; context?: string } = {}
+  ): Promise<string> {
     try {
       this.logger.log(`🤖 Requesting AI response for prompt: ${prompt.substring(0, 50)}...`);
 
-      const systemMessage = options.system || "You are a helpful assistant in a chat application called Social Chat (similar to Zalo). Reply concisely in Vietnamese.";
+      const systemMessage =
+        options.system ||
+        'You are a helpful assistant in a chat application called Social Chat (similar to Zalo). Reply concisely in Vietnamese.';
       const fullPrompt = options.context
         ? `Ngữ cảnh bổ sung:\n${options.context}\n\nCâu hỏi: ${prompt}`
         : prompt;
 
-      this.logger.debug(`------- LLM PROMPT (Context Length: ${options.context?.length || 0}) -------`);
+      this.logger.debug(
+        `------- LLM PROMPT (Context Length: ${options.context?.length || 0}) -------`
+      );
       this.logger.debug(fullPrompt);
-      this.logger.debug(`-------------------------------------------------------------------------`);
+      this.logger.debug(
+        `-------------------------------------------------------------------------`
+      );
 
       const response = await firstValueFrom(
         this.httpService.post(`${this.ollamaUrl}/api/generate`, {
-          model: 'llama3.2',
+          model: 'qwen2.5:1.5b',
           prompt: fullPrompt,
           stream: false,
           system: systemMessage,
@@ -53,6 +62,85 @@ export class AiService {
     }
   }
 
+  async generateStreamResponse(
+    prompt: string,
+    options: { system?: string; context?: string } = {},
+    onToken: (token: string, done: boolean) => void
+  ): Promise<string> {
+    const systemMessage =
+      options.system ||
+      'You are a helpful assistant in a chat application called Social Chat (similar to Zalo). Reply concisely in Vietnamese.';
+    const fullPrompt = options.context
+      ? `Ngữ cảnh bổ sung:\n${options.context}\n\nCâu hỏi: ${prompt}`
+      : prompt;
+
+    this.logger.log(`🤖 Streaming AI response for prompt: ${prompt.substring(0, 50)}...`);
+
+    let fullResponse = '';
+    try {
+      const response = await axios.post(
+        `${this.ollamaUrl}/api/generate`,
+        {
+          model: 'qwen2.5:1.5b',
+          prompt: fullPrompt,
+          stream: true,
+          system: systemMessage,
+        },
+        { responseType: 'stream' }
+      );
+
+      return new Promise((resolve, reject) => {
+        let buffer = '';
+        response.data.on('data', (chunk: Buffer) => {
+          buffer += chunk.toString();
+          const lines = buffer.split('\n');
+          buffer = lines.pop() || '';
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            try {
+              const json = JSON.parse(line);
+              if (json.response) {
+                fullResponse += json.response;
+                onToken(json.response, false);
+              }
+              if (json.done) {
+                onToken('', true);
+              }
+            } catch {
+              /* skip malformed lines */
+            }
+          }
+        });
+
+        response.data.on('end', () => {
+          if (buffer.trim()) {
+            try {
+              const json = JSON.parse(buffer);
+              if (json.response) {
+                fullResponse += json.response;
+                onToken(json.response, false);
+              }
+            } catch {
+              /* skip */
+            }
+          }
+          onToken('', true);
+          resolve(fullResponse);
+        });
+
+        response.data.on('error', (err: Error) => {
+          this.logger.error('Stream error', err);
+          reject(err);
+        });
+      });
+    } catch (error) {
+      this.logger.error('Failed to start Ollama stream', error);
+      const fallback = 'Xin lỗi, tôi đang gặp trục trặc kỹ thuật và không thể trả lời lúc này.';
+      onToken(fallback, true);
+      return fallback;
+    }
+  }
+
   async getConversationHistory(conversationId: string): Promise<string> {
     const last24h = new Date();
     last24h.setHours(last24h.getHours() - 24);
@@ -61,7 +149,7 @@ export class AiService {
       .find({
         $or: [
           { conversationId: new Types.ObjectId(conversationId) },
-          { conversationId: conversationId }
+          { conversationId: conversationId },
         ],
         createdAt: { $gte: last24h },
         isDeleted: { $ne: true },
@@ -72,13 +160,19 @@ export class AiService {
       .populate('senderId', 'firstName lastName')
       .exec();
 
-    this.logger.log(`Debugging getConversationHistory [conversationId: ${conversationId}]. Expected count: >0, Got: ${messages.length}`);
-    const objectIdCheck = await this.messageModel.countDocuments({ conversationId: new Types.ObjectId(conversationId) });
+    this.logger.log(
+      `Debugging getConversationHistory [conversationId: ${conversationId}]. Expected count: >0, Got: ${messages.length}`
+    );
+    const objectIdCheck = await this.messageModel.countDocuments({
+      conversationId: new Types.ObjectId(conversationId),
+    });
     const stringCheck = await this.messageModel.countDocuments({ conversationId: conversationId });
-    this.logger.log(`Count objectId conversationId: ${objectIdCheck}, string conversationId: ${stringCheck}`);
+    this.logger.log(
+      `Count objectId conversationId: ${objectIdCheck}, string conversationId: ${stringCheck}`
+    );
 
     if (messages.length === 0) {
-      return "Không có tin nhắn nào trong 24h qua.";
+      return 'Không có tin nhắn nào trong 24h qua.';
     }
 
     return messages
@@ -86,17 +180,22 @@ export class AiService {
         // Bỏ qua các lệnh điều khiển AI để tránh ô nhiễm context
         if (m.content && m.content.toLowerCase().startsWith('/ai')) return false;
         // Bỏ qua các thông báo từ chối của AI trước đó
-        if (m.content && m.content.includes('không có thông tin cụ thể, việc tổng kết')) return false;
+        if (m.content && m.content.includes('không có thông tin cụ thể, việc tổng kết'))
+          return false;
         return true;
       })
       .map((m: any) => {
         let name = 'Người dùng';
         if (m.senderId && typeof m.senderId === 'object') {
-          name = `${m.senderId.firstName || ''} ${m.senderId.lastName || ''}`.trim() || 'Người dùng';
+          name =
+            `${m.senderId.firstName || ''} ${m.senderId.lastName || ''}`.trim() || 'Người dùng';
         } else if (typeof m.senderId === 'string') {
           name = 'Người dùng ' + m.senderId.toString().substring(0, 4);
         }
-        const time = m.createdAt.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+        const time = m.createdAt.toLocaleTimeString('vi-VN', {
+          hour: '2-digit',
+          minute: '2-digit',
+        });
         const contentStr = m.content || `[Gửi 1 ${m.type || 'file'}]`;
         return `[${time}] ${name}: ${contentStr}`;
       })
@@ -133,7 +232,11 @@ Dưới đây là thông tin về ứng dụng Social Chat:
         avatar: 'https://cdn-icons-png.flaticon.com/512/4712/4712035.png', // Robot icon
         status: 'ACTIVE',
       });
-    } else if (bot.firstName !== 'Social Chat' || bot.lastName !== 'AI' || bot.avatar !== 'https://cdn-icons-png.flaticon.com/512/4712/4712035.png') {
+    } else if (
+      bot.firstName !== 'Social Chat' ||
+      bot.lastName !== 'AI' ||
+      bot.avatar !== 'https://cdn-icons-png.flaticon.com/512/4712/4712035.png'
+    ) {
       // Đảm bảo thông tin luôn đồng bộ và rõ ràng
       bot.firstName = 'Social Chat';
       bot.lastName = 'AI';

@@ -8,7 +8,6 @@ import { ChatService } from '../chat/chat.service';
 import { Types } from 'mongoose';
 import { MessageType } from '../chat/entities/message.entity';
 
-
 @Controller()
 export class AiConsumer {
   private readonly logger = new Logger(AiConsumer.name);
@@ -18,13 +17,13 @@ export class AiConsumer {
     @Inject(forwardRef(() => ChatGateway))
     private readonly chatGateway: ChatGateway,
     @Inject(forwardRef(() => ChatService))
-    private readonly chatService: ChatService,
+    private readonly chatService: ChatService
   ) {}
 
-
   @EventPattern('process_ai_chat')
-
-  async handleAiChat(@Payload() data: { conversationId: string; prompt: string; senderId: string }) {
+  async handleAiChat(
+    @Payload() data: { conversationId: string; prompt: string; senderId: string }
+  ) {
     this.logger.log(`📥 Received AI task for conversation: ${data.conversationId}`);
 
     // Emit global socket event immediately so all users see the thinking state
@@ -75,49 +74,79 @@ Hãy làm theo ĐÚNG FORMAT HTML sau:
 
 PHẢI bắt đầu ngay với chuỗi HTML, không kèm các lời dẫn dài dòng và sử dụng tiếng Việt.
 `.trim();
-    } 
-    else if (lowerPrompt.startsWith('hướng dẫn:') || lowerPrompt.includes('hướng dẫn') || lowerPrompt.includes('cách dùng')) {
+    } else if (
+      lowerPrompt.startsWith('hướng dẫn:') ||
+      lowerPrompt.includes('hướng dẫn') ||
+      lowerPrompt.includes('cách dùng')
+    ) {
       this.logger.log(`🔍 Intent: App Guidance`);
       systemPrompt = `Bạn là trợ lý giải đáp ứng dụng Social Chat. HÃY SUY NGHĨ TỪNG BƯỚC:
 1. Đọc và Rà soát kỹ phần KIẾN THỨC (Knowledge Base) đã được cung cấp. NẾU TÍNH NĂNG ĐÓ CÓ trong Kiến thức (ví dụ: Khóa RSA, Gọi Video, Thu hồi tin nhắn...), hãy hướng dẫn chi tiết theo đúng Kiến thức.
 2. NẾU VÀ CHỈ NẾU tính năng đó HOÀN TOÀN KHÔNG CÓ trong phần Kiến thức (ví dụ: đổi hình nền, mini game), TUYỆT ĐỐI KHÔNG ĐƯỢC TỰ BỊA RA KIẾN THỨC NGOÀI, mà hãy trung thực trả lời: "Xin lỗi bạn, hiện tại ứng dụng Social Chat chưa có tính năng này". ĐỒNG THỜI hãy hỏi thêm người dùng: "Bạn đang trải nghiệm phiên bản Web hay Mobile App để mình ghi nhận và tư vấn sát hơn?".
 Luân phiên dùng các gạch đầu dòng rõ ràng để dễ đọc.${htmlFormattingRules}`;
-    }
-    else if (lowerPrompt.startsWith('dịch:') || lowerPrompt.includes('dịch thuật')) {
+    } else if (lowerPrompt.startsWith('dịch:') || lowerPrompt.includes('dịch thuật')) {
       this.logger.log(`🔍 Intent: Translation`);
       systemPrompt = `Bạn là chuyên gia dịch thuật đa ngôn ngữ. Chỉ trả về CÂU DỊCH CUỐI CÙNG, không giải thích dài dòng.${htmlFormattingRules}`;
     }
 
-    // 3. Generate AI response
-    const response = await this.aiService.generateResponse(data.prompt, {
-      system: systemPrompt,
-      context: context,
-    });
+    // 3. Generate AI response with streaming
+    const room = `room:${data.conversationId}`;
+    const streamId = `ai_stream_${Date.now()}`;
+    let tokenCount = 0;
 
-    // 3. Save AI message to DB
+    const fullResponse = await this.aiService.generateStreamResponse(
+      data.prompt,
+      { system: systemPrompt, context: context },
+      (token: string, done: boolean) => {
+        if (token) {
+          tokenCount++;
+          this.chatGateway.server.to(room).emit('ai_stream:token', {
+            conversationId: data.conversationId,
+            streamId,
+            token,
+            done: false,
+          });
+        }
+        if (done) {
+          this.chatGateway.server.to(room).emit('ai_stream:token', {
+            conversationId: data.conversationId,
+            streamId,
+            token: '',
+            done: true,
+          });
+        }
+      }
+    );
+
+    this.logger.log(`Streamed ${tokenCount} tokens for conversation ${data.conversationId}`);
+
+    // 4. Save complete AI message to DB
     const savedMsg = await this.chatService.sendMessage({
       conversationId: new Types.ObjectId(data.conversationId),
       senderId: new Types.ObjectId(botAccount._id.toString()),
-      content: response,
+      content: fullResponse,
       type: MessageType.TEXT,
     });
 
-
-    // 4. Emit via Socket.io with sender info for display
-    this.chatGateway.server.to(`room:${data.conversationId}`).emit('message:new', {
-      ...savedMsg.toObject(),
+    // 5. Emit final saved message so clients can reconcile
+    this.chatGateway.server.to(room).emit('ai_stream:complete', {
       conversationId: data.conversationId,
-      senderId: botAccount._id.toString(),
-      senderInfo: {
-        _id: botAccount._id.toString(),
-        firstName: botAccount.firstName || 'AI',
-        lastName: botAccount.lastName || 'Assistant',
-        avatar: botAccount.avatar,
-        username: botAccount.username,
+      streamId,
+      message: {
+        ...savedMsg.toObject(),
+        conversationId: data.conversationId,
+        senderId: botAccount._id.toString(),
+        senderInfo: {
+          _id: botAccount._id.toString(),
+          firstName: botAccount.firstName || 'AI',
+          lastName: botAccount.lastName || 'Assistant',
+          avatar: botAccount.avatar,
+          username: botAccount.username,
+        },
       },
     });
 
-    this.chatGateway.server.to(`room:${data.conversationId}`).emit('ai_task:end', {
+    this.chatGateway.server.to(room).emit('ai_task:end', {
       conversationId: data.conversationId,
     });
 
