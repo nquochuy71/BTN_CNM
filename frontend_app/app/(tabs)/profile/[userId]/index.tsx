@@ -16,6 +16,7 @@ import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
+import { appAlert } from '@/src/utils/appAlertAdapter';
 import { accountService } from '@/src/services/accountService';
 import { postService } from '@/src/services/postService';
 import { relationshipService } from '@/src/services/relationshipService';
@@ -321,7 +322,13 @@ export default function OtherProfileScreen() {
 
   const loadPosts = useCallback(
     async (nextPage: number, mode: 'initial' | 'refresh' | 'more' = 'initial') => {
-      if (!targetUserId || isFetchingPostsRef.current || activeTab !== 'posts') {
+      if (
+        !targetUserId ||
+        isFetchingPostsRef.current ||
+        activeTab !== 'posts' ||
+        relationStatus === 'BLOCKED_BY_ME' ||
+        relationStatus === 'BLOCKED_BY_OTHER'
+      ) {
         return;
       }
 
@@ -387,7 +394,7 @@ export default function OtherProfileScreen() {
         isFetchingPostsRef.current = false;
       }
     },
-    [activeTab, currentUserId, targetUserId]
+    [activeTab, relationStatus, targetUserId]
   );
 
   const executeRelationshipAction = useCallback(
@@ -463,6 +470,30 @@ export default function OtherProfileScreen() {
     );
   }, [currentUserId, executeRelationshipAction, targetUserId]);
 
+  const handleBlockUser = useCallback(() => {
+    if (!currentUserId || !targetUserId || relationLoading) {
+      return;
+    }
+
+    appAlert(
+      'Chặn người dùng',
+      'Bạn có chắc muốn chặn người dùng này? Bạn sẽ không nhìn thấy nội dung của họ cho đến khi bỏ chặn.',
+      [
+        { text: 'Huỷ', style: 'cancel' },
+        {
+          text: 'Chặn',
+          style: 'destructive',
+          onPress: () => {
+            void executeRelationshipAction(
+              () => relationshipService.blockUser(currentUserId, targetUserId, 'FULL_BLOCK'),
+              'BLOCKED_BY_ME'
+            );
+          },
+        },
+      ]
+    );
+  }, [currentUserId, executeRelationshipAction, relationLoading, targetUserId]);
+
   const handleRefresh = useCallback(() => {
     void Promise.all([loadProfile(), refreshRelationStatus(), loadPosts(1, 'refresh')]);
   }, [loadPosts, loadProfile, refreshRelationStatus]);
@@ -507,6 +538,14 @@ export default function OtherProfileScreen() {
     setIsCoverUnavailable(false);
   }, [cover]);
 
+  React.useEffect(() => {
+    if (relationStatus === 'BLOCKED_BY_ME' || relationStatus === 'BLOCKED_BY_OTHER') {
+      setPosts([]);
+      setTotalPosts(0);
+      setHasMore(false);
+    }
+  }, [relationStatus]);
+
   const canViewFriendPosts = relationStatus === 'ACCEPTED';
 
   const handleBack = useCallback(() => {
@@ -530,6 +569,10 @@ export default function OtherProfileScreen() {
   }, [router, source, sourceConversationId]);
 
   const visiblePosts = useMemo(() => {
+    if (relationStatus === 'BLOCKED_BY_ME' || relationStatus === 'BLOCKED_BY_OTHER') {
+      return [];
+    }
+
     return posts.filter((post) => {
       if (post.privacy === 'PUBLIC') {
         return true;
@@ -541,7 +584,7 @@ export default function OtherProfileScreen() {
 
       return false;
     });
-  }, [canViewFriendPosts, posts]);
+  }, [canViewFriendPosts, posts, relationStatus]);
 
   const postCount = getStatNumber(
     profileUser?.postsCount,
@@ -604,26 +647,36 @@ export default function OtherProfileScreen() {
 
     if (relationStatus === 'PENDING_RECEIVED') {
       return (
-        <View style={styles.dualActionRow}>
+        <View style={styles.actionGroup}>
+          <View style={styles.dualActionRow}>
+            <TouchableOpacity
+              style={[styles.primaryAction, disabled && styles.actionDisabled]}
+              onPress={handleAcceptRequest}
+              disabled={disabled}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.primaryActionText}>Chấp nhận</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.secondaryAction,
+                { borderColor: isDark ? '#334155' : '#cbd5e1' },
+                disabled && styles.actionDisabled,
+              ]}
+              onPress={handleDeclineRequest}
+              disabled={disabled}
+              activeOpacity={0.85}
+            >
+              <Text style={[styles.secondaryActionText, { color: isDark ? '#d7e0ea' : '#334155' }]}>Từ chối</Text>
+            </TouchableOpacity>
+          </View>
           <TouchableOpacity
-            style={[styles.primaryAction, disabled && styles.actionDisabled]}
-            onPress={handleAcceptRequest}
+            style={[styles.warningOutlineAction, disabled && styles.actionDisabled]}
+            onPress={handleBlockUser}
             disabled={disabled}
             activeOpacity={0.85}
           >
-            <Text style={styles.primaryActionText}>Chấp nhận</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[
-              styles.secondaryAction,
-              { borderColor: isDark ? '#334155' : '#cbd5e1' },
-              disabled && styles.actionDisabled,
-            ]}
-            onPress={handleDeclineRequest}
-            disabled={disabled}
-            activeOpacity={0.85}
-          >
-            <Text style={[styles.secondaryActionText, { color: isDark ? '#d7e0ea' : '#334155' }]}>Từ chối</Text>
+            <Text style={styles.warningOutlineActionText}>Chặn</Text>
           </TouchableOpacity>
         </View>
       );
@@ -631,48 +684,78 @@ export default function OtherProfileScreen() {
 
     if (relationStatus === 'NONE') {
       return (
-        <TouchableOpacity
-          style={[styles.primaryAction, disabled && styles.actionDisabled]}
-          onPress={handleSendFriendRequest}
-          disabled={disabled}
-          activeOpacity={0.85}
-        >
-          <Text style={styles.primaryActionText}>Kết bạn</Text>
-        </TouchableOpacity>
+        <View style={styles.actionGroup}>
+          <TouchableOpacity
+            style={[styles.primaryAction, disabled && styles.actionDisabled]}
+            onPress={handleSendFriendRequest}
+            disabled={disabled}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.primaryActionText}>Kết bạn</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.warningOutlineAction, disabled && styles.actionDisabled]}
+            onPress={handleBlockUser}
+            disabled={disabled}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.warningOutlineActionText}>Chặn</Text>
+          </TouchableOpacity>
+        </View>
       );
     }
 
     if (relationStatus === 'PENDING_SENT') {
       return (
-        <TouchableOpacity
-          style={[
-            styles.secondaryAction,
-            { borderColor: isDark ? '#334155' : '#cbd5e1' },
-            disabled && styles.actionDisabled,
-          ]}
-          onPress={handleCancelRequest}
-          disabled={disabled}
-          activeOpacity={0.85}
-        >
-          <Text style={[styles.secondaryActionText, { color: isDark ? '#d7e0ea' : '#334155' }]}>Huỷ lời mời</Text>
-        </TouchableOpacity>
+        <View style={styles.actionGroup}>
+          <TouchableOpacity
+            style={[
+              styles.secondaryAction,
+              { borderColor: isDark ? '#334155' : '#cbd5e1' },
+              disabled && styles.actionDisabled,
+            ]}
+            onPress={handleCancelRequest}
+            disabled={disabled}
+            activeOpacity={0.85}
+          >
+            <Text style={[styles.secondaryActionText, { color: isDark ? '#d7e0ea' : '#334155' }]}>Huỷ lời mời</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.warningOutlineAction, disabled && styles.actionDisabled]}
+            onPress={handleBlockUser}
+            disabled={disabled}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.warningOutlineActionText}>Chặn</Text>
+          </TouchableOpacity>
+        </View>
       );
     }
 
     if (relationStatus === 'ACCEPTED') {
       return (
-        <TouchableOpacity
-          style={[
-            styles.secondaryAction,
-            { borderColor: isDark ? '#334155' : '#cbd5e1' },
-            disabled && styles.actionDisabled,
-          ]}
-          onPress={handleUnfriend}
-          disabled={disabled}
-          activeOpacity={0.85}
-        >
-          <Text style={[styles.secondaryActionText, { color: isDark ? '#d7e0ea' : '#334155' }]}>Huỷ kết bạn</Text>
-        </TouchableOpacity>
+        <View style={styles.actionGroup}>
+          <TouchableOpacity
+            style={[
+              styles.secondaryAction,
+              { borderColor: isDark ? '#334155' : '#cbd5e1' },
+              disabled && styles.actionDisabled,
+            ]}
+            onPress={handleUnfriend}
+            disabled={disabled}
+            activeOpacity={0.85}
+          >
+            <Text style={[styles.secondaryActionText, { color: isDark ? '#d7e0ea' : '#334155' }]}>Huỷ kết bạn</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.warningOutlineAction, disabled && styles.actionDisabled]}
+            onPress={handleBlockUser}
+            disabled={disabled}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.warningOutlineActionText}>Chặn</Text>
+          </TouchableOpacity>
+        </View>
       );
     }
 
@@ -925,6 +1008,12 @@ export default function OtherProfileScreen() {
                 Bạn không thể xem bài viết từ người dùng này.
               </Text>
             </View>
+          ) : relationStatus === 'BLOCKED_BY_ME' ? (
+            <View style={styles.centerMessageWrap}>
+              <Text style={[styles.centerMessageText, { color: isDark ? '#d7e0ea' : '#334155' }]}>
+                Bạn đã chặn người dùng này.
+              </Text>
+            </View>
           ) : (
             <View style={styles.centerMessageWrap}>
               <Text style={[styles.centerMessageText, { color: isDark ? '#d7e0ea' : '#334155' }]}>
@@ -1061,6 +1150,9 @@ const styles = StyleSheet.create({
   actionsWrap: {
     marginTop: 18,
   },
+  actionGroup: {
+    gap: 10,
+  },
   relationLoadingWrap: {
     height: 42,
     alignItems: 'center',
@@ -1108,6 +1200,20 @@ const styles = StyleSheet.create({
   },
   warningActionText: {
     color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  warningOutlineAction: {
+    height: 42,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#ef4444',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#ffffff',
+  },
+  warningOutlineActionText: {
+    color: '#dc2626',
     fontSize: 14,
     fontWeight: '700',
   },

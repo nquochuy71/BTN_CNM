@@ -30,6 +30,20 @@ class RelationshipService extends BaseService<any> {
         return response.data?.data || response.data;
     }
 
+    // Chặn người dùng
+    async blockUser(
+        userId: string,
+        blockedUserId: string,
+        blockType: 'MESSAGE_ONLY' | 'FULL_BLOCK' = 'FULL_BLOCK'
+    ) {
+        const response = await axiosClient.post(`${this.endpoint}/block`, {
+            userId,
+            blockedUserId,
+            blockType,
+        });
+        return response.data?.data || response.data;
+    }
+
     // Kiểm tra trạng thái block giữa current user và target user
     async checkBlocked(targetUserId: string) {
         const response = await axiosClient.get(`${this.endpoint}/check-blocked/${targetUserId}`);
