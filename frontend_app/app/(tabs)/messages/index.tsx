@@ -723,6 +723,8 @@ export default function MessagesScreen() {
           break;
         default: {
           lastMessageContentDisplay = parseSystemMessage(lastMessageContentRaw, item.participants || [], user?._id);
+          // Strip @[id:name] mention format to @name for display
+          lastMessageContentDisplay = lastMessageContentDisplay.replace(/@\[([^\]:]+):([^\]]+)\]/g, '@$2');
           isSystemNicknameMsg = lastMessageContentRaw !== lastMessageContentDisplay;
           break;
         }

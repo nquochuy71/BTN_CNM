@@ -12,6 +12,10 @@ import {
   emitConversationNicknameUpdated,
   emitNewMessage,
   emitUnreadReset,
+  emitAiTaskStart,
+  emitAiStreamToken,
+  emitAiStreamComplete,
+  emitAiTaskEnd,
 } from "./message-emitter";
 
 const CHAT_SOCKET_URL = API_CONFIG.SOCKET_URLs.CHAT;
@@ -202,6 +206,26 @@ class ChatSocket {
 
     this.socket.on(CHAT_SOCKET_EVENTS.listen.typingStop, (data: any) => {
       console.log("[ChatSocket] Received typing:stop from server");
+    });
+
+    // AI streaming events
+    this.socket.on("ai_task:start", (data: any) => {
+      console.log("[ChatSocket] AI task started for:", data.conversationId);
+      emitAiTaskStart(data);
+    });
+
+    this.socket.on("ai_stream:token", (data: any) => {
+      emitAiStreamToken(data);
+    });
+
+    this.socket.on("ai_stream:complete", (data: any) => {
+      console.log("[ChatSocket] AI stream complete for:", data.conversationId);
+      emitAiStreamComplete(data);
+    });
+
+    this.socket.on("ai_task:end", (data: any) => {
+      console.log("[ChatSocket] AI task ended for:", data.conversationId);
+      emitAiTaskEnd(data);
     });
   }
 

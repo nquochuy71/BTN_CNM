@@ -106,7 +106,7 @@ export default function CardFriendShowAllComponent({ friend, isPending = false, 
                     >
                         {friend.name}
                     </Typography>
-                    <Typography variant="body2" color="text.secondary" fontSize={13} sx={{ mb: 1.5 }}>
+                    <Typography variant="body2" component="div" color="text.secondary" fontSize={13} sx={{ mb: 1.5 }}>
                         {friend.mutualFriends > 0 && friend.mutualFriendsList && friend.mutualFriendsList.length > 0 ? (
                             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                                 <AvatarGroup max={3} sx={{

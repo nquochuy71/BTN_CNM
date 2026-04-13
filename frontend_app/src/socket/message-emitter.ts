@@ -16,6 +16,10 @@ export const MESSAGE_EVENTS = {
   CONVERSATION_DELETED: "conversation:deleted",
   CONVERSATION_CREATED: "conversation:created",
   CONVERSATION_NICKNAME_UPDATED: "conversation:nickname:updated",
+  AI_TASK_START: "ai_task:start",
+  AI_STREAM_TOKEN: "ai_stream:token",
+  AI_STREAM_COMPLETE: "ai_stream:complete",
+  AI_TASK_END: "ai_task:end",
 };
 
 // Helper functions
@@ -71,7 +75,9 @@ export const emitConversationCreated = (data: any) => {
   messageEmitter.emit(MESSAGE_EVENTS.CONVERSATION_CREATED, data);
 };
 
-export const onConversationNicknameUpdated = (callback: (data: any) => void) => {
+export const onConversationNicknameUpdated = (
+  callback: (data: any) => void,
+) => {
   messageEmitter.on(MESSAGE_EVENTS.CONVERSATION_NICKNAME_UPDATED, callback);
   return () =>
     messageEmitter.off(MESSAGE_EVENTS.CONVERSATION_NICKNAME_UPDATED, callback);
@@ -79,4 +85,41 @@ export const onConversationNicknameUpdated = (callback: (data: any) => void) => 
 
 export const emitConversationNicknameUpdated = (data: any) => {
   messageEmitter.emit(MESSAGE_EVENTS.CONVERSATION_NICKNAME_UPDATED, data);
+};
+
+// AI events
+export const emitAiTaskStart = (data: any) => {
+  messageEmitter.emit(MESSAGE_EVENTS.AI_TASK_START, data);
+};
+
+export const emitAiStreamToken = (data: any) => {
+  messageEmitter.emit(MESSAGE_EVENTS.AI_STREAM_TOKEN, data);
+};
+
+export const emitAiStreamComplete = (data: any) => {
+  messageEmitter.emit(MESSAGE_EVENTS.AI_STREAM_COMPLETE, data);
+};
+
+export const emitAiTaskEnd = (data: any) => {
+  messageEmitter.emit(MESSAGE_EVENTS.AI_TASK_END, data);
+};
+
+export const onAiTaskStart = (callback: (data: any) => void) => {
+  messageEmitter.on(MESSAGE_EVENTS.AI_TASK_START, callback);
+  return () => messageEmitter.off(MESSAGE_EVENTS.AI_TASK_START, callback);
+};
+
+export const onAiStreamToken = (callback: (data: any) => void) => {
+  messageEmitter.on(MESSAGE_EVENTS.AI_STREAM_TOKEN, callback);
+  return () => messageEmitter.off(MESSAGE_EVENTS.AI_STREAM_TOKEN, callback);
+};
+
+export const onAiStreamComplete = (callback: (data: any) => void) => {
+  messageEmitter.on(MESSAGE_EVENTS.AI_STREAM_COMPLETE, callback);
+  return () => messageEmitter.off(MESSAGE_EVENTS.AI_STREAM_COMPLETE, callback);
+};
+
+export const onAiTaskEnd = (callback: (data: any) => void) => {
+  messageEmitter.on(MESSAGE_EVENTS.AI_TASK_END, callback);
+  return () => messageEmitter.off(MESSAGE_EVENTS.AI_TASK_END, callback);
 };
