@@ -18,6 +18,7 @@ import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { appAlert } from '@/src/utils/appAlertAdapter';
 import { accountService } from '@/src/services/accountService';
+import { conversationService } from '@/src/services/conversationService';
 import { postService } from '@/src/services/postService';
 import { relationshipService } from '@/src/services/relationshipService';
 import { PostItem } from '@/src/components/feed/PostItem';
@@ -144,6 +145,7 @@ export default function OtherProfileScreen() {
   const [loadingProfile, setLoadingProfile] = useState(false);
   const [relationStatus, setRelationStatus] = useState<RelationshipUiStatus>('LOADING');
   const [relationLoading, setRelationLoading] = useState(false);
+  const [startingChat, setStartingChat] = useState(false);
   const [relationError, setRelationError] = useState<string | null>(null);
 
   const [posts, setPosts] = useState<Post[]>([]);
@@ -507,6 +509,34 @@ export default function OtherProfileScreen() {
     );
   }, [currentUserId, executeRelationshipAction, relationLoading, targetUserId]);
 
+  const handleMessageUser = useCallback(async () => {
+    if (!targetUserId || relationLoading || startingChat) {
+      return;
+    }
+
+    try {
+      setStartingChat(true);
+      const response = await conversationService.getOrCreateAloneConversation(targetUserId);
+      const conversationId = response?._id || response?.data?._id;
+
+      if (!conversationId) {
+        throw new Error('Không thể tạo cuộc trò chuyện mới.');
+      }
+
+      router.push({
+        pathname: '/(tabs)/messages/[conversationId]',
+        params: { conversationId: String(conversationId) },
+      } as any);
+    } catch (error: any) {
+      appAlert(
+        'Không thể nhắn tin',
+        error?.response?.data?.message || error?.message || 'Vui lòng thử lại sau.'
+      );
+    } finally {
+      setStartingChat(false);
+    }
+  }, [relationLoading, router, startingChat, targetUserId]);
+
   const handleRefresh = useCallback(() => {
     void Promise.all([loadProfile(), loadFriendsCount(), refreshRelationStatus(), loadPosts(1, 'refresh')]);
   }, [loadFriendsCount, loadPosts, loadProfile, refreshRelationStatus]);
@@ -662,7 +692,35 @@ export default function OtherProfileScreen() {
   };
 
   const renderRelationshipActions = () => {
-    const disabled = relationLoading;
+    const disabled = relationLoading || startingChat;
+
+    const renderQuickActions = () => (
+      <View style={styles.quickActionRow}>
+        <TouchableOpacity
+          style={[
+            styles.secondaryAction,
+            styles.messageAction,
+            { borderColor: isDark ? '#334155' : '#cbd5e1' },
+            disabled && styles.actionDisabled,
+          ]}
+          onPress={handleMessageUser}
+          disabled={disabled}
+          activeOpacity={0.85}
+        >
+          <Text style={[styles.secondaryActionText, { color: isDark ? '#d7e0ea' : '#334155' }]}>
+            {startingChat ? 'Đang mở chat...' : 'Nhắn tin'}
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.warningOutlineActionCompact, disabled && styles.actionDisabled]}
+          onPress={handleBlockUser}
+          disabled={disabled}
+          activeOpacity={0.85}
+        >
+          <Text style={styles.warningOutlineActionText}>Chặn</Text>
+        </TouchableOpacity>
+      </View>
+    );
 
     if (relationStatus === 'LOADING') {
       return (
@@ -697,14 +755,7 @@ export default function OtherProfileScreen() {
               <Text style={[styles.secondaryActionText, { color: isDark ? '#d7e0ea' : '#334155' }]}>Từ chối</Text>
             </TouchableOpacity>
           </View>
-          <TouchableOpacity
-            style={[styles.warningOutlineAction, disabled && styles.actionDisabled]}
-            onPress={handleBlockUser}
-            disabled={disabled}
-            activeOpacity={0.85}
-          >
-            <Text style={styles.warningOutlineActionText}>Chặn</Text>
-          </TouchableOpacity>
+          {renderQuickActions()}
         </View>
       );
     }
@@ -720,14 +771,7 @@ export default function OtherProfileScreen() {
           >
             <Text style={styles.primaryActionText}>Kết bạn</Text>
           </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.warningOutlineAction, disabled && styles.actionDisabled]}
-            onPress={handleBlockUser}
-            disabled={disabled}
-            activeOpacity={0.85}
-          >
-            <Text style={styles.warningOutlineActionText}>Chặn</Text>
-          </TouchableOpacity>
+          {renderQuickActions()}
         </View>
       );
     }
@@ -747,14 +791,7 @@ export default function OtherProfileScreen() {
           >
             <Text style={[styles.secondaryActionText, { color: isDark ? '#d7e0ea' : '#334155' }]}>Huỷ lời mời</Text>
           </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.warningOutlineAction, disabled && styles.actionDisabled]}
-            onPress={handleBlockUser}
-            disabled={disabled}
-            activeOpacity={0.85}
-          >
-            <Text style={styles.warningOutlineActionText}>Chặn</Text>
-          </TouchableOpacity>
+          {renderQuickActions()}
         </View>
       );
     }
@@ -774,14 +811,7 @@ export default function OtherProfileScreen() {
           >
             <Text style={[styles.secondaryActionText, { color: isDark ? '#d7e0ea' : '#334155' }]}>Huỷ kết bạn</Text>
           </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.warningOutlineAction, disabled && styles.actionDisabled]}
-            onPress={handleBlockUser}
-            disabled={disabled}
-            activeOpacity={0.85}
-          >
-            <Text style={styles.warningOutlineActionText}>Chặn</Text>
-          </TouchableOpacity>
+          {renderQuickActions()}
         </View>
       );
     }
@@ -1189,6 +1219,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 10,
   },
+  quickActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
   actionDisabled: {
     opacity: 0.55,
   },
@@ -1213,6 +1248,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'transparent',
+  },
+  messageAction: {
+    height: 40,
   },
   secondaryActionText: {
     fontSize: 14,
@@ -1243,6 +1281,17 @@ const styles = StyleSheet.create({
     color: '#dc2626',
     fontSize: 14,
     fontWeight: '700',
+  },
+  warningOutlineActionCompact: {
+    height: 40,
+    minWidth: 88,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#ef4444',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#ffffff',
   },
   disabledAction: {
     height: 42,
