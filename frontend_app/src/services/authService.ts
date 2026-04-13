@@ -24,6 +24,11 @@ class AuthService extends BaseService<any> {
         return data;
       }
 
+      // Self-blocked account flow returns lock metadata, not auth tokens
+      if (data.selfBlocked) {
+        return data;
+      }
+
       if (!data.access_token || !data.sessionId) {
         console.log("Invalid login response:", data);
         throw new Error("Missing tokens in login response");
