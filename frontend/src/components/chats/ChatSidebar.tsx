@@ -25,6 +25,7 @@ import {
     MoreHoriz as MoreHorizIcon,
     PushPin as PushPinIcon,
     Delete as DeleteIcon,
+    DeleteSweep as DeleteSweepIcon,
     CloudOutlined as CloudOutlinedIcon,
 } from '@mui/icons-material';
 import { useAuthStore } from '@/stores/useAuthStore';
@@ -199,6 +200,20 @@ export default function ChatSidebar({
         handleCloseContextMenu();
     };
 
+    const handleDeleteHistory = () => {
+        if (!socketChat || !contextMenu?.conversation) return;
+
+        socketChat.emit('conversation:deleteHistory', { conversationId: contextMenu.conversation._id }, (response: { success: boolean; error?: string }) => {
+            if (response.success) {
+                toast.success('Đã xóa lịch sử trò chuyện');
+                queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.CONVERSATIONS] });
+            } else {
+                toast.error(response.error || 'Không thể xóa lịch sử trò chuyện');
+            }
+        });
+        handleCloseContextMenu();
+    };
+
     // Get real-time status for a user
     const getUserStatus = (userId: string, originalStatus?: string, originalLastActive?: string) => {
         const storeStatus = onlineUsers[userId];
@@ -208,7 +223,7 @@ export default function ChatSidebar({
                 lastActive: storeStatus.lastActive
             };
         }
-        
+
         // Chỉ tin DB status khi socket chưa kết nối xong
         const isActuallyOnline = isConnected ? false : (originalStatus === 'ACTIVE');
 
@@ -721,7 +736,7 @@ export default function ChatSidebar({
                                                                 // Parse custom mention tags @[ID:Name] to @Name, then extract text only (remove HTML tags)
                                                                 const textWithMentions = (lastMsg.content || '').replace(/@\[([^:]+):([^\]]+)\]/g, '@$2');
                                                                 const textOnly = textWithMentions.replace(/<[^>]*>?/gm, '');
-                                                                
+
                                                                 if (textOnly.trim().toLowerCase().startsWith('/ai')) {
                                                                     return (
                                                                         <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}>
@@ -800,6 +815,10 @@ export default function ChatSidebar({
                     <MenuItem onClick={handleDeleteConversation} sx={{ color: 'error.main' }}>
                         <DeleteIcon sx={{ mr: 1, fontSize: 18 }} />
                         Xóa hội thoại
+                    </MenuItem>
+                    <MenuItem onClick={handleDeleteHistory} sx={{ color: 'warning.main' }}>
+                        <DeleteSweepIcon sx={{ mr: 1, fontSize: 18 }} />
+                        Xóa lịch sử trò chuyện
                     </MenuItem>
                 </Menu>
             </Box>

@@ -3,7 +3,7 @@ import { chatDB } from '@/src/db/database';
 import { useI18n } from '@/src/i18n/useI18n';
 import { conversationService } from '@/src/services/conversationService';
 import { chatSocket } from '@/src/socket/chat.socket';
-import { onConversationCreated, onConversationDeleted, onConversationNicknameUpdated, onLocalConversationRead, onNewMessage, onUnreadReset } from '@/src/socket/message-emitter';
+import { onConversationCreated, onConversationDeleted, onConversationHistoryDeleted, onConversationNicknameUpdated, onLocalConversationRead, onNewMessage, onUnreadReset } from '@/src/socket/message-emitter';
 import { useAuthStore } from '@/src/store/useAuthStore'; // Sửa từ AuthContext sang useAuthStore
 import { parseSystemMessage } from '@/src/utils/messageParser';
 import { unreadCountCache } from '@/src/utils/unreadCountCache';
@@ -537,6 +537,18 @@ export default function MessagesScreen() {
       });
     };
 
+    const handleConversationHistoryDeleted = (data: { conversationId: string }) => {
+      console.log('[MessageList] Received conversation:historyDeleted event', data);
+
+      // Xóa lastMessage để hiển thị conversation trống
+      setConversations(prev => prev.map(c => {
+        if (c._id === data.conversationId) {
+          return { ...c, lastMessage: undefined, unreadCount: 0 };
+        }
+        return c;
+      }));
+    };
+
     const handleConversationCreated = (data: any) => {
       console.log('[MessageList] Received conversation:created event', data);
       if (!data?._id) return;
@@ -624,6 +636,7 @@ export default function MessagesScreen() {
     const unsubscribeUnread = onUnreadReset(handleUnreadReset);
     const unsubscribeLocalRead = onLocalConversationRead(handleLocalConversationRead);
     const unsubscribeConversationDeleted = onConversationDeleted(handleConversationDeleted);
+    const unsubscribeConversationHistoryDeleted = onConversationHistoryDeleted(handleConversationHistoryDeleted);
     const unsubscribeConversationCreated = onConversationCreated(handleConversationCreated);
     const unsubscribeConversationNicknameUpdated = onConversationNicknameUpdated(handleConversationNicknameUpdated);
 
@@ -633,6 +646,7 @@ export default function MessagesScreen() {
       unsubscribeUnread();
       unsubscribeLocalRead();
       unsubscribeConversationDeleted();
+      unsubscribeConversationHistoryDeleted();
       unsubscribeConversationCreated();
       unsubscribeConversationNicknameUpdated();
     };

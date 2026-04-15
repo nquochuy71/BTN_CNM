@@ -571,6 +571,112 @@ export default function ChatDetailScreen() {
     } as any);
   }, [canOpenTargetProfile, conversationId, router, targetUserId, user?._id]);
 
+  // Simple HTML to React Native renderer for AI bot messages
+  const renderHtmlContent = (html: string, textColor: string) => {
+    // Strip surrounding whitespace
+    let content = html.trim();
+    // Split into blocks by top-level tags
+    const elements: React.ReactNode[] = [];
+    let key = 0;
+
+    // Helper to render inline HTML (bold, italic, code, links)
+    const renderInline = (text: string, baseStyle: any = {}): React.ReactNode[] => {
+      const inlineParts: React.ReactNode[] = [];
+      // Process <strong>, <b>, <em>, <i>, <code>, <br>, plain text
+      const inlineRegex = /<(strong|b|em|i|code)>([\s\S]*?)<\/\1>|<br\s*\/?>|([^<]+)/gi;
+      let inlineMatch;
+      let inlineKey = 0;
+      while ((inlineMatch = inlineRegex.exec(text)) !== null) {
+        if (inlineMatch[1]) {
+          const tag = inlineMatch[1].toLowerCase();
+          const inner = inlineMatch[2];
+          const style: any = { ...baseStyle };
+          if (tag === 'strong' || tag === 'b') style.fontWeight = '700';
+          if (tag === 'em' || tag === 'i') style.fontStyle = 'italic';
+          if (tag === 'code') {
+            style.fontFamily = Platform.OS === 'ios' ? 'Menlo' : 'monospace';
+            style.backgroundColor = 'rgba(0,0,0,0.05)';
+            style.paddingHorizontal = 3;
+            style.borderRadius = 3;
+            style.fontSize = 13;
+          }
+          inlineParts.push(<Text key={`i${inlineKey++}`} style={style}>{inner}</Text>);
+        } else if (inlineMatch[0].match(/^<br/i)) {
+          inlineParts.push(<Text key={`i${inlineKey++}`}>{'\n'}</Text>);
+        } else if (inlineMatch[3]) {
+          // Decode basic HTML entities
+          const decoded = inlineMatch[3]
+            .replace(/&amp;/g, '&')
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .replace(/&quot;/g, '"')
+            .replace(/&#39;/g, "'");
+          inlineParts.push(<Text key={`i${inlineKey++}`}>{decoded}</Text>);
+        }
+      }
+      return inlineParts;
+    };
+
+    // Process block-level elements
+    const blockRegex = /<(h[1-3]|p|ul|ol)>([\s\S]*?)<\/\1>|<li>([\s\S]*?)<\/li>|([^<]+)/gi;
+    let match;
+    while ((match = blockRegex.exec(content)) !== null) {
+      if (match[1]) {
+        const tag = match[1].toLowerCase();
+        const inner = match[2].trim();
+        if (tag === 'ul' || tag === 'ol') {
+          // Parse <li> items inside
+          const liRegex = /<li>([\s\S]*?)<\/li>/gi;
+          let liMatch;
+          const items: React.ReactNode[] = [];
+          let liKey = 0;
+          while ((liMatch = liRegex.exec(inner)) !== null) {
+            items.push(
+              <View key={`li${liKey}`} style={{ flexDirection: 'row', paddingLeft: 8, marginBottom: 3 }}>
+                <Text style={{ color: textColor, marginRight: 6, fontSize: 14 }}>•</Text>
+                <Text style={{ color: textColor, fontSize: 14, flex: 1, lineHeight: 20 }}>
+                  {renderInline(liMatch[1].trim(), { color: textColor })}
+                </Text>
+              </View>
+            );
+            liKey++;
+          }
+          elements.push(<View key={key++} style={{ marginBottom: 6 }}>{items}</View>);
+        } else if (tag.startsWith('h')) {
+          const level = parseInt(tag[1]);
+          const fontSize = level === 1 ? 18 : level === 2 ? 16 : 15;
+          elements.push(
+            <Text key={key++} style={{ color: textColor, fontSize, fontWeight: '700', marginBottom: 4, lineHeight: fontSize + 6 }}>
+              {renderInline(inner, { color: textColor, fontWeight: '700' })}
+            </Text>
+          );
+        } else if (tag === 'p') {
+          elements.push(
+            <Text key={key++} style={{ color: textColor, fontSize: 14, marginBottom: 6, lineHeight: 20 }}>
+              {renderInline(inner, { color: textColor })}
+            </Text>
+          );
+        }
+      } else if (match[4]) {
+        // Plain text outside tags
+        const plain = match[4].trim();
+        if (plain) {
+          elements.push(
+            <Text key={key++} style={{ color: textColor, fontSize: 14, lineHeight: 20 }}>
+              {renderInline(plain, { color: textColor })}
+            </Text>
+          );
+        }
+      }
+    }
+    return elements.length > 0 ? <View>{elements}</View> : <Text style={{ color: textColor, fontSize: 14 }}>{content}</Text>;
+  };
+
+  // Check if content contains HTML tags
+  const containsHtml = (text: string): boolean => {
+    return /<\/?[a-z][\s\S]*>/i.test(text);
+  };
+
   const renderMentionText = (content: string, textColor: string) => {
     const parts = content.split(/(@\[[^\]]+\])/g);
     return parts.map((part, i) => {
@@ -2763,15 +2869,21 @@ export default function ChatDetailScreen() {
               )}
 
               {!!textContent && (
-                <Text
-                  style={[
-                    styles.messageText,
-                    item.isRecalled && styles.recalledMessageText,
-                    { color: bubblePalette.textColor },
-                  ]}
-                >
-                  {renderMentionText(textContent, bubblePalette.textColor)}
-                </Text>
+                isAiBot && containsHtml(textContent) ? (
+                  <View style={[styles.messageText, { paddingVertical: 2 }]}>
+                    {renderHtmlContent(textContent, bubblePalette.textColor)}
+                  </View>
+                ) : (
+                  <Text
+                    style={[
+                      styles.messageText,
+                      item.isRecalled && styles.recalledMessageText,
+                      { color: bubblePalette.textColor },
+                    ]}
+                  >
+                    {renderMentionText(textContent, bubblePalette.textColor)}
+                  </Text>
+                )
               )}
             </View>
           )}

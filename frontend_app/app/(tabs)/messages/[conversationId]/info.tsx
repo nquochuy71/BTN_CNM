@@ -587,13 +587,12 @@ export default function ChatInfoScreen() {
           text: 'Xóa',
           style: 'destructive',
           onPress: () => {
-            chatSocket.deleteConversation(conversationId, (res: any) => {
+            chatSocket.deleteHistory(conversationId, (res: any) => {
               if (res && !res.success) {
-                appAlert('Lỗi', res.error || 'Xóa cuộc trò chuyện thất bại.');
+                appAlert('Lỗi', res.error || 'Xóa lịch sử trò chuyện thất bại.');
               } else {
-                // Return to messages list and remove this screen from history
-                router.dismissAll();
-                router.replace('/(tabs)/messages');
+                // Navigate back to messages list
+                router.back();
               }
             });
           }

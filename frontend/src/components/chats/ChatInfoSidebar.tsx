@@ -280,23 +280,25 @@ export default function ChatInfoSidebar({
   };
 
   const handleDeleteConversation = async () => {
+    if (!socketChat) return;
     if (typeof window !== "undefined") {
       const confirmDelete = window.confirm(
-        "Xóa lịch sử trò chuyện sẽ xóa toàn bộ cuộc trò chuyện cho tất cả thành viên. Bạn có chắc chắn?"
+        "Xóa lịch sử trò chuyện sẽ xóa toàn bộ tin nhắn cũ cho bạn. Bạn có chắc chắn?"
       );
       if (!confirmDelete) return;
     }
 
-    try {
-      await conversationService.deleteConversation(conversation._id);
-      router.push("/chat");
-      router.refresh();
-      onClose();
-    } catch (error: unknown) {
-      console.error("Failed to delete conversation:", error);
-      const errMsg = (error as { response?: { data?: { message?: string } } })?.response?.data?.message;
-      alert(errMsg || "Không thể xóa lịch sử trò chuyện. Vui lòng thử lại.");
-    }
+    socketChat.emit(
+      "conversation:deleteHistory",
+      { conversationId: conversation._id },
+      (res: { success: boolean; error?: string }) => {
+        if (!res || !res.success) {
+          alert(res?.error || "Không thể xóa lịch sử trò chuyện. Vui lòng thử lại.");
+          return;
+        }
+        onClose();
+      }
+    );
   };
 
   if (!isOpen) return null;

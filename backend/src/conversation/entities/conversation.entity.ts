@@ -45,6 +45,7 @@ export class Conversation {
         isPinned: Boolean, // Ghim hội thoại cho user này
         pinnedAt: Date, // Thời điểm ghim
         deletedAt: Date, // Thời điểm user xóa hội thoại (soft delete)
+        isDeleteHistory: Date, // Thời điểm user xóa lịch sử trò chuyện (messages trước thời điểm này sẽ bị ẩn)
       },
     ],
   })
@@ -61,6 +62,7 @@ export class Conversation {
       isPinned?: boolean; // Ghim hội thoại
       pinnedAt?: Date; // Thời điểm ghim
       deletedAt?: Date; // Thời điểm xóa hội thoại
+      isDeleteHistory?: Date; // Thời điểm xóa lịch sử trò chuyện
     },
   ];
 

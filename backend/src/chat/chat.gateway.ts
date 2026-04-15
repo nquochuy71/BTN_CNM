@@ -30,8 +30,6 @@ import {
 import { ClientProxy } from '@nestjs/microservices';
 import { Inject, forwardRef } from '@nestjs/common';
 
-
-
 // Map để lưu userId -> Set<socketId> (support multiple connections per user)
 const userSockets = new Map<string, Set<string>>();
 
@@ -85,9 +83,8 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     private readonly chatService: ChatService,
     @InjectModel(Account.name) private accountModel: Model<AccountDocument>,
     @InjectModel(Message.name) private messageModel: Model<MessageDocument>,
-    @Inject('AI_SERVICE') private readonly aiClient: ClientProxy,
+    @Inject('AI_SERVICE') private readonly aiClient: ClientProxy
   ) {}
-
 
   // Helper: Get user profile (name + avatar) for call notifications
   private async getSenderProfile(userId: string): Promise<{ name: string; avatar: string }> {
@@ -483,11 +480,15 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
       // AI Logic: Detect /ai command or check if recipient is AI Bot
       const isAiCommand = data.content?.startsWith('/ai ');
-      const aiBotParticipant = conversation.participants.find((p: any) => p.user?.role === 'BOT' || p.user?.username === 'ai_assistant');
-      const isDirectChatWithAi = conversation.type === 'PRIVATE' && aiBotParticipant && (aiBotParticipant.user as any)._id?.toString() !== userId;
+      const aiBotParticipant = conversation.participants.find(
+        (p: any) => p.user?.role === 'BOT' || p.user?.username === 'ai_assistant'
+      );
+      const isDirectChatWithAi =
+        conversation.type === 'PRIVATE' &&
+        aiBotParticipant &&
+        (aiBotParticipant.user as any)._id?.toString() !== userId;
 
       if (isAiCommand || isDirectChatWithAi) {
-
         const prompt = isAiCommand ? data.content.replace('/ai ', '').trim() : data.content;
         this.aiClient.emit('process_ai_chat', {
           conversationId: data.conversationId,
@@ -497,8 +498,6 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       }
 
       return { success: true, message: savedMessage };
-
-
     } catch (err) {
       this.logger.error('Failed to save message', err);
       return { success: false, error: 'Failed to save message' };
@@ -1621,6 +1620,30 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       client.leave(`room:${data.conversationId}`);
 
       client.emit('conversation:deleted', {
+        conversationId: data.conversationId,
+      });
+
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  // Xóa lịch sử trò chuyện cho user (giữ conversation, ẩn messages cũ)
+  @SubscribeMessage('conversation:deleteHistory')
+  async handleDeleteHistory(
+    @MessageBody() data: { conversationId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      await this.conversationService.deleteHistoryForUser(data.conversationId, userId);
+
+      client.emit('conversation:historyDeleted', {
         conversationId: data.conversationId,
       });
 

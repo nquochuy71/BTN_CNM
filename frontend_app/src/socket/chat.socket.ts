@@ -9,6 +9,7 @@ import {
 import {
   emitConversationCreated,
   emitConversationDeleted,
+  emitConversationHistoryDeleted,
   emitConversationNicknameUpdated,
   emitNewMessage,
   emitUnreadReset,
@@ -179,6 +180,16 @@ class ChatSocket {
       (data: any) => {
         console.log("[ChatSocket] Received conversation:deleted from server");
         emitConversationDeleted(data);
+      },
+    );
+
+    this.socket.on(
+      CHAT_SOCKET_EVENTS.listen.conversationHistoryDeleted,
+      (data: any) => {
+        console.log(
+          "[ChatSocket] Received conversation:historyDeleted from server",
+        );
+        emitConversationHistoryDeleted(data);
       },
     );
 
@@ -641,6 +652,14 @@ class ChatSocket {
   deleteConversation(conversationId: string, callback?: SocketAckCallback) {
     this.emitWithAck(
       CHAT_SOCKET_EVENTS.emit.conversationDelete,
+      { conversationId },
+      callback,
+    );
+  }
+
+  deleteHistory(conversationId: string, callback?: SocketAckCallback) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.conversationDeleteHistory,
       { conversationId },
       callback,
     );
