@@ -14,6 +14,7 @@ export const MESSAGE_EVENTS = {
   USER_OFFLINE: "user:offline",
   CONVERSATION_READ: "conversation:read",
   CONVERSATION_DELETED: "conversation:deleted",
+  CONVERSATION_HISTORY_DELETED: "conversation:historyDeleted",
   CONVERSATION_CREATED: "conversation:created",
   CONVERSATION_NICKNAME_UPDATED: "conversation:nickname:updated",
   AI_TASK_START: "ai_task:start",
@@ -63,6 +64,20 @@ export const emitLocalConversationRead = (conversationId: string) => {
 
 export const emitConversationDeleted = (data: { conversationId: string }) => {
   messageEmitter.emit(MESSAGE_EVENTS.CONVERSATION_DELETED, data);
+};
+
+export const onConversationHistoryDeleted = (
+  callback: (data: { conversationId: string }) => void,
+) => {
+  messageEmitter.on(MESSAGE_EVENTS.CONVERSATION_HISTORY_DELETED, callback);
+  return () =>
+    messageEmitter.off(MESSAGE_EVENTS.CONVERSATION_HISTORY_DELETED, callback);
+};
+
+export const emitConversationHistoryDeleted = (data: {
+  conversationId: string;
+}) => {
+  messageEmitter.emit(MESSAGE_EVENTS.CONVERSATION_HISTORY_DELETED, data);
 };
 
 export const onConversationCreated = (callback: (data: any) => void) => {

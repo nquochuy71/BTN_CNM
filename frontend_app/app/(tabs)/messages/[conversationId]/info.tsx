@@ -392,7 +392,6 @@ export default function ChatInfoScreen() {
   const groupLink = `${API_CONFIG.WEB_APP_URL}/join/${groupCode}`;
   const activeQuickReaction = conversation?.quickReaction || '👍';
   const activeThemeId = String(conversation?.theme || 'default');
-  const activeTheme = THEME_OPTIONS.find((item) => item.id === activeThemeId);
 
   const defaultName = isAloneConversation
     ? 'My Document'
@@ -587,13 +586,12 @@ export default function ChatInfoScreen() {
           text: 'Xóa',
           style: 'destructive',
           onPress: () => {
-            chatSocket.deleteConversation(conversationId, (res: any) => {
+            chatSocket.deleteHistory(conversationId, (res: any) => {
               if (res && !res.success) {
-                appAlert('Lỗi', res.error || 'Xóa cuộc trò chuyện thất bại.');
+                appAlert('Lỗi', res.error || 'Xóa lịch sử trò chuyện thất bại.');
               } else {
-                // Return to messages list and remove this screen from history
-                router.dismissAll();
-                router.replace('/(tabs)/messages');
+                // Navigate back to messages list
+                router.back();
               }
             });
           }
@@ -1108,7 +1106,7 @@ export default function ChatInfoScreen() {
                         key={msg._id}
                         style={[styles.filePreviewRow, { borderBottomColor: separatorColor }]}
                         activeOpacity={0.7}
-                        onPress={() => Linking.openURL(links[0])}
+                        onPress={() => Linking.openURL(links[0] || "")}
                       >
                         <Ionicons name="link-outline" size={20} color="#0084ff" style={{ marginRight: 12 }} />
                         <View style={{ flex: 1 }}>

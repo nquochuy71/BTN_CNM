@@ -1534,16 +1534,15 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
     const confirmDeleteHistory = () => {
         if (!socketChat) return;
         setIsDeletingHistory(true);
-        socketChat.emit("conversation:delete", {
+        socketChat.emit("conversation:deleteHistory", {
             conversationId: selectedConversation._id,
         }, (response: { success: boolean; error?: string }) => {
             setIsDeletingHistory(false);
             setDeleteHistoryDialogOpen(false);
             if (response?.success) {
                 toast.success("Đã xóa lịch sử trò chuyện");
-                // Invalidate sidebar cache
+                // Invalidate messages cache to refetch (will be empty)
                 queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.CONVERSATION_BY_USER] });
-                router.push("/chat");
             } else {
                 toast.error(response?.error || "Không thể xóa lịch sử trò chuyện. Vui lòng thử lại.");
             }

@@ -3,7 +3,7 @@ import { chatDB } from '@/src/db/database';
 import { useI18n } from '@/src/i18n/useI18n';
 import { conversationService } from '@/src/services/conversationService';
 import { chatSocket } from '@/src/socket/chat.socket';
-import { onConversationCreated, onConversationDeleted, onConversationNicknameUpdated, onLocalConversationRead, onNewMessage, onUnreadReset } from '@/src/socket/message-emitter';
+import { onConversationCreated, onConversationDeleted, onConversationHistoryDeleted, onConversationNicknameUpdated, onLocalConversationRead, onNewMessage, onUnreadReset } from '@/src/socket/message-emitter';
 import { useAuthStore } from '@/src/store/useAuthStore'; // Sửa từ AuthContext sang useAuthStore
 import { parseSystemMessage } from '@/src/utils/messageParser';
 import { unreadCountCache } from '@/src/utils/unreadCountCache';
@@ -25,6 +25,9 @@ interface Participant {
   nickname?: string;
   leftAt?: string | Date | null;
   kickedAt?: string | Date | null;
+  isPinned?: boolean;
+  pinnedAt?: string | null;
+  isAdmin?: boolean;
   user: {
     _id: string;
     firstName: string;
@@ -37,19 +40,34 @@ interface Participant {
 interface Conversation {
   _id: string;
   name?: string;
+  nickname?: string;
   type?: string;
   avatar?: string;
   lastMessage?: {
     content: string;
     createdAt: string;
-    senderId: string;
+    senderId: string | { _id: string };
     type?: string;
     isForwarded?: boolean;
   };
-  unreadCount: number | { [userId: string]: number }; // Can be object from backend or number from local state
+  unreadCount: number | Record<string, number>;
   isGroup: boolean;
   participants: Participant[];
 }
+
+/** Safely extract unread count for a specific user from the unreadCount field */
+const getUnreadCount = (unreadCount: number | Record<string, number> | null | undefined, userId: string): number => {
+  if (unreadCount === null || unreadCount === undefined) return 0;
+  if (typeof unreadCount === 'object') return unreadCount[userId] || 0;
+  return unreadCount || 0;
+};
+
+/** Safely extract senderId string from senderId that may be string or object */
+const resolveSenderIdString = (senderId: string | { _id: string } | undefined): string => {
+  if (!senderId) return '';
+  if (typeof senderId === 'object' && senderId._id) return String(senderId._id);
+  return String(senderId);
+};
 
 export default function MessagesScreen() {
   const router = useRouter();
@@ -245,9 +263,7 @@ export default function MessagesScreen() {
 
         // If this conversation was marked as read by user AND current state shows 0
         if (readConversationsRef.current.has(apiConversation._id) && prevConversation) {
-          const prevUnread = typeof prevConversation.unreadCount === 'object'
-            ? (prevConversation.unreadCount as any)[user?._id || ''] || 0
-            : (prevConversation.unreadCount || 0);
+          const prevUnread = getUnreadCount(prevConversation.unreadCount, user?._id || '');
 
           if (prevUnread === 0) {
             console.log(`[MessageList] Sử dụng local state unreadCount=0 cho conversation ${apiConversation._id}`);
@@ -423,6 +439,8 @@ export default function MessagesScreen() {
             content: msg.content || '',
             createdAt: msg.createdAt || new Date().toISOString(),
             senderId: msgSenderId,
+            type: msg.type || 'TEXT',
+            isForwarded: Boolean(msg.isForwarded),
           };
 
           // Use backend's _unreadCount if available (most accurate)
@@ -430,15 +448,11 @@ export default function MessagesScreen() {
             conversation.unreadCount = msg._unreadCount[currentUserId] || 0;
           } else if (isFromSelf) {
             // Sender's own message — keep unreadCount as-is (0)
-            const currentUnread = typeof conversation.unreadCount === 'object' && conversation.unreadCount !== null
-              ? (conversation.unreadCount as any)[currentUserId] || 0
-              : (conversation.unreadCount || 0);
+            const currentUnread = getUnreadCount(conversation.unreadCount, currentUserId);
             conversation.unreadCount = currentUnread;
           } else {
             // From others — increment
-            const currentUnread = typeof conversation.unreadCount === 'object' && conversation.unreadCount !== null
-              ? (conversation.unreadCount as any)[currentUserId] || 0
-              : (conversation.unreadCount || 0);
+            const currentUnread = getUnreadCount(conversation.unreadCount, currentUserId);
             conversation.unreadCount = currentUnread + 1;
           }
 
@@ -482,9 +496,7 @@ export default function MessagesScreen() {
       }
 
       // 2. Update SQLite database to persist correct unreadCount
-      const unreadCountForUser = typeof data.unreadCount === 'object' && data.unreadCount !== null
-        ? ((data.unreadCount as any)[user?._id || ''] || 0)
-        : (data.unreadCount || 0);
+      const unreadCountForUser = getUnreadCount(data.unreadCount, user?._id || '');
 
       chatDB.updateUnreadCount(data.conversationId, data.unreadCount).catch((error) => {
         console.warn('[MessageList] Failed to update unreadCount in database:', error);
@@ -535,6 +547,18 @@ export default function MessagesScreen() {
       chatDB.deleteConversation(data.conversationId).catch((error) => {
         console.warn('[MessageList] Failed to delete conversation from database:', error);
       });
+    };
+
+    const handleConversationHistoryDeleted = (data: { conversationId: string }) => {
+      console.log('[MessageList] Received conversation:historyDeleted event', data);
+
+      // Xóa lastMessage để hiển thị conversation trống
+      setConversations(prev => prev.map(c => {
+        if (c._id === data.conversationId) {
+          return { ...c, lastMessage: undefined, unreadCount: 0 };
+        }
+        return c;
+      }));
     };
 
     const handleConversationCreated = (data: any) => {
@@ -595,14 +619,15 @@ export default function MessagesScreen() {
         .then((cachedConversation) => {
           if (!cachedConversation) return;
 
-          const cachedParticipants = Array.isArray((cachedConversation as any).participants)
-            ? (cachedConversation as any).participants
+          const cachedConv = cachedConversation as Conversation;
+          const cachedParticipants = Array.isArray(cachedConv.participants)
+            ? cachedConv.participants
             : [];
 
-          const updatedCachedConversation = {
-            ...(cachedConversation as any),
-            participants: cachedParticipants.map((participant: any) => {
-              const participantUserId = String(participant?.user?._id || participant?.user || '');
+          const updatedCachedConversation: Conversation = {
+            ...cachedConv,
+            participants: cachedParticipants.map((participant: Participant) => {
+              const participantUserId = String(participant?.user?._id || '');
               if (participantUserId !== targetUserId) {
                 return participant;
               }
@@ -624,6 +649,7 @@ export default function MessagesScreen() {
     const unsubscribeUnread = onUnreadReset(handleUnreadReset);
     const unsubscribeLocalRead = onLocalConversationRead(handleLocalConversationRead);
     const unsubscribeConversationDeleted = onConversationDeleted(handleConversationDeleted);
+    const unsubscribeConversationHistoryDeleted = onConversationHistoryDeleted(handleConversationHistoryDeleted);
     const unsubscribeConversationCreated = onConversationCreated(handleConversationCreated);
     const unsubscribeConversationNicknameUpdated = onConversationNicknameUpdated(handleConversationNicknameUpdated);
 
@@ -633,6 +659,7 @@ export default function MessagesScreen() {
       unsubscribeUnread();
       unsubscribeLocalRead();
       unsubscribeConversationDeleted();
+      unsubscribeConversationHistoryDeleted();
       unsubscribeConversationCreated();
       unsubscribeConversationNicknameUpdated();
     };
@@ -642,9 +669,7 @@ export default function MessagesScreen() {
     let list = conversations.filter(isConversationActiveForCurrentUser);
     if (selectedTab === 'unread') {
       list = list.filter(c => {
-        const uc = typeof c.unreadCount === 'object' && c.unreadCount !== null
-          ? (c.unreadCount as any)[user?._id || ''] || 0
-          : (c.unreadCount || 0);
+        const uc = getUnreadCount(c.unreadCount, user?._id || '');
         return uc > 0;
       });
     }
@@ -656,7 +681,7 @@ export default function MessagesScreen() {
         }
         const otherParticipant = c.participants.find(p => p.user._id !== user?._id);
         const nickname = otherParticipant?.nickname;
-        const name = c.isGroup ? (c.name || (c as any).nickname || t('messages.defaultGroupName')) : (nickname || `${otherParticipant?.user.firstName} ${otherParticipant?.user.lastName}`);
+        const name = c.isGroup ? (c.name || c.nickname || t('messages.defaultGroupName')) : (nickname || `${otherParticipant?.user.firstName} ${otherParticipant?.user.lastName}`);
         return name?.toLowerCase().includes(searchLower);
       });
     }
@@ -669,15 +694,15 @@ export default function MessagesScreen() {
     const otherParticipantParams = item.participants.find(p => p.user._id !== user?._id);
     const otherUser = otherParticipantParams?.user;
     const activeNickname = otherParticipantParams?.nickname;
-    const isPinned = Boolean((myParticipant as any)?.isPinned);
-    const activeGroupParticipants = (item.participants || []).filter((p: any) => !p?.leftAt && !p?.kickedAt);
+    const isPinned = Boolean(myParticipant?.isPinned);
+    const activeGroupParticipants = (item.participants || []).filter((p: Participant) => !p?.leftAt && !p?.kickedAt);
     const groupMemberTotal = activeGroupParticipants.length || (item.participants || []).length;
     const groupAvatarUris = activeGroupParticipants
-      .map((p: any, index: number) => p?.user?.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(p?.user?.firstName || `U${index + 1}`)}&background=random`)
+      .map((p: Participant, index: number) => p?.user?.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(p?.user?.firstName || `U${index + 1}`)}&background=random`)
       .filter(Boolean);
     const hasGroupAvatar = Boolean(item.isGroup && item.avatar && String(item.avatar).trim());
 
-    const displayName = isAlone ? 'My Document' : item.isGroup ? (item.name || (item as any).nickname || t('messages.defaultGroupName')) : (activeNickname || `${otherUser?.firstName} ${otherUser?.lastName}`);
+    const displayName = isAlone ? 'My Document' : item.isGroup ? (item.name || item.nickname || t('messages.defaultGroupName')) : (activeNickname || `${otherUser?.firstName} ${otherUser?.lastName}`);
     const displayAvatar = isAlone
       ? undefined
       : item.isGroup
@@ -685,9 +710,7 @@ export default function MessagesScreen() {
         : (otherUser?.avatar || undefined);
     const isOnline = !isAlone && !item.isGroup && otherUser?.status === 'ACTIVE';
 
-    const lastMsgSenderId = typeof item.lastMessage?.senderId === 'object' && (item.lastMessage?.senderId as any)?._id
-      ? String((item.lastMessage.senderId as any)._id)
-      : String(item.lastMessage?.senderId || '');
+    const lastMsgSenderId = resolveSenderIdString(item.lastMessage?.senderId);
     const isMe = lastMsgSenderId === String(user?._id || '');
     const lastMsgType = item.lastMessage?.type || 'TEXT';
 
@@ -734,16 +757,15 @@ export default function MessagesScreen() {
     // Xử lý hiển thị tên người gửi trong Group
     let groupSenderPrefix = '';
     if (item.isGroup && !isMe && !isSystemNicknameMsg && item.lastMessage?.senderId) {
-      const sender = item.participants.find(p => p.user._id === item.lastMessage?.senderId);
+      const lastMsgSender = resolveSenderIdString(item.lastMessage.senderId);
+      const sender = item.participants.find(p => p.user._id === lastMsgSender);
       if (sender) {
         groupSenderPrefix = `${sender.nickname || sender.user?.firstName || t('messages.prefix.someone')}: `;
       }
     }
 
     // Extract unreadCount - backend sends object with user IDs as keys
-    const unreadCountValue = typeof item.unreadCount === 'object' && item.unreadCount !== null
-      ? (item.unreadCount as any)[user?._id || ''] || 0
-      : (item.unreadCount || 0);
+    const unreadCountValue = getUnreadCount(item.unreadCount, user?._id || '');
 
     // Debug logging
     console.log(`[Render] ${displayName} - unreadCount raw: ${JSON.stringify(item.unreadCount)}, extracted: ${unreadCountValue}, isMe: ${isMe}, should bold: ${unreadCountValue > 0 && !isMe}`);

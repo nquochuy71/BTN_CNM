@@ -306,7 +306,7 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
                 }
                 setMessageModalOpen(false);
                 setMessageText('');
-                router.push(`/chat?conversationId=${conversation._id}`);
+                router.push(`/chat/${conversation._id}`);
             }
         } catch {
             toast.error('Không thể gửi tin nhắn. Vui lòng thử lại.');
