@@ -164,11 +164,12 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
 
     useEffect(() => {
         const conversationId = searchParams.get('conversationId');
-        if (conversationId && listConversation?.data) {
-            const conv = listConversation.data.find(c => c._id === conversationId);
-            if (conv) setSelectConversation(conv);
+        if (conversationId) {
+            // Redirect to proper path-based URL
+            router.replace(`/chat/${conversationId}`);
+            return;
         }
-    }, [searchParams, listConversation?.data]);
+    }, [searchParams, router]);
 
     useEffect(() => {
         if (!socketCall) return;

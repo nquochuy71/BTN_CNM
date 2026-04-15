@@ -1319,6 +1319,12 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         allowMembersToAdd?: boolean;
         onlyAdminCanChat?: boolean;
         requireApproval?: boolean;
+        allowMembersToChangeName?: boolean;
+        allowMembersToPin?: boolean;
+        allowMembersToCreateNote?: boolean;
+        allowMembersToCreatePoll?: boolean;
+        markAdminMessages?: boolean;
+        allowNewMembersToReadHistory?: boolean;
       };
     },
     @ConnectedSocket() client: Socket
@@ -1341,31 +1347,35 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         const user = await this.accountModel.findById(userId);
         const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
 
-        if (changedSettings.allowMembersToAdd !== undefined) {
-          const status = changedSettings.allowMembersToAdd ? 'cho phép' : 'không cho phép';
-          const systemMsg = await this.chatService.sendSystemMessage(
-            data.conversationId,
-            `${userName} đã ${status} thành viên thêm người mới`
-          );
-          this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
-        }
+        const settingMessages: Record<string, (enabled: boolean) => string> = {
+          allowMembersToAdd: (v) =>
+            `${userName} đã ${v ? 'cho phép' : 'không cho phép'} thành viên thêm người mới`,
+          onlyAdminCanChat: (v) =>
+            `${userName} đã ${v ? 'bật' : 'tắt'} chế độ chỉ quản trị viên được nhắn tin`,
+          requireApproval: (v) =>
+            `${userName} đã ${v ? 'bật' : 'tắt'} chế độ duyệt thành viên trước khi tham gia nhóm`,
+          allowMembersToChangeName: (v) =>
+            `${userName} đã ${v ? 'cho phép' : 'không cho phép'} thành viên thay đổi tên & ảnh nhóm`,
+          allowMembersToPin: (v) =>
+            `${userName} đã ${v ? 'cho phép' : 'không cho phép'} thành viên ghim tin nhắn`,
+          allowMembersToCreateNote: (v) =>
+            `${userName} đã ${v ? 'cho phép' : 'không cho phép'} thành viên tạo ghi chú, nhắc hẹn`,
+          allowMembersToCreatePoll: (v) =>
+            `${userName} đã ${v ? 'cho phép' : 'không cho phép'} thành viên tạo bình chọn`,
+          markAdminMessages: (v) =>
+            `${userName} đã ${v ? 'bật' : 'tắt'} đánh dấu tin nhắn từ trưởng/phó nhóm`,
+          allowNewMembersToReadHistory: (v) =>
+            `${userName} đã ${v ? 'cho phép' : 'không cho phép'} thành viên mới đọc tin nhắn gần nhất`,
+        };
 
-        if (changedSettings.onlyAdminCanChat !== undefined) {
-          const status = changedSettings.onlyAdminCanChat ? 'bật' : 'tắt';
-          const systemMsg = await this.chatService.sendSystemMessage(
-            data.conversationId,
-            `${userName} đã ${status} chế độ chỉ quản trị viên được nhắn tin`
-          );
-          this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
-        }
-
-        if (changedSettings.requireApproval !== undefined) {
-          const status = changedSettings.requireApproval ? 'bật' : 'tắt';
-          const systemMsg = await this.chatService.sendSystemMessage(
-            data.conversationId,
-            `${userName} đã ${status} chế độ duyệt thành viên trước khi tham gia nhóm`
-          );
-          this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+        for (const [key, messageFn] of Object.entries(settingMessages)) {
+          if (changedSettings[key] !== undefined) {
+            const systemMsg = await this.chatService.sendSystemMessage(
+              data.conversationId,
+              messageFn(changedSettings[key])
+            );
+            this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+          }
         }
       }
 
