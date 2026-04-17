@@ -1,11 +1,11 @@
-import { ConversationData, ConversationParticipant, SettingsUpdatedEvent } from '@/src/types/conversation';
 import { ChatUploadFile, chatUploadService } from '@/src/services/chatUploadService';
 import { conversationService } from '@/src/services/conversationService';
 import { messageService } from '@/src/services/messageService';
 import { callSocket } from '@/src/socket/call.socket';
 import { chatSocket } from '@/src/socket/chat.socket';
-import { emitConversationDeleted, emitLocalConversationRead, onNewMessage, onAiTaskStart, onAiStreamToken, onAiStreamComplete, onAiTaskEnd } from '@/src/socket/message-emitter';
+import { emitConversationDeleted, emitLocalConversationRead, onAiStreamComplete, onAiStreamToken, onAiTaskEnd, onAiTaskStart, onNewMessage } from '@/src/socket/message-emitter';
 import { useAuthStore } from '@/src/store/useAuthStore';
+import { ConversationData, ConversationParticipant, SettingsUpdatedEvent } from '@/src/types/conversation';
 import { appAlert } from '@/src/utils/appAlertAdapter';
 import { parseSystemMessage } from '@/src/utils/messageParser';
 import { Ionicons } from '@expo/vector-icons';
@@ -2946,29 +2946,7 @@ export default function ChatDetailScreen() {
           replyTextColor: '#475569',
           dividerColor: '#bfdbfe',
         }
-          backgroundColor: '#dbeafe',
-          borderColor: '#bfdbfe',
-          textColor: '#0f172a',
-          replyLabelColor: '#0369a1',
-          replyTextColor: '#475569',
-          dividerColor: '#bfdbfe',
-        }
         : {
-          backgroundColor: isDark ? '#2f2f2f' : '#ffffff',
-          borderColor: isDark ? '#3f3f46' : '#e5e7eb',
-          textColor: isDark ? '#f3f4f6' : '#111827',
-          replyLabelColor: '#0284c7',
-          replyTextColor: isDark ? '#cbd5e1' : '#6b7280',
-          dividerColor: isDark ? '#52525b' : '#e2e8f0',
-        })
-      : {
-        backgroundColor: isMe ? '#0084ff' : isDark ? '#333' : '#f0f0f0',
-        borderColor: 'transparent',
-        textColor: isMe ? '#fff' : isDark ? '#fff' : '#000',
-        replyLabelColor: isMe ? 'rgba(255,255,255,0.8)' : '#0084ff',
-        replyTextColor: isMe ? 'rgba(255,255,255,0.7)' : isDark ? '#aaa' : '#666',
-        dividerColor: 'transparent',
-      };
           backgroundColor: isDark ? '#2f2f2f' : '#ffffff',
           borderColor: isDark ? '#3f3f46' : '#e5e7eb',
           textColor: isDark ? '#f3f4f6' : '#111827',
@@ -3408,8 +3386,6 @@ export default function ChatDetailScreen() {
           <Text style={[styles.headerSubtitle, { color: isOnline ? '#44b700' : isDark ? '#999' : '#666' }]}>
             {displayStatus}
           </Text>
-        </View>
-        <TouchableOpacity style={styles.headerButton} onPress={() => { void startCall('audio'); }}>
         </TouchableOpacity>
         <TouchableOpacity style={styles.headerButton} onPress={() => startCall('audio')}>
           <Ionicons name="call" size={20} color="#0084ff" />

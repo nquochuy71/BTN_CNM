@@ -254,13 +254,20 @@ export default function TabsLayout() {
     }) => {
       if (!data?.callerId || !data?.conversationId) return;
       if (data.isGroupCall) return;
-      if (pathnameRef.current.includes('/video-call/')) return;
 
-      const callKey = data.sessionId || `${data.conversationId}:${data.callerId}`;
+      const currentPath = pathnameRef.current;
+      const isIncomingCallScreen = /\/video-call\/incoming(\/|$)/.test(currentPath);
+      const isActiveCallScreen = /\/video-call\/(?!incoming(?:\/|$))[^/?]+/.test(currentPath);
+
+      // Keep ignoring new incoming calls while user is already inside an active call screen.
+      if (isActiveCallScreen) return;
+
+      const callKey = data.sessionId || `${data.conversationId}:${data.callerId}:${data.callType}`;
       const now = Date.now();
+      const dedupeWindowMs = data.sessionId ? 1200 : 250;
       const duplicateCall =
         lastIncomingCallKeyRef.current?.key === callKey &&
-        now - lastIncomingCallKeyRef.current.ts < 1200;
+        now - lastIncomingCallKeyRef.current.ts < dedupeWindowMs;
 
       if (duplicateCall) {
         return;
@@ -281,7 +288,13 @@ export default function TabsLayout() {
         `&callType=${encodeURIComponent(data.callType)}` +
         (data.sessionId ? `&sessionId=${encodeURIComponent(data.sessionId)}` : '');
 
-      router.push(`/(tabs)/video-call/incoming?${query}` as any);
+      const incomingRoute = `/(tabs)/video-call/incoming?${query}`;
+
+      if (isIncomingCallScreen) {
+        router.replace(incomingRoute as any);
+      } else {
+        router.push(incomingRoute as any);
+      }
     };
 
     const clearIncomingMarker = (data: { conversationId?: string; sessionId?: string }) => {

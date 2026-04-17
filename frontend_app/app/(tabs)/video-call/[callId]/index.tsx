@@ -11,12 +11,12 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Image,
-  Platform,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
+    Image,
+    Platform,
+    StyleSheet,
+    Text,
+    TouchableOpacity,
+    View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -750,6 +750,17 @@ export default function VideoCallScreen() {
     }) => {
       if (data.conversationId !== conversationId) return;
       if (isEndingRef.current) return;
+
+      // Ignore late reject events from a previous attempt while a new caller
+      // flow is still establishing and has not received a session yet.
+      if (
+        role === 'caller' &&
+        callStatusRef.current === 'dialing' &&
+        !data.sessionId
+      ) {
+        return;
+      }
+
       if (!isMatchingSession(data.sessionId)) return;
 
       const messageByReason: Record<string, string> = {
