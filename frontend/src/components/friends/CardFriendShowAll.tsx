@@ -1,5 +1,5 @@
 'use client';
-import { Box, Card, CardContent, Typography, Avatar, Button, CircularProgress, useTheme } from '@mui/material';
+import { Box, Card, CardContent, Typography, Avatar, Button, CircularProgress, useTheme, AvatarGroup, Tooltip } from '@mui/material';
 
 import {
     PersonAdd as PersonAddIcon,
@@ -13,27 +13,40 @@ import { useRouter } from 'next/navigation';
 
 
 
-export default function CardFriendShowAllComponent({ friend }: { friend: AccountCardFriendType }) {
+interface CardFriendShowAllProps {
+    friend: AccountCardFriendType;
+    isPending?: boolean;
+    isFriend?: boolean;
+}
+
+export default function CardFriendShowAllComponent({ friend, isPending = false, isFriend = false }: CardFriendShowAllProps) {
     const { user } = useAuthStore();
     const router = useRouter();
     const theme = useTheme();
     const isDark = theme.palette.mode === 'dark';
-    const [addFriend, setAddFriend] = useState<boolean>(false);
+    const [pendingOverride, setPendingOverride] = useState<boolean | null>(null);
     const [isLoading, setIsLoading] = useState<boolean>(false);
     const { socketRelationship } = useSocket();
+    const isPendingState = pendingOverride ?? isPending;
+    const isFriendState = isFriend;
 
     const handleAddFriend = (friendId: string) => {
-        if (isLoading || !socketRelationship) return;
+        if (isLoading || !socketRelationship || isFriendState) return;
 
         setIsLoading(true);
         // Optimistic update
-        setAddFriend(true);
+        setPendingOverride(true);
 
         socketRelationship.emit("friend:request", { userId: user?.id, friendId }, (response: { success: boolean; error?: string }) => {
             setIsLoading(false);
             if (!response?.success) {
+                const alreadySent = response?.error?.includes('Đã gửi lời mời kết bạn') || false;
+                if (alreadySent) {
+                    setPendingOverride(true);
+                    return;
+                }
                 // Revert on error
-                setAddFriend(false);
+                setPendingOverride(false);
                 toast.error(response?.error || 'Không thể gửi lời mời kết bạn');
             } else {
                 toast.success('Đã gửi lời mời kết bạn');
@@ -46,13 +59,13 @@ export default function CardFriendShowAllComponent({ friend }: { friend: Account
 
         setIsLoading(true);
         // Optimistic update
-        setAddFriend(false);
+        setPendingOverride(false);
 
         socketRelationship.emit("friend:cancel", { userId: user?.id, friendId, status: 'CANCELED' }, (response: { success: boolean; error?: string }) => {
             setIsLoading(false);
             if (!response?.success) {
                 // Revert on error
-                setAddFriend(true);
+                setPendingOverride(true);
                 toast.error(response?.error || 'Không thể hủy lời mời');
             } else {
                 toast.success('Đã hủy lời mời kết bạn');
@@ -93,12 +106,51 @@ export default function CardFriendShowAllComponent({ friend }: { friend: Account
                     >
                         {friend.name}
                     </Typography>
-                    <Typography variant="body2" color="text.secondary" fontSize={13} sx={{ mb: 1.5 }}>
-                        {friend.mutualFriends} bạn chung
+                    <Typography variant="body2" component="div" color="text.secondary" fontSize={13} sx={{ mb: 1.5 }}>
+                        {friend.mutualFriends > 0 && friend.mutualFriendsList && friend.mutualFriendsList.length > 0 ? (
+                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                                <AvatarGroup max={3} sx={{
+                                    '& .MuiAvatar-root': { width: 20, height: 20, fontSize: 10, border: '1px solid #fff' },
+                                }}>
+                                    {friend.mutualFriendsList.map((mf) => (
+                                        <Tooltip key={mf._id} title={`${mf.firstName} ${mf.lastName}`.trim()}>
+                                            <Avatar src={mf.avatar || undefined} sx={{ width: 20, height: 20 }}>
+                                                {!mf.avatar ? (mf.firstName || 'U').charAt(0) : null}
+                                            </Avatar>
+                                        </Tooltip>
+                                    ))}
+                                </AvatarGroup>
+                                <span>{friend.mutualFriends} bạn chung</span>
+                            </Box>
+                        ) : (
+                            `${friend.mutualFriends} bạn chung`
+                        )}
                     </Typography>
 
 
-                    {!addFriend ?
+                    {isFriendState ? (
+                        <Button
+                            fullWidth
+                            disabled
+                            variant="contained"
+                            sx={{
+                                bgcolor: cancelBg,
+                                color: 'text.primary',
+                                textTransform: 'none',
+                                fontWeight: 600,
+                                fontSize: 14,
+                                py: 1,
+                                boxShadow: 'none',
+                                '&.Mui-disabled': {
+                                    bgcolor: cancelBg,
+                                    color: 'text.primary',
+                                    opacity: 1,
+                                },
+                            }}
+                        >
+                            Bạn bè
+                        </Button>
+                    ) : !isPendingState ?
                         // Chưa kết bạn
                         <Button
                             fullWidth

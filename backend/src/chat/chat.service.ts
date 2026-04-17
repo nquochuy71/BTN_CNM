@@ -51,6 +51,7 @@ export class ChatService {
 
     // Get the deletedAt timestamp for this user in the conversation
     let userDeletedAt: Date | null = null;
+    let userDeleteHistoryAt: Date | null = null;
     if (userId) {
       const conversation = await this.conversationModel.findById(conversationId);
       if (conversation) {
@@ -60,7 +61,19 @@ export class ChatService {
         if (participant && participant.deletedAt) {
           userDeletedAt = participant.deletedAt;
         }
+        if (participant && (participant as any).isDeleteHistory) {
+          userDeleteHistoryAt = (participant as any).isDeleteHistory;
+        }
       }
+    }
+
+    // Xác định thời điểm ẩn messages: lấy thời điểm muộn nhất giữa deletedAt và isDeleteHistory
+    let hideMessagesBefore: Date | null = null;
+    if (userDeletedAt && userDeleteHistoryAt) {
+      hideMessagesBefore =
+        userDeletedAt > userDeleteHistoryAt ? userDeletedAt : userDeleteHistoryAt;
+    } else {
+      hideMessagesBefore = userDeletedAt || userDeleteHistoryAt;
     }
 
     // Determine sort direction based on cursor type
@@ -82,10 +95,10 @@ export class ChatService {
       }
     }
 
-    // Apply soft delete filter (only return messages newer than deletedAt)
-    if (userDeletedAt) {
+    // Apply soft delete filter (only return messages newer than deletedAt/isDeleteHistory)
+    if (hideMessagesBefore) {
       query.createdAt = query.createdAt || {};
-      (query.createdAt as Record<string, Date>).$gt = userDeletedAt;
+      (query.createdAt as Record<string, Date>).$gt = hideMessagesBefore;
     }
 
     const [messages, total] = await Promise.all([
@@ -94,7 +107,9 @@ export class ChatService {
         .sort({ createdAt: sortDirection })
         .limit(limit)
         .populate('replyTo', 'content type senderId attachments createdAt')
+        .populate('senderId', 'firstName lastName username avatar role')
         .populate('pollData.options.voters', '_id firstName lastName avatar')
+        .populate('originalSenderId', '_id firstName lastName avatar')
         .lean(),
       this.messageModel.countDocuments(query), // Also count with query filter
     ]);
@@ -129,24 +144,28 @@ export class ChatService {
     const beforeMessages = await this.messageModel
       .find({
         $or: [{ conversationId: convId }, { conversationId: conversationId }],
-        createdAt: { $lt: targetMessage.createdAt }
+        createdAt: { $lt: targetMessage.createdAt },
       })
       .sort({ createdAt: -1 })
       .limit(half)
       .populate('replyTo', 'content type senderId attachments createdAt')
+      .populate('senderId', 'firstName lastName username avatar role')
       .populate('pollData.options.voters', '_id firstName lastName avatar')
+      .populate('originalSenderId', '_id firstName lastName avatar')
       .lean();
 
     // Get messages after target (including target itself)
     const afterMessages = await this.messageModel
       .find({
         $or: [{ conversationId: convId }, { conversationId: conversationId }],
-        createdAt: { $gte: targetMessage.createdAt }
+        createdAt: { $gte: targetMessage.createdAt },
       })
       .sort({ createdAt: 1 })
       .limit(half + 1) // +1 to include target
       .populate('replyTo', 'content type senderId attachments createdAt')
+      .populate('senderId', 'firstName lastName username avatar role')
       .populate('pollData.options.voters', '_id firstName lastName avatar')
+      .populate('originalSenderId', '_id firstName lastName avatar')
       .lean();
 
     // Combine: before (reversed to chronological) + after
@@ -307,6 +326,11 @@ export class ChatService {
     }
     if (message.isRecalled) {
       throw new Error('Tin nhắn đã được thu hồi');
+    }
+
+    const fifteenMinutesAgo = new Date(Date.now() - 15 * 60 * 1000);
+    if (message.createdAt < fifteenMinutesAgo) {
+      throw new BadRequestException('Chỉ có thể thu hồi tin nhắn trong vòng 15 phút');
     }
 
     // Cập nhật tin nhắn

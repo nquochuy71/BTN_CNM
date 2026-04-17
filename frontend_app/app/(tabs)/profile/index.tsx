@@ -20,6 +20,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { postService } from '@/src/services/postService';
 import { accountService } from '@/src/services/accountService';
+import { relationshipService } from '@/src/services/relationshipService';
 import { Post } from '@/src/types/post';
 import { PostItem } from '@/src/components/feed/PostItem';
 
@@ -112,6 +113,7 @@ export default function ProfileScreen() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [friendsCount, setFriendsCount] = useState(0);
   const [activePostId, setActivePostId] = useState<string | null>(null);
   const [isAvatarLoadFailed, setIsAvatarLoadFailed] = useState(false);
   const [isCoverLoadFailed, setIsCoverLoadFailed] = useState(false);
@@ -173,12 +175,6 @@ export default function ProfileScreen() {
     (profileUser as any)?.followers?.length
   );
 
-  const followingCount = getStatNumber(
-    (profileUser as any)?.followingCount,
-    (profileUser as any)?.totalFollowing,
-    (profileUser as any)?.followings?.length
-  );
-
   const loadProfile = useCallback(async () => {
     if (!userId) {
       return;
@@ -192,6 +188,24 @@ export default function ProfileScreen() {
       }));
     } catch {
       // Keep existing store data when profile API is temporarily unavailable.
+    }
+  }, [userId]);
+
+  const loadFriendsCount = useCallback(async () => {
+    if (!userId) {
+      return;
+    }
+
+    try {
+      const response = await relationshipService.getFriends();
+      const items = Array.isArray(response)
+        ? response
+        : Array.isArray((response as any)?.data)
+          ? (response as any).data
+          : [];
+      setFriendsCount(items.length);
+    } catch {
+      // Keep the previous friend count when endpoint is temporarily unavailable.
     }
   }, [userId]);
 
@@ -283,13 +297,13 @@ export default function ProfileScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      void loadProfile();
-    }, [loadProfile])
+      void Promise.all([loadProfile(), loadFriendsCount()]);
+    }, [loadFriendsCount, loadProfile])
   );
 
   const handleRefresh = useCallback(() => {
-    void Promise.all([loadProfile(), loadPosts(1, 'refresh')]);
-  }, [loadProfile, loadPosts]);
+    void Promise.all([loadProfile(), loadFriendsCount(), loadPosts(1, 'refresh')]);
+  }, [loadFriendsCount, loadProfile, loadPosts]);
 
   const handleLoadMore = useCallback(() => {
     if (!hasMore || loadingMore || loadingInitial || activeTab !== 'posts') {
@@ -308,6 +322,20 @@ export default function ProfileScreen() {
       // Ignore share cancellation and transient platform errors.
     }
   }, [displayName, username]);
+
+  const handleOpenFriends = useCallback(() => {
+    if (!userId) {
+      return;
+    }
+
+    router.push({
+      pathname: '/(tabs)/profile/friends',
+      params: {
+        userId,
+        title: 'Bạn bè',
+      },
+    } as any);
+  }, [router, userId]);
 
   const postCount = totalPosts || posts.length;
 
@@ -400,10 +428,10 @@ export default function ProfileScreen() {
             <Text style={[styles.statLabel, { color: isDark ? '#8fa3b8' : '#64748b' }]}>Followers</Text>
           </View>
           <View style={[styles.statDivider, { backgroundColor: isDark ? '#27313d' : '#e2e8f0' }]} />
-          <View style={styles.statItem}>
-            <Text style={[styles.statValue, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{followingCount}</Text>
-            <Text style={[styles.statLabel, { color: isDark ? '#8fa3b8' : '#64748b' }]}>Following</Text>
-          </View>
+          <TouchableOpacity style={styles.statItem} onPress={handleOpenFriends} activeOpacity={0.8}>
+            <Text style={[styles.statValue, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{friendsCount}</Text>
+            <Text style={[styles.statLabel, { color: isDark ? '#8fa3b8' : '#64748b' }]}>Bạn bè</Text>
+          </TouchableOpacity>
           <View style={[styles.statDivider, { backgroundColor: isDark ? '#27313d' : '#e2e8f0' }]} />
           <View style={styles.statItem}>
             <Text style={[styles.statValue, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{postCount}</Text>

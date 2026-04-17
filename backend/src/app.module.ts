@@ -25,6 +25,8 @@ import { JwtStrategy } from './auth/jwt.strategy';
 import { LocalStrategy } from './auth/passport/local.strategy';
 import { GoogleStrategy } from './auth/passport/google.strategy';
 import { MediaUploadModule } from './media-upload/media-upload.module';
+import { AiModule } from './ai/ai.module';
+
 const mongooseAutoPopulate = require('mongoose-autopopulate');
 @Module({
   imports: [
@@ -54,7 +56,9 @@ const mongooseAutoPopulate = require('mongoose-autopopulate');
     CallModule,
     StoryModule,
     RedisModule,
+    AiModule,
   ],
+
   controllers: [AppController],
   providers: [
     AppService,

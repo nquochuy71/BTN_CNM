@@ -4,25 +4,26 @@ import { chatSocket } from '@/src/socket/chat.socket';
 import { emitConversationDeleted } from '@/src/socket/message-emitter';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { appAlert } from '@/src/utils/appAlertAdapter';
+import { API_CONFIG } from '@/src/config/api.config';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-    ActivityIndicator,
-    Dimensions,
-    FlatList,
-    Image,
-    Linking,
-    Modal,
-    ScrollView,
-    Share,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    useColorScheme,
-    View
+  ActivityIndicator,
+  Dimensions,
+  FlatList,
+  Image,
+  Linking,
+  Modal,
+  ScrollView,
+  Share,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  useColorScheme,
+  View
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -353,6 +354,7 @@ export default function ChatInfoScreen() {
   const targetUserId = otherParticipant?._id;
   const routeSaysGroup = String(isGroup || '').toLowerCase() === 'true';
   const isGroupConversation = Boolean(routeSaysGroup || conversation?.isGroup || conversation?.type === 'GROUP');
+  const isAloneConversation = conversation?.type === 'ALONE';
   const currentUserId = String(user?._id || '');
   const creatorId = String(conversation?.creator?._id || conversation?.creator || '');
   const currentParticipant = conversation?.participants?.find(
@@ -387,14 +389,15 @@ export default function ChatInfoScreen() {
   const groupAvatarUris = liveGroupAvatarUris.length > 0 ? liveGroupAvatarUris : routeGroupAvatarUris;
   const groupMemberTotal = activeGroupParticipants.length || memberCount;
   const groupCode = String(conversationId || '').slice(-8) || 'uajpwk203';
-  const groupLink = `https://zalo.me/g/${groupCode}`;
+  const groupLink = `${API_CONFIG.WEB_APP_URL}/join/${groupCode}`;
   const activeQuickReaction = conversation?.quickReaction || '👍';
   const activeThemeId = String(conversation?.theme || 'default');
-  const activeTheme = THEME_OPTIONS.find((item) => item.id === activeThemeId);
 
-  const defaultName = isGroupConversation
-    ? (conversation?.name || conversation?.nickname || name || 'Nhóm mới')
-    : (activeNickname || name || (otherParticipant ? `${otherParticipant.firstName} ${otherParticipant.lastName}` : 'Đang tải...'));
+  const defaultName = isAloneConversation
+    ? 'My Document'
+    : isGroupConversation
+      ? (conversation?.name || conversation?.nickname || name || 'Nhóm mới')
+      : (activeNickname || name || (otherParticipant ? `${otherParticipant.firstName} ${otherParticipant.lastName}` : 'Đang tải...'));
   const groupAvatar = conversation?.avatar || routeAvatar || '';
   const defaultAvatar = isGroupConversation
     ? groupAvatar
@@ -583,13 +586,12 @@ export default function ChatInfoScreen() {
           text: 'Xóa',
           style: 'destructive',
           onPress: () => {
-            chatSocket.deleteConversation(conversationId, (res: any) => {
+            chatSocket.deleteHistory(conversationId, (res: any) => {
               if (res && !res.success) {
-                appAlert('Lỗi', res.error || 'Xóa cuộc trò chuyện thất bại.');
+                appAlert('Lỗi', res.error || 'Xóa lịch sử trò chuyện thất bại.');
               } else {
-                // Return to messages list and remove this screen from history
-                router.dismissAll();
-                router.replace('/(tabs)/messages');
+                // Navigate back to messages list
+                router.back();
               }
             });
           }
@@ -852,7 +854,11 @@ export default function ChatInfoScreen() {
         {/* Profile Section */}
         <View style={[styles.profileSection, { backgroundColor: sectionBg }]}>
           <View style={styles.profileAvatarWrapper}>
-            {isGroupConversation ? renderGroupProfileAvatar() : (
+            {isAloneConversation ? (
+              <View style={[styles.profileImage, styles.profileImageInitials, { backgroundColor: '#0084ff' }]}>
+                <Ionicons name="cloud-outline" size={40} color="#fff" />
+              </View>
+            ) : isGroupConversation ? renderGroupProfileAvatar() : (
               defaultAvatar ? (
                 <Image source={{ uri: defaultAvatar }} style={styles.profileImage} />
               ) : (
@@ -882,6 +888,10 @@ export default function ChatInfoScreen() {
             <Text style={[styles.groupRoleText, { color: subTextColor }]}>
               Vai trò: {isCreator ? 'Trưởng nhóm' : isDeputy ? 'Phó nhóm' : 'Thành viên'}
             </Text>
+          ) : isAloneConversation ? (
+            <Text style={[styles.groupRoleText, { color: subTextColor }]}>
+              Lưu trữ cá nhân
+            </Text>
           ) : null}
 
           {/* Quick Actions - both DM and Group */}
@@ -895,16 +905,18 @@ export default function ChatInfoScreen() {
               </TouchableOpacity>
             ) : null}
 
-            <TouchableOpacity style={styles.quickActionItem} onPress={handleToggleMute}>
-              <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
-                {isTogglingMute ? (
-                  <ActivityIndicator size="small" color={textColor} />
-                ) : (
-                  <Ionicons name={isMuted ? 'notifications-off-outline' : 'notifications-outline'} size={22} color={textColor} />
-                )}
-              </View>
-              <Text style={[styles.quickActionText, { color: textColor }]}>{isMuted ? 'Bật\nthông báo' : 'Tắt\nthông báo'}</Text>
-            </TouchableOpacity>
+            {!isAloneConversation && (
+              <TouchableOpacity style={styles.quickActionItem} onPress={handleToggleMute}>
+                <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
+                  {isTogglingMute ? (
+                    <ActivityIndicator size="small" color={textColor} />
+                  ) : (
+                    <Ionicons name={isMuted ? 'notifications-off-outline' : 'notifications-outline'} size={22} color={textColor} />
+                  )}
+                </View>
+                <Text style={[styles.quickActionText, { color: textColor }]}>{isMuted ? 'Bật\nthông báo' : 'Tắt\nthông báo'}</Text>
+              </TouchableOpacity>
+            )}
 
             <TouchableOpacity style={styles.quickActionItem} onPress={handleTogglePinConversation}>
               <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
@@ -926,8 +938,8 @@ export default function ChatInfoScreen() {
           </View>
         </View>
 
-        {/* DM-only actions: Create group, Rename, Theme - shown ABOVE media sections */}
-        {!isGroupConversation && (
+        {/* DM-only actions: Create group, Rename, Theme - shown ABOVE media sections (hidden for ALONE) */}
+        {!isGroupConversation && !isAloneConversation && (
           <>
             <View style={styles.sectionSpacing} />
             <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
@@ -950,6 +962,15 @@ export default function ChatInfoScreen() {
                 setNicknameInput('');
                 setNicknameModalVisible(true);
               })}
+              {renderOption('color-palette-outline', 'Đổi chủ đề', openThemePicker)}
+            </View>
+          </>
+        )}
+        {/* ALONE: only show theme option */}
+        {isAloneConversation && (
+          <>
+            <View style={styles.sectionSpacing} />
+            <View style={[styles.sectionBlock, { backgroundColor: sectionBg }]}>
               {renderOption('color-palette-outline', 'Đổi chủ đề', openThemePicker)}
             </View>
           </>
@@ -1085,7 +1106,7 @@ export default function ChatInfoScreen() {
                         key={msg._id}
                         style={[styles.filePreviewRow, { borderBottomColor: separatorColor }]}
                         activeOpacity={0.7}
-                        onPress={() => Linking.openURL(links[0])}
+                        onPress={() => Linking.openURL(links[0] || "")}
                       >
                         <Ionicons name="link-outline" size={20} color="#0084ff" style={{ marginRight: 12 }} />
                         <View style={{ flex: 1 }}>

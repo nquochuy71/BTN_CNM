@@ -35,7 +35,7 @@ import { useOnlineStatusStore } from '@/stores/useOnlineStatusStore';
 import { useSocket } from '@/contexts/SocketContext';
 import { renderContentWithMentionsPlain } from '@/utils/hashtagParser';
 import { getAvatarFallback, normalizeAvatarUrl } from '@/utils/avatarFallback';
-
+import { useAiStore } from "@/stores/useAiStore";
 
 interface ChatPopupProps {
     conversations: ConversationResponseData[];
@@ -51,6 +51,7 @@ export default function ChatPopup({ conversations, isLoading, userId }: ChatPopu
     const [searchQuery, setSearchQuery] = useState('');
     const { user } = useAuthStore();
     const { socketChat } = useSocket();
+    const thinkingConversations = useAiStore(state => state.thinkingConversations);
 
     const hoverBg = isDark ? 'rgba(255,255,255,0.1)' : '#f0f2f5';
     const inputBg = isDark ? 'rgba(255,255,255,0.1)' : '#f0f2f5';
@@ -487,6 +488,16 @@ export default function ChatPopup({ conversations, isLoading, userId }: ChatPopu
                                                     sx={{ flex: 1, maxWidth: '75%' }}
                                                 >
                                                     {(() => {
+                                                        const isThinking = thinkingConversations[conversation._id];
+                                                        if (isThinking) {
+                                                            return (
+                                                                <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}>
+                                                                    <Box component="span" sx={{ bgcolor: isDark ? 'rgba(0,104,255,0.2)' : '#eaf3ff', color: '#0068ff', px: 0.75, py: 0.25, borderRadius: 1, fontSize: 11, fontWeight: 600 }}>🤖 AI</Box>
+                                                                    <Box component="span" sx={{ color: '#0068ff', fontStyle: 'italic' }}>Đang suy nghĩ...</Box>
+                                                                </Box>
+                                                            );
+                                                        }
+
                                                         const lastMsg = conversation.lastMessage;
                                                         if (!lastMsg) return 'Bắt đầu cuộc trò chuyện mới';
 
@@ -525,13 +536,35 @@ export default function ChatPopup({ conversations, isLoading, userId }: ChatPopu
                                                                 return lastMsg.senderId === user?.id ? 'Bạn đã chia sẻ bài viết' : prefix + 'đã chia sẻ bài viết';
                                                             case 'SYSTEM':
                                                                 return lastMsg.content || 'Thông báo';
-                                                            case "CHATBOT":
-                                                                return "AI Assistant: " + (lastMsg.content || 'Tin nhắn từ Chatbot');
-                                                            default:
+                                                            case "CHATBOT": {
+                                                                const textOnly = (lastMsg.content || 'Tin nhắn từ Chatbot').replace(/<[^>]*>?/gm, '');
+                                                                return "AI Assistant: " + textOnly;
+                                                            }
+                                                            default: {
                                                                 if (lastMsg.attachments && lastMsg.attachments.length > 0 && !lastMsg.content) {
                                                                     return lastMsg.senderId === user?.id ? 'Bạn đã gửi ảnh' : prefix + 'đã gửi ảnh';
                                                                 }
-                                                                return prefix + (renderContentWithMentionsPlain(lastMsg.content) || 'Bắt đầu cuộc trò chuyện mới');
+                                                                const rawString = typeof lastMsg.content === 'string' ? lastMsg.content : '';
+                                                                const textOnly = rawString.replace(/<[^>]*>?/gm, '');
+
+                                                                if (textOnly.trim().toLowerCase().startsWith('/ai')) {
+                                                                    return (
+                                                                        <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}>
+                                                                            <Box component="span" sx={{ bgcolor: isDark ? 'rgba(0,104,255,0.2)' : '#eaf3ff', color: '#0068ff', px: 0.75, borderRadius: 1, fontSize: 11, fontWeight: 600 }}>🤖 Lệnh AI</Box>
+                                                                            <span>{prefix}{textOnly.substring(3).trim() || '...'}</span>
+                                                                        </Box>
+                                                                    );
+                                                                }
+
+                                                                // Giữ nguyên ReactNode từ format cũ
+                                                                const plainContent = (renderContentWithMentionsPlain(lastMsg.content) || 'Bắt đầu cuộc trò chuyện mới');
+                                                                return (
+                                                                    <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}>
+                                                                        {prefix && <span>{prefix}</span>}
+                                                                        <span>{plainContent}</span>
+                                                                    </Box>
+                                                                );
+                                                            }
                                                         }
                                                     })()}
                                                 </Typography>

@@ -3,6 +3,7 @@
 import React, { useMemo, useEffect, useState } from 'react';
 import { ThemeProvider as MuiThemeProvider, createTheme, CssBaseline, PaletteMode } from '@mui/material';
 import { useThemeStore } from '@/stores/useThemeStore';
+import { usePathname } from 'next/navigation';
 
 
 // Light theme palette
@@ -212,20 +213,25 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
         }
     }, [mode, setActualTheme]);
 
-    // Create theme based on actualTheme from store
+    // Create theme based on actualTheme from store, but override for /chat routes
+    const pathname = usePathname();
+    const isChatRoute = pathname?.startsWith('/chat');
+    
+    const effectiveTheme = isChatRoute ? 'light' : actualTheme;
+
     const theme = useMemo(() => {
-        const palette = actualTheme === 'dark' ? darkPalette : lightPalette;
+        const palette = effectiveTheme === 'dark' ? darkPalette : lightPalette;
         return createTheme({
             palette,
-            components: getComponentOverrides(actualTheme),
+            components: getComponentOverrides(effectiveTheme),
             typography: {
-                fontFamily: 'Arial, Helvetica, sans-serif',
+                fontFamily: 'var(--font-roboto), "Roboto", "Helvetica", "Arial", sans-serif',
             },
             shape: {
                 borderRadius: 8,
             },
         });
-    }, [actualTheme]);
+    }, [effectiveTheme]);
 
     // Render directly (Next.js suppressHydrationWarning on html/body prevents mismatch warnings)
 

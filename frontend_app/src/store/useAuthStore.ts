@@ -6,6 +6,29 @@ import authService from "../services/authService";
 import { chatSocket } from "../socket/chat.socket";
 import { LoginResponse, SignUpRequest, User } from "../types/auth";
 
+const SESSION_EXPIRED_CODE = "SESSION_EXPIRED";
+
+const isSessionExpiredError = (error: any) => {
+  if (!error) return false;
+  if (error.code === SESSION_EXPIRED_CODE) return true;
+
+  const status = error?.response?.status;
+  if (status === 401) return true;
+
+  if (status === 400) {
+    const rawMessage = error?.response?.data?.message;
+    const message = Array.isArray(rawMessage)
+      ? rawMessage.join(" ")
+      : String(rawMessage || "");
+
+    if (message.toLowerCase().includes("session")) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
 interface AuthState {
   user: User | null;
   isAuthenticated: boolean;
@@ -196,12 +219,34 @@ export const useAuthStore = create<AuthState>((set) => ({
           chatSocket.connect(userData._id, accessToken);
         }
       } catch (profileError: any) {
-        console.error("Failed to fetch profile:", profileError?.message);
-        set({ user: null, isAuthenticated: false });
+        if (isSessionExpiredError(profileError)) {
+          console.log("[AuthStore] Session expired, redirecting to login");
+          set({
+            user: null,
+            isAuthenticated: false,
+            error:
+              profileError?.userMessage ||
+              "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.",
+          });
+        } else {
+          console.error("Failed to fetch profile:", profileError?.message);
+          set({ user: null, isAuthenticated: false });
+        }
       }
     } catch (error) {
-      console.error("Error in loadUser:", error);
-      set({ user: null, isAuthenticated: false });
+      if (isSessionExpiredError(error)) {
+        console.log("[AuthStore] Session expired during bootstrap");
+        set({
+          user: null,
+          isAuthenticated: false,
+          error:
+            (error as any)?.userMessage ||
+            "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.",
+        });
+      } else {
+        console.error("Error in loadUser:", error);
+        set({ user: null, isAuthenticated: false });
+      }
     } finally {
       set({ isLoading: false });
     }

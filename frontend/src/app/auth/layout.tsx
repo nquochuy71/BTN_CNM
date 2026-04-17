@@ -52,7 +52,7 @@ export default function AuthLayout({
                             color: "white", 
                             fontSize: { xs: 28, md: 36 }, 
                             fontWeight: 700, 
-                            fontFamily: "'Inter', 'Roboto', 'Helvetica Neue', Arial, sans-serif",
+                            fontFamily: 'var(--font-roboto), "Roboto", "Helvetica", "Arial", sans-serif',
                             mb: 2,
                             textShadow: "0 4px 20px rgba(0,0,0,0.3)",
                             lineHeight: 1.3

@@ -238,7 +238,8 @@ export class ConversationService {
   async findById(id: string) {
     return await this.conversationModel
       .findById(id)
-      .populate('participants.user', 'firstName lastName username avatar status lastActive')
+      .populate('participants.user', 'firstName lastName username avatar status lastActive role')
+
       .populate('lastMessage', 'content type createdAt senderId attachments isForwarded')
       .populate('pinnedMessage')
       .exec();
@@ -1288,11 +1289,46 @@ export class ConversationService {
       .exec();
   }
 
+  // Xóa lịch sử trò chuyện cho user (giữ conversation, ẩn messages cũ)
+  async deleteHistoryForUser(conversationId: string, userId: string) {
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) {
+      throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+    }
+
+    const isInConversation = await this.isUserInConversation(conversationId, userId);
+    if (!isInConversation) {
+      throw new ForbiddenException('Bạn không phải thành viên của cuộc trò chuyện này');
+    }
+
+    const userObjectId = new Types.ObjectId(userId);
+
+    // Đặt isDeleteHistory = now() để ẩn tất cả messages trước thời điểm này
+    return await this.conversationModel
+      .findOneAndUpdate(
+        { _id: conversationId, 'participants.user': userObjectId },
+        { $set: { 'participants.$.isDeleteHistory': new Date() } },
+        { new: true }
+      )
+      .populate('participants.user', 'firstName lastName username avatar')
+      .exec();
+  }
+
   // Update group settings (only creator or deputy can change)
   async updateGroupSettings(
     conversationId: string,
     userId: string,
-    settings: { onlyAdminCanChat?: boolean; allowMembersToAdd?: boolean }
+    settings: {
+      onlyAdminCanChat?: boolean;
+      allowMembersToAdd?: boolean;
+      allowMembersToChangeName?: boolean;
+      allowMembersToPin?: boolean;
+      allowMembersToCreateNote?: boolean;
+      allowMembersToCreatePoll?: boolean;
+      requireApproval?: boolean;
+      markAdminMessages?: boolean;
+      allowNewMembersToReadHistory?: boolean;
+    }
   ) {
     const conversation = await this.conversationModel.findById(conversationId);
     if (!conversation) {
@@ -1310,12 +1346,23 @@ export class ConversationService {
       throw new ForbiddenException('Chỉ trưởng nhóm hoặc phó nhóm mới có thể thay đổi cài đặt');
     }
 
+    const settingKeys = [
+      'onlyAdminCanChat',
+      'allowMembersToAdd',
+      'allowMembersToChangeName',
+      'allowMembersToPin',
+      'allowMembersToCreateNote',
+      'allowMembersToCreatePoll',
+      'requireApproval',
+      'markAdminMessages',
+      'allowNewMembersToReadHistory',
+    ] as const;
+
     const updateObj: any = {};
-    if (settings.onlyAdminCanChat !== undefined) {
-      updateObj['settings.onlyAdminCanChat'] = settings.onlyAdminCanChat;
-    }
-    if (settings.allowMembersToAdd !== undefined) {
-      updateObj['settings.allowMembersToAdd'] = settings.allowMembersToAdd;
+    for (const key of settingKeys) {
+      if (settings[key] !== undefined) {
+        updateObj[`settings.${key}`] = settings[key];
+      }
     }
 
     return await this.conversationModel

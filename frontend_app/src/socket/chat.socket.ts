@@ -1,17 +1,22 @@
 import { io, Socket } from "socket.io-client";
 import { API_CONFIG } from "../config/api.config";
 import {
-    CHAT_SOCKET_EVENTS,
-    type NormalizedSocketAck,
-    normalizeSocketAck,
-    type SocketAckRaw,
+  CHAT_SOCKET_EVENTS,
+  type NormalizedSocketAck,
+  normalizeSocketAck,
+  type SocketAckRaw,
 } from "../contracts/chat.contract";
 import {
-    emitConversationCreated,
-    emitConversationDeleted,
-    emitConversationNicknameUpdated,
-    emitNewMessage,
-    emitUnreadReset,
+  emitConversationCreated,
+  emitConversationDeleted,
+  emitConversationHistoryDeleted,
+  emitConversationNicknameUpdated,
+  emitNewMessage,
+  emitUnreadReset,
+  emitAiTaskStart,
+  emitAiStreamToken,
+  emitAiStreamComplete,
+  emitAiTaskEnd,
 } from "./message-emitter";
 
 const CHAT_SOCKET_URL = API_CONFIG.SOCKET_URLs.CHAT;
@@ -179,6 +184,16 @@ class ChatSocket {
     );
 
     this.socket.on(
+      CHAT_SOCKET_EVENTS.listen.conversationHistoryDeleted,
+      (data: any) => {
+        console.log(
+          "[ChatSocket] Received conversation:historyDeleted from server",
+        );
+        emitConversationHistoryDeleted(data);
+      },
+    );
+
+    this.socket.on(
       CHAT_SOCKET_EVENTS.listen.conversationCreated,
       (data: any) => {
         console.log("[ChatSocket] Received conversation:created from server");
@@ -189,7 +204,9 @@ class ChatSocket {
     this.socket.on(
       CHAT_SOCKET_EVENTS.listen.conversationNicknameUpdated,
       (data: any) => {
-        console.log("[ChatSocket] Received conversation:nicknameUpdated from server");
+        console.log(
+          "[ChatSocket] Received conversation:nicknameUpdated from server",
+        );
         emitConversationNicknameUpdated(data);
       },
     );
@@ -200,6 +217,26 @@ class ChatSocket {
 
     this.socket.on(CHAT_SOCKET_EVENTS.listen.typingStop, (data: any) => {
       console.log("[ChatSocket] Received typing:stop from server");
+    });
+
+    // AI streaming events
+    this.socket.on("ai_task:start", (data: any) => {
+      console.log("[ChatSocket] AI task started for:", data.conversationId);
+      emitAiTaskStart(data);
+    });
+
+    this.socket.on("ai_stream:token", (data: any) => {
+      emitAiStreamToken(data);
+    });
+
+    this.socket.on("ai_stream:complete", (data: any) => {
+      console.log("[ChatSocket] AI stream complete for:", data.conversationId);
+      emitAiStreamComplete(data);
+    });
+
+    this.socket.on("ai_task:end", (data: any) => {
+      console.log("[ChatSocket] AI task ended for:", data.conversationId);
+      emitAiTaskEnd(data);
     });
   }
 
@@ -251,8 +288,16 @@ class ChatSocket {
     this.socket?.on(CHAT_SOCKET_EVENTS.listen.userOnline, callback);
   }
 
+  offUserOnline(callback: (data: any) => void) {
+    this.socket?.off(CHAT_SOCKET_EVENTS.listen.userOnline, callback);
+  }
+
   onUserOffline(callback: (data: any) => void) {
     this.socket?.on(CHAT_SOCKET_EVENTS.listen.userOffline, callback);
+  }
+
+  offUserOffline(callback: (data: any) => void) {
+    this.socket?.off(CHAT_SOCKET_EVENTS.listen.userOffline, callback);
   }
 
   onConversationRead(
@@ -607,6 +652,14 @@ class ChatSocket {
   deleteConversation(conversationId: string, callback?: SocketAckCallback) {
     this.emitWithAck(
       CHAT_SOCKET_EVENTS.emit.conversationDelete,
+      { conversationId },
+      callback,
+    );
+  }
+
+  deleteHistory(conversationId: string, callback?: SocketAckCallback) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.conversationDeleteHistory,
       { conversationId },
       callback,
     );

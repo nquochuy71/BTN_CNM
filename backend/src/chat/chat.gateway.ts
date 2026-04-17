@@ -27,6 +27,8 @@ import {
   MuteConversationDto,
   UpdateNicknameDto,
 } from '../conversation/dto/update-conversation.dto';
+import { ClientProxy } from '@nestjs/microservices';
+import { Inject, forwardRef } from '@nestjs/common';
 
 // Map để lưu userId -> Set<socketId> (support multiple connections per user)
 const userSockets = new Map<string, Set<string>>();
@@ -80,7 +82,8 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     private readonly conversationService: ConversationService,
     private readonly chatService: ChatService,
     @InjectModel(Account.name) private accountModel: Model<AccountDocument>,
-    @InjectModel(Message.name) private messageModel: Model<MessageDocument>
+    @InjectModel(Message.name) private messageModel: Model<MessageDocument>,
+    @Inject('AI_SERVICE') private readonly aiClient: ClientProxy
   ) {}
 
   // Helper: Get user profile (name + avatar) for call notifications
@@ -365,11 +368,24 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         }
       }
 
+      // Populate originalSenderId for forwarded messages
+      let populatedOriginalSender: any = undefined;
+      if (savedMessage.isForwarded && savedMessage.originalSenderId) {
+        const origUser = await this.accountModel
+          .findById(savedMessage.originalSenderId)
+          .select('_id firstName lastName avatar')
+          .lean();
+        if (origUser) {
+          populatedOriginalSender = origUser;
+        }
+      }
+
       const messageToEmit = {
         ...savedMessage.toObject(),
         conversationId: data.conversationId.toString(),
         _unreadCount: updatedUnreadCount?.unreadCount,
         ...(populatedReplyTo ? { replyTo: populatedReplyTo } : {}),
+        ...(populatedOriginalSender ? { originalSenderId: populatedOriginalSender } : {}),
       };
 
       // Only emit to active participants
@@ -461,6 +477,25 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         data.conversationId.toString(),
         savedMessage._id.toString()
       );
+
+      // AI Logic: Detect /ai command or check if recipient is AI Bot
+      const isAiCommand = data.content?.startsWith('/ai ');
+      const aiBotParticipant = conversation.participants.find(
+        (p: any) => p.user?.role === 'BOT' || p.user?.username === 'ai_assistant'
+      );
+      const isDirectChatWithAi =
+        conversation.type === 'PRIVATE' &&
+        aiBotParticipant &&
+        (aiBotParticipant.user as any)._id?.toString() !== userId;
+
+      if (isAiCommand || isDirectChatWithAi) {
+        const prompt = isAiCommand ? data.content.replace('/ai ', '').trim() : data.content;
+        this.aiClient.emit('process_ai_chat', {
+          conversationId: data.conversationId,
+          prompt: prompt,
+          senderId: userId,
+        });
+      }
 
       return { success: true, message: savedMessage };
     } catch (err) {
@@ -1284,6 +1319,12 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         allowMembersToAdd?: boolean;
         onlyAdminCanChat?: boolean;
         requireApproval?: boolean;
+        allowMembersToChangeName?: boolean;
+        allowMembersToPin?: boolean;
+        allowMembersToCreateNote?: boolean;
+        allowMembersToCreatePoll?: boolean;
+        markAdminMessages?: boolean;
+        allowNewMembersToReadHistory?: boolean;
       };
     },
     @ConnectedSocket() client: Socket
@@ -1306,31 +1347,35 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         const user = await this.accountModel.findById(userId);
         const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
 
-        if (changedSettings.allowMembersToAdd !== undefined) {
-          const status = changedSettings.allowMembersToAdd ? 'cho phép' : 'không cho phép';
-          const systemMsg = await this.chatService.sendSystemMessage(
-            data.conversationId,
-            `${userName} đã ${status} thành viên thêm người mới`
-          );
-          this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
-        }
+        const settingMessages: Record<string, (enabled: boolean) => string> = {
+          allowMembersToAdd: (v) =>
+            `${userName} đã ${v ? 'cho phép' : 'không cho phép'} thành viên thêm người mới`,
+          onlyAdminCanChat: (v) =>
+            `${userName} đã ${v ? 'bật' : 'tắt'} chế độ chỉ quản trị viên được nhắn tin`,
+          requireApproval: (v) =>
+            `${userName} đã ${v ? 'bật' : 'tắt'} chế độ duyệt thành viên trước khi tham gia nhóm`,
+          allowMembersToChangeName: (v) =>
+            `${userName} đã ${v ? 'cho phép' : 'không cho phép'} thành viên thay đổi tên & ảnh nhóm`,
+          allowMembersToPin: (v) =>
+            `${userName} đã ${v ? 'cho phép' : 'không cho phép'} thành viên ghim tin nhắn`,
+          allowMembersToCreateNote: (v) =>
+            `${userName} đã ${v ? 'cho phép' : 'không cho phép'} thành viên tạo ghi chú, nhắc hẹn`,
+          allowMembersToCreatePoll: (v) =>
+            `${userName} đã ${v ? 'cho phép' : 'không cho phép'} thành viên tạo bình chọn`,
+          markAdminMessages: (v) =>
+            `${userName} đã ${v ? 'bật' : 'tắt'} đánh dấu tin nhắn từ trưởng/phó nhóm`,
+          allowNewMembersToReadHistory: (v) =>
+            `${userName} đã ${v ? 'cho phép' : 'không cho phép'} thành viên mới đọc tin nhắn gần nhất`,
+        };
 
-        if (changedSettings.onlyAdminCanChat !== undefined) {
-          const status = changedSettings.onlyAdminCanChat ? 'bật' : 'tắt';
-          const systemMsg = await this.chatService.sendSystemMessage(
-            data.conversationId,
-            `${userName} đã ${status} chế độ chỉ quản trị viên được nhắn tin`
-          );
-          this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
-        }
-
-        if (changedSettings.requireApproval !== undefined) {
-          const status = changedSettings.requireApproval ? 'bật' : 'tắt';
-          const systemMsg = await this.chatService.sendSystemMessage(
-            data.conversationId,
-            `${userName} đã ${status} chế độ duyệt thành viên trước khi tham gia nhóm`
-          );
-          this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+        for (const [key, messageFn] of Object.entries(settingMessages)) {
+          if (changedSettings[key] !== undefined) {
+            const systemMsg = await this.chatService.sendSystemMessage(
+              data.conversationId,
+              messageFn(changedSettings[key])
+            );
+            this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+          }
         }
       }
 
@@ -1585,6 +1630,30 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       client.leave(`room:${data.conversationId}`);
 
       client.emit('conversation:deleted', {
+        conversationId: data.conversationId,
+      });
+
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  // Xóa lịch sử trò chuyện cho user (giữ conversation, ẩn messages cũ)
+  @SubscribeMessage('conversation:deleteHistory')
+  async handleDeleteHistory(
+    @MessageBody() data: { conversationId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      await this.conversationService.deleteHistoryForUser(data.conversationId, userId);
+
+      client.emit('conversation:historyDeleted', {
         conversationId: data.conversationId,
       });
 

@@ -15,6 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import * as SecureStore from 'expo-secure-store';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system';
+import { Ionicons } from '@expo/vector-icons';
 import authService from '../../src/services/authService';
 import { useAuthStore } from '../../src/store/useAuthStore';
 
@@ -181,7 +182,7 @@ export default function MfaVerifyScreen() {
             <SafeAreaView style={s.safe}>
                 <ScrollView contentContainerStyle={s.scroll}>
                     <View style={s.header}>
-                        <View style={s.iconCircle}><Text style={s.iconText}>?</Text></View>
+                        <View style={s.iconCircle}><Ionicons name="help-circle-outline" size={32} color="#374151" /></View>
                         <Text style={s.title}>Yêu cầu hỗ trợ</Text>
                         <Text style={s.subtitle}>Mất quyền truy cập phương thức xác thực? Gửi yêu cầu hỗ trợ.</Text>
                     </View>
@@ -207,7 +208,7 @@ export default function MfaVerifyScreen() {
             <ScrollView contentContainerStyle={s.scroll}>
                 {/* Header */}
                 <View style={s.header}>
-                    <View style={s.iconCircle}><Text style={s.iconText}>🔒</Text></View>
+                    <View style={s.iconCircle}><Ionicons name="lock-closed" size={32} color="#374151" /></View>
                     <Text style={s.title}>Xác thực đăng nhập</Text>
                     <Text style={s.subtitle}>
                         {activeMethod === 'email' && 'Nhập mã OTP đã gửi đến email của bạn'}

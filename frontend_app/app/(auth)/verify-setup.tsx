@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import authService from '../../src/services/authService';
 import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
@@ -184,7 +185,7 @@ export default function VerifySetupScreen() {
                 {/* ── Header ── */}
                 <View style={s.header}>
                     <View style={s.shieldCircle}>
-                        <Text style={s.shieldIcon}>🛡</Text>
+                        <Ionicons name="shield-checkmark" size={32} color="#374151" />
                     </View>
                     <Text style={s.title}>Thiết lập bảo mật</Text>
                     <Text style={s.subtitle}>
@@ -213,7 +214,7 @@ export default function VerifySetupScreen() {
                                     {/* Numbered circle (gray) or check */}
                                     <View style={[s.numCircle, m.done && s.numCircleDone]}>
                                         {m.done
-                                            ? <Text style={s.checkMark}>✓</Text>
+                                            ? <Ionicons name="checkmark" size={20} color="#374151" />
                                             : <Text style={s.numText}>{stepNum}</Text>
                                         }
                                     </View>
@@ -224,7 +225,7 @@ export default function VerifySetupScreen() {
                                     {m.done ? (
                                         <View style={s.doneBadge}><Text style={s.doneBadgeText}>Hoàn tất</Text></View>
                                     ) : (
-                                        <Text style={{ color: '#9ca3af', fontSize: 16 }}>{isExpanded ? '▲' : '▶'}</Text>
+                                        <Ionicons name={isExpanded ? 'chevron-up' : 'chevron-forward'} size={18} color="#9ca3af" />
                                     )}
                                 </View>
                             </TouchableOpacity>
@@ -266,7 +267,7 @@ export default function VerifySetupScreen() {
                                                 <View style={s.secretRow}>
                                                     <Text style={s.secretVal} selectable>{totpSecret}</Text>
                                                     <TouchableOpacity onPress={async () => { await Clipboard.setStringAsync(totpSecret); Alert.alert('Đã sao chép'); }}>
-                                                        <Text style={{ color: '#6b7280', fontSize: 16 }}>📋</Text>
+                                                        <Ionicons name="copy-outline" size={18} color="#6b7280" />
                                                     </TouchableOpacity>
                                                 </View>
                                             </View>

@@ -9,12 +9,25 @@ import { ConfigService } from '@nestjs/config';
 import * as cookieParser from 'cookie-parser';
 import { AllExceptionsFilter } from '../core/exception.filter';
 import { TransformInterceptor } from '../core/transform.interceptor';
+import { Transport } from '@nestjs/microservices';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
 
   const configService = app.get(ConfigService);
   const reflector = app.get(Reflector);
+
+  // Connect RabbitMQ Microservice
+  app.connectMicroservice({
+    transport: Transport.RMQ,
+    options: {
+      urls: [configService.get<string>('RABBITMQ_URL')],
+      queue: 'ai_tasks',
+      queueOptions: {
+        durable: false,
+      },
+    },
+  });
 
   // Config CORS
   app.enableCors({
@@ -40,6 +53,9 @@ async function bootstrap() {
     defaultVersion: ['1', '2'],
   });
 
-  await app.listen(configService.get('PORT') as string);
+  // Start microservices
+  await app.startAllMicroservices();
+
+  await app.listen(configService.get('PORT') as string, '0.0.0.0');
 }
 bootstrap();

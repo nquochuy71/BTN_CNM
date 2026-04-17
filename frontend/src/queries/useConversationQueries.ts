@@ -1,17 +1,23 @@
 import { QUERY_KEYS } from "@/constants/query-keys";
 import { conversationService } from "@/services/conversation.service";
 import { useQuery } from "@tanstack/react-query";
+import { APIResponse } from "@/types/common";
+import { ConversationResponseData } from "@/types/conversation";
 
-export function useConversationByUserId(userId: string) {
-  return useQuery({
+
+export function useConversationByUserId(userId: string, options?: any) {
+  return useQuery<APIResponse<ConversationResponseData[]>>({
     queryKey: [QUERY_KEYS.CONVERSATION_BY_USER, userId],
     queryFn: async () => {
       const result = await conversationService.getConversationByUserId(userId);
       return result;
     },
     enabled: !!userId,
+    ...options,
   });
 }
+
+
 
 export function useGetAllConversations() {
   return useQuery({

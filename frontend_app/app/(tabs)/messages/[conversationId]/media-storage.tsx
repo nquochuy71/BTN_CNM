@@ -18,7 +18,9 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 const SCREEN_WIDTH = Dimensions.get('window').width;
-const IMAGE_SIZE = Math.floor((SCREEN_WIDTH - 4 * 3) / 3);
+const GRID_SPACING = 2;
+const NUM_COLUMNS = 3;
+const IMAGE_SIZE = Math.floor((SCREEN_WIDTH - GRID_SPACING * (NUM_COLUMNS + 1)) / NUM_COLUMNS);
 
 interface Attachment {
     url: string;
@@ -153,7 +155,12 @@ export default function MediaStorageScreen() {
     // --- Media Tab ---
     const renderMediaTab = () => {
         if (data.length === 0 && !loading) {
-            return <Text style={[styles.emptyText, { color: subTextColor }]}>Chưa có ảnh/video được chia sẻ</Text>;
+            return (
+                <View style={styles.emptyContainer}>
+                    <Ionicons name="images-outline" size={48} color={subTextColor} style={{ marginBottom: 12 }} />
+                    <Text style={[styles.emptyText, { color: subTextColor }]}>Chưa có ảnh/video được chia sẻ</Text>
+                </View>
+            );
         }
 
         return (
@@ -168,11 +175,12 @@ export default function MediaStorageScreen() {
                         (msg.attachments || []).map((att, attIdx) => ({ ...att, msgId: msg._id, attIdx }))
                     );
                     return (
-                        <View style={{ marginBottom: 16 }}>
+                        <View style={{ marginBottom: 20 }}>
                             <Text style={[styles.groupLabel, { color: textColor }]}>{group.label}</Text>
                             <View style={styles.mediaGrid}>
                                 {allAttachments.map((att) => {
                                     if (!att?.url) return null;
+                                    const isVideo = att.mediaType === 'VIDEO';
                                     return (
                                         <TouchableOpacity
                                             key={`${att.msgId}-${att.attIdx}`}
@@ -182,9 +190,15 @@ export default function MediaStorageScreen() {
                                                 if (att.url) Linking.openURL(att.url);
                                             }}
                                         >
-                                            {att.mediaType === 'VIDEO' ? (
-                                                <View style={[styles.mediaThumb, { backgroundColor: '#000' }]}>
-                                                    <Ionicons name="play-circle" size={32} color="#fff" />
+                                            {isVideo ? (
+                                                <View style={[styles.mediaThumb, { backgroundColor: '#1a1a1a' }]}>
+                                                    <Image source={{ uri: att.url }} style={[styles.mediaThumb, { position: 'absolute', opacity: 0.6 }]} />
+                                                    <View style={styles.videoPlayOverlay}>
+                                                        <Ionicons name="play" size={24} color="#fff" />
+                                                    </View>
+                                                    <View style={styles.videoDurationBadge}>
+                                                        <Ionicons name="videocam" size={10} color="#fff" />
+                                                    </View>
                                                 </View>
                                             ) : (
                                                 <Image source={{ uri: att.url }} style={styles.mediaThumb} />
@@ -203,7 +217,12 @@ export default function MediaStorageScreen() {
     // --- Files Tab ---
     const renderFilesTab = () => {
         if (data.length === 0 && !loading) {
-            return <Text style={[styles.emptyText, { color: subTextColor }]}>Chưa có file được chia sẻ</Text>;
+            return (
+                <View style={styles.emptyContainer}>
+                    <Ionicons name="document-outline" size={48} color={subTextColor} style={{ marginBottom: 12 }} />
+                    <Text style={[styles.emptyText, { color: subTextColor }]}>Chưa có file được chia sẻ</Text>
+                </View>
+            );
         }
 
         return (
@@ -264,7 +283,12 @@ export default function MediaStorageScreen() {
     const renderLinksTab = () => {
         const linkItems = data.filter(msg => msg.content && extractLinks(msg.content).length > 0);
         if (linkItems.length === 0 && !loading) {
-            return <Text style={[styles.emptyText, { color: subTextColor }]}>Chưa có link được chia sẻ</Text>;
+            return (
+                <View style={styles.emptyContainer}>
+                    <Ionicons name="link-outline" size={48} color={subTextColor} style={{ marginBottom: 12 }} />
+                    <Text style={[styles.emptyText, { color: subTextColor }]}>Chưa có link được chia sẻ</Text>
+                </View>
+            );
         }
 
         return (
@@ -360,7 +384,7 @@ const styles = StyleSheet.create({
         paddingVertical: 12,
     },
     headerBack: { padding: 8, width: 40, alignItems: 'center' },
-    headerTitle: { fontSize: 18, fontWeight: '600', color: '#fff' },
+    headerTitle: { fontSize: 18, fontWeight: '700', color: '#fff', letterSpacing: 0.3 },
     tabBar: {
         flexDirection: 'row',
         borderBottomWidth: 1,
@@ -369,7 +393,7 @@ const styles = StyleSheet.create({
         flex: 1,
         alignItems: 'center',
         paddingVertical: 12,
-        borderBottomWidth: 2,
+        borderBottomWidth: 2.5,
         borderBottomColor: 'transparent',
     },
     tabActive: {
@@ -387,10 +411,10 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         paddingHorizontal: 12,
-        paddingVertical: 8,
+        paddingVertical: 10,
         marginHorizontal: 12,
-        marginTop: 8,
-        borderRadius: 8,
+        marginTop: 10,
+        borderRadius: 10,
     },
     searchInput: {
         flex: 1,
@@ -399,28 +423,35 @@ const styles = StyleSheet.create({
     },
     content: {
         flex: 1,
-        paddingHorizontal: 12,
+        paddingHorizontal: GRID_SPACING,
         paddingTop: 8,
+    },
+    emptyContainer: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingTop: 80,
     },
     emptyText: {
         textAlign: 'center',
-        marginTop: 40,
         fontSize: 14,
     },
     groupLabel: {
-        fontSize: 14,
+        fontSize: 15,
         fontWeight: '700',
-        marginBottom: 8,
+        marginBottom: 10,
+        marginTop: 4,
+        paddingHorizontal: 8,
     },
     mediaGrid: {
         flexDirection: 'row',
         flexWrap: 'wrap',
-        gap: 3,
+        gap: GRID_SPACING,
     },
     mediaItem: {
         width: IMAGE_SIZE,
         height: IMAGE_SIZE,
-        borderRadius: 4,
+        borderRadius: 2,
         overflow: 'hidden',
     },
     mediaThumb: {
@@ -430,19 +461,39 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
     },
+    videoPlayOverlay: {
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        backgroundColor: 'rgba(0,0,0,0.5)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    videoDurationBadge: {
+        position: 'absolute',
+        bottom: 4,
+        right: 4,
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: 'rgba(0,0,0,0.55)',
+        borderRadius: 4,
+        paddingHorizontal: 4,
+        paddingVertical: 2,
+    },
     fileRow: {
         flexDirection: 'row',
         alignItems: 'center',
         paddingVertical: 12,
-        paddingHorizontal: 12,
+        paddingHorizontal: 14,
         borderBottomWidth: StyleSheet.hairlineWidth,
-        borderRadius: 8,
-        marginBottom: 4,
+        borderRadius: 10,
+        marginBottom: 6,
+        marginHorizontal: 4,
     },
     fileIconBox: {
-        width: 42,
-        height: 42,
-        borderRadius: 8,
+        width: 44,
+        height: 44,
+        borderRadius: 10,
         alignItems: 'center',
         justifyContent: 'center',
         marginRight: 12,
@@ -456,8 +507,8 @@ const styles = StyleSheet.create({
     },
     fileName: {
         fontSize: 14,
-        fontWeight: '500',
-        marginBottom: 2,
+        fontWeight: '600',
+        marginBottom: 3,
     },
     fileMetaRow: {
         flexDirection: 'row',
@@ -470,10 +521,11 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         paddingVertical: 12,
-        paddingHorizontal: 12,
+        paddingHorizontal: 14,
         borderBottomWidth: StyleSheet.hairlineWidth,
-        borderRadius: 8,
-        marginBottom: 4,
+        borderRadius: 10,
+        marginBottom: 6,
+        marginHorizontal: 4,
     },
     linkText: {
         fontSize: 14,

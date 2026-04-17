@@ -2,6 +2,16 @@ import axios from "axios";
 import * as SecureStore from "expo-secure-store";
 import { API_CONFIG } from "../config/api.config";
 
+const SESSION_EXPIRED_CODE = "SESSION_EXPIRED";
+
+const createSessionExpiredError = (rawError: any) => {
+  const error: any = new Error("SESSION_EXPIRED");
+  error.code = SESSION_EXPIRED_CODE;
+  error.userMessage = "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.";
+  error.raw = rawError;
+  return error;
+};
+
 
 const BASE_URL = API_CONFIG.API_BASE_URL;
 
@@ -74,12 +84,12 @@ axiosClient.interceptors.response.use(
         // Call logout in Zustand auth store
         try {
           const { useAuthStore } = await import("@/src/store/useAuthStore");
-          useAuthStore.getState().logout();
+          await useAuthStore.getState().logout();
         } catch (e) {
           console.error("Failed to call logout:", e);
         }
 
-        return Promise.reject(refreshError);
+        return Promise.reject(createSessionExpiredError(refreshError));
       }
     }
     return Promise.reject(error);

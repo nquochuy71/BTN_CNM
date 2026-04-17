@@ -16,7 +16,9 @@ import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
+import { appAlert } from '@/src/utils/appAlertAdapter';
 import { accountService } from '@/src/services/accountService';
+import { conversationService } from '@/src/services/conversationService';
 import { postService } from '@/src/services/postService';
 import { relationshipService } from '@/src/services/relationshipService';
 import { PostItem } from '@/src/components/feed/PostItem';
@@ -143,6 +145,7 @@ export default function OtherProfileScreen() {
   const [loadingProfile, setLoadingProfile] = useState(false);
   const [relationStatus, setRelationStatus] = useState<RelationshipUiStatus>('LOADING');
   const [relationLoading, setRelationLoading] = useState(false);
+  const [startingChat, setStartingChat] = useState(false);
   const [relationError, setRelationError] = useState<string | null>(null);
 
   const [posts, setPosts] = useState<Post[]>([]);
@@ -152,6 +155,7 @@ export default function OtherProfileScreen() {
   const [loadingInitial, setLoadingInitial] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [friendsCount, setFriendsCount] = useState(0);
   const [postsError, setPostsError] = useState<string | null>(null);
   const [activePostId, setActivePostId] = useState<string | null>(null);
   const [isAvatarLoadFailed, setIsAvatarLoadFailed] = useState(false);
@@ -237,12 +241,6 @@ export default function OtherProfileScreen() {
     profileUser?.followers?.length
   );
 
-  const followingCount = getStatNumber(
-    profileUser?.followingCount,
-    profileUser?.totalFollowing,
-    profileUser?.followings?.length
-  );
-
   const refreshRelationStatus = useCallback(async () => {
     if (!currentUserId || !targetUserId || isSelfProfile) {
       setRelationStatus('NONE');
@@ -319,9 +317,33 @@ export default function OtherProfileScreen() {
     }
   }, [targetUserId]);
 
+  const loadFriendsCount = useCallback(async () => {
+    if (!targetUserId) {
+      return;
+    }
+
+    try {
+      const response = await relationshipService.getFriendsByUserId(targetUserId);
+      const items = Array.isArray(response)
+        ? response
+        : Array.isArray((response as any)?.data)
+          ? (response as any).data
+          : [];
+      setFriendsCount(items.length);
+    } catch {
+      // Keep previous friend count when endpoint is temporarily unavailable.
+    }
+  }, [targetUserId]);
+
   const loadPosts = useCallback(
     async (nextPage: number, mode: 'initial' | 'refresh' | 'more' = 'initial') => {
-      if (!targetUserId || isFetchingPostsRef.current || activeTab !== 'posts') {
+      if (
+        !targetUserId ||
+        isFetchingPostsRef.current ||
+        activeTab !== 'posts' ||
+        relationStatus === 'BLOCKED_BY_ME' ||
+        relationStatus === 'BLOCKED_BY_OTHER'
+      ) {
         return;
       }
 
@@ -387,7 +409,7 @@ export default function OtherProfileScreen() {
         isFetchingPostsRef.current = false;
       }
     },
-    [activeTab, currentUserId, targetUserId]
+    [activeTab, relationStatus, targetUserId]
   );
 
   const executeRelationshipAction = useCallback(
@@ -463,9 +485,61 @@ export default function OtherProfileScreen() {
     );
   }, [currentUserId, executeRelationshipAction, targetUserId]);
 
+  const handleBlockUser = useCallback(() => {
+    if (!currentUserId || !targetUserId || relationLoading) {
+      return;
+    }
+
+    appAlert(
+      'Chặn người dùng',
+      'Bạn có chắc muốn chặn người dùng này? Bạn sẽ không nhìn thấy nội dung của họ cho đến khi bỏ chặn.',
+      [
+        { text: 'Huỷ', style: 'cancel' },
+        {
+          text: 'Chặn',
+          style: 'destructive',
+          onPress: () => {
+            void executeRelationshipAction(
+              () => relationshipService.blockUser(currentUserId, targetUserId, 'FULL_BLOCK'),
+              'BLOCKED_BY_ME'
+            );
+          },
+        },
+      ]
+    );
+  }, [currentUserId, executeRelationshipAction, relationLoading, targetUserId]);
+
+  const handleMessageUser = useCallback(async () => {
+    if (!targetUserId || relationLoading || startingChat) {
+      return;
+    }
+
+    try {
+      setStartingChat(true);
+      const response = await conversationService.getOrCreateAloneConversation(targetUserId);
+      const conversationId = response?._id || response?.data?._id;
+
+      if (!conversationId) {
+        throw new Error('Không thể tạo cuộc trò chuyện mới.');
+      }
+
+      router.push({
+        pathname: '/(tabs)/messages/[conversationId]',
+        params: { conversationId: String(conversationId) },
+      } as any);
+    } catch (error: any) {
+      appAlert(
+        'Không thể nhắn tin',
+        error?.response?.data?.message || error?.message || 'Vui lòng thử lại sau.'
+      );
+    } finally {
+      setStartingChat(false);
+    }
+  }, [relationLoading, router, startingChat, targetUserId]);
+
   const handleRefresh = useCallback(() => {
-    void Promise.all([loadProfile(), refreshRelationStatus(), loadPosts(1, 'refresh')]);
-  }, [loadPosts, loadProfile, refreshRelationStatus]);
+    void Promise.all([loadProfile(), loadFriendsCount(), refreshRelationStatus(), loadPosts(1, 'refresh')]);
+  }, [loadFriendsCount, loadPosts, loadProfile, refreshRelationStatus]);
 
   const handleLoadMore = useCallback(() => {
     if (!hasMore || loadingMore || loadingInitial || activeTab !== 'posts') {
@@ -486,8 +560,8 @@ export default function OtherProfileScreen() {
         return;
       }
 
-      void Promise.all([loadProfile(), refreshRelationStatus()]);
-    }, [isSelfProfile, loadProfile, refreshRelationStatus, router, targetUserId])
+      void Promise.all([loadProfile(), loadFriendsCount(), refreshRelationStatus()]);
+    }, [isSelfProfile, loadFriendsCount, loadProfile, refreshRelationStatus, router, targetUserId])
   );
 
   React.useEffect(() => {
@@ -506,6 +580,14 @@ export default function OtherProfileScreen() {
     setIsCoverLoadFailed(false);
     setIsCoverUnavailable(false);
   }, [cover]);
+
+  React.useEffect(() => {
+    if (relationStatus === 'BLOCKED_BY_ME' || relationStatus === 'BLOCKED_BY_OTHER') {
+      setPosts([]);
+      setTotalPosts(0);
+      setHasMore(false);
+    }
+  }, [relationStatus]);
 
   const canViewFriendPosts = relationStatus === 'ACCEPTED';
 
@@ -530,6 +612,10 @@ export default function OtherProfileScreen() {
   }, [router, source, sourceConversationId]);
 
   const visiblePosts = useMemo(() => {
+    if (relationStatus === 'BLOCKED_BY_ME' || relationStatus === 'BLOCKED_BY_OTHER') {
+      return [];
+    }
+
     return posts.filter((post) => {
       if (post.privacy === 'PUBLIC') {
         return true;
@@ -541,7 +627,7 @@ export default function OtherProfileScreen() {
 
       return false;
     });
-  }, [canViewFriendPosts, posts]);
+  }, [canViewFriendPosts, posts, relationStatus]);
 
   const postCount = getStatNumber(
     profileUser?.postsCount,
@@ -549,6 +635,20 @@ export default function OtherProfileScreen() {
     totalPosts,
     visiblePosts.length
   );
+
+  const handleOpenFriends = useCallback(() => {
+    if (!targetUserId) {
+      return;
+    }
+
+    router.push({
+      pathname: '/(tabs)/profile/friends',
+      params: {
+        userId: targetUserId,
+        title: `Bạn bè của ${displayName}`,
+      },
+    } as any);
+  }, [displayName, router, targetUserId]);
 
   const renderTabs = () => {
     const tabs: Array<{ key: ProfileTab; label: string; disabled?: boolean }> = [
@@ -592,7 +692,35 @@ export default function OtherProfileScreen() {
   };
 
   const renderRelationshipActions = () => {
-    const disabled = relationLoading;
+    const disabled = relationLoading || startingChat;
+
+    const renderQuickActions = () => (
+      <View style={styles.quickActionRow}>
+        <TouchableOpacity
+          style={[
+            styles.secondaryAction,
+            styles.messageAction,
+            { borderColor: isDark ? '#334155' : '#cbd5e1' },
+            disabled && styles.actionDisabled,
+          ]}
+          onPress={handleMessageUser}
+          disabled={disabled}
+          activeOpacity={0.85}
+        >
+          <Text style={[styles.secondaryActionText, { color: isDark ? '#d7e0ea' : '#334155' }]}>
+            {startingChat ? 'Đang mở chat...' : 'Nhắn tin'}
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.warningOutlineActionCompact, disabled && styles.actionDisabled]}
+          onPress={handleBlockUser}
+          disabled={disabled}
+          activeOpacity={0.85}
+        >
+          <Text style={styles.warningOutlineActionText}>Chặn</Text>
+        </TouchableOpacity>
+      </View>
+    );
 
     if (relationStatus === 'LOADING') {
       return (
@@ -604,75 +732,87 @@ export default function OtherProfileScreen() {
 
     if (relationStatus === 'PENDING_RECEIVED') {
       return (
-        <View style={styles.dualActionRow}>
-          <TouchableOpacity
-            style={[styles.primaryAction, disabled && styles.actionDisabled]}
-            onPress={handleAcceptRequest}
-            disabled={disabled}
-            activeOpacity={0.85}
-          >
-            <Text style={styles.primaryActionText}>Chấp nhận</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[
-              styles.secondaryAction,
-              { borderColor: isDark ? '#334155' : '#cbd5e1' },
-              disabled && styles.actionDisabled,
-            ]}
-            onPress={handleDeclineRequest}
-            disabled={disabled}
-            activeOpacity={0.85}
-          >
-            <Text style={[styles.secondaryActionText, { color: isDark ? '#d7e0ea' : '#334155' }]}>Từ chối</Text>
-          </TouchableOpacity>
+        <View style={styles.actionGroup}>
+          <View style={styles.dualActionRow}>
+            <TouchableOpacity
+              style={[styles.primaryAction, disabled && styles.actionDisabled]}
+              onPress={handleAcceptRequest}
+              disabled={disabled}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.primaryActionText}>Chấp nhận</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.secondaryAction,
+                { borderColor: isDark ? '#334155' : '#cbd5e1' },
+                disabled && styles.actionDisabled,
+              ]}
+              onPress={handleDeclineRequest}
+              disabled={disabled}
+              activeOpacity={0.85}
+            >
+              <Text style={[styles.secondaryActionText, { color: isDark ? '#d7e0ea' : '#334155' }]}>Từ chối</Text>
+            </TouchableOpacity>
+          </View>
+          {renderQuickActions()}
         </View>
       );
     }
 
     if (relationStatus === 'NONE') {
       return (
-        <TouchableOpacity
-          style={[styles.primaryAction, disabled && styles.actionDisabled]}
-          onPress={handleSendFriendRequest}
-          disabled={disabled}
-          activeOpacity={0.85}
-        >
-          <Text style={styles.primaryActionText}>Kết bạn</Text>
-        </TouchableOpacity>
+        <View style={styles.actionGroup}>
+          <TouchableOpacity
+            style={[styles.primaryAction, disabled && styles.actionDisabled]}
+            onPress={handleSendFriendRequest}
+            disabled={disabled}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.primaryActionText}>Kết bạn</Text>
+          </TouchableOpacity>
+          {renderQuickActions()}
+        </View>
       );
     }
 
     if (relationStatus === 'PENDING_SENT') {
       return (
-        <TouchableOpacity
-          style={[
-            styles.secondaryAction,
-            { borderColor: isDark ? '#334155' : '#cbd5e1' },
-            disabled && styles.actionDisabled,
-          ]}
-          onPress={handleCancelRequest}
-          disabled={disabled}
-          activeOpacity={0.85}
-        >
-          <Text style={[styles.secondaryActionText, { color: isDark ? '#d7e0ea' : '#334155' }]}>Huỷ lời mời</Text>
-        </TouchableOpacity>
+        <View style={styles.actionGroup}>
+          <TouchableOpacity
+            style={[
+              styles.secondaryAction,
+              { borderColor: isDark ? '#334155' : '#cbd5e1' },
+              disabled && styles.actionDisabled,
+            ]}
+            onPress={handleCancelRequest}
+            disabled={disabled}
+            activeOpacity={0.85}
+          >
+            <Text style={[styles.secondaryActionText, { color: isDark ? '#d7e0ea' : '#334155' }]}>Huỷ lời mời</Text>
+          </TouchableOpacity>
+          {renderQuickActions()}
+        </View>
       );
     }
 
     if (relationStatus === 'ACCEPTED') {
       return (
-        <TouchableOpacity
-          style={[
-            styles.secondaryAction,
-            { borderColor: isDark ? '#334155' : '#cbd5e1' },
-            disabled && styles.actionDisabled,
-          ]}
-          onPress={handleUnfriend}
-          disabled={disabled}
-          activeOpacity={0.85}
-        >
-          <Text style={[styles.secondaryActionText, { color: isDark ? '#d7e0ea' : '#334155' }]}>Huỷ kết bạn</Text>
-        </TouchableOpacity>
+        <View style={styles.actionGroup}>
+          <TouchableOpacity
+            style={[
+              styles.secondaryAction,
+              { borderColor: isDark ? '#334155' : '#cbd5e1' },
+              disabled && styles.actionDisabled,
+            ]}
+            onPress={handleUnfriend}
+            disabled={disabled}
+            activeOpacity={0.85}
+          >
+            <Text style={[styles.secondaryActionText, { color: isDark ? '#d7e0ea' : '#334155' }]}>Huỷ kết bạn</Text>
+          </TouchableOpacity>
+          {renderQuickActions()}
+        </View>
       );
     }
 
@@ -753,10 +893,10 @@ export default function OtherProfileScreen() {
             <Text style={[styles.statLabel, { color: isDark ? '#8fa3b8' : '#64748b' }]}>Followers</Text>
           </View>
           <View style={[styles.statDivider, { backgroundColor: isDark ? '#27313d' : '#e2e8f0' }]} />
-          <View style={styles.statItem}>
-            <Text style={[styles.statValue, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{followingCount}</Text>
-            <Text style={[styles.statLabel, { color: isDark ? '#8fa3b8' : '#64748b' }]}>Following</Text>
-          </View>
+          <TouchableOpacity style={styles.statItem} onPress={handleOpenFriends} activeOpacity={0.8}>
+            <Text style={[styles.statValue, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{friendsCount}</Text>
+            <Text style={[styles.statLabel, { color: isDark ? '#8fa3b8' : '#64748b' }]}>Bạn bè</Text>
+          </TouchableOpacity>
           <View style={[styles.statDivider, { backgroundColor: isDark ? '#27313d' : '#e2e8f0' }]} />
           <View style={styles.statItem}>
             <Text style={[styles.statValue, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{postCount}</Text>
@@ -925,6 +1065,12 @@ export default function OtherProfileScreen() {
                 Bạn không thể xem bài viết từ người dùng này.
               </Text>
             </View>
+          ) : relationStatus === 'BLOCKED_BY_ME' ? (
+            <View style={styles.centerMessageWrap}>
+              <Text style={[styles.centerMessageText, { color: isDark ? '#d7e0ea' : '#334155' }]}>
+                Bạn đã chặn người dùng này.
+              </Text>
+            </View>
           ) : (
             <View style={styles.centerMessageWrap}>
               <Text style={[styles.centerMessageText, { color: isDark ? '#d7e0ea' : '#334155' }]}>
@@ -1061,6 +1207,9 @@ const styles = StyleSheet.create({
   actionsWrap: {
     marginTop: 18,
   },
+  actionGroup: {
+    gap: 10,
+  },
   relationLoadingWrap: {
     height: 42,
     alignItems: 'center',
@@ -1068,6 +1217,11 @@ const styles = StyleSheet.create({
   },
   dualActionRow: {
     flexDirection: 'row',
+    gap: 10,
+  },
+  quickActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 10,
   },
   actionDisabled: {
@@ -1095,6 +1249,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: 'transparent',
   },
+  messageAction: {
+    height: 40,
+  },
   secondaryActionText: {
     fontSize: 14,
     fontWeight: '700',
@@ -1110,6 +1267,31 @@ const styles = StyleSheet.create({
     color: '#ffffff',
     fontSize: 14,
     fontWeight: '700',
+  },
+  warningOutlineAction: {
+    height: 42,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#ef4444',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#ffffff',
+  },
+  warningOutlineActionText: {
+    color: '#dc2626',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  warningOutlineActionCompact: {
+    height: 40,
+    minWidth: 88,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#ef4444',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#ffffff',
   },
   disabledAction: {
     height: 42,

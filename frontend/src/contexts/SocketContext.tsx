@@ -3,6 +3,7 @@
 
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useOnlineStatusStore } from '@/stores/useOnlineStatusStore';
+import { useAiStore } from '@/stores/useAiStore';
 import { createContext, useContext, useEffect, useState, ReactNode, useRef } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { toast } from 'sonner';
@@ -95,6 +96,28 @@ export const SocketProvider = ({ children }: { children: ReactNode }) => {
     socketIo.on("disconnect", () => {
       console.log("💬 Chat socket disconnected");
       setIsConnected(false);
+    });
+
+    // Global AI thinking state handlers
+    socketIo.on("ai_task:start", (data: { conversationId: string }) => {
+      useAiStore.getState().setThinking(data.conversationId, true);
+    });
+
+    socketIo.on("ai_task:end", (data: { conversationId: string }) => {
+      useAiStore.getState().setThinking(data.conversationId, false);
+    });
+
+    // AI streaming token handlers
+    socketIo.on("ai_stream:token", (data: { conversationId: string; streamId: string; token: string; done: boolean }) => {
+      if (data.done) {
+        useAiStore.getState().finishStream(data.conversationId);
+      } else if (data.token) {
+        useAiStore.getState().appendToken(data.conversationId, data.streamId, data.token);
+      }
+    });
+
+    socketIo.on("ai_stream:complete", (data: { conversationId: string; streamId: string; message: any }) => {
+      useAiStore.getState().clearStream(data.conversationId);
     });
 
     // Listen for force-logout from server (another device logged in)

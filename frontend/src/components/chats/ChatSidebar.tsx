@@ -25,6 +25,7 @@ import {
     MoreHoriz as MoreHorizIcon,
     PushPin as PushPinIcon,
     Delete as DeleteIcon,
+    DeleteSweep as DeleteSweepIcon,
     CloudOutlined as CloudOutlinedIcon,
 } from '@mui/icons-material';
 import { useAuthStore } from '@/stores/useAuthStore';
@@ -39,7 +40,7 @@ import { QUERY_KEYS } from '@/constants/query-keys';
 import { toast } from 'sonner';
 import CreateGroupDialog from "@/components/shared/CreateGroupDialog";
 import { getAvatarFallback, normalizeAvatarUrl } from '@/utils/avatarFallback';
-
+import { useAiStore } from "@/stores/useAiStore";
 
 interface ChatSidebarProps {
     conversations: ConversationResponseData[];
@@ -56,8 +57,9 @@ export default function ChatSidebar({
 }: ChatSidebarProps) {
     const user = useAuthStore((state) => state.user);
     const router = useRouter();
-    const { socketChat } = useSocket();
+    const { socketChat, isConnected } = useSocket();
     const queryClient = useQueryClient();
+    const thinkingConversations = useAiStore(state => state.thinkingConversations);
     const [createGroupDialogOpen, setCreateGroupDialogOpen] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
     const [tabValue, setTabValue] = useState(0); // 0: Tất cả, 1: Chưa đọc, 2: Đã đọc
@@ -74,23 +76,8 @@ export default function ChatSidebar({
     const setUserOnline = useOnlineStatusStore(state => state.setUserOnline);
     const setUserOffline = useOnlineStatusStore(state => state.setUserOffline);
 
-    // Initialize from conversation participants (only once when conversations load)
-    useEffect(() => {
-        conversations.forEach(conv => {
-            conv.participants.forEach(p => {
-                if (p.user._id !== user?.id) {
-                    const existing = useOnlineStatusStore.getState().onlineUsers[p.user._id];
-                    if (!existing) {
-                        if (p.user.status === 'ACTIVE') {
-                            setUserOnline(p.user._id);
-                        } else {
-                            setUserOffline(p.user._id, p.user.lastActive || undefined);
-                        }
-                    }
-                }
-            });
-        });
-    }, [conversations, user?.id, setUserOnline, setUserOffline]);
+    // We don't manually initialize from potentially stale DB status anymore.
+    // The SocketContext refreshOnlineUsers will populate the online list accurately.
 
     const filteredConversations = useMemo(() => {
         const lowerSearch = searchQuery.toLowerCase();
@@ -213,6 +200,20 @@ export default function ChatSidebar({
         handleCloseContextMenu();
     };
 
+    const handleDeleteHistory = () => {
+        if (!socketChat || !contextMenu?.conversation) return;
+
+        socketChat.emit('conversation:deleteHistory', { conversationId: contextMenu.conversation._id }, (response: { success: boolean; error?: string }) => {
+            if (response.success) {
+                toast.success('Đã xóa lịch sử trò chuyện');
+                queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.CONVERSATIONS] });
+            } else {
+                toast.error(response.error || 'Không thể xóa lịch sử trò chuyện');
+            }
+        });
+        handleCloseContextMenu();
+    };
+
     // Get real-time status for a user
     const getUserStatus = (userId: string, originalStatus?: string, originalLastActive?: string) => {
         const storeStatus = onlineUsers[userId];
@@ -222,8 +223,12 @@ export default function ChatSidebar({
                 lastActive: storeStatus.lastActive
             };
         }
+
+        // Chỉ tin DB status khi socket chưa kết nối xong
+        const isActuallyOnline = isConnected ? false : (originalStatus === 'ACTIVE');
+
         return {
-            isOnline: originalStatus === 'ACTIVE',
+            isOnline: isActuallyOnline,
             lastActive: originalLastActive
         };
     };
@@ -686,6 +691,16 @@ export default function ChatSidebar({
                                                     }}
                                                 >
                                                     {(() => {
+                                                        const isThinking = thinkingConversations[conversation._id];
+                                                        if (isThinking) {
+                                                            return (
+                                                                <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}>
+                                                                    <Box component="span" sx={{ bgcolor: '#eaf3ff', color: '#0068ff', px: 0.75, py: 0.25, borderRadius: 1, fontSize: 11, fontWeight: 600 }}>🤖 AI</Box>
+                                                                    <Box component="span" sx={{ color: '#0068ff', fontStyle: 'italic' }}>Đang suy nghĩ...</Box>
+                                                                </Box>
+                                                            );
+                                                        }
+
                                                         const lastMsg = conversation.lastMessage;
                                                         if (!lastMsg) return 'Bắt đầu cuộc trò chuyện mới';
                                                         const prefix = lastMsg.senderId === user?.id ? 'Bạn: ' : '';
@@ -717,7 +732,22 @@ export default function ChatSidebar({
                                                             case 'EMOJI': return `${prefix}${lastMsg.content || '👍'}`;
                                                             case 'CHATBOT': return `AI: ${(lastMsg.content || '').substring(0, 50)}`;
                                                             case 'SHARE_GROUP': return `${prefix}đã chia sẻ link nhóm`;
-                                                            default: return `${prefix}${lastMsg.content || ''}`;
+                                                            default: {
+                                                                // Parse custom mention tags @[ID:Name] to @Name, then extract text only (remove HTML tags)
+                                                                const textWithMentions = (lastMsg.content || '').replace(/@\[([^:]+):([^\]]+)\]/g, '@$2');
+                                                                const textOnly = textWithMentions.replace(/<[^>]*>?/gm, '');
+
+                                                                if (textOnly.trim().toLowerCase().startsWith('/ai')) {
+                                                                    return (
+                                                                        <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}>
+                                                                            <Box component="span" sx={{ bgcolor: '#eaf3ff', color: '#0068ff', px: 0.75, borderRadius: 1, fontSize: 11, fontWeight: 600 }}>🤖 Lệnh AI</Box>
+                                                                            <span>{prefix}{textOnly.substring(3).trim() || '...'}</span>
+                                                                        </Box>
+                                                                    );
+                                                                }
+
+                                                                return `${prefix}${textOnly}`;
+                                                            }
                                                         }
                                                     })()}
                                                 </Typography>
@@ -785,6 +815,10 @@ export default function ChatSidebar({
                     <MenuItem onClick={handleDeleteConversation} sx={{ color: 'error.main' }}>
                         <DeleteIcon sx={{ mr: 1, fontSize: 18 }} />
                         Xóa hội thoại
+                    </MenuItem>
+                    <MenuItem onClick={handleDeleteHistory} sx={{ color: 'warning.main' }}>
+                        <DeleteSweepIcon sx={{ mr: 1, fontSize: 18 }} />
+                        Xóa lịch sử trò chuyện
                     </MenuItem>
                 </Menu>
             </Box>
