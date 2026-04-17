@@ -3,9 +3,7 @@ import type { NextConfig } from "next";
 const isProd = process.env.NODE_ENV === "production";
 const nextConfig: NextConfig = {
   /* config options here */
-  basePath:
-    process.env.NEXT_PUBLIC_BASE_PATH ||
-    (isProd ? "/Project-Cong-Nghe-Moi-Zalo" : ""),
+  basePath: "",
   ...(isProd ? { output: "standalone" } : { output: "standalone" }),
   images: {
     unoptimized: true,
