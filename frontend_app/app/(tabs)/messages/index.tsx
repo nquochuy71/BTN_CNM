@@ -79,6 +79,7 @@ export default function MessagesScreen() {
   const [selectedTab, setSelectedTab] = useState<'all' | 'unread'>('all');
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
   // Track conversations that were marked as read by current user
   // to prevent message:new from resetting unreadCount back
@@ -123,14 +124,20 @@ export default function MessagesScreen() {
   };
 
   const getConversationActivityTimestamp = (conversation: any): number => {
-    const candidates = [
-      conversation?.lastMessage?.createdAt,
-      conversation?.lastMessageAt,
-      conversation?.updatedAt,
-      conversation?.createdAt,
-    ];
+    const messageTimestamp = Math.max(
+      toTimestamp(conversation?.lastMessage?.createdAt),
+      toTimestamp(conversation?.lastMessageAt),
+      0
+    );
 
-    return Math.max(...candidates.map(toTimestamp), 0);
+    if (messageTimestamp > 0) {
+      return messageTimestamp;
+    }
+
+    return Math.max(
+      toTimestamp(conversation?.createdAt),
+      0
+    );
   };
 
   const dedupeAndSortConversations = (list: any[]): any[] => {
@@ -201,7 +208,15 @@ export default function MessagesScreen() {
     chatDB.cacheConversations([normalizedConversation]).catch(() => { });
   };
 
-  const fetchConversations = async () => {
+  const fetchConversations = async (options?: { hydrateFromCache?: boolean }) => {
+    const shouldHydrateFromCache = options?.hydrateFromCache ?? conversations.length === 0;
+    const isManualRefresh = options?.hydrateFromCache === false;
+
+    if (isManualRefresh) {
+      if (refreshing) return;
+      setRefreshing(true);
+    }
+
     console.log('[MessageList] fetchConversations called');
 
     try {
@@ -233,7 +248,7 @@ export default function MessagesScreen() {
         cachedConversations.filter(isConversationActiveForCurrentUser)
       );
 
-      if (activeCachedConversations.length > 0) {
+      if (shouldHydrateFromCache && activeCachedConversations.length > 0) {
         console.log('[MessageList] Displaying', activeCachedConversations.length, 'cached conversations');
         setConversations(activeCachedConversations);
       }
@@ -304,11 +319,14 @@ export default function MessagesScreen() {
       // User can still see cached conversations
     } finally {
       setLoading(false);
+      if (isManualRefresh) {
+        setRefreshing(false);
+      }
     }
   };
 
   useEffect(() => {
-    fetchConversations();
+    fetchConversations({ hydrateFromCache: true });
   }, []);
 
   useEffect(() => {
@@ -942,8 +960,10 @@ export default function MessagesScreen() {
               <Text style={{ color: isDark ? '#999' : '#666', marginTop: 8 }}>{t('messages.empty')}</Text>
             </View>
           }
-          refreshing={loading}
-          onRefresh={fetchConversations}
+          refreshing={refreshing}
+          onRefresh={() => {
+            fetchConversations({ hydrateFromCache: false });
+          }}
         />
       )}
     </View>

@@ -15,8 +15,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { HorizontalReactionPicker, type ReactionType } from '../../../../src/components/common/HorizontalReactionPicker';
-import { conversationService } from '../../../../src/services/conversationService';
-import { friendSocket, reactionSocket, socketCore } from '../../../../src/socket';
+import { callSocket, friendSocket, reactionSocket, socketCore } from '../../../../src/socket';
 import { useAuthStore } from '../../../../src/store/useAuthStore';
 import { appAlert } from '../../../../src/utils/appAlertAdapter';
 
@@ -95,9 +94,10 @@ export default function UserProfileScreen() {
   const [selectedPostId, setSelectedPostId] = useState<string | null>(null);
   const [longPressTimer, setLongPressTimer] = useState<ReturnType<typeof setTimeout> | null>(null);
   const [pickerPosition, setPickerPosition] = useState({ x: 0, y: 0 });
-  const reactionButtonRef = useRef<View>(null);
-  const [actionLoading] = useState(false);
-  const [startingChat, setStartingChat] = useState(false);
+  const reactionButtonLayout = useRef<any>({});
+  const reactionButtonRef = useRef<TouchableOpacity>(null);
+  const [actionLoading, setActionLoading] = useState(false);
+  const [isCalling, setIsCalling] = useState(false);
   const [isAvatarLoadFailed, setIsAvatarLoadFailed] = useState(false);
 
   const normalizedSource = Array.isArray(source) ? source[0] : source;
@@ -113,6 +113,87 @@ export default function UserProfileScreen() {
 
     router.back();
   };
+
+  const handleStartAudioCall = useCallback(async () => {
+    if (isSelf) {
+      appAlert('Không thể gọi', 'Bạn không thể gọi cho chính mình.');
+      return;
+    }
+
+    if (isCalling) {
+      return;
+    }
+
+    const rawTargetId =
+      String(profileUser?._id || '').trim() ||
+      String(Array.isArray(userId) ? userId[0] : userId || '').trim();
+    const targetUserId = String(rawTargetId || '').trim();
+
+    if (!targetUserId || targetUserId === String(currentUser?._id || '')) {
+      appAlert('Không thể gọi', 'Không tìm thấy người nhận cuộc gọi.');
+      return;
+    }
+
+    try {
+      setIsCalling(true);
+
+      if (!callSocket.isConnected()) {
+        const token = await SecureStore.getItemAsync('access_token');
+        if (!token || !currentUser?._id) {
+          appAlert('Không thể gọi', 'Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại.');
+          return;
+        }
+
+        callSocket.connect(currentUser._id, token);
+
+        // Wait a short moment for websocket handshake to complete.
+        for (let attempt = 0; attempt < 10 && !callSocket.isConnected(); attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 150));
+        }
+
+        if (!callSocket.isConnected()) {
+          appAlert('Không thể gọi', 'Kết nối cuộc gọi chưa sẵn sàng, vui lòng thử lại sau vài giây.');
+          return;
+        }
+      }
+
+      const { conversationService } = require('../../../../src/services/conversationService');
+      const conversationResponse = await conversationService.getOrCreateAloneConversation(targetUserId);
+      const conversationData = conversationResponse?.data ? conversationResponse.data : conversationResponse;
+      const conversationId = String(conversationData?._id || '').trim();
+
+      if (!conversationId) {
+        appAlert('Không thể gọi', 'Không thể tạo cuộc trò chuyện với người dùng này.');
+        return;
+      }
+
+      const fallbackName = typeof initialName === 'string' ? initialName : 'Người dùng';
+      const displayName =
+        (`${profileUser?.lastName || ''} ${profileUser?.firstName || ''}`.trim() ||
+          profileUser?.fullname ||
+          profileUser?.username ||
+          fallbackName ||
+          'Người dùng');
+
+      const query =
+        `conversationId=${encodeURIComponent(conversationId)}` +
+        `&peerUserId=${encodeURIComponent(targetUserId)}` +
+        `&role=caller` +
+        `&callType=audio` +
+        `&displayName=${encodeURIComponent(displayName)}`;
+
+      router.push(`/(tabs)/video-call/${conversationId}?${query}` as any);
+    } catch (error: any) {
+      const backendMessage =
+        error?.response?.data?.message ||
+        error?.response?.message ||
+        error?.message;
+
+      appAlert('Không thể gọi', backendMessage || 'Không thể bắt đầu cuộc gọi. Vui lòng thử lại.');
+    } finally {
+      setIsCalling(false);
+    }
+  }, [currentUser?._id, initialName, isCalling, isSelf, profileUser, router, userId]);
 
   // Consider it a self profile view if userId matches currentUser
   const isSelf = userId === currentUser?._id || userId === 'me';
@@ -272,7 +353,8 @@ export default function UserProfileScreen() {
       if (token) {
         socketCore.connect(currentUser._id || '', token);
         // Also connect reaction socket
-        reactionSocket.connect(currentUser._id || '', token);
+        reactionSocket.connect(currentUser._id, token);
+        callSocket.connect(currentUser._id, token);
         console.log('[Profile] ✅ Both sockets connected');
       }
     };
@@ -627,8 +709,16 @@ export default function UserProfileScreen() {
           <Ionicons name="arrow-back" size={24} color="#fff" />
         </TouchableOpacity>
         <View style={styles.headerRightIcons}>
-          <TouchableOpacity style={styles.headerIcon}>
-            <Ionicons name="call-outline" size={22} color="#fff" />
+          <TouchableOpacity
+            style={styles.headerIcon}
+            onPress={() => { void handleStartAudioCall(); }}
+            disabled={isSelf || isCalling}
+          >
+            <Ionicons
+              name="call-outline"
+              size={22}
+              color={isSelf || isCalling ? 'rgba(255,255,255,0.45)' : '#fff'}
+            />
           </TouchableOpacity>
           <TouchableOpacity style={styles.headerIcon}>
             <Ionicons name="person-add-outline" size={22} color="#fff" />

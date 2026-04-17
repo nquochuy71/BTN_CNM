@@ -16,15 +16,50 @@ const CALL_SOCKET_URL = API_CONFIG.SOCKET_URLs.CALL;
 interface AckResponse {
   success: boolean;
   error?: string;
+  sessionId?: string;
 }
+
+type CallSocketEventPayloadMap = {
+  'call:incoming': CallIncomingPayload;
+  'call:answered': CallAnsweredPayload;
+  'call:rejected': CallRejectedPayload;
+  'call:ended': CallEndedPayload;
+  'call:offer': CallOfferPayload;
+  'call:answer-sdp': CallAnswerSdpPayload;
+  'call:ice-candidate': CallIceCandidatePayload;
+};
+
+type CallSocketEventName = keyof CallSocketEventPayloadMap;
+type CallSocketEventCallback<T extends CallSocketEventName> = (
+  data: CallSocketEventPayloadMap[T]
+) => void;
 
 class CallSocket {
   private socket: Socket | null = null;
   private currentUserId: string | null = null;
+  private listeners: {
+    [K in CallSocketEventName]: Set<CallSocketEventCallback<K>>;
+  } = {
+      'call:incoming': new Set(),
+      'call:answered': new Set(),
+      'call:rejected': new Set(),
+      'call:ended': new Set(),
+      'call:offer': new Set(),
+      'call:answer-sdp': new Set(),
+      'call:ice-candidate': new Set(),
+    };
 
   connect(userId: string, token: string) {
-    if (this.socket && this.socket.connected && this.currentUserId === userId) {
-      console.log('[CallSocket] Already connected for user:', userId);
+    if (this.socket && this.currentUserId === userId) {
+      this.socket.auth = { token };
+
+      if (this.socket.connected) {
+        console.log('[CallSocket] Already connected for user:', userId);
+        return;
+      }
+
+      console.log('[CallSocket] Reconnecting existing socket for user:', userId);
+      this.socket.connect();
       return;
     }
 
@@ -45,6 +80,7 @@ class CallSocket {
     });
 
     this.setupListeners();
+    this.attachManagedListeners();
   }
 
   private setupListeners() {
@@ -63,6 +99,42 @@ class CallSocket {
     });
   }
 
+  private attachManagedListeners() {
+    if (!this.socket) return;
+
+    for (const [eventName, callbacks] of Object.entries(this.listeners) as Array<
+      [CallSocketEventName, Set<CallSocketEventCallback<CallSocketEventName>>]
+    >) {
+      callbacks.forEach((callback) => {
+        this.socket?.on(eventName, callback as any);
+      });
+    }
+  }
+
+  private addEventListener<T extends CallSocketEventName>(
+    eventName: T,
+    callback: CallSocketEventCallback<T>
+  ) {
+    const callbacks = this.listeners[eventName] as Set<CallSocketEventCallback<T>>;
+    const hadCallback = callbacks.has(callback);
+    callbacks.add(callback);
+
+    if (!hadCallback) {
+      this.socket?.on(eventName, callback as any);
+    }
+  }
+
+  private removeEventListener<T extends CallSocketEventName>(
+    eventName: T,
+    callback: CallSocketEventCallback<T>
+  ) {
+    const callbacks = this.listeners[eventName] as Set<CallSocketEventCallback<T>>;
+    if (!callbacks.has(callback)) return;
+
+    callbacks.delete(callback);
+    this.socket?.off(eventName, callback as any);
+  }
+
   disconnect() {
     if (this.socket) {
       this.socket.removeAllListeners();
@@ -77,115 +149,152 @@ class CallSocket {
   }
 
   onIncomingCall(callback: (data: CallIncomingPayload) => void) {
-    this.socket?.on('call:incoming', callback);
+    this.addEventListener('call:incoming', callback);
   }
 
   offIncomingCall(callback: (data: CallIncomingPayload) => void) {
-    this.socket?.off('call:incoming', callback);
+    this.removeEventListener('call:incoming', callback);
   }
 
   onCallAnswered(callback: (data: CallAnsweredPayload) => void) {
-    this.socket?.on('call:answered', callback);
+    this.addEventListener('call:answered', callback);
   }
 
   offCallAnswered(callback: (data: CallAnsweredPayload) => void) {
-    this.socket?.off('call:answered', callback);
+    this.removeEventListener('call:answered', callback);
   }
 
   onCallRejected(callback: (data: CallRejectedPayload) => void) {
-    this.socket?.on('call:rejected', callback);
+    this.addEventListener('call:rejected', callback);
   }
 
   offCallRejected(callback: (data: CallRejectedPayload) => void) {
-    this.socket?.off('call:rejected', callback);
+    this.removeEventListener('call:rejected', callback);
   }
 
   onCallEnded(callback: (data: CallEndedPayload) => void) {
-    this.socket?.on('call:ended', callback);
+    this.addEventListener('call:ended', callback);
   }
 
   offCallEnded(callback: (data: CallEndedPayload) => void) {
-    this.socket?.off('call:ended', callback);
+    this.removeEventListener('call:ended', callback);
   }
 
   onCallOffer(callback: (data: CallOfferPayload) => void) {
-    this.socket?.on('call:offer', callback);
+    this.addEventListener('call:offer', callback);
   }
 
   offCallOffer(callback: (data: CallOfferPayload) => void) {
-    this.socket?.off('call:offer', callback);
+    this.removeEventListener('call:offer', callback);
   }
 
   onCallAnswerSdp(callback: (data: CallAnswerSdpPayload) => void) {
-    this.socket?.on('call:answer-sdp', callback);
+    this.addEventListener('call:answer-sdp', callback);
   }
 
   offCallAnswerSdp(callback: (data: CallAnswerSdpPayload) => void) {
-    this.socket?.off('call:answer-sdp', callback);
+    this.removeEventListener('call:answer-sdp', callback);
   }
 
   onCallIceCandidate(callback: (data: CallIceCandidatePayload) => void) {
-    this.socket?.on('call:ice-candidate', callback);
+    this.addEventListener('call:ice-candidate', callback);
   }
 
   offCallIceCandidate(callback: (data: CallIceCandidatePayload) => void) {
-    this.socket?.off('call:ice-candidate', callback);
+    this.removeEventListener('call:ice-candidate', callback);
   }
 
   emitInitiateCall(
     data: { targetUserId: string; conversationId: string; callType: CallType },
     callback?: (response: AckResponse) => void
   ) {
-    this.socket?.emit('call:initiate', data, callback);
+    if (callback) {
+      this.socket?.emit('call:initiate', data, callback);
+    } else {
+      this.socket?.emit('call:initiate', data);
+    }
   }
 
   emitAnswerCall(
-    data: { callerId: string; conversationId: string },
+    data: { callerId: string; conversationId: string; sessionId?: string },
     callback?: (response: AckResponse) => void
   ) {
-    this.socket?.emit('call:answer', data, callback);
+    if (callback) {
+      this.socket?.emit('call:answer', data, callback);
+    } else {
+      this.socket?.emit('call:answer', data);
+    }
   }
 
   emitRejectCall(
-    data: { callerId: string; conversationId: string; reason?: 'busy' | 'declined' | 'timeout' },
+    data: {
+      callerId: string;
+      conversationId: string;
+      sessionId?: string;
+      reason?: 'busy' | 'declined' | 'timeout';
+    },
     callback?: (response: AckResponse) => void
   ) {
-    this.socket?.emit('call:reject', data, callback);
+    if (callback) {
+      this.socket?.emit('call:reject', data, callback);
+    } else {
+      this.socket?.emit('call:reject', data);
+    }
   }
 
   emitEndCall(
-    data: { targetUserId: string; conversationId: string },
+    data: {
+      targetUserId: string;
+      conversationId: string;
+      sessionId?: string;
+      reason?: 'hangup' | 'timeout';
+    },
     callback?: (response: AckResponse) => void
   ) {
-    this.socket?.emit('call:end', data, callback);
+    if (callback) {
+      this.socket?.emit('call:end', data, callback);
+    } else {
+      this.socket?.emit('call:end', data);
+    }
   }
 
   emitOffer(
     data: {
       targetUserId: string;
       conversationId: string;
+      sessionId?: string;
       sdp: { type: string | null; sdp: string };
     },
     callback?: (response: AckResponse) => void
   ) {
-    this.socket?.emit('call:offer', data, callback);
+    if (callback) {
+      this.socket?.emit('call:offer', data, callback);
+    } else {
+      this.socket?.emit('call:offer', data);
+    }
   }
 
   emitAnswerSdp(
     data: {
       targetUserId: string;
       conversationId: string;
+      sessionId?: string;
       sdp: { type: string | null; sdp: string };
     },
     callback?: (response: AckResponse) => void
   ) {
-    this.socket?.emit('call:answer-sdp', data, callback);
+    if (callback) {
+      this.socket?.emit('call:answer-sdp', data, callback);
+    } else {
+      this.socket?.emit('call:answer-sdp', data);
+    }
   }
 
   emitIceCandidate(
     data: {
       targetUserId: string;
       conversationId: string;
+      sessionId?: string;
       candidate: {
         candidate?: string;
         sdpMLineIndex?: number | null;
@@ -194,7 +303,11 @@ class CallSocket {
     },
     callback?: (response: AckResponse) => void
   ) {
-    this.socket?.emit('call:ice-candidate', data, callback);
+    if (callback) {
+      this.socket?.emit('call:ice-candidate', data, callback);
+    } else {
+      this.socket?.emit('call:ice-candidate', data);
+    }
   }
 }
 
