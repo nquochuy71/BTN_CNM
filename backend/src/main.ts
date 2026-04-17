@@ -55,8 +55,7 @@ async function bootstrap() {
 
   // Start microservices
   await app.startAllMicroservices();
-  
-  await app.listen(configService.get('PORT') as string);
+
+  await app.listen(configService.get('PORT') as string, '0.0.0.0');
 }
 bootstrap();
-
