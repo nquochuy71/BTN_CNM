@@ -55,11 +55,10 @@ services:
     image: xuanho17102004/project-zalo-backend:latest
     container_name: zalo-backend
     ports:
-      - "8000:8000"
+      - "8080:8080"
     env_file:
       - ./backend/.env
     environment:
-      # Override để trỏ vào các service trong docker network
       REDIS_HOST: zalo-redis
       REDIS_PORT: 6379
       REDIS_PASSWORD: 123
