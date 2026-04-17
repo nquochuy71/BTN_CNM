@@ -1,20 +1,19 @@
 import { API_CONFIG } from '@/src/config/api.config';
 import { userService } from '@/src/services/userService';
 import { callSocket } from '@/src/socket/call.socket';
+import { appAlert } from '@/src/utils/appAlertAdapter';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
-  Image,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  useColorScheme,
-  View,
+    ActivityIndicator,
+    Image,
+    StyleSheet,
+    Text,
+    TouchableOpacity,
+    useColorScheme,
+    View,
 } from 'react-native';
-import { appAlert } from '@/src/utils/appAlertAdapter';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 const toSafeString = (value: string | string[] | undefined) => {
@@ -28,6 +27,7 @@ export default function IncomingCallScreen() {
     callerId?: string | string[];
     conversationId?: string | string[];
     callType?: string | string[];
+    sessionId?: string | string[];
   }>();
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
@@ -37,9 +37,19 @@ export default function IncomingCallScreen() {
   const [remainingSeconds, setRemainingSeconds] = useState(
     Math.ceil(API_CONFIG.CALL_RING_TIMEOUT_MS / 1000)
   );
+  const ringIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const hasRespondedRef = useRef(false);
+
+  const clearRingInterval = () => {
+    if (ringIntervalRef.current) {
+      clearInterval(ringIntervalRef.current);
+      ringIntervalRef.current = null;
+    }
+  };
 
   const callerId = toSafeString(params.callerId);
   const conversationId = toSafeString(params.conversationId);
+  const sessionId = toSafeString(params.sessionId);
   const callType = useMemo(() => {
     const type = toSafeString(params.callType);
     return type === 'audio' ? 'audio' : 'video';
@@ -81,20 +91,30 @@ export default function IncomingCallScreen() {
 
   useEffect(() => {
     if (!callerId || !conversationId) {
+      clearRingInterval();
       return;
     }
 
+    hasRespondedRef.current = false;
+    setRemainingSeconds(Math.ceil(API_CONFIG.CALL_RING_TIMEOUT_MS / 1000));
+
     const startedAt = Date.now();
-    const interval = setInterval(() => {
+    ringIntervalRef.current = setInterval(() => {
+      if (hasRespondedRef.current) {
+        return;
+      }
+
       const elapsed = Date.now() - startedAt;
       const remaining = Math.max(0, Math.ceil((API_CONFIG.CALL_RING_TIMEOUT_MS - elapsed) / 1000));
       setRemainingSeconds(remaining);
 
       if (remaining <= 0) {
-        clearInterval(interval);
+        hasRespondedRef.current = true;
+        clearRingInterval();
         callSocket.emitRejectCall({
           callerId,
           conversationId,
+          sessionId: sessionId || undefined,
           reason: 'timeout',
         });
         router.back();
@@ -102,11 +122,35 @@ export default function IncomingCallScreen() {
     }, 500);
 
     return () => {
-      clearInterval(interval);
+      clearRingInterval();
     };
-  }, [callerId, conversationId, router]);
+  }, [callerId, conversationId, router, sessionId]);
+
+  useEffect(() => {
+    if (!conversationId) return;
+
+    const handleCallEnded = (data: { conversationId: string; sessionId?: string }) => {
+      if (!data?.conversationId || data.conversationId !== conversationId) return;
+      if (sessionId && data?.sessionId && data.sessionId !== sessionId) return;
+      if (sessionId && !data?.sessionId) return;
+      if (hasRespondedRef.current) return;
+
+      hasRespondedRef.current = true;
+      clearRingInterval();
+      router.back();
+    };
+
+    callSocket.onCallEnded(handleCallEnded);
+
+    return () => {
+      callSocket.offCallEnded(handleCallEnded);
+    };
+  }, [conversationId, router, sessionId]);
 
   const handleAccept = () => {
+    hasRespondedRef.current = true;
+    clearRingInterval();
+
     if (!conversationId || !callerId) {
       appAlert('Không thể nhận cuộc gọi', 'Thiếu thông tin cuộc gọi.');
       router.back();
@@ -119,16 +163,21 @@ export default function IncomingCallScreen() {
       `&role=callee` +
       `&autoAnswer=1` +
       `&callType=${encodeURIComponent(callType)}` +
+      (sessionId ? `&sessionId=${encodeURIComponent(sessionId)}` : '') +
       `&displayName=${encodeURIComponent(callerName)}`;
 
     router.replace(`/(tabs)/video-call/${conversationId}?${query}` as any);
   };
 
   const handleReject = () => {
+    hasRespondedRef.current = true;
+    clearRingInterval();
+
     if (conversationId && callerId) {
       callSocket.emitRejectCall({
         callerId,
         conversationId,
+        sessionId: sessionId || undefined,
         reason: 'declined',
       });
     }
@@ -176,7 +225,7 @@ export default function IncomingCallScreen() {
           ]}
           onPress={handleAccept}
         >
-          <Ionicons name="videocam" size={32} color="#fff" />
+          <Ionicons name={callType === 'audio' ? 'call' : 'videocam'} size={32} color="#fff" />
         </TouchableOpacity>
       </View>
 

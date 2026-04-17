@@ -218,7 +218,7 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
         });
 
         // Emit to chat namespace so frontend displays the message
-        this.server.of('/').to(`room:${conversationId}`).emit('message:new', message);
+        (this.server as any).server.of('/').to(`room:${conversationId}`).emit('message:new', message);
 
         this.logger.log(`Created CALL message for rejected call: ${message._id}`);
       } catch (error) {
@@ -274,7 +274,7 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
           updatedAt: new Date(),
         });
 
-        this.server.of('/').to(`room:${conversationId}`).emit('message:new', message);
+        (this.server as any).server.of('/').to(`room:${conversationId}`).emit('message:new', message);
       } catch (error) {
         this.logger.error('Error creating group call message:', error);
       }
@@ -327,7 +327,7 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
           updatedAt: new Date(),
         });
 
-        this.server.of('/').to(`room:${conversationId}`).emit('message:new', message);
+        (this.server as any).server.of('/').to(`room:${conversationId}`).emit('message:new', message);
 
         this.logger.log(
           `Created CALL message: ${message._id}, status: ${callStatus}, duration: ${callDuration || 0}s`
@@ -418,7 +418,7 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
               updatedAt: new Date(),
             });
 
-            this.server.of('/').to(`room:${data.conversationId}`).emit('message:new', message);
+            (this.server as any).server.of('/').to(`room:${data.conversationId}`).emit('message:new', message);
           } catch (error) {
             this.logger.error('Error creating call end message:', error);
           }
@@ -441,8 +441,9 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
     return { success: true };
   }
   @SubscribeMessage('call:offer')
-  async handleOffer(@MessageBody() data: SdpDto, @ConnectedSocket() client: Socket) {
+  async handleOffer(@MessageBody() data: any, @ConnectedSocket() client: Socket) {
     const callerId = client.data.userId;
+    this.logger.log(`[Signaling] Relaying OFFER from ${callerId} to ${data.targetUserId}`);
     this.server.to(`user:${data.targetUserId}`).emit('call:offer', {
       callerId,
       conversationId: data.conversationId,
@@ -451,8 +452,9 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
     return { success: true };
   }
   @SubscribeMessage('call:answer-sdp')
-  async handleAnswerSdp(@MessageBody() data: SdpDto, @ConnectedSocket() client: Socket) {
+  async handleAnswerSdp(@MessageBody() data: any, @ConnectedSocket() client: Socket) {
     const answererId = client.data.userId;
+    this.logger.log(`[Signaling] Relaying ANSWER-SDP from ${answererId} to ${data.targetUserId}`);
 
     this.server.to(`user:${data.targetUserId}`).emit('call:answer-sdp', {
       answererId,
@@ -463,16 +465,26 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
   @SubscribeMessage('call:ice-candidate')
   async handleIceCandidate(
-    @MessageBody() data: IceCandidateDto,
+    @MessageBody() data: any,
     @ConnectedSocket() client: Socket
   ) {
     const senderId = client.data.userId;
+    this.logger.log(`[Signaling] Relaying ICE-CANDIDATE from ${senderId} to userId=${data.targetUserId}. Full payload: ${JSON.stringify(data)}`);
 
-    this.server.to(`user:${data.targetUserId}`).emit('call:ice-candidate', {
-      senderId,
-      conversationId: data.conversationId,
-      candidate: data.candidate,
-    });
+    if (data.targetUserId) {
+      this.server.to(`user:${data.targetUserId}`).emit('call:ice-candidate', {
+        senderId,
+        conversationId: data.conversationId,
+        candidate: data.candidate,
+      });
+    } else {
+      this.logger.error(`[Signaling] Missing targetUserId for ICE candidate from ${senderId}`);
+    }
     return { success: true };
+  }
+
+  @SubscribeMessage('call:error:log')
+  async handleClientErrorLog(@MessageBody() data: any, @ConnectedSocket() client: Socket) {
+     this.logger.error(`[FRONTEND_ERROR] from User ${client.data.userId}: ${data.error}`);
   }
 }

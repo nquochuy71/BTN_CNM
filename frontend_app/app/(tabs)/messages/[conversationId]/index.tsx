@@ -14,6 +14,7 @@ import * as FileSystem from 'expo-file-system';
 import * as FileSystemLegacy from 'expo-file-system/legacy';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import * as SecureStore from 'expo-secure-store';
 import * as Sharing from 'expo-sharing';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -70,6 +71,12 @@ interface ReplyToInfo {
   };
 }
 
+interface MessageCallData {
+  callType?: 'audio' | 'video' | string;
+  callStatus?: 'MISSED' | 'CANCELLED' | 'REJECTED' | 'ENDED' | string;
+  callDuration?: number;
+}
+
 interface Message {
   _id: string;
   conversationId?: string;
@@ -89,6 +96,7 @@ interface Message {
     lastName: string;
     avatar: string;
   };
+  callData?: MessageCallData;
 }
 
 type PendingOutgoingMessage = {
@@ -574,13 +582,41 @@ export default function ChatDetailScreen() {
     ]);
   }, [router]);
 
-  const startCall = (callType: 'video' | 'audio') => {
+  const ensureCallSocketReady = useCallback(async () => {
+    if (callSocket.isConnected()) {
+      return true;
+    }
+
+    if (!user?._id) {
+      return false;
+    }
+
+    try {
+      const token = await SecureStore.getItemAsync('access_token');
+      callSocket.connect(String(user._id), token || '');
+    } catch {
+      // No-op: final readiness is checked below.
+    }
+
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      if (callSocket.isConnected()) {
+        return true;
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+
+    return callSocket.isConnected();
+  }, [user?._id]);
+
+  const startCall = async (callType: 'video' | 'audio') => {
     if (!conversationId) {
       appAlert('Không thể gọi', 'Thiếu conversationId.');
       return;
     }
 
-    if (!callSocket.isConnected()) {
+    const isCallSocketReady = await ensureCallSocketReady();
+    if (!isCallSocketReady) {
       appAlert('Không thể gọi', 'Kết nối cuộc gọi chưa sẵn sàng, vui lòng thử lại sau vài giây.');
       return;
     }
@@ -749,6 +785,17 @@ export default function ChatDetailScreen() {
     });
 
   }, [fetchConversationInfo, fetchMessages]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!conversationId) {
+        return undefined;
+      }
+
+      void fetchMessages(String(conversationId));
+      return undefined;
+    }, [conversationId, fetchMessages])
+  );
 
   useEffect(() => {
     hasInitialAutoScrolledRef.current = false;
@@ -2142,6 +2189,66 @@ export default function ChatDetailScreen() {
     }
   };
 
+  const formatCallDurationLabel = (durationSeconds?: number) => {
+    const totalSeconds = Math.max(0, Number(durationSeconds || 0));
+    if (!totalSeconds) return '';
+
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const seconds = totalSeconds % 60;
+
+    if (hours > 0) {
+      return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+    }
+
+    return `${minutes}:${String(seconds).padStart(2, '0')}`;
+  };
+
+  const getCallLogSummary = (message: Message, isMe: boolean) => {
+    const callType = String(message.callData?.callType || '').toLowerCase() === 'audio' ? 'audio' : 'video';
+    const callTypeText = callType === 'audio' ? 'Cuộc gọi thoại' : 'Cuộc gọi video';
+    const callStatus = String(message.callData?.callStatus || '').toUpperCase();
+    const durationLabel = formatCallDurationLabel(message.callData?.callDuration);
+
+    if (callStatus === 'MISSED') {
+      return {
+        callType,
+        title: isMe ? 'Không có phản hồi' : 'Cuộc gọi nhỡ',
+        subtitle: callTypeText,
+        tintColor: '#f59e0b',
+        icon: 'time-outline' as const,
+      };
+    }
+
+    if (callStatus === 'CANCELLED') {
+      return {
+        callType,
+        title: isMe ? 'Bạn đã hủy cuộc gọi' : 'Người gọi đã hủy',
+        subtitle: callTypeText,
+        tintColor: '#f97316',
+        icon: 'close-circle-outline' as const,
+      };
+    }
+
+    if (callStatus === 'REJECTED') {
+      return {
+        callType,
+        title: isMe ? 'Cuộc gọi bị từ chối' : 'Bạn đã từ chối cuộc gọi',
+        subtitle: callTypeText,
+        tintColor: '#ef4444',
+        icon: 'close-circle-outline' as const,
+      };
+    }
+
+    return {
+      callType,
+      title: 'Cuộc gọi đã kết thúc',
+      subtitle: durationLabel ? `${callTypeText} • ${durationLabel}` : callTypeText,
+      tintColor: '#10b981',
+      icon: 'checkmark-circle-outline' as const,
+    };
+  };
+
   const renderMessageItem = ({ item }: { item: Message }) => {
     if (item.type === 'SYSTEM') {
       const contentDisplay = parseSystemMessage(item.content, conversation?.participants || [], user?._id);
@@ -2156,6 +2263,114 @@ export default function ChatDetailScreen() {
     const isMe = resolveSenderId(item.senderId) === user?._id;
     const attachments = Array.isArray(item.attachments) ? item.attachments : [];
     const messageType = String(item.type || '').toUpperCase();
+
+    if (messageType === 'CALL') {
+      const senderId = resolveSenderId(item.senderId);
+      const senderProfile = conversation?.participants?.find(
+        (participant: any) => String(participant?.user?._id || '') === senderId
+      )?.user;
+      const senderAvatar = !isMe ? (item.sender?.avatar || senderProfile?.avatar || null) : null;
+      const senderInitial = (
+        senderProfile?.firstName ||
+        item.sender?.firstName ||
+        'U'
+      )
+        .toString()
+        .charAt(0)
+        .toUpperCase();
+      const senderName = !isMe
+        ? (
+          item.sender
+            ? `${item.sender.firstName || ''} ${item.sender.lastName || ''}`.trim()
+            : `${senderProfile?.firstName || ''} ${senderProfile?.lastName || ''}`.trim()
+        )
+        : '';
+      const callSummary = getCallLogSummary(item, isMe);
+      const callCardPalette = isMe
+        ? {
+          backgroundColor: '#eef4ff',
+          borderColor: '#d6e4ff',
+          subtitleColor: '#334155',
+        }
+        : {
+          backgroundColor: isDark ? '#1f2937' : '#f8fafc',
+          borderColor: isDark ? '#334155' : '#e2e8f0',
+          subtitleColor: isDark ? '#cbd5e1' : '#475569',
+        };
+
+      return (
+        <View style={[
+          styles.messageRow,
+          isMe ? styles.messageRowMe : styles.messageRowOther,
+        ]}>
+          {!isMe && (
+            senderAvatar ? (
+              <Image source={{ uri: senderAvatar }} style={styles.messageAvatar} />
+            ) : (
+              <View style={[styles.messageAvatar, styles.messageAvatarInitials]}>
+                <Text style={styles.messageAvatarInitialsText}>{senderInitial}</Text>
+              </View>
+            )
+          )}
+
+          <View
+            style={[
+              styles.messageContainer,
+              isMe ? styles.userMessageContainer : styles.otherMessageContainer,
+            ]}
+          >
+            {!isMe && isGroupConversation && senderName ? (
+              <Text style={[styles.senderNameText, { color: isDark ? '#aaa' : '#666' }]}>{senderName}</Text>
+            ) : null}
+
+            <View
+              style={[
+                styles.callLogCard,
+                {
+                  backgroundColor: callCardPalette.backgroundColor,
+                  borderColor: callCardPalette.borderColor,
+                },
+              ]}
+            >
+              <View style={styles.callLogTitleRow}>
+                <Ionicons name={callSummary.icon} size={18} color={callSummary.tintColor} />
+                <Text style={[styles.callLogTitle, { color: callSummary.tintColor }]}>{callSummary.title}</Text>
+              </View>
+
+              <Text style={[styles.callLogSubtitle, { color: callCardPalette.subtitleColor }]}>
+                {callSummary.subtitle}
+              </Text>
+
+              <TouchableOpacity
+                style={[
+                  styles.callLogActionButton,
+                  {
+                    borderColor: `${callSummary.tintColor}66`,
+                    backgroundColor: `${callSummary.tintColor}1A`,
+                  },
+                ]}
+                activeOpacity={0.8}
+                onPress={() => { void startCall(callSummary.callType); }}
+              >
+                <Ionicons
+                  name={callSummary.callType === 'audio' ? 'call-outline' : 'videocam-outline'}
+                  size={14}
+                  color={callSummary.tintColor}
+                />
+                <Text style={[styles.callLogActionText, { color: callSummary.tintColor }]}>GỌI LẠI</Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.messageMetaRow}>
+              <Text style={[styles.messageTime, { color: isDark ? '#999' : '#666' }]}>
+                {new Date(item.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
+              </Text>
+            </View>
+          </View>
+        </View>
+      );
+    }
+
     const normalizeAttachmentType = (attachment: MessageAttachment) =>
       String(attachment?.mediaType || '').toUpperCase();
     const getAttachmentKindByName = (attachment: MessageAttachment) => {
@@ -2282,29 +2497,29 @@ export default function ChatDetailScreen() {
     const bubblePalette = hasReplyPreview
       ? (isMe
         ? {
-            backgroundColor: '#dbeafe',
-            borderColor: '#bfdbfe',
-            textColor: '#0f172a',
-            replyLabelColor: '#0369a1',
-            replyTextColor: '#475569',
-            dividerColor: '#bfdbfe',
-          }
+          backgroundColor: '#dbeafe',
+          borderColor: '#bfdbfe',
+          textColor: '#0f172a',
+          replyLabelColor: '#0369a1',
+          replyTextColor: '#475569',
+          dividerColor: '#bfdbfe',
+        }
         : {
-            backgroundColor: isDark ? '#2f2f2f' : '#ffffff',
-            borderColor: isDark ? '#3f3f46' : '#e5e7eb',
-            textColor: isDark ? '#f3f4f6' : '#111827',
-            replyLabelColor: '#0284c7',
-            replyTextColor: isDark ? '#cbd5e1' : '#6b7280',
-            dividerColor: isDark ? '#52525b' : '#e2e8f0',
-          })
+          backgroundColor: isDark ? '#2f2f2f' : '#ffffff',
+          borderColor: isDark ? '#3f3f46' : '#e5e7eb',
+          textColor: isDark ? '#f3f4f6' : '#111827',
+          replyLabelColor: '#0284c7',
+          replyTextColor: isDark ? '#cbd5e1' : '#6b7280',
+          dividerColor: isDark ? '#52525b' : '#e2e8f0',
+        })
       : {
-          backgroundColor: isMe ? '#0084ff' : isDark ? '#333' : '#f0f0f0',
-          borderColor: 'transparent',
-          textColor: isMe ? '#fff' : isDark ? '#fff' : '#000',
-          replyLabelColor: isMe ? 'rgba(255,255,255,0.8)' : '#0084ff',
-          replyTextColor: isMe ? 'rgba(255,255,255,0.7)' : isDark ? '#aaa' : '#666',
-          dividerColor: 'transparent',
-        };
+        backgroundColor: isMe ? '#0084ff' : isDark ? '#333' : '#f0f0f0',
+        borderColor: 'transparent',
+        textColor: isMe ? '#fff' : isDark ? '#fff' : '#000',
+        replyLabelColor: isMe ? 'rgba(255,255,255,0.8)' : '#0084ff',
+        replyTextColor: isMe ? 'rgba(255,255,255,0.7)' : isDark ? '#aaa' : '#666',
+        dividerColor: 'transparent',
+      };
 
     return (
       <View style={[
@@ -2569,10 +2784,10 @@ export default function ChatDetailScreen() {
             {displayStatus}
           </Text>
         </View>
-        <TouchableOpacity style={styles.headerButton} onPress={() => startCall('audio')}>
+        <TouchableOpacity style={styles.headerButton} onPress={() => { void startCall('audio'); }}>
           <Ionicons name="call" size={20} color="#0084ff" />
         </TouchableOpacity>
-        <TouchableOpacity style={styles.headerButton} onPress={() => startCall('video')}>
+        <TouchableOpacity style={styles.headerButton} onPress={() => { void startCall('video'); }}>
           <Ionicons name="videocam" size={20} color="#0084ff" />
         </TouchableOpacity>
         <TouchableOpacity
@@ -3143,6 +3358,44 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     minWidth: 180,
+  },
+  callLogCard: {
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    minWidth: 210,
+    maxWidth: 290,
+    gap: 6,
+  },
+  callLogTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  callLogTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  callLogSubtitle: {
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  callLogActionButton: {
+    alignSelf: 'flex-start',
+    marginTop: 2,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  callLogActionText: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.2,
   },
   messageText: { fontSize: 15, lineHeight: 20 },
   recalledMessageText: {
