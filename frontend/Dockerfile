@@ -4,7 +4,7 @@ FROM node:20-alpine AS deps
 WORKDIR /app
 
 COPY package.json package-lock.json* yarn.lock* ./
-RUN npm ci
+RUN npm i --legacy-peer-deps
 
 # ---------- Stage 2: Build ----------
 FROM node:20-alpine AS builder
