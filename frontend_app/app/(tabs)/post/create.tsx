@@ -27,6 +27,7 @@ import { MediaItem } from '@/src/types/post';
 import * as ImageManipulator from 'expo-image-manipulator';
 
 type PrivacyOption = 'PUBLIC' | 'FRIEND' | 'PRIVATE';
+type PostPermissionKey = 'allowComments' | 'allowShares' | 'allowReactions';
 
 type LocalMedia = {
   id: string;
@@ -51,6 +52,32 @@ const PRIVACY_OPTIONS: Array<{ key: PrivacyOption; label: string; icon: keyof ty
   { key: 'PUBLIC', label: 'PUBLIC', icon: 'earth-outline' },
   { key: 'FRIEND', label: 'FRIEND', icon: 'people-outline' },
   { key: 'PRIVATE', label: 'PRIVATE', icon: 'lock-closed-outline' },
+];
+
+const POST_PERMISSION_OPTIONS: Array<{
+  key: PostPermissionKey;
+  label: string;
+  description: string;
+  icon: keyof typeof Ionicons.glyphMap;
+}> = [
+  {
+    key: 'allowComments',
+    label: 'Cho phép bình luận',
+    description: 'Người khác có thể bình luận vào bài viết này',
+    icon: 'chatbubble-ellipses-outline',
+  },
+  {
+    key: 'allowShares',
+    label: 'Cho phép chia sẻ',
+    description: 'Người khác có thể chia sẻ lại bài viết',
+    icon: 'repeat-outline',
+  },
+  {
+    key: 'allowReactions',
+    label: 'Cho phép bày tỏ cảm xúc',
+    description: 'Người khác có thể thả cảm xúc',
+    icon: 'happy-outline',
+  },
 ];
 
 const HASHTAG_REGEX = /(#[A-Za-z0-9_]+)/g;
@@ -85,6 +112,11 @@ export default function CreatePostScreen() {
   const [isSuggesting, setIsSuggesting] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [postPermissions, setPostPermissions] = useState({
+    allowComments: true,
+    allowShares: true,
+    allowReactions: true,
+  });
 
   const canSubmit = useMemo(() => content.trim().length > 0 || medias.length > 0, [content, medias.length]);
 
@@ -436,6 +468,13 @@ export default function CreatePostScreen() {
     setMedias((prev) => prev.filter((item) => item.id !== id));
   };
 
+  const togglePermission = (key: PostPermissionKey) => {
+    setPostPermissions((prev) => ({
+      ...prev,
+      [key]: !prev[key],
+    }));
+  };
+
   const submitPost = async () => {
     if (!canSubmit || isUploading) {
       if (!isUploading) {
@@ -455,6 +494,9 @@ export default function CreatePostScreen() {
         content: content.trim(),
         media: mediaDtos,
         privacy,
+        allowComments: postPermissions.allowComments,
+        allowShares: postPermissions.allowShares,
+        allowReactions: postPermissions.allowReactions,
       };
 
       const createdPost = await postService.create(createPostDto);
@@ -661,6 +703,44 @@ export default function CreatePostScreen() {
           </View>
         </View>
       )}
+
+      <View
+        style={[
+          styles.settingsCard,
+          {
+            backgroundColor: isDark ? '#121212' : '#f8f9fc',
+            borderColor: isDark ? '#242424' : '#e7ebf2',
+          },
+        ]}
+      >
+        <Text style={[styles.settingsTitle, { color: isDark ? '#fff' : '#111' }]}>Cài đặt bài viết</Text>
+        {POST_PERMISSION_OPTIONS.map((option) => {
+          const enabled = postPermissions[option.key];
+          return (
+            <TouchableOpacity
+              key={option.key}
+              style={styles.settingRow}
+              onPress={() => togglePermission(option.key)}
+              activeOpacity={0.8}
+            >
+              <View style={styles.settingLeft}>
+                <Ionicons name={option.icon} size={18} color={enabled ? '#0084ff' : isDark ? '#8a8a8a' : '#777'} />
+                <View style={styles.settingTextWrap}>
+                  <Text style={[styles.settingLabel, { color: isDark ? '#f5f5f5' : '#1a1a1a' }]}>{option.label}</Text>
+                  <Text style={[styles.settingDescription, { color: isDark ? '#9b9b9b' : '#6d7483' }]}>
+                    {option.description}
+                  </Text>
+                </View>
+              </View>
+              <Ionicons
+                name={enabled ? 'checkmark-circle' : 'ellipse-outline'}
+                size={22}
+                color={enabled ? '#0084ff' : isDark ? '#666' : '#a2a8b3'}
+              />
+            </TouchableOpacity>
+          );
+        })}
+      </View>
 
       {!!errorMessage && (
         <View style={[styles.errorWrap, { backgroundColor: isDark ? '#32191a' : '#ffecec', borderColor: isDark ? '#6a2e31' : '#ffcccc' }]}>
@@ -923,6 +1003,43 @@ const styles = StyleSheet.create({
   previewMeta: {
     marginTop: 6,
     fontSize: 11,
+  },
+  settingsCard: {
+    marginHorizontal: 14,
+    marginBottom: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  settingsTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    marginBottom: 6,
+  },
+  settingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 9,
+  },
+  settingLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    marginRight: 10,
+  },
+  settingTextWrap: {
+    marginLeft: 10,
+    flex: 1,
+  },
+  settingLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  settingDescription: {
+    marginTop: 2,
+    fontSize: 12,
   },
   toolbar: {
     marginTop: 'auto',

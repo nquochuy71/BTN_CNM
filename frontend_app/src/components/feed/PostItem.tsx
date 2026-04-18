@@ -565,6 +565,9 @@ export const PostItem = React.memo(({
     () => Object.values(reactionDetailsCounts).reduce((sum, n) => sum + (n || 0), 0),
     [reactionDetailsCounts]
   );
+  const isCommentsAllowed = post.allowComments !== false;
+  const isSharesAllowed = post.allowShares !== false;
+  const isReactionsAllowed = post.allowReactions !== false;
 
   const handleTopReactionsPress = async () => {
     setShowReactionDetails(true);
@@ -586,6 +589,7 @@ export const PostItem = React.memo(({
 
   // Handle reactions (with picker on long press)
   const handleReactionPressIn = () => {
+    if (!isReactionsAllowed) return;
     isLongPressRef.current = false;
     pressTimerRef.current = setTimeout(() => {
       isLongPressRef.current = true;
@@ -610,12 +614,20 @@ export const PostItem = React.memo(({
 
   const handleReactionPress = () => {
     handleReactionPressOut();
+    if (!isReactionsAllowed) {
+      appAlert('Thông báo', 'Bài viết này đã tắt tính năng bày tỏ cảm xúc.');
+      return;
+    }
     if (!isLongPressRef.current) {
       onReactionPress?.(post._id, 'LIKE', false);
     }
   };
 
   const handleReactionSelect = async (reactionType: ReactionType) => {
+    if (!isReactionsAllowed) {
+      setShowReactionPicker(false);
+      return;
+    }
     setShowReactionPicker(false);
     try {
       onReactionPress?.(post._id, reactionType, true);
@@ -670,6 +682,11 @@ export const PostItem = React.memo(({
   };
 
   const handleRepost = async () => {
+    if (!isSharesAllowed) {
+      appAlert('Thông báo', 'Bài viết này đã tắt tính năng chia sẻ.');
+      return;
+    }
+
     if (!currentUser?._id) {
       appAlert('Thông báo', 'Bạn cần đăng nhập để chia sẻ bài viết.');
       return;
@@ -718,6 +735,11 @@ export const PostItem = React.memo(({
   };
 
   const handleSharePost = () => {
+    if (!isSharesAllowed) {
+      appAlert('Thông báo', 'Bài viết này đã tắt tính năng chia sẻ.');
+      return;
+    }
+
     if (isSharing) return;
 
     appAlert('Chia sẻ bài viết', 'Chọn cách bạn muốn chia sẻ:', [
@@ -790,6 +812,11 @@ export const PostItem = React.memo(({
   };
 
   const handleCommentPress = () => {
+    if (!isCommentsAllowed) {
+      appAlert('Thông báo', 'Bài viết này đã tắt tính năng bình luận.');
+      return;
+    }
+
     if (onCommentPress) {
       onCommentPress(post._id);
       return;
@@ -1041,7 +1068,7 @@ export const PostItem = React.memo(({
             onPress={handleReactionPress}
             onPressIn={handleReactionPressIn}
             onPressOut={handleReactionPressOut}
-            disabled={isLoadingReaction}
+            disabled={isLoadingReaction || !isReactionsAllowed}
             activeOpacity={0.7}
           >
             {isLoadingReaction ? (
@@ -1054,10 +1081,10 @@ export const PostItem = React.memo(({
                   <Ionicons
                     name={currentReactionVisual.iconName || 'heart-outline'}
                     size={20}
-                    color={currentReactionVisual.color}
+                    color={isReactionsAllowed ? currentReactionVisual.color : isDark ? '#666' : '#aaa'}
                   />
                 )}
-                <Text style={[styles.actionText, { color: currentReactionVisual.color }]}>
+                <Text style={[styles.actionText, { color: isReactionsAllowed ? currentReactionVisual.color : isDark ? '#666' : '#aaa' }]}>
                   {post.totalReacts}
                 </Text>
               </>
@@ -1068,14 +1095,15 @@ export const PostItem = React.memo(({
         <TouchableOpacity
           style={[styles.actionButton, styles.actionInlineContent]}
           onPress={handleCommentPress}
+          disabled={!isCommentsAllowed}
           activeOpacity={0.7}
         >
           <Ionicons
             name="chatbubble-outline"
             size={20}
-            color={isDark ? '#aaa' : '#666'}
+            color={isCommentsAllowed ? (isDark ? '#aaa' : '#666') : isDark ? '#666' : '#aaa'}
           />
-          <Text style={[styles.actionText, { color: isDark ? '#aaa' : '#666' }]}>
+          <Text style={[styles.actionText, { color: isCommentsAllowed ? (isDark ? '#aaa' : '#666') : isDark ? '#666' : '#aaa' }]}>
             {post.totalComments}
           </Text>
         </TouchableOpacity>
@@ -1083,7 +1111,7 @@ export const PostItem = React.memo(({
         <TouchableOpacity
           style={[styles.actionButton, styles.actionInlineContent]}
           onPress={handleSharePost}
-          disabled={isSharing}
+          disabled={isSharing || !isSharesAllowed}
           activeOpacity={0.7}
         >
           {isSharing ? (
@@ -1092,10 +1120,10 @@ export const PostItem = React.memo(({
             <Ionicons
               name="share-social-outline"
               size={20}
-              color={isDark ? '#aaa' : '#666'}
+              color={isSharesAllowed ? (isDark ? '#aaa' : '#666') : isDark ? '#666' : '#aaa'}
             />
           )}
-          <Text style={[styles.actionText, { color: isDark ? '#aaa' : '#666' }]}>
+          <Text style={[styles.actionText, { color: isSharesAllowed ? (isDark ? '#aaa' : '#666') : isDark ? '#666' : '#aaa' }]}>
             {post.totalShares}
           </Text>
         </TouchableOpacity>
