@@ -169,48 +169,96 @@ export class CommentService {
       throw new NotFoundException('Comment not found');
     }
 
+    if (!comment.isActive) {
+      throw new BadRequestException('Comment already deleted');
+    }
+
     if (comment.userId.toString() !== userId.toString()) {
       throw new BadRequestException('You can only delete your own comments');
     }
 
-    // Delete media from Cloudinary if exists
-    if (comment.media && comment.media.length > 0) {
-      const mediaToDelete = comment.media
-        .filter((m) => m.publicId)
-        .map((m) => ({
-          publicId: m.publicId,
-          mediaType: m.mediaType as 'IMAGE' | 'VIDEO',
-        }));
+    // Build full delete set (target comment + all active descendants)
+    const activeCommentsInPost = await this.commentModel
+      .find({ postId: comment.postId, isActive: true })
+      .select('_id parentId media image')
+      .lean();
 
-      if (mediaToDelete.length > 0) {
-        await this.cloudinaryService.deleteMultipleMedia(mediaToDelete);
+    const childrenByParent = new Map<string, any[]>();
+    for (const c of activeCommentsInPost) {
+      if (!c.parentId) continue;
+      const parentId = c.parentId.toString();
+      const list = childrenByParent.get(parentId) || [];
+      list.push(c);
+      childrenByParent.set(parentId, list);
+    }
+
+    const deleteIdSet = new Set<string>([comment._id.toString()]);
+    const queue: string[] = [comment._id.toString()];
+
+    while (queue.length > 0) {
+      const currentId = queue.shift()!;
+      const children = childrenByParent.get(currentId) || [];
+      for (const child of children) {
+        const childId = child._id.toString();
+        if (deleteIdSet.has(childId)) continue;
+        deleteIdSet.add(childId);
+        queue.push(childId);
       }
     }
 
-    // Delete legacy image field if exists
-    if (comment.image) {
-      // Extract publicId from URL if possible
-      const publicIdMatch = comment.image.match(/\/upload\/(?:v\d+\/)?(.+)\.\w+$/);
-      if (publicIdMatch) {
-        await this.cloudinaryService.deleteMedia(publicIdMatch[1], 'IMAGE');
-      }
+    const commentsToDelete = activeCommentsInPost.filter((c) =>
+      deleteIdSet.has(c._id.toString())
+    );
+
+    const commentIdsToDelete = commentsToDelete.map((c) => c._id.toString());
+    const objectIdsToDelete = commentIdsToDelete.map((commentId) => new Types.ObjectId(commentId));
+
+    // Delete media from Cloudinary for all deleted comments
+    const mediaToDelete = commentsToDelete
+      .flatMap((c) => c.media || [])
+      .filter((m) => m?.publicId)
+      .map((m) => ({
+        publicId: m.publicId,
+        mediaType: m.mediaType === 'VIDEO' ? ('VIDEO' as const) : ('IMAGE' as const),
+      }));
+
+    if (mediaToDelete.length > 0) {
+      await this.cloudinaryService.deleteMultipleMedia(mediaToDelete);
     }
 
-    // Delete all reactions for this comment using unified Reaction model
+    // Delete legacy image field (if exists)
+    const legacyImagePublicIds = commentsToDelete
+      .map((c) => (c.image || '').match(/\/upload\/(?:v\d+\/)?(.+)\.\w+$/)?.[1])
+      .filter((publicId): publicId is string => !!publicId);
+
+    if (legacyImagePublicIds.length > 0) {
+      await Promise.all(
+        legacyImagePublicIds.map((publicId) => this.cloudinaryService.deleteMedia(publicId, 'IMAGE'))
+      );
+    }
+
+    // Delete all reactions for deleted comments
     await this.reactionModel.deleteMany({
-      factorId: new Types.ObjectId(id),
+      factorId: { $in: objectIdsToDelete },
       typeFactor: TypeFactor.COMMENT,
     });
 
-    // Remove hashtag mappings
-    await this.hashtagService.removeHashtagMappings(id, HashtagEntityType.COMMENT);
+    // Remove hashtag mappings for deleted comments
+    await Promise.all(
+      commentIdsToDelete.map((commentId) =>
+        this.hashtagService.removeHashtagMappings(commentId, HashtagEntityType.COMMENT)
+      )
+    );
 
-    // Soft delete
-    await this.commentModel.findByIdAndUpdate(id, { isActive: false });
+    // Soft delete all comments in cascade
+    await this.commentModel.updateMany(
+      { _id: { $in: objectIdsToDelete } },
+      { $set: { isActive: false } }
+    );
 
-    // Decrement post's comment count
+    // Decrement post's comment count by actual deleted size
     await this.postModel.findByIdAndUpdate(comment.postId, {
-      $inc: { totalComments: -1 },
+      $inc: { totalComments: -commentIdsToDelete.length },
     });
 
     // If it's a reply, decrement parent's reply count
@@ -220,6 +268,6 @@ export class CommentService {
       });
     }
 
-    return { message: 'Comment deleted successfully' };
+    return { message: 'Comment deleted successfully', deletedCount: commentIdsToDelete.length };
   }
 }

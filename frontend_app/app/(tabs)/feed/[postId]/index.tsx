@@ -34,6 +34,7 @@ import { Post } from '@/src/types/post';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { useFeedStore } from '@/src/store/useFeedStore';
 import { HorizontalReactionPicker, ReactionType } from '@/src/components/common/HorizontalReactionPicker';
+import { PostItem } from '@/src/components/feed/PostItem';
 
 const safePlayVideo = (playFn: () => unknown) => {
   try {
@@ -61,6 +62,11 @@ type ReplyTarget = {
   authorName: string;
   authorId?: string;
   authorMention: string;
+};
+
+type EditTarget = {
+  commentId: string;
+  parentCommentId?: string;
 };
 
 type CommentItem = {
@@ -327,7 +333,9 @@ export default function PostDetailScreen() {
 
   const [commentInput, setCommentInput] = useState('');
   const [submittingComment, setSubmittingComment] = useState(false);
+  const [deletingCommentIds, setDeletingCommentIds] = useState<Record<string, boolean>>({});
   const [replyTarget, setReplyTarget] = useState<ReplyTarget | null>(null);
+  const [editTarget, setEditTarget] = useState<EditTarget | null>(null);
   const [showMediaViewer, setShowMediaViewer] = useState(false);
   const [viewerMediaIndex, setViewerMediaIndex] = useState(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -350,6 +358,7 @@ export default function PostDetailScreen() {
     ANGRY: 0,
   });
   const [reactionDetailsActors, setReactionDetailsActors] = useState<ReactionActor[]>([]);
+  const [isPostReactionLoading, setIsPostReactionLoading] = useState(false);
   const parsedPostContentParts = useMemo(() => {
     const text = post?.content || '';
     if (!text) return [] as Array<{ value: string; isHashtag: boolean }>;
@@ -376,8 +385,8 @@ export default function PostDetailScreen() {
   const mediaViewerListRef = useRef<FlatList<PostMediaItem>>(null);
 
   const canLoadMore = commentsPage < commentsTotalPages;
-  // Match media width to post card content width (screen - list padding - card padding)
-  const mediaWidth = Dimensions.get('window').width - 48;
+  // Keep media layout identical to feed PostItem.
+  const mediaWidth = Dimensions.get('window').width;
   const mediaGap = 2;
   const mediaHalf = (mediaWidth - mediaGap) / 2;
   const displayedMedia = post?.media?.slice(0, 4) || [];
@@ -405,6 +414,106 @@ export default function PostDetailScreen() {
     if (!post?.userId?._id || !authUser?._id) return false;
     return post.userId._id === authUser._id;
   }, [post?.userId?._id, authUser?._id]);
+
+  const handlePostReactionPress = useCallback(
+    async (targetPostId: string, type: ReactionType = 'LIKE', fromPicker: boolean = false) => {
+      if (!post || targetPostId !== post._id || isPostReactionLoading) return;
+
+      if (post.allowReactions === false) {
+        appAlert('Thông báo', 'Bài viết này đã tắt tính năng bày tỏ cảm xúc.');
+        return;
+      }
+
+      const currentIsReact = post.reactInfo?.isReact || false;
+      const currentType = post.reactInfo?.type || null;
+      const currentTotalReacts = post.totalReacts || 0;
+
+      let nextIsReact = currentIsReact;
+      let nextType = currentType;
+      let nextTotalReacts = currentTotalReacts;
+
+      if (fromPicker) {
+        if (!currentIsReact) {
+          nextIsReact = true;
+          nextType = type;
+          nextTotalReacts = currentTotalReacts + 1;
+        } else if (currentType !== type) {
+          nextIsReact = true;
+          nextType = type;
+          nextTotalReacts = currentTotalReacts;
+        }
+      } else {
+        const toggledOn = !currentIsReact;
+        nextIsReact = toggledOn;
+        nextType = toggledOn ? 'LIKE' : null;
+        nextTotalReacts = toggledOn ? currentTotalReacts + 1 : Math.max(currentTotalReacts - 1, 0);
+      }
+
+      setPost((prev) =>
+        prev
+          ? {
+              ...prev,
+              totalReacts: nextTotalReacts,
+              reactInfo: {
+                isReact: nextIsReact,
+                type: nextType,
+              },
+            }
+          : prev
+      );
+      setIsPostReactionLoading(true);
+
+      try {
+        const response = await reactionService.togglePostReaction(post._id, type);
+        const serverType = response?.reaction?.type || null;
+        const serverAction = response?.action;
+        const serverTotalReacts =
+          typeof response?.totalReacts === 'number' ? response.totalReacts : nextTotalReacts;
+        const serverReactInfo =
+          serverAction === 'removed'
+            ? { isReact: false, type: null }
+            : { isReact: true, type: serverType || type };
+
+        setPost((prev) =>
+          prev
+            ? {
+                ...prev,
+                totalReacts: serverTotalReacts,
+                reactInfo: serverReactInfo,
+              }
+            : prev
+        );
+
+        const feedPost = useFeedStore.getState().posts.find((item) => item._id === post._id);
+        if (feedPost) {
+          updateFeedPost(post._id, {
+            ...feedPost,
+            totalReacts: serverTotalReacts,
+            reactInfo: serverReactInfo,
+          });
+        }
+
+        await syncPostTopReactions();
+      } catch (error) {
+        setPost((prev) =>
+          prev
+            ? {
+                ...prev,
+                totalReacts: currentTotalReacts,
+                reactInfo: {
+                  isReact: currentIsReact,
+                  type: currentType,
+                },
+              }
+            : prev
+        );
+        console.error('[PostDetail] toggle post reaction error', error);
+      } finally {
+        setIsPostReactionLoading(false);
+      }
+    },
+    [isPostReactionLoading, post, syncPostTopReactions, updateFeedPost]
+  );
 
   const parseCommentResponse = (payload: any): CommentListResponse => {
     if (!payload) {
@@ -985,6 +1094,143 @@ export default function PostDetailScreen() {
     return username.slice(0, 2).toUpperCase();
   };
 
+  const isOwnComment = useCallback(
+    (item: CommentItem) => !!authUser?._id && !!item.userId?._id && item.userId._id === authUser._id,
+    [authUser?._id]
+  );
+
+  const handleDeleteComment = useCallback(
+    async (commentId: string, parentCommentId?: string) => {
+      if (!postId || deletingCommentIds[commentId]) return;
+
+      const deletingTopLevelComment = !parentCommentId;
+      const targetTopLevelComment = deletingTopLevelComment
+        ? comments.find((comment) => comment._id === commentId)
+        : null;
+      const loadedRepliesCount = deletingTopLevelComment ? (repliesByComment[commentId] || []).length : 0;
+      const totalRepliesCount = deletingTopLevelComment ? (targetTopLevelComment?.totalReplies || 0) : 0;
+      const removedCommentsCount = parentCommentId
+        ? 1
+        : 1 + Math.max(loadedRepliesCount, totalRepliesCount);
+
+      setDeletingCommentIds((prev) => ({ ...prev, [commentId]: true }));
+      try {
+        await commentService.delete(commentId);
+
+        if (parentCommentId) {
+          setRepliesByComment((prev) => ({
+            ...prev,
+            [parentCommentId]: (prev[parentCommentId] || []).filter((reply) => reply._id !== commentId),
+          }));
+
+          setComments((prev) =>
+            prev.map((comment) =>
+              comment._id === parentCommentId
+                ? { ...comment, totalReplies: Math.max((comment.totalReplies || 1) - 1, 0) }
+                : comment
+            )
+          );
+        } else {
+          setComments((prev) => prev.filter((comment) => comment._id !== commentId));
+          setExpandedReplies((prev) => {
+            const next = { ...prev };
+            delete next[commentId];
+            return next;
+          });
+          setRepliesByComment((prev) => {
+            const next = { ...prev };
+            delete next[commentId];
+            return next;
+          });
+          setRepliesLoading((prev) => {
+            const next = { ...prev };
+            delete next[commentId];
+            return next;
+          });
+        }
+
+        setPost((prev) =>
+          prev
+            ? {
+                ...prev,
+                totalComments: Math.max((prev.totalComments || removedCommentsCount) - removedCommentsCount, 0),
+              }
+            : prev
+        );
+
+        const feedPost = useFeedStore.getState().posts.find((item) => item._id === postId);
+        if (feedPost) {
+          updateFeedPost(postId, {
+            ...feedPost,
+            totalComments: Math.max((feedPost.totalComments || removedCommentsCount) - removedCommentsCount, 0),
+          });
+        }
+
+        if (replyTarget?.commentId === commentId) {
+          setReplyTarget(null);
+        }
+      } catch (error: any) {
+        const message = error?.response?.data?.message || error?.message || 'Không thể xóa bình luận lúc này.';
+        appAlert('Lỗi', Array.isArray(message) ? message.join(', ') : message);
+      } finally {
+        setDeletingCommentIds((prev) => {
+          const next = { ...prev };
+          delete next[commentId];
+          return next;
+        });
+      }
+    },
+    [comments, deletingCommentIds, postId, repliesByComment, replyTarget?.commentId, updateFeedPost]
+  );
+
+  const handleStartEditComment = useCallback((item: CommentItem, parentCommentId?: string) => {
+    if (!isOwnComment(item) || item.isOptimistic || deletingCommentIds[item._id]) return;
+
+    setReplyTarget(null);
+    setEditTarget({ commentId: item._id, parentCommentId });
+    setCommentInput((item.content || '').trim());
+  }, [deletingCommentIds, isOwnComment]);
+
+  const confirmDeleteComment = useCallback(
+    (item: CommentItem, parentCommentId?: string) => {
+      if (!isOwnComment(item) || item.isOptimistic || deletingCommentIds[item._id]) return;
+
+      appAlert('Xoá bình luận', 'Bạn có chắc muốn xoá bình luận này?', [
+        { text: 'Huỷ', style: 'cancel' },
+        {
+          text: 'Xoá',
+          style: 'destructive',
+          onPress: () => {
+            void handleDeleteComment(item._id, parentCommentId);
+          },
+        },
+      ]);
+    },
+    [deletingCommentIds, handleDeleteComment, isOwnComment]
+  );
+
+  const openCommentActions = useCallback(
+    (item: CommentItem, parentCommentId?: string) => {
+      if (!isOwnComment(item) || item.isOptimistic || deletingCommentIds[item._id]) return;
+
+      appAlert('Tuỳ chọn bình luận', 'Chọn thao tác bạn muốn thực hiện:', [
+        {
+          text: 'Chỉnh sửa',
+          onPress: () => handleStartEditComment(item, parentCommentId),
+        },
+        {
+          text: 'Xoá',
+          style: 'destructive',
+          onPress: () => {
+            confirmDeleteComment(item, parentCommentId);
+          },
+        },
+        { text: 'Huỷ', style: 'cancel' },
+      ]);
+    },
+    [confirmDeleteComment, deletingCommentIds, handleStartEditComment, isOwnComment]
+  );
+
   const getAvatarUri = (user?: UserRef, size: number = 64) => {
     if (user?.avatar && user.avatar.trim()) {
       return user.avatar;
@@ -1305,6 +1551,59 @@ export default function PostDetailScreen() {
     const content = commentInput.trim();
     if (!content || !postId || submittingComment) return;
 
+    if (editTarget) {
+      const { commentId, parentCommentId } = editTarget;
+      const originalComment = getCurrentCommentByTarget(commentId, parentCommentId);
+      if (!originalComment) {
+        setEditTarget(null);
+        setCommentInput('');
+        return;
+      }
+
+      const previousContent = originalComment.content || '';
+      setSubmittingComment(true);
+
+      updateCommentReactionState(
+        commentId,
+        {
+          content,
+          isEdited: true as any,
+        } as Partial<CommentItem>,
+        parentCommentId
+      );
+
+      try {
+        const updated = await commentService.update(commentId, { content });
+        updateCommentReactionState(
+          commentId,
+          {
+            ...updated,
+            content: updated?.content ?? content,
+            isEdited: true as any,
+          } as Partial<CommentItem>,
+          parentCommentId
+        );
+
+        setEditTarget(null);
+        setCommentInput('');
+      } catch (error: any) {
+        updateCommentReactionState(
+          commentId,
+          {
+            content: previousContent,
+          },
+          parentCommentId
+        );
+
+        const message = error?.response?.data?.message || error?.message || 'Không thể chỉnh sửa bình luận lúc này.';
+        appAlert('Lỗi', Array.isArray(message) ? message.join(', ') : message);
+      } finally {
+        setSubmittingComment(false);
+      }
+
+      return;
+    }
+
     const optimisticId = `temp-${Date.now()}`;
     const replyParentId = replyTarget?.commentId;
     const mentionPrefix = replyTarget ? `@${replyTarget.authorMention}` : '';
@@ -1467,14 +1766,20 @@ export default function PostDetailScreen() {
       <View style={styles.replyItemRow}>
         {renderAvatar(item.userId, 32, styles.replyAvatar)}
         <View style={styles.replyBody}>
-          <View style={[styles.commentBubble, { backgroundColor: isDark ? '#2a2a2a' : '#f2f3f5' }]}>
+          <TouchableOpacity
+            activeOpacity={1}
+            delayLongPress={280}
+            onLongPress={() => openCommentActions(item, parentCommentId)}
+            disabled={!isOwnComment(item) || !!item.isOptimistic || !!deletingCommentIds[item._id]}
+            style={[styles.commentBubble, { backgroundColor: isDark ? '#2a2a2a' : '#f2f3f5' }]}
+          >
             <TouchableOpacity
               onPress={() => navigateToUserProfile(item.userId?._id)}
             >
               <Text style={[styles.commentAuthor, styles.commentAuthorLink, { color: isDark ? '#fff' : '#000' }]}>{getDisplayName(item.userId)}</Text>
             </TouchableOpacity>
             {renderCommentContent(item, parentComment?.userId)}
-          </View>
+          </TouchableOpacity>
           <View style={styles.commentMetaRow}>
             <Text style={[styles.commentMetaText, { color: isDark ? '#999' : '#777' }]}>{formatTime(item.createdAt)}</Text>
             <TouchableOpacity
@@ -1505,17 +1810,21 @@ export default function PostDetailScreen() {
               <Text
                 style={[styles.commentMetaAction, { color: isDark ? '#999' : '#666' }]}
                 onPress={() =>
+                  (setEditTarget(null),
                   setReplyTarget({
                     commentId: parentCommentId,
                     authorName: getDisplayName(item.userId),
                     authorId: item.userId?._id,
                     authorMention: getMentionKey(item.userId),
-                  })
+                  }))
                 }
               >
                 Trả lời
               </Text>
             </TouchableOpacity>
+            {deletingCommentIds[item._id] && (
+              <Text style={[styles.commentMetaText, { color: '#0084ff' }]}>Đang xóa...</Text>
+            )}
           </View>
           {!!item.topReactions?.length && (
             <View style={styles.reactionSummaryRow}>
@@ -1542,14 +1851,20 @@ export default function PostDetailScreen() {
       <View style={styles.commentItemContainer}>
         {renderAvatar(item.userId, 36, styles.commentAvatar)}
         <View style={styles.commentMainBody}>
-          <View style={[styles.commentBubble, { backgroundColor: isDark ? '#2f2f2f' : '#f2f3f5' }]}>
+          <TouchableOpacity
+            activeOpacity={1}
+            delayLongPress={280}
+            onLongPress={() => openCommentActions(item)}
+            disabled={!isOwnComment(item) || !!item.isOptimistic || !!deletingCommentIds[item._id]}
+            style={[styles.commentBubble, { backgroundColor: isDark ? '#2f2f2f' : '#f2f3f5' }]}
+          >
             <TouchableOpacity
               onPress={() => navigateToUserProfile(item.userId?._id)}
             >
               <Text style={[styles.commentAuthor, styles.commentAuthorLink, { color: isDark ? '#fff' : '#000' }]}>{getDisplayName(item.userId)}</Text>
             </TouchableOpacity>
             {renderCommentContent(item)}
-          </View>
+          </TouchableOpacity>
 
           <View style={styles.commentMetaRow}>
             <Text style={[styles.commentMetaText, { color: isDark ? '#999' : '#777' }]}>{formatTime(item.createdAt)}</Text>
@@ -1581,12 +1896,13 @@ export default function PostDetailScreen() {
               <Text
                 style={[styles.commentMetaAction, { color: isDark ? '#999' : '#666' }]}
                 onPress={() =>
+                  (setEditTarget(null),
                   setReplyTarget({
                     commentId: item._id,
                     authorName: getDisplayName(item.userId),
                     authorId: item.userId?._id,
                     authorMention: getMentionKey(item.userId),
-                  })
+                  }))
                 }
               >
                 Trả lời
@@ -1594,6 +1910,9 @@ export default function PostDetailScreen() {
             </TouchableOpacity>
             {item.isOptimistic && (
               <Text style={[styles.commentMetaText, { color: '#0084ff' }]}>Đang gửi...</Text>
+            )}
+            {deletingCommentIds[item._id] && (
+              <Text style={[styles.commentMetaText, { color: '#0084ff' }]}>Đang xóa...</Text>
             )}
           </View>
 
@@ -1637,62 +1956,22 @@ export default function PostDetailScreen() {
 
   const ListHeader = () => (
     <View style={styles.listHeaderContainer}>
-      <View style={[styles.postCard, { backgroundColor: isDark ? '#1a1a1a' : '#fff' }]}>
-        <View style={styles.postHeader}>
-          {renderAvatar(post?.userId as unknown as UserRef | undefined, 44, styles.postAvatar)}
-          <View style={styles.postAuthorInfo}>
-            <Text style={[styles.postAuthorName, { color: isDark ? '#fff' : '#000' }]}>{authorName}</Text>
-            <Text style={[styles.postTime, { color: isDark ? '#999' : '#666' }]}>{formattedPostTime}</Text>
-          </View>
-        </View>
-
-        <Text style={[styles.postContent, { color: isDark ? '#fff' : '#111' }]}>
-          {parsedPostContentParts.length > 0
-            ? parsedPostContentParts.map((part, index) =>
-                part.isHashtag ? (
-                  <Text
-                    key={`${post?._id || 'post'}-content-${index}`}
-                    style={styles.postHashtagText}
-                    onPress={() => handleHashtagPress(part.value)}
-                  >
-                    {part.value}
-                  </Text>
-                ) : (
-                  <Text key={`${post?._id || 'post'}-content-${index}`}>{part.value}</Text>
-                )
-              )
-            : post?.content || ''}
-        </Text>
-
-        {!!post?.media?.length && (
-          <View style={styles.postMediaContainer}>
-            {renderPostMediaGrid()}
-            {post.media.length > 1 && (
-              <View style={styles.postMediaCounter}>
-                <Text style={styles.postMediaCounterText}>{post.media.length} mục media</Text>
-              </View>
-            )}
-          </View>
-        )}
-
-        {!!post?.topReactions?.length && (
-          <TouchableOpacity onPress={openPostReactionDetails} activeOpacity={0.75}>
-            <View style={styles.reactionSummaryRow}>
-              {post.topReactions.slice(0, 3).map((reaction) => (
-                <View key={`post-top-${reaction.type}`} style={[styles.reactionSummaryChip, { backgroundColor: isDark ? '#222' : '#eef2f7' }]}>
-                  <Text style={styles.reactionSummaryEmoji}>{getReactionEmoji(reaction.type)}</Text>
-                  <Text style={[styles.reactionSummaryCount, { color: isDark ? '#ddd' : '#333' }]}>{reaction.count}</Text>
-                </View>
-              ))}
-            </View>
-          </TouchableOpacity>
-        )}
-
-        <View style={[styles.postStatsRow, { borderTopColor: isDark ? '#333' : '#e6e6e6' }]}>
-          <Text style={[styles.postStatText, { color: isDark ? '#aaa' : '#666' }]}>{post?.totalReacts || 0} lượt tương tác</Text>
-          <Text style={[styles.postStatText, { color: isDark ? '#aaa' : '#666' }]}>{post?.totalComments || 0} bình luận</Text>
-        </View>
-      </View>
+      <PostItem
+        post={post}
+        shouldAutoPlay={shouldAutoPlayInlineVideo}
+        onReactionPress={handlePostReactionPress}
+        onCommentPress={() => {}}
+        onPostDeleted={(deletedPostId) => {
+          removeFeedPost(deletedPostId);
+          router.replace('/(tabs)/feed' as any);
+        }}
+        onPostUpdated={(updatedPostId, updatedPost) => {
+          if (updatedPostId !== post._id) return;
+          setPost(updatedPost);
+          updateFeedPost(updatedPostId, updatedPost);
+        }}
+        isLoadingReaction={isPostReactionLoading}
+      />
 
       <Text style={[styles.commentsTitle, { color: isDark ? '#fff' : '#000' }]}>Bình luận</Text>
     </View>
@@ -1700,7 +1979,7 @@ export default function PostDetailScreen() {
 
   if (postLoading) {
     return (
-      <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#000' : '#f5f5f5' }]}> 
+      <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#000' : '#fff' }]}> 
         <View style={styles.loadingScreen}>
           <ActivityIndicator size="large" color="#0084ff" />
         </View>
@@ -1710,7 +1989,7 @@ export default function PostDetailScreen() {
 
   if (postError || !post) {
     return (
-      <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#000' : '#f5f5f5' }]}> 
+      <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#000' : '#fff' }]}> 
         <View style={styles.headerContainer}>
           <TouchableOpacity onPress={handleBackNavigation}>
             <Ionicons name="chevron-back" size={28} color="#0084ff" />
@@ -1727,7 +2006,7 @@ export default function PostDetailScreen() {
   }
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#000' : '#f5f5f5' }]} edges={['top']}>
+    <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#000' : '#fff' }]} edges={['top']}>
       <KeyboardAvoidingView
         style={styles.container}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -1805,11 +2084,26 @@ export default function PostDetailScreen() {
               </TouchableOpacity>
             </View>
           )}
+          {editTarget && (
+            <View style={[styles.replyTargetBar, { backgroundColor: isDark ? '#2f2416' : '#fff4e5' }]}>
+              <View style={styles.replyTargetNameButton}>
+                <Text style={[styles.replyTargetText, { color: isDark ? '#ffd28a' : '#b45309' }]}>Đang chỉnh sửa bình luận</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => {
+                  setEditTarget(null);
+                  setCommentInput('');
+                }}
+              >
+                <Ionicons name="close" size={16} color={isDark ? '#ffd28a' : '#b45309'} />
+              </TouchableOpacity>
+            </View>
+          )}
           <TextInput
             style={[styles.input, { backgroundColor: isDark ? '#232323' : '#f2f3f5', color: isDark ? '#fff' : '#000' }]}
             value={commentInput}
             onChangeText={setCommentInput}
-            placeholder={replyTarget ? `Trả lời @${replyTarget.authorName}...` : 'Viết bình luận...'}
+            placeholder={editTarget ? 'Chỉnh sửa bình luận...' : replyTarget ? `Trả lời @${replyTarget.authorName}...` : 'Viết bình luận...'}
             placeholderTextColor={isDark ? '#777' : '#999'}
             multiline
             maxLength={500}
@@ -1974,140 +2268,14 @@ const styles = StyleSheet.create({
     paddingBottom: 8,
   },
   listHeaderContainer: {
-    paddingHorizontal: 12,
-    paddingTop: 12,
-    paddingBottom: 10,
-  },
-  postCard: {
-    borderRadius: 14,
-    padding: 12,
-  },
-  postHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  postAvatar: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    marginRight: 10,
-  },
-  postAuthorInfo: {
-    flex: 1,
-  },
-  postAuthorName: {
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  postTime: {
-    marginTop: 2,
-    fontSize: 12,
-  },
-  postContent: {
-    fontSize: 16,
-    lineHeight: 24,
-    marginBottom: 12,
-  },
-  postHashtagText: {
-    color: '#0084FF',
-    fontWeight: '600',
-  },
-  postMediaContainer: {
-    position: 'relative',
-    width: '100%',
-    alignSelf: 'center',
-    borderRadius: 12,
-    overflow: 'hidden',
-    marginBottom: 10,
-    backgroundColor: '#000',
-  },
-  postMediaRow: {
-    flexDirection: 'row',
-  },
-  postMediaTile: {
-    overflow: 'hidden',
-  },
-  postMediaImage: {
-    width: '100%',
-    height: '100%',
-  },
-  postMediaVideoTile: {
-    width: '100%',
-    height: '100%',
-    backgroundColor: '#0f1115',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  postMediaVideoPreview: {
-    backgroundColor: '#0f1115',
-  },
-  postMediaInlineVideo: {
-    width: '100%',
-    height: '100%',
-    backgroundColor: '#000',
-  },
-  postMediaVideoLabel: {
-    marginTop: 8,
-    color: '#fff',
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  postVideoBadge: {
-    position: 'absolute',
-    left: 10,
-    top: 10,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 12,
-    backgroundColor: 'rgba(0,0,0,0.65)',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  postVideoBadgeText: {
-    color: '#fff',
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  postMoreMediaOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  postMoreMediaText: {
-    color: '#fff',
-    fontSize: 24,
-    fontWeight: '800',
-  },
-  postMediaCounter: {
-    position: 'absolute',
-    top: 10,
-    right: 10,
-    backgroundColor: 'rgba(0,0,0,0.6)',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 4,
-  },
-  postMediaCounterText: {
-    color: '#fff',
-    fontSize: 12,
-    fontWeight: '500',
-  },
-  postStatsRow: {
-    marginTop: 2,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  postStatText: {
-    fontSize: 13,
+    paddingHorizontal: 0,
+    paddingTop: 0,
+    paddingBottom: 6,
   },
   commentsTitle: {
-    marginTop: 14,
-    marginBottom: 2,
+    marginTop: 10,
+    marginBottom: 6,
+    paddingHorizontal: 12,
     fontSize: 17,
     fontWeight: '700',
   },
@@ -2252,9 +2420,14 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     paddingHorizontal: 14,
     paddingVertical: 10,
+    paddingTop: Platform.OS === 'android' ? 0 : 10,
+    paddingBottom: Platform.OS === 'android' ? 0 : 10,
     fontSize: 14,
+    lineHeight: 20,
+    minHeight: 44,
     maxHeight: 110,
     textAlignVertical: 'center',
+    includeFontPadding: false,
   },
   sendButton: {
     marginLeft: 8,
