@@ -182,13 +182,20 @@ export default function TabsLayout() {
   const router = useRouter();
   const pathname = usePathname();
   const normalizedPathname = pathname || '';
+  const isVideoCallRoute = /\/video-call(\/|$)/.test(normalizedPathname);
   const shouldHideTabBar =
     /^\/messages\/.+/.test(normalizedPathname) ||
-    /^\/\(tabs\)\/messages\/.+/.test(normalizedPathname);
-  const lastIncomingCallKeyRef = useRef<string | null>(null);
+    /^\/\(tabs\)\/messages\/.+/.test(normalizedPathname) ||
+    isVideoCallRoute;
+  const pathnameRef = useRef(normalizedPathname);
+  const lastIncomingCallKeyRef = useRef<{ key: string; ts: number } | null>(null);
   const { user, isAuthenticated } = useAuthStore();
   const addReactionNotification = useNotificationStore((state) => state.addReactionNotification);
   const removeReactionNotification = useNotificationStore((state) => state.removeReactionNotification);
+
+  useEffect(() => {
+    pathnameRef.current = normalizedPathname;
+  }, [normalizedPathname]);
 
   useEffect(() => {
     const initializeApp = async () => {
@@ -214,23 +221,26 @@ export default function TabsLayout() {
       // Then connect sockets
       if (isAuthenticated && user?._id) {
         const token = await SecureStore.getItemAsync('access_token');
+        const authToken = token || '';
         if (token) {
           console.log('[TabsLayout] Initializing sockets for user:', user._id);
-          chatSocket.connect(user._id, token);
-          socketCore.connect(user._id, token); // Kích hoạt friendSocket và các module dùng core
-          reactionSocket.connect(user._id, token);
-          callSocket.connect(user._id, token);
+          chatSocket.connect(user._id, authToken);
+          socketCore.connect(user._id, authToken); // Kích hoạt friendSocket và các module dùng core
+          reactionSocket.connect(user._id, authToken);
         }
+
+        // Call socket should stay connected to receive incoming calls globally.
+        callSocket.connect(user._id, authToken);
       }
     };
 
     initializeApp();
 
     return () => {
-      // Tùy chọn: ngắt kết nối khi thoát
-      // chatSocket.disconnect();
-      // socketCore.disconnect();
-      // reactionSocket.disconnect();
+      chatSocket.disconnect();
+      socketCore.disconnect();
+      reactionSocket.disconnect();
+      callSocket.disconnect();
     };
   }, [isAuthenticated, user?._id]);
 
@@ -239,31 +249,65 @@ export default function TabsLayout() {
       callerId: string;
       conversationId: string;
       callType: 'video' | 'audio';
+      sessionId?: string;
       isGroupCall?: boolean;
     }) => {
       if (!data?.callerId || !data?.conversationId) return;
       if (data.isGroupCall) return;
-      if (pathname?.includes('/video-call/')) return;
 
-      const callKey = `${data.conversationId}:${data.callerId}`;
-      if (lastIncomingCallKeyRef.current === callKey) {
+      const currentPath = pathnameRef.current;
+      const isIncomingCallScreen = /\/video-call\/incoming(\/|$)/.test(currentPath);
+      const isActiveCallScreen = /\/video-call\/(?!incoming(?:\/|$))[^/?]+/.test(currentPath);
+
+      // Keep ignoring new incoming calls while user is already inside an active call screen.
+      if (isActiveCallScreen) return;
+
+      const callKey = data.sessionId || `${data.conversationId}:${data.callerId}:${data.callType}`;
+      const now = Date.now();
+      const dedupeWindowMs = data.sessionId ? 1200 : 250;
+      const duplicateCall =
+        lastIncomingCallKeyRef.current?.key === callKey &&
+        now - lastIncomingCallKeyRef.current.ts < dedupeWindowMs;
+
+      if (duplicateCall) {
         return;
       }
 
-      lastIncomingCallKeyRef.current = callKey;
+      lastIncomingCallKeyRef.current = { key: callKey, ts: now };
+
+      setTimeout(() => {
+        const marker = lastIncomingCallKeyRef.current;
+        if (marker?.key === callKey && marker.ts === now) {
+          lastIncomingCallKeyRef.current = null;
+        }
+      }, 5000);
 
       const query =
         `conversationId=${encodeURIComponent(data.conversationId)}` +
         `&callerId=${encodeURIComponent(data.callerId)}` +
-        `&callType=${encodeURIComponent(data.callType)}`;
+        `&callType=${encodeURIComponent(data.callType)}` +
+        (data.sessionId ? `&sessionId=${encodeURIComponent(data.sessionId)}` : '');
 
-      router.push(`/(tabs)/video-call/incoming?${query}` as any);
+      const incomingRoute = `/(tabs)/video-call/incoming?${query}`;
+
+      if (isIncomingCallScreen) {
+        router.replace(incomingRoute as any);
+      } else {
+        router.push(incomingRoute as any);
+      }
     };
 
-    const clearIncomingMarker = (data: { conversationId?: string }) => {
-      if (!data?.conversationId || !lastIncomingCallKeyRef.current) return;
+    const clearIncomingMarker = (data: { conversationId?: string; sessionId?: string }) => {
+      if (!lastIncomingCallKeyRef.current?.key) return;
 
-      if (lastIncomingCallKeyRef.current.startsWith(`${data.conversationId}:`)) {
+      if (data?.sessionId && lastIncomingCallKeyRef.current.key === data.sessionId) {
+        lastIncomingCallKeyRef.current = null;
+        return;
+      }
+
+      if (!data?.conversationId) return;
+
+      if (lastIncomingCallKeyRef.current.key.startsWith(`${data.conversationId}:`)) {
         lastIncomingCallKeyRef.current = null;
       }
     };
@@ -285,7 +329,7 @@ export default function TabsLayout() {
       callSocket.offCallRejected(clearIncomingOnReject);
       callSocket.offCallEnded(clearIncomingOnEnd);
     };
-  }, [pathname, router]);
+  }, [router]);
 
   useEffect(() => {
     if (!user?._id) return;

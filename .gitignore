@@ -1,7 +1,8 @@
-*.yml
-!docker-compose.yml
 
+*.pem
 #redis_data
+
+/deploy
 
 /redis_data
 

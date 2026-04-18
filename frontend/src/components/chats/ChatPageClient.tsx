@@ -164,11 +164,12 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
 
     useEffect(() => {
         const conversationId = searchParams.get('conversationId');
-        if (conversationId && listConversation?.data) {
-            const conv = listConversation.data.find(c => c._id === conversationId);
-            if (conv) setSelectConversation(conv);
+        if (conversationId) {
+            // Redirect to proper path-based URL
+            router.replace(`/chat/${conversationId}`);
+            return;
         }
-    }, [searchParams, listConversation?.data]);
+    }, [searchParams, router]);
 
     useEffect(() => {
         if (!socketCall) return;
@@ -413,7 +414,7 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
             );
         };
 
-        // Handle conversation deleted (history cleared)
+        // Handle conversation deleted (remove from list)
         const handleConversationDeleted = (data: { conversationId: string }) => {
             queryClient.setQueryData<{ data: ConversationResponseData[] }>(
                 [QUERY_KEYS.CONVERSATION_BY_USER, user?.id],
@@ -427,6 +428,12 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
                 setSelectConversation(null);
                 router.push('/chat');
             }
+        };
+
+        // Handle conversation history deleted (clear messages, keep conversation)
+        const handleHistoryDeleted = (data: { conversationId: string }) => {
+            // Invalidate messages cache to refetch (will return empty after history deleted)
+            queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.CONVERSATION_BY_USER] });
         };
 
         // Handle conversation settings updated
@@ -473,6 +480,7 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
         socketChat.on("conversation:avatar:updated", handleGroupAvatarUpdated);
         socketChat.on("conversation:pinned", handleConversationPinned);
         socketChat.on("conversation:deleted", handleConversationDeleted);
+        socketChat.on("conversation:historyDeleted", handleHistoryDeleted);
         socketChat.on("conversation:settings:updated", handleSettingsUpdated);
 
         return () => {
@@ -488,6 +496,7 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
             socketChat.off("conversation:avatar:updated", handleGroupAvatarUpdated);
             socketChat.off("conversation:pinned", handleConversationPinned);
             socketChat.off("conversation:deleted", handleConversationDeleted);
+            socketChat.off("conversation:historyDeleted", handleHistoryDeleted);
             socketChat.off("conversation:settings:updated", handleSettingsUpdated);
         };
     }, [socketChat, user?.id, queryClient, selectedConversation, listConversation, refetchConversations, router]);

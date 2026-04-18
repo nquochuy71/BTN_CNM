@@ -17,6 +17,7 @@ import CloseIcon from "@mui/icons-material/Close";
 import SendIcon from "@mui/icons-material/Send";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import Avatar from "@mui/material/Avatar";
+import { RiRobot2Fill, RiFileList3Fill, RiTranslate } from "react-icons/ri";
 import dynamic from "next/dynamic";
 import { MessageResponse } from "@/types/chat";
 import { ConversationResponseData } from "@/types/conversation";
@@ -33,36 +34,36 @@ interface ChatInputAreaProps {
     userId: string;
     displayName: string;
     isActiveMember: boolean;
-    
+
     // Input refs
     messageInputRef: React.RefObject<HTMLTextAreaElement | null>;
     fileInputRef: React.RefObject<HTMLInputElement | null>;
     imageInputRef: React.RefObject<HTMLInputElement | null>;
     newMessageRef: React.MutableRefObject<string>;
-    
+
     // State and handlers
     richTextMode: boolean;
     setRichTextMode: (val: boolean) => void;
     richTextContent: string;
     setRichTextContent: (val: string) => void;
-    
+
     hasInput: boolean;
     setHasInput: (val: boolean) => void;
-    
+
     editingMessageId: string | null;
     editContent: string;
     setEditContent: (val: string) => void;
     handleSaveEdit: () => void;
     handleCancelEdit: () => void;
-    
+
     replyMsg: MessageResponse | null;
     handleCancelReply: () => void;
     resolveSenderId: (senderId: any) => string;
-    
+
     handleSendMessage: () => void;
     handleFileSelect: (e: React.ChangeEvent<HTMLInputElement>) => void;
     handleMessageInputChange: (value: string, cursorPos?: number) => void;
-    
+
     // Quick reaction
     quickReaction: string;
     isHoldingQuickReaction: boolean;
@@ -70,21 +71,21 @@ interface ChatInputAreaProps {
     MIN_EMOJI_SIZE: number;
     handleQuickReactionStart: (e: React.MouseEvent | React.TouchEvent) => void;
     handleQuickReactionEnd: () => void;
-    
+
     // Popover states
     emojiPickerOpen: boolean;
     emojiPickerAnchor: HTMLElement | null;
     setEmojiPickerAnchor: (el: HTMLElement | null) => void;
     emojiPickerTab: 'STICKER' | 'EMOJI';
     setEmojiPickerTab: (tab: 'STICKER' | 'EMOJI') => void;
-    
+
     mentionOpen: boolean;
     mentionAnchorEl: HTMLElement | null;
     setMentionOpen: (val: boolean) => void;
     setMentionAnchorEl: (el: HTMLElement | null) => void;
     filteredMentions: any[];
     handleMentionSelect: (mention: any) => void;
-    
+
     showAiHint: boolean;
     setShowAiHint: (val: boolean) => void;
     setMoreMenuAnchor: (el: HTMLElement | null) => void;
@@ -467,7 +468,7 @@ export const ChatInputArea: React.FC<ChatInputAreaProps> = ({
                                 <Box sx={{ mr: 1, display: 'flex', alignItems: 'center' }}>
                                     <Chip
                                         label={activeAiMode.label}
-                                        icon={<span style={{ marginLeft: 6 }}>{activeAiMode.icon}</span>}
+                                        icon={<span style={{ marginLeft: 6, display: 'flex', alignItems: 'center' }}>{activeAiMode.icon}</span>}
                                         onDelete={() => setActiveAiMode(null)}
                                         size="small"
                                         sx={{
@@ -682,9 +683,9 @@ export const ChatInputArea: React.FC<ChatInputAreaProps> = ({
                     </Typography>
                 </Box>
                 {[
-                    { mode: 'DEFAULT', prefix: '/ai ', label: 'Trợ lý đa năng', desc: 'Hỏi bất cứ điều gì', icon: '🤖', color: '#0068ff' },
-                    { mode: 'SUMMARY', prefix: '/ai tóm tắt: ', label: 'Tóm tắt', desc: 'Tùy chọn khoảng thời gian để tóm tắt', icon: '📝', color: '#10b981' },
-                    { mode: 'TRANSLATE', prefix: '/ai dịch: ', label: 'Dịch thuật', desc: 'Dịch tin nhắn sang ngôn ngữ khác', icon: '🌐', color: '#8b5cf6' },
+                    { mode: 'DEFAULT', prefix: '/ai ', label: 'Trợ lý đa năng', desc: 'Hỏi bất cứ điều gì', icon: <RiRobot2Fill size={18} />, avatarIcon: <RiRobot2Fill size={18} color="#fff" />, color: '#0068ff' },
+                    { mode: 'SUMMARY', prefix: '/ai tóm tắt: ', label: 'Tóm tắt', desc: 'Tùy chọn khoảng thời gian để tóm tắt', icon: <RiFileList3Fill size={18} />, avatarIcon: <RiFileList3Fill size={18} color="#fff" />, color: '#10b981' },
+                    { mode: 'TRANSLATE', prefix: '/ai dịch: ', label: 'Dịch thuật', desc: 'Dịch tin nhắn sang ngôn ngữ khác', icon: <RiTranslate size={18} />, avatarIcon: <RiTranslate size={18} color="#fff" />, color: '#8b5cf6' },
                 ].map((item) => (
                     <Box
                         key={item.mode}
@@ -719,7 +720,7 @@ export const ChatInputArea: React.FC<ChatInputAreaProps> = ({
                                 fontSize: 18,
                             }}
                         >
-                            {item.icon}
+                            {item.avatarIcon}
                         </Avatar>
                         <Box>
                             <Typography fontSize={14} fontWeight={600} color="#050505">

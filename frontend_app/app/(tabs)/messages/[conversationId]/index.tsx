@@ -3,8 +3,9 @@ import { conversationService } from '@/src/services/conversationService';
 import { messageService } from '@/src/services/messageService';
 import { callSocket } from '@/src/socket/call.socket';
 import { chatSocket } from '@/src/socket/chat.socket';
-import { emitConversationDeleted, emitLocalConversationRead, onNewMessage } from '@/src/socket/message-emitter';
+import { emitConversationDeleted, emitLocalConversationRead, onAiStreamComplete, onAiStreamToken, onAiTaskEnd, onAiTaskStart, onNewMessage } from '@/src/socket/message-emitter';
 import { useAuthStore } from '@/src/store/useAuthStore';
+import { ConversationData, ConversationParticipant, SettingsUpdatedEvent } from '@/src/types/conversation';
 import { appAlert } from '@/src/utils/appAlertAdapter';
 import { parseSystemMessage } from '@/src/utils/messageParser';
 import { Ionicons } from '@expo/vector-icons';
@@ -14,6 +15,7 @@ import * as FileSystem from 'expo-file-system';
 import * as FileSystemLegacy from 'expo-file-system/legacy';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import * as SecureStore from 'expo-secure-store';
 import * as Sharing from 'expo-sharing';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -71,6 +73,12 @@ interface ReplyToInfo {
   };
 }
 
+interface MessageCallData {
+  callType?: 'audio' | 'video' | string;
+  callStatus?: 'MISSED' | 'CANCELLED' | 'REJECTED' | 'ENDED' | string;
+  callDuration?: number;
+}
+
 interface Message {
   _id: string;
   conversationId?: string;
@@ -92,7 +100,10 @@ interface Message {
     firstName: string;
     lastName: string;
     avatar: string;
+    username?: string;
+    role?: string;
   };
+  callData?: MessageCallData;
 }
 
 type PendingOutgoingMessage = {
@@ -174,7 +185,7 @@ export default function ChatDetailScreen() {
   const isDark = colorScheme === 'dark';
   const [messageText, setMessageText] = useState('');
   const [messages, setMessages] = useState<Message[]>([]);
-  const [conversation, setConversation] = useState<any>(null);
+  const [conversation, setConversation] = useState<ConversationData | null>(null);
   const [loading, setLoading] = useState(true);
   const [isTyping, setIsTyping] = useState(false);
   const [isUploadingMedia, setIsUploadingMedia] = useState(false);
@@ -194,8 +205,6 @@ export default function ChatDetailScreen() {
   const [hasMoreOlderMessages, setHasMoreOlderMessages] = useState(true);
   const [conversationId, setConversationId] = useState(params.conversationId);
   const [replyToMessage, setReplyToMessage] = useState<Message | null>(null);
-  const [showReactionPicker, setShowReactionPicker] = useState(false);
-  const [reactionTargetMessageId, setReactionTargetMessageId] = useState<string | null>(null);
   const [reactionDetailVisible, setReactionDetailVisible] = useState(false);
   const [reactionDetailMessage, setReactionDetailMessage] = useState<Message | null>(null);
   const [reactionDetailTab, setReactionDetailTab] = useState<string>('ALL');
@@ -209,6 +218,13 @@ export default function ChatDetailScreen() {
   const [forwardLoading, setForwardLoading] = useState(false);
   const [videoPlayerUrl, setVideoPlayerUrl] = useState<string | null>(null);
   const [forwardSentIds, setForwardSentIds] = useState<Set<string>>(new Set());
+  // AI Chat state
+  const [showAiMenu, setShowAiMenu] = useState(false);
+  const [activeAiMode, setActiveAiMode] = useState<{ mode: string; prefix: string; label: string; iconName: string; color: string } | null>(null);
+  const [aiThinking, setAiThinking] = useState(false);
+  const [aiStreamContent, setAiStreamContent] = useState('');
+  const [aiStreaming, setAiStreaming] = useState(false);
+  const aiStreamContentRef = useRef('');
   const flatListRef = useRef<FlatList>(null);
   const pendingOutgoingRef = useRef<PendingOutgoingMessage[]>([]);
   const handledBlockedAccessRef = useRef(false);
@@ -351,6 +367,22 @@ export default function ChatDetailScreen() {
         ? normalizedSenderIdCandidate
         : { _id: String(normalizedSenderIdCandidate?._id || '') };
 
+    // Extract sender info from populated senderId (API returns populated object with firstName, username, role, etc.)
+    const senderFromPopulated = (() => {
+      if (message?.sender) return message.sender;
+      const raw = message?.senderId;
+      if (raw && typeof raw === 'object' && (raw.firstName || raw.username)) {
+        return {
+          firstName: raw.firstName || '',
+          lastName: raw.lastName || '',
+          avatar: raw.avatar || '',
+          username: raw.username,
+          role: raw.role,
+        };
+      }
+      return undefined;
+    })();
+
     const replyCandidate =
       message?.replyToMessage ??
       message?.replyMessage ??
@@ -363,6 +395,7 @@ export default function ChatDetailScreen() {
       ...message,
       _id: String(message?._id || message?.id || `msg-${Date.now()}`),
       senderId: normalizedSenderId,
+      ...(senderFromPopulated ? { sender: senderFromPopulated } : {}),
       attachments: Array.isArray(message?.attachments) ? message.attachments : [],
       replyTo: maskReplyReferenceState(normalizedReply, fallbackMessages),
     } as Message;
@@ -468,11 +501,11 @@ export default function ChatDetailScreen() {
   };
 
   // Derived header data with Instant UI support
-  const otherParticipantParams = conversation?.participants?.find((p: any) => p.user._id !== user?._id);
+  const otherParticipantParams = conversation?.participants?.find((p: ConversationParticipant) => p.user._id !== user?._id);
   const otherParticipant = otherParticipantParams?.user;
   const activeNickname = otherParticipantParams?.nickname;
   const isGroupConversation = Boolean(conversation?.isGroup || conversation?.type === 'GROUP' || initialIsGroup);
-  const activeGroupParticipants = (conversation?.participants || []).filter((p: any) => !p?.leftAt && !p?.kickedAt);
+  const activeGroupParticipants = (conversation?.participants || []).filter((p: ConversationParticipant) => !p?.leftAt && !p?.kickedAt);
   const initialGroupAvatarUris = useMemo(() => {
     if (!initialGroupAvatarsRaw) return [];
     try {
@@ -510,10 +543,14 @@ export default function ChatDetailScreen() {
   const targetUserId = otherParticipant?._id;
   const canOpenTargetProfile = Boolean(targetUserId && !isGroupConversation && !isAloneConversation);
   const currentUserId = String(user?._id || '');
-  const creatorId = String(conversation?.creator?._id || conversation?.creator || '');
+  const creatorId = String((conversation?.creator && typeof conversation.creator === 'object' ? (conversation.creator as { _id: string })._id : conversation?.creator) || '');
   const isCreator = Boolean(currentUserId && creatorId && currentUserId === creatorId);
-  const onlyCreatorCanChat = Boolean(isGroupConversation && conversation?.settings?.onlyAdminCanChat);
-  const canCurrentUserCompose = !onlyCreatorCanChat || isCreator;
+  const currentUserParticipant = conversation?.participants?.find(
+    (p: ConversationParticipant) => String(p?.user?._id || '') === currentUserId
+  );
+  const isCurrentUserAdmin = Boolean(currentUserParticipant?.isAdmin) || isCreator;
+  const onlyAdminCanChat = Boolean(isGroupConversation && conversation?.settings?.onlyAdminCanChat);
+  const canCurrentUserCompose = !onlyAdminCanChat || isCurrentUserAdmin;
   const activeQuickReaction = String(conversation?.quickReaction || '👍');
 
   const isCurrentUserMessage = useCallback(
@@ -564,10 +601,127 @@ export default function ChatDetailScreen() {
     } as any);
   }, [canOpenTargetProfile, conversationId, router, targetUserId, user?._id]);
 
+  // Simple HTML to React Native renderer for AI bot messages
+  const renderHtmlContent = (html: string, textColor: string) => {
+    // Strip surrounding whitespace
+    let content = html.trim();
+    // Split into blocks by top-level tags
+    const elements: React.ReactNode[] = [];
+    let key = 0;
+
+    // Helper to render inline HTML (bold, italic, code, links)
+    const renderInline = (text: string, baseStyle: any = {}): React.ReactNode[] => {
+      const inlineParts: React.ReactNode[] = [];
+      // Process <strong>, <b>, <em>, <i>, <code>, <br>, plain text
+      const inlineRegex = /<(strong|b|em|i|code)>([\s\S]*?)<\/\1>|<br\s*\/?>|([^<]+)/gi;
+      let inlineMatch;
+      let inlineKey = 0;
+      while ((inlineMatch = inlineRegex.exec(text)) !== null) {
+        if (inlineMatch[1]) {
+          const tag = inlineMatch[1].toLowerCase();
+          const inner = inlineMatch[2];
+          const style: any = { ...baseStyle };
+          if (tag === 'strong' || tag === 'b') style.fontWeight = '700';
+          if (tag === 'em' || tag === 'i') style.fontStyle = 'italic';
+          if (tag === 'code') {
+            style.fontFamily = Platform.OS === 'ios' ? 'Menlo' : 'monospace';
+            style.backgroundColor = 'rgba(0,0,0,0.05)';
+            style.paddingHorizontal = 3;
+            style.borderRadius = 3;
+            style.fontSize = 13;
+          }
+          inlineParts.push(<Text key={`i${inlineKey++}`} style={style}>{inner}</Text>);
+        } else if (inlineMatch[0].match(/^<br/i)) {
+          inlineParts.push(<Text key={`i${inlineKey++}`}>{'\n'}</Text>);
+        } else if (inlineMatch[3]) {
+          // Decode basic HTML entities
+          const decoded = inlineMatch[3]
+            .replace(/&amp;/g, '&')
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .replace(/&quot;/g, '"')
+            .replace(/&#39;/g, "'");
+          inlineParts.push(<Text key={`i${inlineKey++}`}>{decoded}</Text>);
+        }
+      }
+      return inlineParts;
+    };
+
+    // Process block-level elements
+    const blockRegex = /<(h[1-3]|p|ul|ol)>([\s\S]*?)<\/\1>|<li>([\s\S]*?)<\/li>|([^<]+)/gi;
+    let match;
+    while ((match = blockRegex.exec(content)) !== null) {
+      if (match[1]) {
+        const tag = match[1].toLowerCase();
+        const inner = match[2].trim();
+        if (tag === 'ul' || tag === 'ol') {
+          // Parse <li> items inside
+          const liRegex = /<li>([\s\S]*?)<\/li>/gi;
+          let liMatch;
+          const items: React.ReactNode[] = [];
+          let liKey = 0;
+          while ((liMatch = liRegex.exec(inner)) !== null) {
+            items.push(
+              <View key={`li${liKey}`} style={{ flexDirection: 'row', paddingLeft: 8, marginBottom: 3 }}>
+                <Text style={{ color: textColor, marginRight: 6, fontSize: 14 }}>•</Text>
+                <Text style={{ color: textColor, fontSize: 14, flex: 1, lineHeight: 20 }}>
+                  {renderInline(liMatch[1].trim(), { color: textColor })}
+                </Text>
+              </View>
+            );
+            liKey++;
+          }
+          elements.push(<View key={key++} style={{ marginBottom: 6 }}>{items}</View>);
+        } else if (tag.startsWith('h')) {
+          const level = parseInt(tag[1]);
+          const fontSize = level === 1 ? 18 : level === 2 ? 16 : 15;
+          elements.push(
+            <Text key={key++} style={{ color: textColor, fontSize, fontWeight: '700', marginBottom: 4, lineHeight: fontSize + 6 }}>
+              {renderInline(inner, { color: textColor, fontWeight: '700' })}
+            </Text>
+          );
+        } else if (tag === 'p') {
+          elements.push(
+            <Text key={key++} style={{ color: textColor, fontSize: 14, marginBottom: 6, lineHeight: 20 }}>
+              {renderInline(inner, { color: textColor })}
+            </Text>
+          );
+        }
+      } else if (match[4]) {
+        // Plain text outside tags
+        const plain = match[4].trim();
+        if (plain) {
+          elements.push(
+            <Text key={key++} style={{ color: textColor, fontSize: 14, lineHeight: 20 }}>
+              {renderInline(plain, { color: textColor })}
+            </Text>
+          );
+        }
+      }
+    }
+    return elements.length > 0 ? <View>{elements}</View> : <Text style={{ color: textColor, fontSize: 14 }}>{content}</Text>;
+  };
+
+  // Check if content contains HTML tags
+  const containsHtml = (text: string): boolean => {
+    return /<\/?[a-z][\s\S]*>/i.test(text);
+  };
+
+  const renderMentionText = (content: string, textColor: string) => {
+    const parts = content.split(/(@\[[^\]]+\])/g);
+    return parts.map((part, i) => {
+      const m = part.match(/^@\[([^\]:]+):([^\]]+)\]$/);
+      if (m) {
+        return <Text key={i} style={{ color: '#0068ff', fontWeight: '600' }}>@{m[2]}</Text>;
+      }
+      return <Text key={i}>{part}</Text>;
+    });
+  };
+
   const getPinnedPreviewText = (message: Message | null) => {
     if (!message) return '';
     const text = (message.content || '').trim();
-    if (text) return text;
+    if (text) return text.replace(/@\[([^\]:]+):([^\]]+)\]/g, '@$2');
     if (Array.isArray(message.attachments) && message.attachments.length > 0) {
       return 'Tin nhắn đính kèm';
     }
@@ -611,7 +765,7 @@ export default function ChatDetailScreen() {
     if (!isGroup) return true;
 
     const me = conversationData?.participants?.find(
-      (p: any) => String(p?.user?._id || p?.user || '') === String(user?._id || '')
+      (p: ConversationParticipant) => String(p?.user?._id || '') === String(user?._id || '')
     );
 
     if (!me) return false;
@@ -637,13 +791,41 @@ export default function ChatDetailScreen() {
     ]);
   }, [router]);
 
-  const startCall = (callType: 'video' | 'audio') => {
+  const ensureCallSocketReady = useCallback(async () => {
+    if (callSocket.isConnected()) {
+      return true;
+    }
+
+    if (!user?._id) {
+      return false;
+    }
+
+    try {
+      const token = await SecureStore.getItemAsync('access_token');
+      callSocket.connect(String(user._id), token || '');
+    } catch {
+      // No-op: final readiness is checked below.
+    }
+
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      if (callSocket.isConnected()) {
+        return true;
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+
+    return callSocket.isConnected();
+  }, [user?._id]);
+
+  const startCall = async (callType: 'video' | 'audio') => {
     if (!conversationId) {
       appAlert('Không thể gọi', 'Thiếu conversationId.');
       return;
     }
 
-    if (!callSocket.isConnected()) {
+    const isCallSocketReady = await ensureCallSocketReady();
+    if (!isCallSocketReady) {
       appAlert('Không thể gọi', 'Kết nối cuộc gọi chưa sẵn sàng, vui lòng thử lại sau vài giây.');
       return;
     }
@@ -699,6 +881,7 @@ export default function ChatDetailScreen() {
     } finally {
       setLoading(false);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversationId]);
 
   const loadOlderMessages = useCallback(async () => {
@@ -751,6 +934,7 @@ export default function ChatDetailScreen() {
     } finally {
       setLoadingOlder(false);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversationId, hasMoreOlderMessages, isLoadingOlder, messages]);
 
   const fetchConversationInfo = useCallback(async () => {
@@ -812,6 +996,17 @@ export default function ChatDetailScreen() {
     });
 
   }, [fetchConversationInfo, fetchMessages]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!conversationId) {
+        return undefined;
+      }
+
+      void fetchMessages(String(conversationId));
+      return undefined;
+    }, [conversationId, fetchMessages])
+  );
 
   useEffect(() => {
     hasInitialAutoScrolledRef.current = false;
@@ -957,20 +1152,73 @@ export default function ChatDetailScreen() {
         chatSocket.emitTypingStop(conversationId);
       }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversationId, user?._id, scrollToLatest]);
+
+  // AI streaming listeners
+  useEffect(() => {
+    const unsubStart = onAiTaskStart((data: any) => {
+      if (data.conversationId === conversationId) {
+        setAiThinking(true);
+        setAiStreamContent('');
+        aiStreamContentRef.current = '';
+        setAiStreaming(false);
+      }
+    });
+    const unsubToken = onAiStreamToken((data: any) => {
+      if (data.conversationId === conversationId) {
+        if (data.done) {
+          setAiStreaming(false);
+        } else if (data.token) {
+          setAiThinking(false);
+          setAiStreaming(true);
+          aiStreamContentRef.current += data.token;
+          setAiStreamContent(aiStreamContentRef.current);
+          scrollToLatest(false, false);
+        }
+      }
+    });
+    const unsubComplete = onAiStreamComplete((data: any) => {
+      if (data.conversationId === conversationId) {
+        setAiStreaming(false);
+        setAiStreamContent('');
+        aiStreamContentRef.current = '';
+        // Add final message
+        if (data.message) {
+          setMessages(prev => {
+            const exists = prev.some(m => m._id === data.message._id);
+            if (exists) return prev;
+            return [...prev, data.message];
+          });
+          scrollToLatest(true, true);
+        }
+      }
+    });
+    const unsubEnd = onAiTaskEnd((data: any) => {
+      if (data.conversationId === conversationId) {
+        setAiThinking(false);
+      }
+    });
+    return () => {
+      unsubStart();
+      unsubToken();
+      unsubComplete();
+      unsubEnd();
+    };
+  }, [conversationId, scrollToLatest]);
 
   // Listen for user online/offline status changes in chat detail
   useEffect(() => {
-    const handleUserOnline = (data: any) => {
+    const handleUserOnline = (data: { userId?: string; _id?: string }) => {
       const onlineUserId = String(data?.userId || data?._id || '');
       if (!onlineUserId) return;
-      setConversation((prev: any) => {
+      setConversation((prev) => {
         if (!prev || prev.type === 'GROUP') return prev;
-        const hasUser = prev.participants?.some((p: any) => String(p?.user?._id || '') === onlineUserId);
+        const hasUser = prev.participants?.some((p: ConversationParticipant) => String(p?.user?._id || '') === onlineUserId);
         if (!hasUser) return prev;
         return {
           ...prev,
-          participants: prev.participants.map((p: any) =>
+          participants: prev.participants.map((p: ConversationParticipant) =>
             String(p?.user?._id || '') === onlineUserId
               ? { ...p, user: { ...p.user, status: 'ACTIVE' } }
               : p
@@ -979,16 +1227,16 @@ export default function ChatDetailScreen() {
       });
     };
 
-    const handleUserOffline = (data: any) => {
+    const handleUserOffline = (data: { userId?: string; _id?: string }) => {
       const offlineUserId = String(data?.userId || data?._id || '');
       if (!offlineUserId) return;
-      setConversation((prev: any) => {
+      setConversation((prev) => {
         if (!prev || prev.type === 'GROUP') return prev;
-        const hasUser = prev.participants?.some((p: any) => String(p?.user?._id || '') === offlineUserId);
+        const hasUser = prev.participants?.some((p: ConversationParticipant) => String(p?.user?._id || '') === offlineUserId);
         if (!hasUser) return prev;
         return {
           ...prev,
-          participants: prev.participants.map((p: any) =>
+          participants: prev.participants.map((p: ConversationParticipant) =>
             String(p?.user?._id || '') === offlineUserId
               ? { ...p, user: { ...p.user, status: 'OFFLINE' } }
               : p
@@ -1007,27 +1255,27 @@ export default function ChatDetailScreen() {
   }, [conversationId]);
 
   useEffect(() => {
-    const handleSettingsUpdated = (data: any) => {
-      const incomingConversation = data?.conversation;
-      const incomingConversationId = String(incomingConversation?._id || data?.conversationId || '');
+    const handleSettingsUpdated = (data: SettingsUpdatedEvent) => {
+      const incomingConversationId = String(data?.conversation?._id || data?.conversationId || '');
 
       if (!incomingConversationId || incomingConversationId !== String(conversationId || '')) {
         return;
       }
 
-      if (incomingConversation) {
-        setConversation(incomingConversation);
-        return;
-      }
-
-      if (data?.settings && typeof data.settings === 'object') {
-        setConversation((prev: any) => ({
-          ...(prev || {}),
-          settings: {
-            ...(prev?.settings || {}),
-            ...data.settings,
-          },
-        }));
+      // Only merge settings — do NOT replace the whole conversation
+      // because the server response may not populate participant avatars/names
+      const incomingSettings = data?.conversation?.settings || data?.settings;
+      if (incomingSettings && typeof incomingSettings === 'object') {
+        setConversation((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            settings: {
+              ...prev.settings,
+              ...incomingSettings,
+            },
+          };
+        });
       }
     };
 
@@ -1365,17 +1613,9 @@ export default function ChatDetailScreen() {
         console.error('Failed to react:', res.error);
       }
     });
-    setShowReactionPicker(false);
-    setReactionTargetMessageId(null);
     // Close the message action modal if open (when reacting from quick reaction row)
     setMessageActionVisible(false);
     setSelectedMessage(null);
-  };
-
-  const openReactionPicker = (messageId: string) => {
-    setReactionTargetMessageId(messageId);
-    setShowReactionPicker(true);
-    setMessageActionVisible(false);
   };
 
   const openReactionDetail = (message: Message) => {
@@ -1474,16 +1714,16 @@ export default function ChatDetailScreen() {
     });
   };
 
-  const getForwardConversationName = (conv: any) => {
-    if (conv.isGroup || conv.type === 'GROUP') return conv.name || conv.nickname || 'Nhóm chat';
-    const other = conv.participants?.find((p: any) => String(p?.user?._id || p?.user || '') !== String(user?._id || ''));
+  const getForwardConversationName = (conv: ConversationData) => {
+    if (conv.isGroup || conv.type === 'GROUP') return conv.name || 'Nhóm chat';
+    const other = conv.participants?.find((p: ConversationParticipant) => String(p?.user?._id || '') !== String(user?._id || ''));
     if (other?.user) return `${other.user.firstName || ''} ${other.user.lastName || ''}`.trim() || 'Chat';
-    return conv.nickname || 'Chat';
+    return 'Chat';
   };
 
-  const getForwardConversationAvatar = (conv: any) => {
+  const getForwardConversationAvatar = (conv: ConversationData) => {
     if (conv.isGroup || conv.type === 'GROUP') return conv.avatar || null;
-    const other = conv.participants?.find((p: any) => String(p?.user?._id || p?.user || '') !== String(user?._id || ''));
+    const other = conv.participants?.find((p: ConversationParticipant) => String(p?.user?._id || '') !== String(user?._id || ''));
     return other?.user?.avatar || null;
   };
 
@@ -1832,9 +2072,15 @@ export default function ChatDetailScreen() {
 
     if (messageText.trim() && conversationId) {
       const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      const content = messageText.trim();
+      const rawContent = messageText.trim();
+      const content = activeAiMode ? `${activeAiMode.prefix}${rawContent}` : rawContent;
       const replyTarget = resolveReplyTargetForSend(replyToMessage);
       const replyPreview = replyTarget?.message;
+
+      // If sending AI command, set thinking state
+      if (activeAiMode || content.toLowerCase().startsWith('/ai ')) {
+        setAiThinking(true);
+      }
 
       // Optimistic: add message to UI immediately
       const optimisticMsg: Message = {
@@ -1873,6 +2119,8 @@ export default function ChatDetailScreen() {
       setMessages(prev => [...prev, optimisticMsg]);
       setMessageText('');
       setReplyToMessage(null);
+      setActiveAiMode(null);
+      setShowAiMenu(false);
       scrollToLatest(false, true);
       chatSocket.emitTypingStop(conversationId);
 
@@ -2210,7 +2458,7 @@ export default function ChatDetailScreen() {
     }
 
     const participant = conversation?.participants?.find(
-      (p: any) => String(p?.user?._id || '') === senderId
+      (p: ConversationParticipant) => String(p?.user?._id || '') === senderId
     );
 
     if (participant?.user) {
@@ -2355,6 +2603,66 @@ export default function ChatDetailScreen() {
     }
   };
 
+  const formatCallDurationLabel = (durationSeconds?: number) => {
+    const totalSeconds = Math.max(0, Number(durationSeconds || 0));
+    if (!totalSeconds) return '';
+
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const seconds = totalSeconds % 60;
+
+    if (hours > 0) {
+      return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+    }
+
+    return `${minutes}:${String(seconds).padStart(2, '0')}`;
+  };
+
+  const getCallLogSummary = (message: Message, isMe: boolean) => {
+    const callType = String(message.callData?.callType || '').toLowerCase() === 'audio' ? 'audio' : 'video';
+    const callTypeText = callType === 'audio' ? 'Cuộc gọi thoại' : 'Cuộc gọi video';
+    const callStatus = String(message.callData?.callStatus || '').toUpperCase();
+    const durationLabel = formatCallDurationLabel(message.callData?.callDuration);
+
+    if (callStatus === 'MISSED') {
+      return {
+        callType,
+        title: isMe ? 'Không có phản hồi' : 'Cuộc gọi nhỡ',
+        subtitle: callTypeText,
+        tintColor: '#f59e0b',
+        icon: 'time-outline' as const,
+      };
+    }
+
+    if (callStatus === 'CANCELLED') {
+      return {
+        callType,
+        title: isMe ? 'Bạn đã hủy cuộc gọi' : 'Người gọi đã hủy',
+        subtitle: callTypeText,
+        tintColor: '#f97316',
+        icon: 'close-circle-outline' as const,
+      };
+    }
+
+    if (callStatus === 'REJECTED') {
+      return {
+        callType,
+        title: isMe ? 'Cuộc gọi bị từ chối' : 'Bạn đã từ chối cuộc gọi',
+        subtitle: callTypeText,
+        tintColor: '#ef4444',
+        icon: 'close-circle-outline' as const,
+      };
+    }
+
+    return {
+      callType,
+      title: 'Cuộc gọi đã kết thúc',
+      subtitle: durationLabel ? `${callTypeText} • ${durationLabel}` : callTypeText,
+      tintColor: '#10b981',
+      icon: 'checkmark-circle-outline' as const,
+    };
+  };
+
   const renderMessageItem = ({ item }: { item: Message }) => {
     if (item.type === 'SYSTEM') {
       const contentDisplay = parseSystemMessage(item.content, conversation?.participants || [], user?._id);
@@ -2369,6 +2677,114 @@ export default function ChatDetailScreen() {
     const isMe = resolveSenderId(item.senderId) === user?._id;
     const attachments = Array.isArray(item.attachments) ? item.attachments : [];
     const messageType = String(item.type || '').toUpperCase();
+
+    if (messageType === 'CALL') {
+      const senderId = resolveSenderId(item.senderId);
+      const senderProfile = conversation?.participants?.find(
+        (participant: any) => String(participant?.user?._id || '') === senderId
+      )?.user;
+      const senderAvatar = !isMe ? (item.sender?.avatar || senderProfile?.avatar || null) : null;
+      const senderInitial = (
+        senderProfile?.firstName ||
+        item.sender?.firstName ||
+        'U'
+      )
+        .toString()
+        .charAt(0)
+        .toUpperCase();
+      const senderName = !isMe
+        ? (
+          item.sender
+            ? `${item.sender.firstName || ''} ${item.sender.lastName || ''}`.trim()
+            : `${senderProfile?.firstName || ''} ${senderProfile?.lastName || ''}`.trim()
+        )
+        : '';
+      const callSummary = getCallLogSummary(item, isMe);
+      const callCardPalette = isMe
+        ? {
+          backgroundColor: '#eef4ff',
+          borderColor: '#d6e4ff',
+          subtitleColor: '#334155',
+        }
+        : {
+          backgroundColor: isDark ? '#1f2937' : '#f8fafc',
+          borderColor: isDark ? '#334155' : '#e2e8f0',
+          subtitleColor: isDark ? '#cbd5e1' : '#475569',
+        };
+
+      return (
+        <View style={[
+          styles.messageRow,
+          isMe ? styles.messageRowMe : styles.messageRowOther,
+        ]}>
+          {!isMe && (
+            senderAvatar ? (
+              <Image source={{ uri: senderAvatar }} style={styles.messageAvatar} />
+            ) : (
+              <View style={[styles.messageAvatar, styles.messageAvatarInitials]}>
+                <Text style={styles.messageAvatarInitialsText}>{senderInitial}</Text>
+              </View>
+            )
+          )}
+
+          <View
+            style={[
+              styles.messageContainer,
+              isMe ? styles.userMessageContainer : styles.otherMessageContainer,
+            ]}
+          >
+            {!isMe && isGroupConversation && senderName ? (
+              <Text style={[styles.senderNameText, { color: isDark ? '#aaa' : '#666' }]}>{senderName}</Text>
+            ) : null}
+
+            <View
+              style={[
+                styles.callLogCard,
+                {
+                  backgroundColor: callCardPalette.backgroundColor,
+                  borderColor: callCardPalette.borderColor,
+                },
+              ]}
+            >
+              <View style={styles.callLogTitleRow}>
+                <Ionicons name={callSummary.icon} size={18} color={callSummary.tintColor} />
+                <Text style={[styles.callLogTitle, { color: callSummary.tintColor }]}>{callSummary.title}</Text>
+              </View>
+
+              <Text style={[styles.callLogSubtitle, { color: callCardPalette.subtitleColor }]}>
+                {callSummary.subtitle}
+              </Text>
+
+              <TouchableOpacity
+                style={[
+                  styles.callLogActionButton,
+                  {
+                    borderColor: `${callSummary.tintColor}66`,
+                    backgroundColor: `${callSummary.tintColor}1A`,
+                  },
+                ]}
+                activeOpacity={0.8}
+                onPress={() => { void startCall(callSummary.callType); }}
+              >
+                <Ionicons
+                  name={callSummary.callType === 'audio' ? 'call-outline' : 'videocam-outline'}
+                  size={14}
+                  color={callSummary.tintColor}
+                />
+                <Text style={[styles.callLogActionText, { color: callSummary.tintColor }]}>GỌI LẠI</Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.messageMetaRow}>
+              <Text style={[styles.messageTime, { color: isDark ? '#999' : '#666' }]}>
+                {new Date(item.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
+              </Text>
+            </View>
+          </View>
+        </View>
+      );
+    }
+
     const normalizeAttachmentType = (attachment: MessageAttachment) =>
       String(attachment?.mediaType || '').toUpperCase();
     const getAttachmentKindByName = (attachment: MessageAttachment) => {
@@ -2434,8 +2850,36 @@ export default function ChatDetailScreen() {
 
       return mediaType === 'RAW' || mediaType === 'FILE' || mediaType === 'DOCUMENT' || mediaType === 'DOC';
     });
-    const textContent = (item.content || '').trim();
+    const rawTextContent = (item.content || '').trim();
+    // Hide fallback labels when actual media attachments exist
+    const MEDIA_FALLBACK_LABELS = ['📷 Hình ảnh', '🎬 Video', '📎 File', '📎 File đính kèm', 'Hình ảnh', 'Video'];
+    const textContent = (imageAttachments.length > 0 || videoAttachments.length > 0) && MEDIA_FALLBACK_LABELS.includes(rawTextContent)
+      ? ''
+      : rawTextContent;
     const imageUrls = imageAttachments.map((attachment) => attachment.url).filter(Boolean);
+
+    // Detect AI bot messages
+    const isAiBot = (() => {
+      const si = (item as any).senderInfo;
+      if (si?.username === 'ai_assistant' || si?.role === 'BOT') return true;
+      if (item.sender?.username === 'ai_assistant' || item.sender?.role === 'BOT') return true;
+      if (item.sender?.firstName === 'Social Chat' && item.sender?.lastName === 'AI') return true;
+      const senderId = resolveSenderId(item.senderId);
+      const participant = conversation?.participants?.find((p: ConversationParticipant) => String(p?.user?._id || '') === senderId);
+      if (participant?.user?.username === 'ai_assistant' || participant?.user?.role === 'BOT') return true;
+      return false;
+    })();
+
+    // Detect admin/creator messages for markAdminMessages badge
+    const isMessageFromAdmin = (() => {
+      if (!isGroupConversation || !conversation?.settings?.markAdminMessages) return false;
+      const senderId = resolveSenderId(item.senderId);
+      const senderIsCreator = senderId === String(conversation?.creator && typeof conversation.creator === 'object' ? conversation.creator._id : conversation?.creator || '');
+      if (senderIsCreator) return true;
+      const participant = conversation?.participants?.find((p: ConversationParticipant) => String(p?.user?._id || '') === senderId);
+      return Boolean(participant?.isAdmin);
+    })();
+
     const emotions = item.emotions || [];
 
     // Group emotions by type for display
@@ -2467,7 +2911,7 @@ export default function ChatDetailScreen() {
       if (item.sender?.avatar) return item.sender.avatar;
       // Try from conversation participants
       const senderId = resolveSenderId(item.senderId);
-      const participant = conversation?.participants?.find((p: any) => String(p?.user?._id || '') === senderId);
+      const participant = conversation?.participants?.find((p: ConversationParticipant) => String(p?.user?._id || '') === senderId);
       if (participant?.user?.avatar) return participant.user.avatar;
       // No avatar - return null to render initials
       return null;
@@ -2475,7 +2919,7 @@ export default function ChatDetailScreen() {
 
     const getSenderInitial = () => {
       const senderId = resolveSenderId(item.senderId);
-      const participant = conversation?.participants?.find((p: any) => String(p?.user?._id || '') === senderId);
+      const participant = conversation?.participants?.find((p: ConversationParticipant) => String(p?.user?._id || '') === senderId);
       const firstName = participant?.user?.firstName || item.sender?.firstName || '';
       return (firstName || 'U').charAt(0).toUpperCase();
     };
@@ -2484,7 +2928,7 @@ export default function ChatDetailScreen() {
       if (isMe) return '';
       if (item.sender) return `${item.sender.firstName || ''} ${item.sender.lastName || ''}`.trim();
       const senderId = resolveSenderId(item.senderId);
-      const participant = conversation?.participants?.find((p: any) => String(p?.user?._id || '') === senderId);
+      const participant = conversation?.participants?.find((p: ConversationParticipant) => String(p?.user?._id || '') === senderId);
       if (participant?.user) return `${participant.user.firstName || ''} ${participant.user.lastName || ''}`.trim();
       return '';
     };
@@ -2510,14 +2954,23 @@ export default function ChatDetailScreen() {
           replyTextColor: isDark ? '#cbd5e1' : '#6b7280',
           dividerColor: isDark ? '#52525b' : '#e2e8f0',
         })
-      : {
-        backgroundColor: isMe ? '#0084ff' : isDark ? '#333' : '#f0f0f0',
-        borderColor: 'transparent',
-        textColor: isMe ? '#fff' : isDark ? '#fff' : '#000',
-        replyLabelColor: isMe ? 'rgba(255,255,255,0.8)' : '#0084ff',
-        replyTextColor: isMe ? 'rgba(255,255,255,0.7)' : isDark ? '#aaa' : '#666',
-        dividerColor: 'transparent',
-      };
+      : isAiBot
+        ? {
+          backgroundColor: isDark ? '#1a2332' : '#ffffff',
+          borderColor: 'rgba(0, 104, 255, 0.3)',
+          textColor: isDark ? '#f3f4f6' : '#081c36',
+          replyLabelColor: '#0284c7',
+          replyTextColor: isDark ? '#cbd5e1' : '#6b7280',
+          dividerColor: isDark ? '#52525b' : '#e2e8f0',
+        }
+        : {
+          backgroundColor: isMe ? '#0084ff' : isDark ? '#333' : '#f0f0f0',
+          borderColor: 'transparent',
+          textColor: isMe ? '#fff' : isDark ? '#fff' : '#000',
+          replyLabelColor: isMe ? 'rgba(255,255,255,0.8)' : '#0084ff',
+          replyTextColor: isMe ? 'rgba(255,255,255,0.7)' : isDark ? '#aaa' : '#666',
+          dividerColor: 'transparent',
+        };
 
     return (
       <View style={[
@@ -2526,16 +2979,27 @@ export default function ChatDetailScreen() {
       ]}>
         {/* Avatar for received messages */}
         {!isMe && (
-          senderAvatar ? (
-            <Image
-              source={{ uri: senderAvatar }}
-              style={styles.messageAvatar}
-            />
-          ) : (
-            <View style={[styles.messageAvatar, styles.messageAvatarInitials]}>
-              <Text style={styles.messageAvatarInitialsText}>{getSenderInitial()}</Text>
-            </View>
-          )
+          <View>
+            {isAiBot ? (
+              <View style={[styles.messageAvatar, { backgroundColor: '#10b981', alignItems: 'center', justifyContent: 'center' }]}>
+                <Ionicons name="hardware-chip-outline" size={18} color="#fff" />
+              </View>
+            ) : senderAvatar ? (
+              <Image
+                source={{ uri: senderAvatar }}
+                style={styles.messageAvatar}
+              />
+            ) : (
+              <View style={[styles.messageAvatar, styles.messageAvatarInitials]}>
+                <Text style={styles.messageAvatarInitialsText}>{getSenderInitial()}</Text>
+              </View>
+            )}
+            {isMessageFromAdmin && (
+              <View style={styles.adminBadge}>
+                <Ionicons name="key" size={8} color="#facc15" />
+              </View>
+            )}
+          </View>
         )}
         <TouchableOpacity
           activeOpacity={1}
@@ -2546,8 +3010,22 @@ export default function ChatDetailScreen() {
             isMe ? styles.userMessageContainer : styles.otherMessageContainer,
           ]}
         >
+          {/* AI bot label */}
+          {!isMe && isAiBot && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 2 }}>
+              <Ionicons name="hardware-chip-outline" size={11} color="#0068ff" />
+              <Text style={{ fontSize: 10, fontWeight: '700', color: '#0068ff' }}>Social Chat AI</Text>
+            </View>
+          )}
+          {/* AI command indicator for /ai messages */}
+          {isMe && textContent.toLowerCase().startsWith('/ai') && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 2 }}>
+              <Ionicons name="flash" size={11} color="rgba(255,255,255,0.75)" />
+              <Text style={{ fontSize: 10, fontWeight: '600', color: 'rgba(255,255,255,0.75)' }}>Chatbot</Text>
+            </View>
+          )}
           {/* Sender name for group chats */}
-          {!isMe && isGroupConversation && senderName ? (
+          {!isMe && !isAiBot && isGroupConversation && senderName ? (
             <Text style={[styles.senderNameText, { color: isDark ? '#aaa' : '#666' }]}>{senderName}</Text>
           ) : null}
 
@@ -2563,7 +3041,7 @@ export default function ChatDetailScreen() {
                     return `Chuyển tiếp từ ${origSender.firstName} ${origSender.lastName || ''}`.trim();
                   }
                   const origId = typeof origSender === 'string' ? origSender : origSender._id;
-                  const origParticipant = conversation?.participants?.find((p: any) => String(p?.user?._id || '') === String(origId));
+                  const origParticipant = conversation?.participants?.find((p: ConversationParticipant) => String(p?.user?._id || '') === String(origId));
                   if (origParticipant?.user) {
                     return `Chuyển tiếp từ ${origParticipant.user.firstName || ''} ${origParticipant.user.lastName || ''}`.trim();
                   }
@@ -2612,6 +3090,7 @@ export default function ChatDetailScreen() {
                 {
                   backgroundColor: bubblePalette.backgroundColor,
                   borderColor: bubblePalette.borderColor,
+                  ...(isAiBot && !hasReplyPreview ? { borderWidth: 1 } : {}),
                 },
               ]}
             >
@@ -2648,15 +3127,21 @@ export default function ChatDetailScreen() {
               )}
 
               {!!textContent && (
-                <Text
-                  style={[
-                    styles.messageText,
-                    item.isRecalled && styles.recalledMessageText,
-                    { color: bubblePalette.textColor },
-                  ]}
-                >
-                  {textContent}
-                </Text>
+                isAiBot && containsHtml(textContent) ? (
+                  <View style={{ paddingHorizontal: 12, paddingVertical: 2 }}>
+                    {renderHtmlContent(textContent, bubblePalette.textColor)}
+                  </View>
+                ) : (
+                  <Text
+                    style={[
+                      styles.messageText,
+                      item.isRecalled && styles.recalledMessageText,
+                      { color: bubblePalette.textColor },
+                    ]}
+                  >
+                    {renderMentionText(textContent, bubblePalette.textColor)}
+                  </Text>
+                )
               )}
             </View>
           )}
@@ -2905,7 +3390,7 @@ export default function ChatDetailScreen() {
         <TouchableOpacity style={styles.headerButton} onPress={() => startCall('audio')}>
           <Ionicons name="call" size={20} color="#0084ff" />
         </TouchableOpacity>
-        <TouchableOpacity style={styles.headerButton} onPress={() => startCall('video')}>
+        <TouchableOpacity style={styles.headerButton} onPress={() => { void startCall('video'); }}>
           <Ionicons name="videocam" size={20} color="#0084ff" />
         </TouchableOpacity>
         <TouchableOpacity
@@ -3045,6 +3530,51 @@ export default function ChatDetailScreen() {
           />
         )}
 
+        {/* AI Streaming / Thinking Indicator */}
+        {(aiStreaming || aiThinking) && (
+          <View style={{ paddingHorizontal: 12, paddingVertical: 8 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, maxWidth: '80%' }}>
+              <View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: '#10b981', alignItems: 'center', justifyContent: 'center' }}>
+                <Ionicons name="hardware-chip-outline" size={16} color="#fff" />
+              </View>
+              <View style={{
+                backgroundColor: isDark ? '#262626' : '#fff',
+                borderRadius: 16,
+                paddingHorizontal: 14,
+                paddingVertical: 10,
+                borderWidth: 1,
+                borderColor: 'rgba(0,104,255,0.3)',
+                maxWidth: '100%',
+                flexShrink: 1,
+              }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 4 }}>
+                  <Ionicons name="hardware-chip-outline" size={10} color="#0068ff" />
+                  <Text style={{ fontSize: 10, fontWeight: '700', color: '#0068ff' }}>Social Chat AI</Text>
+                </View>
+                {aiStreamContent ? (
+                  containsHtml(aiStreamContent) ? (
+                    <View style={{ paddingVertical: 2 }}>
+                      {renderHtmlContent(aiStreamContent, isDark ? '#fff' : '#081c36')}
+                      <Text style={{ color: '#0068ff', fontWeight: '700' }}>▎</Text>
+                    </View>
+                  ) : (
+                    <Text style={{ fontSize: 15, lineHeight: 20, color: isDark ? '#fff' : '#081c36' }}>
+                      {aiStreamContent}
+                      <Text style={{ color: '#0068ff', fontWeight: '700' }}>▎</Text>
+                    </Text>
+                  )
+                ) : (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    {[0, 1, 2].map(i => (
+                      <View key={i} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: '#10b981', opacity: 0.5 }} />
+                    ))}
+                  </View>
+                )}
+              </View>
+            </View>
+          </View>
+        )}
+
         {/* Typing Indicator */}
         {isTyping && (
           <View style={styles.typingIndicator}>
@@ -3079,6 +3609,67 @@ export default function ChatDetailScreen() {
                 <TouchableOpacity onPress={() => setReplyToMessage(null)} style={styles.replyBarClose}>
                   <Ionicons name="close" size={20} color={isDark ? '#ccc' : '#666'} />
                 </TouchableOpacity>
+              </View>
+            )}
+
+            {/* AI Active Mode Indicator */}
+            {activeAiMode && !showAiMenu && (
+              <View style={{
+                flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 6,
+                backgroundColor: isDark ? '#1f2937' : '#eff6ff',
+                borderTopWidth: 1, borderTopColor: isDark ? '#374151' : '#dbeafe',
+              }}>
+                <View style={{
+                  width: 24, height: 24, borderRadius: 12,
+                  backgroundColor: activeAiMode.color, alignItems: 'center', justifyContent: 'center', marginRight: 8,
+                }}>
+                  <Ionicons name={activeAiMode.iconName as any} size={14} color="#fff" />
+                </View>
+                <Text style={{ fontSize: 13, fontWeight: '600', color: activeAiMode.color, flex: 1 }}>{activeAiMode.label}</Text>
+                <TouchableOpacity onPress={() => setActiveAiMode(null)}>
+                  <Ionicons name="close-circle" size={20} color={isDark ? '#9ca3af' : '#6b7280'} />
+                </TouchableOpacity>
+              </View>
+            )}
+
+            {/* AI Slash Command Menu */}
+            {showAiMenu && (
+              <View style={{
+                backgroundColor: isDark ? '#1f1f1f' : '#fff',
+                borderTopWidth: 1, borderTopColor: isDark ? '#333' : '#e5e5e5',
+                paddingVertical: 4,
+              }}>
+                <Text style={{
+                  fontSize: 11, fontWeight: '700', color: '#65676b',
+                  textTransform: 'uppercase', paddingHorizontal: 16, paddingVertical: 6,
+                }}>SOCIAL CHAT AI</Text>
+                {[
+                  { mode: 'DEFAULT', prefix: '/ai ', label: 'Trợ lý đa năng', desc: 'Hỏi bất cứ điều gì', iconName: 'hardware-chip-outline', color: '#0068ff' },
+                  { mode: 'SUMMARY', prefix: '/ai tóm tắt: ', label: 'Tóm tắt', desc: 'Tùy chọn khoảng thời gian để tóm tắt', iconName: 'document-text-outline', color: '#10b981' },
+                  { mode: 'TRANSLATE', prefix: '/ai dịch: ', label: 'Dịch thuật', desc: 'Dịch tin nhắn sang ngôn ngữ khác', iconName: 'language-outline', color: '#8b5cf6' },
+
+                ].map((item) => (
+                  <TouchableOpacity
+                    key={item.mode}
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 10 }}
+                    onPress={() => {
+                      setActiveAiMode(item);
+                      setShowAiMenu(false);
+                      setMessageText('');
+                    }}
+                  >
+                    <View style={{
+                      width: 36, height: 36, borderRadius: 18,
+                      backgroundColor: item.color, alignItems: 'center', justifyContent: 'center',
+                    }}>
+                      <Ionicons name={item.iconName as any} size={20} color="#fff" />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontSize: 14, fontWeight: '600', color: isDark ? '#fff' : '#050505' }}>{item.label}</Text>
+                      <Text style={{ fontSize: 12, color: '#65676b' }}>{item.desc}</Text>
+                    </View>
+                  </TouchableOpacity>
+                ))}
               </View>
             )}
 
@@ -3129,10 +3720,18 @@ export default function ChatDetailScreen() {
                     color: isDark ? '#fff' : '#000',
                   },
                 ]}
-                placeholder="Nhập tin nhắn..."
+                placeholder={activeAiMode ? `${activeAiMode.label}: Nhập câu hỏi...` : "Nhập tin nhắn..."}
                 placeholderTextColor={isDark ? '#888' : '#999'}
                 value={messageText}
-                onChangeText={setMessageText}
+                onChangeText={(text) => {
+                  setMessageText(text);
+                  const trimmed = text.trimStart();
+                  if (trimmed === '/' || trimmed === '/a' || trimmed === '/ai') {
+                    setShowAiMenu(true);
+                  } else {
+                    setShowAiMenu(false);
+                  }
+                }}
                 onFocus={() => {
                   setShowEmojiPicker(false);
                   handleInputFocus();
@@ -3209,7 +3808,7 @@ export default function ChatDetailScreen() {
           >
             <Ionicons name="lock-closed" size={16} color={isDark ? '#d1d5db' : '#4b5563'} />
             <Text style={[styles.lockedInputText, { color: isDark ? '#d1d5db' : '#4b5563' }]}>
-              Nhóm đang bật chế độ chỉ trưởng nhóm được nhắn tin.
+              Nhóm đang bật chế độ chỉ quản trị viên được nhắn tin.
             </Text>
           </View>
         )}
@@ -3459,7 +4058,7 @@ export default function ChatDetailScreen() {
               keyExtractor={(item, index) => `${typeof item.userId === 'string' ? item.userId : item.userId?._id}-${index}`}
               renderItem={({ item: emotion }) => {
                 const uid = typeof emotion.userId === 'string' ? emotion.userId : emotion.userId?._id;
-                const participant = conversation?.participants?.find((p: any) => String(p.user._id) === String(uid));
+                const participant = conversation?.participants?.find((p: ConversationParticipant) => String(p.user._id) === String(uid));
                 const reactorUser = participant?.user;
                 const reactorName = reactorUser
                   ? `${reactorUser.firstName || ''} ${reactorUser.lastName || ''}`.trim()
@@ -3680,6 +4279,19 @@ const styles = StyleSheet.create({
   messageAvatar: { width: 32, height: 32, borderRadius: 16, marginRight: 8, marginTop: 4 },
   messageAvatarInitials: { alignItems: 'center', justifyContent: 'center', backgroundColor: '#e5efff' },
   messageAvatarInitialsText: { fontSize: 13, fontWeight: '700', color: '#1d4ed8' },
+  adminBadge: {
+    position: 'absolute',
+    bottom: -2,
+    right: 4,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: '#111827',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: '#fff',
+  },
   senderNameText: { fontSize: 11, marginBottom: 2, marginLeft: 4 },
   messageBubble: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20 },
   messageBubbleWithReply: {
@@ -3688,6 +4300,44 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     minWidth: 180,
+  },
+  callLogCard: {
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    minWidth: 210,
+    maxWidth: 290,
+    gap: 6,
+  },
+  callLogTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  callLogTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  callLogSubtitle: {
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  callLogActionButton: {
+    alignSelf: 'flex-start',
+    marginTop: 2,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  callLogActionText: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.2,
   },
   messageText: { fontSize: 15, lineHeight: 20 },
   recalledMessageText: {
@@ -4126,8 +4776,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 14,
     gap: 12,
-    background: 'linear-gradient(135deg, #0068ff, #00c6ff)',
-    backgroundColor: '#0068ff',
+    backgroundColor: 'linear-gradient(135deg, #0068ff, #00c6ff)',
   },
   shareGroupIconWrap: {
     width: 44,

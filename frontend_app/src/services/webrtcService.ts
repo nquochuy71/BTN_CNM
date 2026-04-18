@@ -1,13 +1,6 @@
 import { API_CONFIG } from '../config/api.config';
 import { CallType } from '../types/call';
 
-type MediaStreamLike = {
-  getTracks: () => Array<{ stop: () => void }>;
-  getAudioTracks: () => Array<{ enabled: boolean }>;
-  getVideoTracks: () => Array<{ enabled: boolean; _switchCamera?: () => void }>;
-  release?: (releaseTracks?: boolean) => void;
-};
-
 const getWebRTCModule = () => {
   try {
     return require('react-native-webrtc');
@@ -30,47 +23,82 @@ type SessionDescriptionPayload = {
 type ConnectionState = 'new' | 'connecting' | 'connected' | 'disconnected' | 'failed' | 'closed';
 
 interface WebRTCEventHandlers {
-  onLocalStream?: (stream: MediaStreamLike) => void;
-  onRemoteStream?: (stream: MediaStreamLike) => void;
+  onLocalStream?: (stream: any) => void;
+  onRemoteStream?: (stream: any) => void;
   onConnectionStateChange?: (state: ConnectionState) => void;
   onIceCandidate?: (candidate: IceCandidatePayload) => void;
 }
 
 export class WebRTCService {
   private peerConnection: any | null = null;
-  private localStream: MediaStreamLike | null = null;
-  private remoteStream: MediaStreamLike | null = null;
+  private localStream: any | null = null;
+  private remoteStream: any | null = null;
   private handlers: WebRTCEventHandlers = {};
   private pendingRemoteCandidates: IceCandidatePayload[] = [];
   private remoteDescriptionSet = false;
-  private readonly handleTrackEvent = (event: any) => {
-    const [stream] = event.streams || [];
-    if (stream) {
-      this.remoteStream = stream;
-      this.handlers.onRemoteStream?.(stream);
-    }
-  };
+  private currentCallType: CallType = 'video';
 
-  private readonly handleIceCandidateEvent = (event: any) => {
-    if (event.candidate) {
-      const payload = event.candidate.toJSON ? event.candidate.toJSON() : event.candidate;
-      this.handlers.onIceCandidate?.(payload);
-    }
-  };
+  private updateRemoteStream(stream: any) {
+    if (!stream) return;
+    this.remoteStream = stream;
+    this.handlers.onRemoteStream?.(stream);
+  }
 
-  private readonly handleConnectionStateEvent = () => {
-    const state = this.peerConnection?.connectionState as ConnectionState;
-    if (!state) return;
-    this.handlers.onConnectionStateChange?.(state);
-  };
+  private mapIceToConnectionState(iceState: string): ConnectionState | null {
+    switch (iceState) {
+      case 'connected':
+      case 'completed':
+        return 'connected';
+      case 'failed':
+        return 'failed';
+      case 'disconnected':
+        return 'disconnected';
+      case 'closed':
+        return 'closed';
+      default:
+        return null;
+    }
+  }
 
   setEventHandlers(handlers: WebRTCEventHandlers) {
     this.handlers = handlers;
   }
 
   async initialize(callType: CallType = 'video') {
+    this.currentCallType = callType;
     await this.createLocalStream(callType);
     this.createPeerConnection();
+  }
+
+  private tryResolveRemoteStreamFromPeerConnection(pc: any): boolean {
+    if (!pc) return false;
+
+    const remoteStreams = pc.getRemoteStreams?.();
+    if (remoteStreams && remoteStreams.length > 0) {
+      this.updateRemoteStream(remoteStreams[0]);
+      return true;
+    }
+
+    const receiverTracks = (pc.getReceivers?.() || [])
+      .map((receiver: any) => receiver?.track)
+      .filter((track: any) => track && track.readyState !== 'ended');
+
+    if (receiverTracks.length === 0) {
+      return false;
+    }
+
+    const { MediaStream } = getWebRTCModule();
+    const stream = this.remoteStream || new MediaStream();
+    const existingTrackIds = new Set((stream.getTracks?.() || []).map((track: any) => track?.id));
+
+    for (const track of receiverTracks) {
+      if (!existingTrackIds.has(track.id) && stream.addTrack) {
+        stream.addTrack(track);
+      }
+    }
+
+    this.updateRemoteStream(stream);
+    return true;
   }
 
   private async createLocalStream(callType: CallType) {
@@ -100,22 +128,144 @@ export class WebRTCService {
   private createPeerConnection() {
     if (this.peerConnection) return;
 
-    const { RTCPeerConnection } = getWebRTCModule();
+    const { RTCPeerConnection, MediaStream } = getWebRTCModule();
 
     this.peerConnection = new RTCPeerConnection({
       iceServers: API_CONFIG.WEBRTC_ICE_SERVERS,
+      sdpSemantics: 'unified-plan',
     });
 
+    // ---- Add local tracks to peer connection ----
+    // react-native-webrtc v124 ONLY has addTrack (no addStream)
     if (this.localStream) {
-      this.localStream.getTracks().forEach((track) => {
-        this.peerConnection?.addTrack(track, this.localStream as any);
-      });
+      const tracks = this.localStream.getTracks();
+      console.log('[WebRTC] Adding', tracks.length, 'local tracks to PC');
+      for (const track of tracks) {
+        this.peerConnection.addTrack(track, this.localStream);
+      }
+
+      if (this.peerConnection.getSenders?.().length === 0 && this.peerConnection.addStream) {
+        // Some native builds still behave better with Plan-B style stream attachment.
+        this.peerConnection.addStream(this.localStream);
+      }
     }
 
-    const peer = this.peerConnection as any;
-    peer.ontrack = this.handleTrackEvent;
-    peer.onicecandidate = this.handleIceCandidateEvent;
-    peer.onconnectionstatechange = this.handleConnectionStateEvent;
+    const pc = this.peerConnection;
+    let syntheticRemoteStream: any | null = null;
+
+    const getOrCreateSyntheticRemoteStream = () => {
+      if (!syntheticRemoteStream) {
+        syntheticRemoteStream = new MediaStream();
+      }
+      return syntheticRemoteStream;
+    };
+
+    const applyRemoteStreamFallback = () => {
+      if ((this as any).tryResolveRemoteStreamFromPeerConnection) {
+        (this as any).tryResolveRemoteStreamFromPeerConnection(pc);
+      } else {
+        const transceivers = pc.getTransceivers ? pc.getTransceivers() : [];
+        for (const transceiver of transceivers) {
+          if (transceiver.receiver && transceiver.receiver.track) {
+            // Found a track, but we'd need to bind it.
+            // On RNWebRTC, we'll wait for the track event, unless we manually put it in synthetic stream.
+          }
+        }
+      }
+    };
+
+    const handleTrack = (event: any) => {
+      console.log('[WebRTC] track event:',
+        'streams:', event.streams?.length,
+        'track kind:', event.track?.kind,
+        'track id:', event.track?.id
+      );
+
+      if (event.streams && event.streams.length > 0) {
+        const stream = event.streams[0];
+        console.log('[WebRTC] Got remote stream from event.streams[0],',
+          'id:', stream?.id,
+          'reactTag:', stream?._reactTag,
+          'tracks:', stream?.getTracks?.()?.length,
+          'toURL:', stream?.toURL?.()
+        );
+        this.updateRemoteStream(stream);
+        return;
+      }
+
+      if (event.track) {
+        const stream = this.remoteStream || getOrCreateSyntheticRemoteStream();
+        const existingTrackIds = (stream?.getTracks?.() || []).map((track: any) => track?.id);
+        if (!existingTrackIds.includes(event.track.id) && stream?.addTrack) {
+          stream.addTrack(event.track);
+        }
+
+        this.updateRemoteStream(stream);
+        return;
+      }
+
+      console.log('[WebRTC] track event had no streams, trying fallback getRemoteStreams()');
+      applyRemoteStreamFallback();
+    };
+
+    const handleIceCandidate = (event: any) => {
+      if (event.candidate) {
+        const payload = event.candidate.toJSON ? event.candidate.toJSON() : event.candidate;
+        this.handlers.onIceCandidate?.(payload);
+      }
+    };
+
+    const handleConnectionState = () => {
+      const state = pc.connectionState as ConnectionState;
+      console.log('[WebRTC] connectionState:', state);
+
+      if (state === 'connected') {
+        applyRemoteStreamFallback();
+      }
+
+      if (state) {
+        this.handlers.onConnectionStateChange?.(state);
+      }
+    };
+
+    const handleIceConnectionState = () => {
+      const iceState = pc.iceConnectionState as string;
+      console.log('[WebRTC] iceConnectionState:', iceState);
+
+      if (iceState === 'connected' || iceState === 'completed') {
+        applyRemoteStreamFallback();
+      }
+
+      const mapped = this.mapIceToConnectionState(iceState);
+      if (mapped) {
+        this.handlers.onConnectionStateChange?.(mapped);
+      }
+    };
+
+    if (typeof pc.addEventListener === 'function') {
+      pc.addEventListener('track', handleTrack);
+      pc.addEventListener('icecandidate', handleIceCandidate);
+      pc.addEventListener('connectionstatechange', handleConnectionState);
+      pc.addEventListener('iceconnectionstatechange', handleIceConnectionState);
+    } else {
+      // Fallback for environments exposing only on* handlers.
+      pc.ontrack = handleTrack;
+      pc.onicecandidate = handleIceCandidate;
+      pc.onconnectionstatechange = handleConnectionState;
+      pc.oniceconnectionstatechange = handleIceConnectionState;
+    }
+
+    // Legacy Plan-B compatibility path for some Android builds.
+    pc.onaddstream = (event: any) => {
+      console.log('[WebRTC] addstream event detected');
+      if (event?.stream) {
+        this.updateRemoteStream(event.stream);
+      } else {
+        applyRemoteStreamFallback();
+      }
+    };
+
+    console.log('[WebRTC] PeerConnection created, ICE servers:', API_CONFIG.WEBRTC_ICE_SERVERS.length);
   }
 
   async createOffer(): Promise<SessionDescriptionPayload> {
@@ -123,12 +273,10 @@ export class WebRTCService {
       throw new Error('PeerConnection is not initialized');
     }
 
-    const offer = await this.peerConnection.createOffer({
-      offerToReceiveAudio: true,
-      offerToReceiveVideo: true,
-    });
+    const offer = await this.peerConnection.createOffer();
 
     await this.peerConnection.setLocalDescription(offer);
+    console.log('[WebRTC] Offer created, type:', offer.type);
 
     return {
       type: offer.type,
@@ -141,13 +289,23 @@ export class WebRTCService {
       throw new Error('PeerConnection is not initialized');
     }
 
-    const answer = await this.peerConnection.createAnswer();
-    await this.peerConnection.setLocalDescription(answer);
+    console.log('[WebRTC] Creating answer...');
+    try {
+      const answer = await this.peerConnection.createAnswer();
+      console.log('[WebRTC] Answer created, setting local description...');
+      await this.peerConnection.setLocalDescription(answer);
+      console.log('[WebRTC] Answer created, type:', answer.type);
 
-    return {
-      type: answer.type,
-      sdp: answer.sdp,
-    };
+      return {
+        type: answer.type,
+        sdp: answer.sdp,
+      };
+    } catch (err: any) {
+      console.error('[WebRTC] Error in createAnswer:', err);
+      // We don't have direct socket access here easily without cyclic imports,
+      // so throw the error up to the UI to handle it.
+      throw err;
+    }
   }
 
   async setRemoteDescription(sdp: SessionDescriptionPayload) {
@@ -156,8 +314,22 @@ export class WebRTCService {
     }
 
     const { RTCSessionDescription } = getWebRTCModule();
-    await this.peerConnection.setRemoteDescription(new RTCSessionDescription(sdp));
-    this.remoteDescriptionSet = true;
+    const normalizedSdp = {
+      type: sdp?.type,
+      sdp: sdp?.sdp,
+    };
+
+    console.log('[WebRTC] Setting remote description, type:', normalizedSdp.type);
+
+    try {
+      await this.peerConnection.setRemoteDescription(new RTCSessionDescription(normalizedSdp));
+      this.remoteDescriptionSet = true;
+    } catch (err: any) {
+      console.error('[WebRTC] Error in setRemoteDescription:', err);
+      throw err;
+    }
+
+    console.log('[WebRTC] Remote description set. Processing', this.pendingRemoteCandidates.length, 'pending ICE candidates');
 
     if (this.pendingRemoteCandidates.length > 0) {
       const candidates = [...this.pendingRemoteCandidates];
@@ -183,8 +355,15 @@ export class WebRTCService {
       return;
     }
 
+    const normalizedCandidate = {
+      candidate: candidate?.candidate,
+      sdpMLineIndex: candidate?.sdpMLineIndex,
+      sdpMid: candidate?.sdpMid,
+      usernameFragment: (candidate as any)?.usernameFragment,
+    };
+
     const { RTCIceCandidate } = getWebRTCModule();
-    await this.peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
+    await this.peerConnection.addIceCandidate(new RTCIceCandidate(normalizedCandidate));
   }
 
   toggleAudio(): boolean {
@@ -224,16 +403,18 @@ export class WebRTCService {
 
   cleanup() {
     if (this.peerConnection) {
-      const peer = this.peerConnection as any;
-      peer.ontrack = null;
-      peer.onicecandidate = null;
-      peer.onconnectionstatechange = null;
+      const pc = this.peerConnection as any;
+      pc.ontrack = null;
+      pc.onaddstream = null;
+      pc.onicecandidate = null;
+      pc.onconnectionstatechange = null;
+      pc.oniceconnectionstatechange = null;
       this.peerConnection.close();
       this.peerConnection = null;
     }
 
     if (this.localStream) {
-      this.localStream.getTracks().forEach((track) => track.stop());
+      this.localStream.getTracks().forEach((track: any) => track.stop());
       this.localStream.release?.(true);
       this.localStream = null;
     }

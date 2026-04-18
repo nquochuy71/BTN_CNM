@@ -373,10 +373,10 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                 lastActive: storeStatus.lastActive
             };
         }
-        
+
         // Fallback to database user info
         const otherUser = otherParticipant?.user;
-        
+
         // Nếu socket đã kết nối hoàn toàn và store onlineUsers đã được đồng bộ, 
         // mà người này ko có trong store thì chắc chắn là offline.
         // Chỉ fallback dùng DB status khi socket chưa kết nối xong.
@@ -416,7 +416,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
 
         // 1. Kiểm tra nếu senderId là Object đã được populate và có role là BOT
         if (typeof senderId === 'object' && senderId !== null) {
-            const s = senderId as any;
+            const s = senderId as { _id?: string; firstName?: string; lastName?: string; username?: string; role?: string };
             if (s.role === 'BOT' || s.username === 'ai_assistant') return 'Social Chat AI';
         }
 
@@ -433,8 +433,8 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         }
 
         // 3. Kiểm tra thông tin senderInfo đính kèm trong tin nhắn (cho real-time socket)
-        if (message && (message as any).senderInfo) {
-            const info = (message as any).senderInfo;
+        if (message && message.senderInfo) {
+            const info = message.senderInfo;
             if (info.username === 'ai_assistant' || info.role === 'BOT') return 'Social Chat AI';
             return `${info.firstName || ''} ${info.lastName || ''}`.trim() || info.username || 'AI Assistant';
         }
@@ -445,7 +445,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
     }, [resolveSenderId, userId, selectedConversation.participants, displayName]);
 
     const getForwardedLabel = useCallback((message: MessageResponse): string => {
-        const originalSenderId = (message as any).originalSenderId;
+        const originalSenderId = message.originalSenderId;
         if (originalSenderId) {
             const origId = typeof originalSenderId === 'object' ? originalSenderId._id : originalSenderId;
             if (origId === userId) return 'Chuyển tiếp từ bạn';
@@ -460,7 +460,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         return `${senderName} đã chuyển tiếp 1 tin nhắn`;
     }, [getSenderDisplayName, userId]);
 
-    const getMessageAvatarDataMemo = useCallback((senderId: any, message?: MessageResponse) => {
+    const getMessageAvatarDataMemo = useCallback((senderId: { _id?: string; firstName?: string; lastName?: string; username?: string; role?: string }, message?: MessageResponse) => {
         return getMessageAvatarData(senderId, message, {
             selectedConversation,
             displayAvatar,
@@ -1198,6 +1198,13 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         };
         socketChat.on("message:status:updated", handleMessageStatusUpdated);
 
+        // AI stream complete — add saved message to chat
+        const handleAiStreamComplete = (data: { conversationId: string; streamId: string; message: MessageResponse }) => {
+            if (data.conversationId !== selectedConversation._id) return;
+            handleNewMessage(data.message);
+        };
+        socketChat.on("ai_stream:complete", handleAiStreamComplete);
+
         // Mark messages as read when opening conversation
         chatService.markAsRead(selectedConversation._id).catch(() => { /* silent */ });
 
@@ -1216,6 +1223,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
             socketChat.off("mention:new", handleMentionNotification);
             socketChat.off("message:read:updated", handleReadStatusUpdated);
             socketChat.off("message:status:updated", handleMessageStatusUpdated);
+            socketChat.off("ai_stream:complete", handleAiStreamComplete);
         };
     }, [socketChat, selectedConversation._id, queryClient, handleMessageReacted, handleMessageEdited, userId, resolveSenderId]);
 
@@ -1308,10 +1316,9 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         const currentMessage = newMessageRef.current;
         if ((currentMessage.trim() || activeAiMode) && socketChat) {
             const currentReplyMsg = replyMsg;
-            let displayContent = currentMessage;
-            
+
             // Prepend AI prefix if activeAiMode exists
-            const fullContent = activeAiMode 
+            const fullContent = activeAiMode
                 ? `${activeAiMode.prefix}${currentMessage}`
                 : currentMessage;
 
@@ -1328,7 +1335,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                 content: encodedContent,
                 replyTo: currentReplyMsg?._id,
             };
-            const tempId = addOptimisticMessage(activeAiMode ? `${activeAiMode.icon} ${activeAiMode.label}: ${currentMessage}` : encodedContent, currentReplyMsg);
+            const tempId = addOptimisticMessage(activeAiMode ? `🤖 ${activeAiMode.label}: ${currentMessage}` : encodedContent, currentReplyMsg);
             emitMessageWithAck(payload, (errorMessage) => {
                 removeOptimisticMessageById(tempId);
                 toast.error(errorMessage);
@@ -1527,16 +1534,15 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
     const confirmDeleteHistory = () => {
         if (!socketChat) return;
         setIsDeletingHistory(true);
-        socketChat.emit("conversation:delete", {
+        socketChat.emit("conversation:deleteHistory", {
             conversationId: selectedConversation._id,
         }, (response: { success: boolean; error?: string }) => {
             setIsDeletingHistory(false);
             setDeleteHistoryDialogOpen(false);
             if (response?.success) {
                 toast.success("Đã xóa lịch sử trò chuyện");
-                // Invalidate sidebar cache
+                // Invalidate messages cache to refetch (will be empty)
                 queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.CONVERSATION_BY_USER] });
-                router.push("/chat");
             } else {
                 toast.error(response?.error || "Không thể xóa lịch sử trò chuyện. Vui lòng thử lại.");
             }
@@ -1788,7 +1794,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                                             ? "[Tệp tin]"
                                             : pinnedMessage.type === "VIDEO"
                                                 ? "[Video]"
-                                                : pinnedMessage.content}
+                                                : (pinnedMessage.content || '').replace(/@\[([^\]:]+):([^\]]+)\]/g, '@$2')}
                             </Typography>
                         </Box>
                         <IconButton

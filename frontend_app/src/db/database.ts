@@ -180,15 +180,20 @@ export class ChatDatabase {
   }
 
   private getConversationActivityTimestamp(conv: any): number {
-    const candidates = [
-      conv?.lastMessage?.createdAt,
-      conv?.lastMessageAt,
-      conv?.updatedAt,
-      conv?.createdAt,
-    ];
+    const messageTimestamp = Math.max(
+      this.parseTimestampValue(conv?.lastMessage?.createdAt),
+      this.parseTimestampValue(conv?.lastMessageAt),
+      0
+    );
 
-    const best = Math.max(...candidates.map((value) => this.parseTimestampValue(value)), 0);
-    return best || Date.now();
+    if (messageTimestamp > 0) {
+      return messageTimestamp;
+    }
+
+    return Math.max(
+      this.parseTimestampValue(conv?.createdAt),
+      0
+    );
   }
 
   // ============= CONVERSATIONS =============
@@ -449,8 +454,8 @@ export class ChatDatabase {
       `update_unread_${conversationId}_${Date.now()}`,
       async () => {
         await this.db!.runAsync(
-          `UPDATE conversations SET unreadCount = ?, updatedAt = ? WHERE _id = ?`,
-          [(unreadCount !== undefined ? JSON.stringify(unreadCount) : '{}'), new Date().getTime(), conversationId]
+          `UPDATE conversations SET unreadCount = ? WHERE _id = ?`,
+          [(unreadCount !== undefined ? JSON.stringify(unreadCount) : '{}'), conversationId]
         );
       },
       'high' // high priority - unread state quan trọng

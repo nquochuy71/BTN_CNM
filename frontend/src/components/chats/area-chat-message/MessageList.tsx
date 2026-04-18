@@ -43,15 +43,24 @@ import { EMOJI_MAP, formatFileSize, downloadFileWithCustomName } from "./area-ch
 import { getFileIcon } from "./getFileIcon";
 import { useSocket } from "@/contexts/SocketContext";
 import { toast } from "sonner";
+import { useAiStore } from "@/stores/useAiStore";
+import { RiRobot2Fill, RiFileList3Fill, RiLightbulbFill, RiTranslate } from "react-icons/ri";
 
 // ─── AI Modes Helper ───
 const AI_MODES = [
-    { prefix: "/ai tóm tắt:", label: "Tóm tắt", color: "#10b981", icon: "📝" },
-    { prefix: "/ai hướng dẫn:", label: "Hướng dẫn", color: "#f59e0b", icon: "💡" },
-    { prefix: "/ai dịch:", label: "Dịch thuật", color: "#8b5cf6", icon: "🌐" },
+    { prefix: "/ai tóm tắt:", label: "Tóm tắt", color: "#10b981", icon: "summary" as const },
+    { prefix: "/ai hướng dẫn:", label: "Hướng dẫn", color: "#f59e0b", icon: "guide" as const },
+    { prefix: "/ai dịch:", label: "Dịch thuật", color: "#8b5cf6", icon: "translate" as const },
     // Only detect `/ai ` (with space) or standalone `/ai` so it doesn't mask others
-    { prefix: "/ai", label: "Trợ lý ảo", color: "#3b82f6", icon: "🤖" },
+    { prefix: "/ai", label: "Trợ lý ảo", color: "#3b82f6", icon: "robot" as const },
 ];
+
+const AI_ICON_MAP: Record<string, React.ReactNode> = {
+    summary: <RiFileList3Fill size={13} />,
+    guide: <RiLightbulbFill size={13} />,
+    translate: <RiTranslate size={13} />,
+    robot: <RiRobot2Fill size={13} />,
+};
 
 const parseAiMessage = (content: string) => {
     for (const mode of AI_MODES) {
@@ -205,25 +214,70 @@ export const MessageList: React.FC<MessageListProps> = ({
         return null;
     };
 
+    const streamState = useAiStore(state => state.streamingConversations[selectedConversation._id]);
+    const isStreaming = !!streamState && !streamState.done;
+    const showFooter = isAiThinking || isStreaming || isFetchingNextPage;
+
     const Footer = () => {
         return (
-            <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', py: isAiThinking ? 2 : 0, pb: isAiThinking ? 4 : 0, gap: 2 }}>
+            <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', py: showFooter ? 2 : 0, pb: showFooter ? 4 : 0, gap: 2 }}>
                 {isFetchingNextPage && <CircularProgress size={24} />}
-                {isAiThinking && (
+                {isStreaming && streamState?.content ? (
+                    <Box sx={{ alignSelf: 'flex-start', ml: 2, display: 'flex', alignItems: 'flex-end', gap: 1, maxWidth: '75%' }}>
+                        <Avatar sx={{ width: 32, height: 32, bgcolor: '#10b981', mb: 0.5 }}><RiRobot2Fill size={18} color="#fff" /></Avatar>
+                        <Paper elevation={0} sx={{
+                            px: 2, py: 1.5, borderRadius: '18px 18px 18px 4px',
+                            bgcolor: '#ffffff', border: '1px solid rgba(0, 104, 255, 0.3)',
+                            boxShadow: '0 2px 8px rgba(0, 104, 255, 0.1)',
+                            maxWidth: '100%',
+                        }}>
+                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 0.5, opacity: 0.8 }}>
+                                <RiRobot2Fill size={12} color="#0068ff" />
+                                <Typography fontSize={10} fontWeight={700} color="#0068ff">Social Chat AI</Typography>
+                            </Box>
+                            {streamState.content.includes('<') && streamState.content.includes('>') ? (
+                                <Box sx={{
+                                    fontSize: 15, lineHeight: 1.45, color: '#081c36', overflowWrap: 'break-word',
+                                    '& p': { margin: 0 }, '& strong': { fontWeight: 700 },
+                                    '& ul, & ol': { pl: 2, my: 0.5 }, '& a': { color: '#0068ff' },
+                                }} dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(streamState.content) }} />
+                            ) : (
+                                <Typography fontSize={15} sx={{ lineHeight: 1.45, color: '#081c36', overflowWrap: 'break-word' }}>
+                                    {streamState.content}
+                                    <Box component="span" sx={{
+                                        display: 'inline-block', width: 6, height: 16, bgcolor: '#0068ff',
+                                        ml: 0.5, verticalAlign: 'text-bottom',
+                                        animation: 'blink 1s step-end infinite',
+                                        '@keyframes blink': { '0%, 100%': { opacity: 1 }, '50%': { opacity: 0 } },
+                                    }} />
+                                </Typography>
+                            )}
+                        </Paper>
+                    </Box>
+                ) : isAiThinking ? (
                     <Box sx={{ alignSelf: 'flex-start', ml: 2, display: 'flex', alignItems: 'flex-end', gap: 1 }}>
-                        <Avatar sx={{ width: 32, height: 32, bgcolor: '#10b981', mb: 0.5, fontSize: 20 }}>🤖</Avatar>
+                        <Avatar sx={{ width: 32, height: 32, bgcolor: '#10b981', mb: 0.5 }}><RiRobot2Fill size={18} color="#fff" /></Avatar>
                         <Box sx={{
                             display: 'flex', alignItems: 'center', gap: 1.5, bgcolor: '#ffffff',
                             px: 2.5, py: 1.5, borderRadius: '20px 20px 20px 0',
                             boxShadow: '0 2px 4px rgba(0,0,0,0.05)'
                         }}>
-                            <CircularProgress size={16} thickness={5} sx={{ color: '#10b981' }} />
-                            <Typography variant="body2" sx={{ color: '#6b7280', fontStyle: 'italic', fontSize: 13, fontWeight: 500 }}>
-                                Social Chat AI đang suy nghĩ...
-                            </Typography>
+                            <Box sx={{ display: 'flex', gap: 0.5, alignItems: 'center' }}>
+                                {[0, 1, 2].map(i => (
+                                    <Box key={i} sx={{
+                                        width: 6, height: 6, borderRadius: '50%', bgcolor: '#10b981',
+                                        animation: 'dotPulse 1.4s infinite ease-in-out',
+                                        animationDelay: `${i * 0.2}s`,
+                                        '@keyframes dotPulse': {
+                                            '0%, 80%, 100%': { opacity: 0.3, transform: 'scale(0.8)' },
+                                            '40%': { opacity: 1, transform: 'scale(1.2)' },
+                                        },
+                                    }} />
+                                ))}
+                            </Box>
                         </Box>
                     </Box>
-                )}
+                ) : null}
             </Box>
         );
     };
@@ -785,7 +839,8 @@ export const MessageList: React.FC<MessageListProps> = ({
                                                                         if (!isBot) return null;
                                                                         return (
                                                                             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 0.5, opacity: 0.8 }}>
-                                                                                <Typography fontSize={10} fontWeight={700} color="#0068ff" sx={{ mb: 0.2 }}>🤖 Social Chat AI</Typography>
+                                                                                <RiRobot2Fill size={12} color="#0068ff" />
+                                                                                <Typography fontSize={10} fontWeight={700} color="#0068ff" sx={{ mb: 0.2 }}>Social Chat AI</Typography>
                                                                             </Box>
                                                                         );
                                                                     })()}
@@ -826,7 +881,7 @@ export const MessageList: React.FC<MessageListProps> = ({
                                                                         <Box sx={{ mb: 0.75, mt: 0.25 }}>
                                                                             <Chip
                                                                                 label={msgAiMode.label}
-                                                                                icon={<span style={{ marginLeft: 6, fontSize: 13 }}>{msgAiMode.icon}</span>}
+                                                                                icon={<span style={{ marginLeft: 6, fontSize: 13, display: 'flex', alignItems: 'center' }}>{AI_ICON_MAP[msgAiMode.icon]}</span>}
                                                                                 size="small"
                                                                                 sx={{
                                                                                     bgcolor: `${msgAiMode.color}15`,
