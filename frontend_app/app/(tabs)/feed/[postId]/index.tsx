@@ -292,12 +292,22 @@ export default function PostDetailScreen() {
   const router = useRouter();
   const isDetailFocused = useIsFocused();
   const insets = useSafeAreaInsets();
-  const { postId } = useLocalSearchParams<{ postId: string }>();
+  const { postId, source } = useLocalSearchParams<{ postId: string; source?: string }>();
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
   const authUser = useAuthStore((state) => state.user);
   const updateFeedPost = useFeedStore((state) => state.updatePost);
   const removeFeedPost = useFeedStore((state) => state.removePost);
+  const isFromNotification = source === 'notification';
+
+  const handleBackNavigation = useCallback(() => {
+    if (isFromNotification) {
+      router.replace('/(tabs)/notifications');
+      return;
+    }
+
+    router.back();
+  }, [isFromNotification, router]);
 
   const [post, setPost] = useState<Post | null>(null);
   const [postLoading, setPostLoading] = useState(true);
@@ -1662,7 +1672,7 @@ export default function PostDetailScreen() {
     return (
       <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#000' : '#f5f5f5' }]}> 
         <View style={styles.headerContainer}>
-          <TouchableOpacity onPress={() => router.back()}>
+          <TouchableOpacity onPress={handleBackNavigation}>
             <Ionicons name="chevron-back" size={28} color="#0084ff" />
           </TouchableOpacity>
           <Text style={[styles.headerTitle, { color: isDark ? '#fff' : '#000' }]}>Bài viết</Text>
@@ -1684,7 +1694,7 @@ export default function PostDetailScreen() {
         keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}
       >
         <View style={[styles.headerContainer, { backgroundColor: isDark ? '#121212' : '#fff', borderBottomColor: isDark ? '#252525' : '#e7e7e7' }]}>
-          <TouchableOpacity onPress={() => router.back()}>
+          <TouchableOpacity onPress={handleBackNavigation}>
             <Ionicons name="chevron-back" size={28} color="#0084ff" />
           </TouchableOpacity>
           <Text style={[styles.headerTitle, { color: isDark ? '#fff' : '#000' }]}>Bài viết</Text>
