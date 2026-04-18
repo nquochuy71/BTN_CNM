@@ -18,7 +18,7 @@ import {
 import { appAlert } from '@/src/utils/appAlertAdapter';
 import * as Clipboard from 'expo-clipboard';
 import { VideoView, useVideoPlayer } from 'expo-video';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { Post } from '@/src/types/post';
 import { formatDistanceToNow } from 'date-fns';
@@ -352,7 +352,7 @@ export const PostItem = React.memo(({
   const currentReactionVisual = useMemo(() => {
     if (!isUserReacted || !userReactionType) {
       return {
-        iconName: 'thumbs-up-outline' as const,
+        iconName: 'thumb-up-outline' as const,
         emoji: null as string | null,
         color: isDark ? '#aaa' : '#666',
       };
@@ -377,7 +377,7 @@ export const PostItem = React.memo(({
         return { iconName: null, emoji: '😠', color: '#e74c3c' };
       default:
         return {
-          iconName: 'thumbs-up-outline' as const,
+          iconName: 'thumb-up-outline' as const,
           emoji: null as string | null,
           color: isDark ? '#aaa' : '#666',
         };
@@ -1113,8 +1113,8 @@ export const PostItem = React.memo(({
                 {currentReactionVisual.emoji ? (
                   <Text style={styles.reactionEmoji}>{currentReactionVisual.emoji}</Text>
                 ) : (
-                  <Ionicons
-                    name={currentReactionVisual.iconName || 'thumbs-up-outline'}
+                  <MaterialCommunityIcons
+                    name={currentReactionVisual.iconName || 'thumb-up-outline'}
                     size={20}
                     color={isReactionsAllowed ? currentReactionVisual.color : isDark ? '#666' : '#aaa'}
                   />
