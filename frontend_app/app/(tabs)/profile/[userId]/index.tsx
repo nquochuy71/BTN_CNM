@@ -140,7 +140,7 @@ export default function OtherProfileScreen() {
   const isDark = colorScheme === 'dark';
   const { user: currentUser } = useAuthStore();
 
-  const [activeTab, setActiveTab] = useState<ProfileTab>('posts');
+  const [activeTab] = useState<ProfileTab>('posts');
   const [profileUser, setProfileUser] = useState<any | null>(null);
   const [loadingProfile, setLoadingProfile] = useState(false);
   const [relationStatus, setRelationStatus] = useState<RelationshipUiStatus>('LOADING');
@@ -451,11 +451,24 @@ export default function OtherProfileScreen() {
   }, [currentUserId, executeRelationshipAction, targetUserId]);
 
   const handleCancelRequest = useCallback(() => {
-    void executeRelationshipAction(
-      () => relationshipService.updateStatus(currentUserId, targetUserId, 'CANCELED'),
-      'NONE'
-    );
-  }, [currentUserId, executeRelationshipAction, targetUserId]);
+    if (!currentUserId || !targetUserId || relationLoading) {
+      return;
+    }
+
+    appAlert('Huỷ lời mời', 'Bạn có chắc muốn huỷ lời mời kết bạn đã gửi?', [
+      { text: 'Huỷ', style: 'cancel' },
+      {
+        text: 'Huỷ lời mời',
+        style: 'destructive',
+        onPress: () => {
+          void executeRelationshipAction(
+            () => relationshipService.updateStatus(currentUserId, targetUserId, 'CANCELED'),
+            'NONE'
+          );
+        },
+      },
+    ]);
+  }, [currentUserId, executeRelationshipAction, relationLoading, targetUserId]);
 
   const handleAcceptRequest = useCallback(() => {
     void executeRelationshipAction(
@@ -472,11 +485,24 @@ export default function OtherProfileScreen() {
   }, [currentUserId, executeRelationshipAction, targetUserId]);
 
   const handleUnfriend = useCallback(() => {
-    void executeRelationshipAction(
-      () => relationshipService.updateStatus(currentUserId, targetUserId, 'REJECTED'),
-      'NONE'
-    );
-  }, [currentUserId, executeRelationshipAction, targetUserId]);
+    if (!currentUserId || !targetUserId || relationLoading) {
+      return;
+    }
+
+    appAlert('Huỷ kết bạn', 'Bạn có chắc muốn huỷ kết bạn với người này?', [
+      { text: 'Huỷ', style: 'cancel' },
+      {
+        text: 'Huỷ kết bạn',
+        style: 'destructive',
+        onPress: () => {
+          void executeRelationshipAction(
+            () => relationshipService.updateStatus(currentUserId, targetUserId, 'REJECTED'),
+            'NONE'
+          );
+        },
+      },
+    ]);
+  }, [currentUserId, executeRelationshipAction, relationLoading, targetUserId]);
 
   const handleUnblock = useCallback(() => {
     void executeRelationshipAction(
@@ -650,47 +676,6 @@ export default function OtherProfileScreen() {
     } as any);
   }, [displayName, router, targetUserId]);
 
-  const renderTabs = () => {
-    const tabs: Array<{ key: ProfileTab; label: string; disabled?: boolean }> = [
-      { key: 'posts', label: 'Bài viết' },
-      { key: 'saved', label: 'Lưu', disabled: true },
-      { key: 'interactions', label: 'Tương tác', disabled: true },
-    ];
-
-    return (
-      <View style={styles.tabsContainer}>
-        {tabs.map((tab) => {
-          const isActive = tab.key === activeTab;
-
-          return (
-            <TouchableOpacity
-              key={tab.key}
-              activeOpacity={0.8}
-              disabled={tab.disabled}
-              onPress={() => setActiveTab(tab.key)}
-              style={[
-                styles.tabButton,
-                isActive && styles.tabButtonActive,
-                tab.disabled && styles.tabButtonDisabled,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.tabLabel,
-                  { color: isDark ? '#b8c2cc' : '#5a6673' },
-                  isActive && styles.tabLabelActive,
-                  tab.disabled && styles.tabLabelDisabled,
-                ]}
-              >
-                {tab.label}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
-    );
-  };
-
   const renderRelationshipActions = () => {
     const disabled = relationLoading || startingChat;
 
@@ -797,23 +782,7 @@ export default function OtherProfileScreen() {
     }
 
     if (relationStatus === 'ACCEPTED') {
-      return (
-        <View style={styles.actionGroup}>
-          <TouchableOpacity
-            style={[
-              styles.secondaryAction,
-              { borderColor: isDark ? '#334155' : '#cbd5e1' },
-              disabled && styles.actionDisabled,
-            ]}
-            onPress={handleUnfriend}
-            disabled={disabled}
-            activeOpacity={0.85}
-          >
-            <Text style={[styles.secondaryActionText, { color: isDark ? '#d7e0ea' : '#334155' }]}>Huỷ kết bạn</Text>
-          </TouchableOpacity>
-          {renderQuickActions()}
-        </View>
-      );
+      return null;
     }
 
     if (relationStatus === 'BLOCKED_BY_ME') {
@@ -838,10 +807,70 @@ export default function OtherProfileScreen() {
 
   const renderHeader = () => {
     const resolvedCover = isCoverLoadFailed ? fallbackCover : cover;
+    const relationBusy = relationLoading || startingChat;
+
+    const topPrimaryAction = (() => {
+      switch (relationStatus) {
+        case 'ACCEPTED':
+          return {
+            icon: 'person-remove-outline',
+            onPress: handleUnfriend,
+            disabled: relationLoading,
+            isDanger: false,
+          };
+        case 'PENDING_SENT':
+          return {
+            icon: 'close-outline',
+            onPress: handleCancelRequest,
+            disabled: relationLoading,
+            isDanger: false,
+          };
+        case 'PENDING_RECEIVED':
+          return {
+            icon: 'checkmark-outline',
+            onPress: handleAcceptRequest,
+            disabled: relationLoading,
+            isDanger: false,
+          };
+        case 'BLOCKED_BY_ME':
+          return {
+            icon: 'lock-open-outline',
+            onPress: handleUnblock,
+            disabled: relationLoading,
+            isDanger: false,
+          };
+        case 'BLOCKED_BY_OTHER':
+          return {
+            icon: 'ban-outline',
+            onPress: () => undefined,
+            disabled: true,
+            isDanger: false,
+          };
+        case 'LOADING':
+          return {
+            icon: 'hourglass-outline',
+            onPress: () => undefined,
+            disabled: true,
+            isDanger: false,
+          };
+        case 'NONE':
+        default:
+          return {
+            icon: 'person-add-outline',
+            onPress: handleSendFriendRequest,
+            disabled: relationLoading,
+            isDanger: false,
+          };
+      }
+    })();
+
+    const messageDisabled =
+      relationBusy || relationStatus === 'BLOCKED_BY_ME' || relationStatus === 'BLOCKED_BY_OTHER';
+    const blockDisabled = relationLoading || relationStatus === 'BLOCKED_BY_ME' || relationStatus === 'BLOCKED_BY_OTHER';
 
     return (
       <View style={styles.profileHeaderWrap}>
-        <View style={styles.coverContainer}>
+        <View style={styles.coverWrap}>
           {isCoverUnavailable ? (
             <View style={styles.coverImageFallback}>
               <Ionicons name="image-outline" size={28} color="#ffffff" />
@@ -861,56 +890,104 @@ export default function OtherProfileScreen() {
             />
           )}
 
-          <TouchableOpacity
-            onPress={handleBack}
-            style={styles.backFloatingButton}
-            activeOpacity={0.85}
-          >
-            <Ionicons name="chevron-back" size={24} color="#0f1720" />
-          </TouchableOpacity>
+          <View style={styles.coverActionsRow}>
+            <TouchableOpacity
+              onPress={handleBack}
+              style={styles.backFloatingButton}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="chevron-back" size={20} color="#ffffff" />
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.coverRightActions}>
+            <TouchableOpacity
+              style={[
+                styles.coverActionCircle,
+                topPrimaryAction.isDanger && styles.coverDangerCircle,
+                topPrimaryAction.disabled && styles.actionDisabled,
+              ]}
+              onPress={topPrimaryAction.onPress}
+              disabled={topPrimaryAction.disabled}
+              activeOpacity={0.85}
+            >
+              <Ionicons name={topPrimaryAction.icon as any} size={18} color="#ffffff" />
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.coverActionCircle, messageDisabled && styles.actionDisabled]}
+              onPress={handleMessageUser}
+              disabled={messageDisabled}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="chatbubble-ellipses-outline" size={18} color="#ffffff" />
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.coverActionCircle, styles.coverDangerCircle, blockDisabled && styles.actionDisabled]}
+              onPress={handleBlockUser}
+              disabled={blockDisabled}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="ban-outline" size={18} color="#ffffff" />
+            </TouchableOpacity>
+          </View>
         </View>
 
-        {hasAvatar && !isAvatarLoadFailed ? (
-          <Image
-            source={{ uri: avatar }}
-            style={styles.avatar}
-            onError={() => setIsAvatarLoadFailed(true)}
-          />
-        ) : (
-          <View style={[styles.avatar, styles.avatarFallback]}>
-            <Text style={styles.avatarFallbackText}>{profileInitials}</Text>
-          </View>
-        )}
+        <View style={[styles.profileMetaSection, { backgroundColor: isDark ? '#0a0f16' : '#ffffff' }]}>
+          <View style={styles.identityRow}>
+            {hasAvatar && !isAvatarLoadFailed ? (
+              <Image
+                source={{ uri: avatar }}
+                style={styles.avatar}
+                onError={() => setIsAvatarLoadFailed(true)}
+              />
+            ) : (
+              <View style={[styles.avatar, styles.avatarFallback]}>
+                <Text style={styles.avatarFallbackText}>{profileInitials}</Text>
+              </View>
+            )}
 
-        <Text style={[styles.nameText, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{displayName}</Text>
-        <Text style={[styles.usernameText, { color: isDark ? '#8fa3b8' : '#64748b' }]}>{username}</Text>
-
-        {bio ? <Text style={[styles.bioText, { color: isDark ? '#d7e0ea' : '#334155' }]}>{bio}</Text> : null}
-
-        <View style={styles.statsRow}>
-          <View style={styles.statItem}>
-            <Text style={[styles.statValue, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{followersCount}</Text>
-            <Text style={[styles.statLabel, { color: isDark ? '#8fa3b8' : '#64748b' }]}>Followers</Text>
+            <View style={styles.identityTextWrap}>
+              <Text
+                numberOfLines={1}
+                style={[styles.nameText, { color: isDark ? '#f1f5f9' : '#0f1720' }]}
+              >
+                {displayName}
+              </Text>
+              <Text
+                numberOfLines={1}
+                style={[styles.usernameText, { color: isDark ? '#8fa3b8' : '#64748b' }]}
+              >
+                {username}
+              </Text>
+            </View>
           </View>
-          <View style={[styles.statDivider, { backgroundColor: isDark ? '#27313d' : '#e2e8f0' }]} />
-          <TouchableOpacity style={styles.statItem} onPress={handleOpenFriends} activeOpacity={0.8}>
-            <Text style={[styles.statValue, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{friendsCount}</Text>
-            <Text style={[styles.statLabel, { color: isDark ? '#8fa3b8' : '#64748b' }]}>Bạn bè</Text>
-          </TouchableOpacity>
-          <View style={[styles.statDivider, { backgroundColor: isDark ? '#27313d' : '#e2e8f0' }]} />
-          <View style={styles.statItem}>
-            <Text style={[styles.statValue, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{postCount}</Text>
-            <Text style={[styles.statLabel, { color: isDark ? '#8fa3b8' : '#64748b' }]}>Bài viết</Text>
+
+          {bio ? <Text style={[styles.bioText, { color: isDark ? '#d7e0ea' : '#334155' }]}>{bio}</Text> : null}
+
+          <View style={styles.statsRow}>
+            <View style={styles.statItem}>
+              <Text style={[styles.statValue, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{postCount}</Text>
+              <Text style={[styles.statLabel, { color: isDark ? '#8fa3b8' : '#64748b' }]}>Bài viết</Text>
+            </View>
+            <TouchableOpacity style={styles.statItem} onPress={handleOpenFriends} activeOpacity={0.8}>
+              <Text style={[styles.statValue, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{friendsCount}</Text>
+              <Text style={[styles.statLabel, { color: isDark ? '#8fa3b8' : '#64748b' }]}>Bạn bè</Text>
+            </TouchableOpacity>
+            <View style={styles.statItem}>
+              <Text style={[styles.statValue, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{followersCount}</Text>
+              <Text style={[styles.statLabel, { color: isDark ? '#8fa3b8' : '#64748b' }]}>Theo dõi</Text>
+            </View>
           </View>
+
+          {relationStatus === 'PENDING_RECEIVED' ? (
+            <View style={styles.actionsWrap}>{renderRelationshipActions()}</View>
+          ) : null}
+
+          {relationError ? (
+            <Text style={[styles.relationErrorText, { color: isDark ? '#fda4af' : '#e11d48' }]}>{relationError}</Text>
+          ) : null}
         </View>
 
-        <View style={styles.actionsWrap}>{renderRelationshipActions()}</View>
-
-        {relationError ? (
-          <Text style={[styles.relationErrorText, { color: isDark ? '#fda4af' : '#e11d48' }]}>{relationError}</Text>
-        ) : null}
-
-        {renderTabs()}
       </View>
     );
   };
@@ -1104,27 +1181,51 @@ const styles = StyleSheet.create({
     paddingBottom: 24,
   },
   profileHeaderWrap: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 0,
     paddingTop: 8,
-    paddingBottom: 8,
+    paddingBottom: 10,
   },
-  coverContainer: {
+  coverWrap: {
     position: 'relative',
   },
   coverImage: {
     width: '100%',
-    height: 170,
-    borderRadius: 16,
+    height: 186,
+    borderRadius: 0,
     marginBottom: 0,
   },
   coverImageFallback: {
     width: '100%',
-    height: 190,
-    borderRadius: 20,
+    height: 186,
+    borderRadius: 0,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#64748b',
     gap: 6,
+  },
+  coverActionsRow: {
+    position: 'absolute',
+    left: 12,
+    top: 12,
+    flexDirection: 'row',
+  },
+  coverRightActions: {
+    position: 'absolute',
+    right: 12,
+    top: 12,
+    flexDirection: 'row',
+    gap: 8,
+  },
+  coverActionCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(15,23,32,0.28)',
+  },
+  coverDangerCircle: {
+    backgroundColor: 'rgba(15,23,32,0.28)',
   },
   coverFallbackText: {
     color: '#ffffff',
@@ -1132,25 +1233,33 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   backFloatingButton: {
-    position: 'absolute',
-    top: 12,
-    left: 12,
     width: 34,
     height: 34,
     borderRadius: 17,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.92)',
+    backgroundColor: 'rgba(15,23,32,0.28)',
+  },
+  profileMetaSection: {
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 10,
+  },
+  identityRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   avatar: {
-    width: 106,
-    height: 106,
-    borderRadius: 53,
-    alignSelf: 'center',
-    marginTop: -38,
-    marginBottom: 12,
-    borderWidth: 4,
+    width: 86,
+    height: 86,
+    borderRadius: 43,
+    borderWidth: 3,
     borderColor: '#ffffff',
+  },
+  identityTextWrap: {
+    flex: 1,
+    marginLeft: 12,
+    minWidth: 0,
   },
   avatarFallback: {
     alignItems: 'center',
@@ -1159,53 +1268,47 @@ const styles = StyleSheet.create({
   },
   avatarFallbackText: {
     color: '#ffffff',
-    fontSize: 32,
+    fontSize: 26,
     fontWeight: '800',
     letterSpacing: 0.5,
   },
   nameText: {
-    textAlign: 'center',
-    fontSize: 22,
+    fontSize: 27,
+    lineHeight: 31,
     fontWeight: '800',
   },
   usernameText: {
-    textAlign: 'center',
-    marginTop: 4,
+    marginTop: 2,
     fontSize: 14,
     fontWeight: '600',
   },
   bioText: {
-    textAlign: 'center',
-    marginTop: 10,
-    fontSize: 14,
-    lineHeight: 20,
+    marginTop: 12,
+    fontSize: 13,
+    lineHeight: 19,
   },
   statsRow: {
-    marginTop: 16,
+    marginTop: 14,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    paddingVertical: 6,
   },
   statItem: {
     flex: 1,
     alignItems: 'center',
   },
   statValue: {
-    fontSize: 20,
+    fontSize: 18,
     fontWeight: '800',
   },
   statLabel: {
-    marginTop: 2,
+    marginTop: 1,
     fontSize: 12,
     fontWeight: '600',
   },
-  statDivider: {
-    width: 1,
-    height: 32,
-    marginHorizontal: 2,
-  },
   actionsWrap: {
-    marginTop: 18,
+    marginTop: 14,
   },
   actionGroup: {
     gap: 10,
@@ -1230,7 +1333,7 @@ const styles = StyleSheet.create({
   primaryAction: {
     flex: 1,
     height: 42,
-    borderRadius: 12,
+    borderRadius: 6,
     backgroundColor: '#1e7bfd',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1243,7 +1346,7 @@ const styles = StyleSheet.create({
   secondaryAction: {
     flex: 1,
     height: 42,
-    borderRadius: 12,
+    borderRadius: 6,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1258,7 +1361,7 @@ const styles = StyleSheet.create({
   },
   warningAction: {
     height: 42,
-    borderRadius: 12,
+    borderRadius: 6,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#e11d48',
@@ -1270,7 +1373,7 @@ const styles = StyleSheet.create({
   },
   warningOutlineAction: {
     height: 42,
-    borderRadius: 12,
+    borderRadius: 6,
     borderWidth: 1,
     borderColor: '#ef4444',
     alignItems: 'center',
@@ -1286,7 +1389,7 @@ const styles = StyleSheet.create({
     height: 40,
     minWidth: 88,
     paddingHorizontal: 14,
-    borderRadius: 12,
+    borderRadius: 6,
     borderWidth: 1,
     borderColor: '#ef4444',
     alignItems: 'center',
@@ -1295,7 +1398,7 @@ const styles = StyleSheet.create({
   },
   disabledAction: {
     height: 42,
-    borderRadius: 12,
+    borderRadius: 6,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
@@ -1311,34 +1414,6 @@ const styles = StyleSheet.create({
     marginTop: 10,
     fontSize: 13,
     textAlign: 'center',
-  },
-  tabsContainer: {
-    marginTop: 12,
-    flexDirection: 'row',
-    gap: 8,
-  },
-  tabButton: {
-    flex: 1,
-    paddingVertical: 10,
-    borderRadius: 10,
-    alignItems: 'center',
-    backgroundColor: '#dbe7f5',
-  },
-  tabButtonActive: {
-    backgroundColor: '#1e7bfd',
-  },
-  tabButtonDisabled: {
-    opacity: 0.5,
-  },
-  tabLabel: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  tabLabelActive: {
-    color: '#ffffff',
-  },
-  tabLabelDisabled: {
-    color: '#90a4b8',
   },
   centerMessageWrap: {
     paddingHorizontal: 24,
