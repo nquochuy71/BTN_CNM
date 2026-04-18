@@ -65,14 +65,8 @@ export default function FeedSearchScreen() {
     setSearchError(null);
 
     try {
-      const suggestions = await hashtagService.searchHashtags(normalizedTag, 8);
-
-      const matchedSuggestion = suggestions.find((item) => {
-        const candidate = (item.tagLowercase || item.tag || '').replace(/^#/, '').toLowerCase();
-        return candidate === normalizedTag;
-      });
-
-      const selectedTag = (matchedSuggestion || suggestions[0])?.tag?.replace(/^#/, '') || normalizedTag;
+      const hashtagInfo = await hashtagService.getHashtag(normalizedTag);
+      const selectedTag = (hashtagInfo?.tag || `#${normalizedTag}`).replace(/^#/, '');
       setSearchedHashtag(`#${selectedTag}`);
 
       const postsPayload = await hashtagService.getPostsByHashtag(selectedTag, 1, 20);

@@ -110,6 +110,8 @@ type PostMediaItem = Post['media'][number];
 
 const COMMENT_LIMIT = 10;
 const REPLY_LIMIT = 5;
+const HASHTAG_PATTERN = /(#[\w\u00C0-\u024F\u1E00-\u1EFF]+)/g;
+const HASHTAG_TOKEN_PATTERN = /^#[\w\u00C0-\u024F\u1E00-\u1EFF]+$/;
 
 const DetailViewerVideoPlayer = React.memo(({ url }: { url: string }) => {
   const [hasEnded, setHasEnded] = useState(false);
@@ -348,6 +350,28 @@ export default function PostDetailScreen() {
     ANGRY: 0,
   });
   const [reactionDetailsActors, setReactionDetailsActors] = useState<ReactionActor[]>([]);
+  const parsedPostContentParts = useMemo(() => {
+    const text = post?.content || '';
+    if (!text) return [] as Array<{ value: string; isHashtag: boolean }>;
+
+    return text.split(HASHTAG_PATTERN).filter(Boolean).map((value) => ({
+      value,
+      isHashtag: HASHTAG_TOKEN_PATTERN.test(value),
+    }));
+  }, [post?.content]);
+
+  const handleHashtagPress = useCallback(
+    (hashtag: string) => {
+      const normalized = hashtag.trim();
+      if (!normalized) return;
+
+      router.push({
+        pathname: '/(tabs)/feed/search',
+        params: { q: normalized },
+      } as any);
+    },
+    [router]
+  );
   const isLongPressReactionRef = useRef(false);
   const mediaViewerListRef = useRef<FlatList<PostMediaItem>>(null);
 
@@ -1622,7 +1646,23 @@ export default function PostDetailScreen() {
           </View>
         </View>
 
-        <Text style={[styles.postContent, { color: isDark ? '#fff' : '#111' }]}>{post?.content || ''}</Text>
+        <Text style={[styles.postContent, { color: isDark ? '#fff' : '#111' }]}>
+          {parsedPostContentParts.length > 0
+            ? parsedPostContentParts.map((part, index) =>
+                part.isHashtag ? (
+                  <Text
+                    key={`${post?._id || 'post'}-content-${index}`}
+                    style={styles.postHashtagText}
+                    onPress={() => handleHashtagPress(part.value)}
+                  >
+                    {part.value}
+                  </Text>
+                ) : (
+                  <Text key={`${post?._id || 'post'}-content-${index}`}>{part.value}</Text>
+                )
+              )
+            : post?.content || ''}
+        </Text>
 
         {!!post?.media?.length && (
           <View style={styles.postMediaContainer}>
@@ -1968,6 +2008,10 @@ const styles = StyleSheet.create({
     fontSize: 16,
     lineHeight: 24,
     marginBottom: 12,
+  },
+  postHashtagText: {
+    color: '#0A84FF',
+    fontWeight: '600',
   },
   postMediaContainer: {
     position: 'relative',

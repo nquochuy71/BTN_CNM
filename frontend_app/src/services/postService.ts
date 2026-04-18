@@ -118,28 +118,6 @@ class PostService extends BaseService<Post> {
   }
 
   /**
-   * Lấy posts theo hashtag
-   * Backend: GET /post/hashtag/:tag?page=1&limit=10
-   */
-  async getByHashtag(
-    tag: string,
-    page: number = 1,
-    limit: number = 10,
-  ): Promise<GetNewsFeedResponse> {
-    const axiosClient = require("../api/axiosClient").default;
-    const response = await axiosClient.get(`${this.endpoint}/hashtag/${tag}`, {
-      params: { page, limit },
-    });
-    const responseData = response?.data || response;
-    return {
-      data: responseData.data || [],
-      total: responseData.total || 0,
-      page: responseData.page || page,
-      totalPages: responseData.totalPages || 0,
-    };
-  }
-
-  /**
    * Lấy Reels (short videos) - posts với media type VIDEO
    * Backend: GET /post/reels?page=1&limit=10
    */

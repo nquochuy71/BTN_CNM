@@ -58,6 +58,8 @@ type ReactionActor = {
 
 type ReactionFilter = 'ALL' | ReactionType;
 type PostMediaItem = Post['media'][number];
+const HASHTAG_PATTERN = /(#[\w\u00C0-\u024F\u1E00-\u1EFF]+)/g;
+const HASHTAG_TOKEN_PATTERN = /^#[\w\u00C0-\u024F\u1E00-\u1EFF]+$/;
 
 interface PostItemProps {
   post: Post;
@@ -327,6 +329,25 @@ export const PostItem = React.memo(({
   const authorName = `${post.userId.firstName} ${post.userId.lastName}`.trim();
   const isUserReacted = reactInfo.isReact;
   const userReactionType = reactInfo.type;
+  const parsedContentParts = useMemo(() => {
+    const text = post.content || '';
+    if (!text) return [] as Array<{ value: string; isHashtag: boolean }>;
+
+    return text.split(HASHTAG_PATTERN).filter(Boolean).map((value) => ({
+      value,
+      isHashtag: HASHTAG_TOKEN_PATTERN.test(value),
+    }));
+  }, [post.content]);
+
+  const handleHashtagPress = (hashtag: string) => {
+    const normalized = hashtag.trim();
+    if (!normalized) return;
+
+    router.push({
+      pathname: '/(tabs)/feed/search',
+      params: { q: normalized },
+    } as any);
+  };
 
   const currentReactionVisual = useMemo(() => {
     if (!isUserReacted || !userReactionType) {
@@ -1039,7 +1060,21 @@ export const PostItem = React.memo(({
 
       {/* Content */}
       <Text style={[styles.content, { color: isDark ? '#fff' : '#000' }]}>
-        {post.content}
+        {parsedContentParts.length > 0
+          ? parsedContentParts.map((part, index) =>
+              part.isHashtag ? (
+                <Text
+                  key={`${post._id}-content-${index}`}
+                  style={styles.hashtagLink}
+                  onPress={() => handleHashtagPress(part.value)}
+                >
+                  {part.value}
+                </Text>
+              ) : (
+                <Text key={`${post._id}-content-${index}`}>{part.value}</Text>
+              )
+            )
+          : post.content}
       </Text>
 
       {/* Media Grid */}
@@ -1321,6 +1356,10 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     paddingHorizontal: 12,
     paddingBottom: 8,
+  },
+  hashtagLink: {
+    color: '#0A84FF',
+    fontWeight: '600',
   },
   mediaContainer: {
     position: 'relative',
