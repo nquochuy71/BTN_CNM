@@ -23,14 +23,14 @@ interface Share {
 const MOCK_SHARES: Share[] = [
   {
     id: '1',
-    userName: 'An Nguyễn',
+    userName: 'An Nguyen',
     userAvatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=An',
     sharedTime: '2 giờ trước',
     sharedTo: 'Bạn bè',
   },
   {
     id: '2',
-    userName: 'Linh Phương',
+    userName: 'Linh Phuong',
     userAvatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=Linh',
     sharedTime: '3 giờ trước',
     sharedTo: 'Công khai',
@@ -67,7 +67,6 @@ export default function SharesScreen() {
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#000' : '#fff' }]}>
-      {/* Header */}
       <View
         style={[
           styles.header,
@@ -86,7 +85,6 @@ export default function SharesScreen() {
         <View style={{ width: 28 }} />
       </View>
 
-      {/* Shares List */}
       {MOCK_SHARES.length === 0 ? (
         <View style={styles.emptyState}>
           <Ionicons name="share-social" size={48} color={isDark ? '#666' : '#ccc'} />
