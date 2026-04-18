@@ -2010,7 +2010,7 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   postHashtagText: {
-    color: '#0A84FF',
+    color: '#0084FF',
     fontWeight: '600',
   },
   postMediaContainer: {

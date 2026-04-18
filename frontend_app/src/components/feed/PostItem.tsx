@@ -1358,7 +1358,7 @@ const styles = StyleSheet.create({
     paddingBottom: 8,
   },
   hashtagLink: {
-    color: '#0A84FF',
+    color: '#0084FF',
     fontWeight: '600',
   },
   mediaContainer: {
