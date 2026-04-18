@@ -5,6 +5,7 @@ import {
   View,
   Text,
   Image,
+  Share,
   TouchableOpacity,
   StyleSheet,
   useColorScheme,
@@ -273,10 +274,11 @@ export const PostItem = React.memo(({
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
   const { user: currentUser } = useAuthStore();
-  const { removePost } = useFeedStore();
+  const { removePost, updatePost } = useFeedStore();
 
   const [viewerMediaIndex, setViewerMediaIndex] = useState(0);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isSharing, setIsSharing] = useState(false);
   const [showMediaViewer, setShowMediaViewer] = useState(false);
   const [showReactionPicker, setShowReactionPicker] = useState(false);
   const [showReactionDetails, setShowReactionDetails] = useState(false);
@@ -652,9 +654,6 @@ export const PostItem = React.memo(({
       case 'delete':
         await handleDeletePost();
         break;
-      case 'report':
-        handleReportPost();
-        break;
       case 'copy-link':
         await handleCopyLink();
         break;
@@ -665,8 +664,83 @@ export const PostItem = React.memo(({
   };
 
   const buildPostLink = () => {
-    const baseOrigin = API_CONFIG.API_BASE_URL.replace('/api/v1', '');
-    return `${baseOrigin}/post/${post._id}`;
+    const fallbackBase = API_CONFIG.API_BASE_URL.replace(/\/api\/v\d+\/?$/, '');
+    const base = (API_CONFIG.WEB_APP_URL || fallbackBase).replace(/\/$/, '');
+    return `${base}/post/${post._id}`;
+  };
+
+  const handleRepost = async () => {
+    if (!currentUser?._id) {
+      appAlert('Thông báo', 'Bạn cần đăng nhập để chia sẻ bài viết.');
+      return;
+    }
+
+    if (isSharing) return;
+
+    setIsSharing(true);
+    try {
+      await postService.create({
+        userId: currentUser._id,
+        sharedPostId: post._id,
+        privacy: 'PUBLIC',
+      });
+
+      const nextPost = {
+        ...post,
+        totalShares: Math.max((post.totalShares || 0) + 1, 0),
+      };
+      updatePost(post._id, nextPost);
+      onPostUpdated?.(post._id, nextPost);
+
+      appAlert('Thành công', 'Đã chia sẻ bài viết lên bảng tin của bạn.');
+    } catch (error: any) {
+      const message =
+        error?.response?.data?.message ||
+        error?.message ||
+        'Không thể chia sẻ bài viết lúc này.';
+      appAlert('Lỗi', Array.isArray(message) ? message.join(', ') : message);
+    } finally {
+      setIsSharing(false);
+    }
+  };
+
+  const handleNativeShare = async () => {
+    try {
+      const link = buildPostLink();
+      await Share.share({
+        title: 'Chia sẻ bài viết',
+        message: `Xem bài viết này: ${link}`,
+        url: link,
+      });
+    } catch {
+      appAlert('Lỗi', 'Không thể mở chia sẻ hệ thống. Vui lòng thử lại.');
+    }
+  };
+
+  const handleSharePost = () => {
+    if (isSharing) return;
+
+    appAlert('Chia sẻ bài viết', 'Chọn cách bạn muốn chia sẻ:', [
+      {
+        text: 'Đăng lại lên bảng tin',
+        onPress: () => {
+          void handleRepost();
+        },
+      },
+      {
+        text: 'Chia sẻ qua ứng dụng khác',
+        onPress: () => {
+          void handleNativeShare();
+        },
+      },
+      {
+        text: 'Sao chép liên kết',
+        onPress: () => {
+          void handleCopyLink();
+        },
+      },
+      { text: 'Huỷ', style: 'cancel' },
+    ]);
   };
 
   const handleCopyLink = async () => {
@@ -711,36 +785,6 @@ export const PostItem = React.memo(({
           },
           style: 'destructive',
         },
-      ]
-    );
-  };
-
-  const handleReportPost = () => {
-    const submitReport = async (reason: string) => {
-      try {
-        await postService.reportPost(post._id, reason);
-        appAlert('Cảm ơn bạn', 'Báo cáo đã được gửi thành công.');
-      } catch (error: any) {
-        const status = error?.response?.status;
-        if (status === 404) {
-          appAlert('Thông báo', 'Backend chưa hỗ trợ endpoint báo cáo bài viết.');
-          return;
-        }
-
-        const errorMessage = error?.response?.data?.message || 'Không thể gửi báo cáo lúc này.';
-        appAlert('Lỗi', errorMessage);
-      }
-    };
-
-    appAlert(
-      'Báo cáo bài viết',
-      'Vui lòng chọn lý do báo cáo:',
-      [
-        { text: 'Spam', onPress: () => void submitReport('SPAM') },
-        { text: 'Nội dung độc hại', onPress: () => void submitReport('HARMFUL_CONTENT') },
-        { text: 'Bài viết sai lạc', onPress: () => void submitReport('MISLEADING') },
-        { text: 'Khác', onPress: () => void submitReport('OTHER') },
-        { text: 'Huỷ', style: 'cancel' },
       ]
     );
   };
@@ -1038,20 +1082,19 @@ export const PostItem = React.memo(({
 
         <TouchableOpacity
           style={[styles.actionButton, styles.actionInlineContent]}
-          onPress={() => {
-            appAlert(
-              'Chia sẻ',
-              'Tính năng chia sẻ sẽ được cập nhật trong phiên bản tiếp theo',
-              [{ text: 'OK' }]
-            );
-          }}
+          onPress={handleSharePost}
+          disabled={isSharing}
           activeOpacity={0.7}
         >
-          <Ionicons
-            name="share-social-outline"
-            size={20}
-            color={isDark ? '#aaa' : '#666'}
-          />
+          {isSharing ? (
+            <ActivityIndicator size="small" color={isDark ? '#aaa' : '#666'} />
+          ) : (
+            <Ionicons
+              name="share-social-outline"
+              size={20}
+              color={isDark ? '#aaa' : '#666'}
+            />
+          )}
           <Text style={[styles.actionText, { color: isDark ? '#aaa' : '#666' }]}>
             {post.totalShares}
           </Text>
