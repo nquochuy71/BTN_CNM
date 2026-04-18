@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
   FlatList,
   Image,
   NativeSyntheticEvent,
@@ -16,6 +17,7 @@ import {
   View,
 } from 'react-native';
 import { appAlert } from '@/src/utils/appAlertAdapter';
+import { useFocusEffect } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -169,16 +171,19 @@ export default function EditPostScreen() {
   }, [content]);
 
   const handleCloseEdit = useCallback(() => {
-    if (postId) {
-      router.replace({
-        pathname: '/(tabs)/feed/[postId]',
-        params: { postId },
-      } as any);
-      return;
-    }
-
     router.replace('/(tabs)/feed');
-  }, [postId, router]);
+  }, [router]);
+
+  useFocusEffect(
+    useCallback(() => {
+      const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+        handleCloseEdit();
+        return true;
+      });
+
+      return () => subscription.remove();
+    }, [handleCloseEdit])
+  );
 
   const hydratePostForEditing = useCallback(async () => {
     if (!postId) {
@@ -635,11 +640,7 @@ export default function EditPostScreen() {
       appAlert('Thành công', 'Cập nhật bài viết thành công!', [
         {
           text: 'OK',
-          onPress: () =>
-            router.replace({
-              pathname: '/(tabs)/feed/[postId]',
-              params: { postId },
-            } as any),
+          onPress: () => router.replace('/(tabs)/feed'),
         },
       ]);
     } catch (error: any) {

@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
   FlatList,
   Image,
   NativeSyntheticEvent,
@@ -18,6 +19,7 @@ import {
 import { appAlert } from '@/src/utils/appAlertAdapter';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect } from '@react-navigation/native';
 import { useRouter } from 'expo-router';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { hashtagService, HashtagSearchItem } from '@/src/services/hashtagService';
@@ -110,6 +112,21 @@ export default function CreatePostScreen() {
   });
 
   const canSubmit = useMemo(() => content.trim().length > 0 || medias.length > 0, [content, medias.length]);
+
+  const handleCloseCreate = useCallback(() => {
+    router.replace('/(tabs)/feed');
+  }, [router]);
+
+  useFocusEffect(
+    useCallback(() => {
+      const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+        handleCloseCreate();
+        return true;
+      });
+
+      return () => subscription.remove();
+    }, [handleCloseCreate])
+  );
 
   const displayName = useMemo(() => {
     const fullName = `${currentUser?.firstName || ''} ${currentUser?.lastName || ''}`.trim();
@@ -499,10 +516,6 @@ export default function CreatePostScreen() {
 
   const onPressPost = () => {
     void submitPost();
-  };
-
-  const handleCloseCreate = () => {
-    router.replace('/(tabs)/feed');
   };
 
   const renderMediaItem = ({ item }: { item: LocalMedia }) => (

@@ -8,8 +8,8 @@ export default function PostLayout() {
         headerShown: false,
       }}
     >
-      <Stack.Screen name="create" />
-      <Stack.Screen name="[postId]/edit" />
+      <Stack.Screen name="create" options={{ gestureEnabled: false }} />
+      <Stack.Screen name="[postId]/edit" options={{ gestureEnabled: false }} />
     </Stack>
   );
 }

@@ -352,7 +352,7 @@ export const PostItem = React.memo(({
   const currentReactionVisual = useMemo(() => {
     if (!isUserReacted || !userReactionType) {
       return {
-        iconName: 'heart-outline' as const,
+        iconName: 'thumbs-up-outline' as const,
         emoji: null as string | null,
         color: isDark ? '#aaa' : '#666',
       };
@@ -377,7 +377,7 @@ export const PostItem = React.memo(({
         return { iconName: null, emoji: '😠', color: '#e74c3c' };
       default:
         return {
-          iconName: 'heart-outline' as const,
+          iconName: 'thumbs-up-outline' as const,
           emoji: null as string | null,
           color: isDark ? '#aaa' : '#666',
         };
@@ -1114,7 +1114,7 @@ export const PostItem = React.memo(({
                   <Text style={styles.reactionEmoji}>{currentReactionVisual.emoji}</Text>
                 ) : (
                   <Ionicons
-                    name={currentReactionVisual.iconName || 'heart-outline'}
+                    name={currentReactionVisual.iconName || 'thumbs-up-outline'}
                     size={20}
                     color={isReactionsAllowed ? currentReactionVisual.color : isDark ? '#666' : '#aaa'}
                   />
