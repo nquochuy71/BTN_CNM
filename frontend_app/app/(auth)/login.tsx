@@ -12,10 +12,11 @@ import {
     Keyboard,
     TouchableWithoutFeedback,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useI18n } from '../../src/i18n/useI18n';
 import { useAuthStore } from '../../src/store/useAuthStore';
+import { normalizeInviteShortId } from '../../src/utils/groupInviteLink';
 
 export default function LoginScreen() {
     const { t } = useI18n();
@@ -26,12 +27,20 @@ export default function LoginScreen() {
 
     const { login, isLoading, error, clearError } = useAuthStore();
     const router = useRouter();
+    const { redirectShortId: redirectShortIdParam } = useLocalSearchParams<{ redirectShortId?: string | string[] }>();
+    const redirectShortId = normalizeInviteShortId(
+        Array.isArray(redirectShortIdParam) ? redirectShortIdParam[0] : redirectShortIdParam || ''
+    );
 
     const handleLogin = async () => {
         if (!phone.trim() || !password.trim()) return;
 
         try {
             await login(phone.trim(), password.trim());
+            if (redirectShortId) {
+                router.replace(`/(tabs)/messages/join/${redirectShortId}` as any);
+                return;
+            }
             router.replace('/(tabs)/messages');
         } catch (e: any) {
             if (e.message === 'MFA_REQUIRED' && e.mfaData) {

@@ -1,12 +1,13 @@
 import React, { useEffect } from 'react';
 import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
-import { Stack, useRouter, useSegments } from 'expo-router';
+import { Stack, useGlobalSearchParams, usePathname, useRouter, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { AppAlertProvider } from '../src/contexts/AppAlertContext';
 import { AppPreferencesProvider, useAppPreferences } from '../src/contexts/AppPreferencesContext';
 import { useAuthStore } from '../src/store/useAuthStore';
+import { normalizeInviteShortId } from '../src/utils/groupInviteLink';
 
 // Prevent splash screen from auto-hiding
 SplashScreen.preventAutoHideAsync();
@@ -27,7 +28,19 @@ function RootLayoutContent() {
   const { theme, isReady: isPreferencesReady } = useAppPreferences();
   const { isAuthenticated, isLoading, loadUser } = useAuthStore();
   const segments = useSegments();
+  const pathname = usePathname();
+  const globalSearchParams = useGlobalSearchParams<{ redirectShortId?: string | string[] }>();
   const router = useRouter();
+
+  const redirectShortIdRaw = globalSearchParams?.redirectShortId;
+  const redirectShortId = normalizeInviteShortId(
+    Array.isArray(redirectShortIdRaw) ? redirectShortIdRaw[0] : redirectShortIdRaw || ''
+  );
+
+  const getJoinShortIdFromPath = () => {
+    const match = String(pathname || '').match(/\/messages\/join\/([^/?#]+)/i);
+    return normalizeInviteShortId(match?.[1] || '');
+  };
 
   // Load user on app start
   useEffect(() => {
@@ -46,15 +59,27 @@ function RootLayoutContent() {
     if (isLoading) return;
 
     const inAuthGroup = segments[0] === '(auth)';
+    const shortIdFromPath = getJoinShortIdFromPath();
 
     if (!isAuthenticated && !inAuthGroup) {
       // Not authenticated and not in auth screens - redirect to login
+      if (shortIdFromPath) {
+        router.replace({
+          pathname: '/(auth)/login',
+          params: { redirectShortId: shortIdFromPath },
+        } as any);
+        return;
+      }
       router.replace('/(auth)/login');
     } else if (isAuthenticated && inAuthGroup) {
       // Authenticated but in auth screens - redirect to main tabs
+      if (redirectShortId) {
+        router.replace(`/(tabs)/messages/join/${redirectShortId}` as any);
+        return;
+      }
       router.replace('/(tabs)/messages');
     }
-  }, [isAuthenticated, segments, isLoading, router]);
+  }, [isAuthenticated, segments, isLoading, redirectShortId, pathname, router]);
 
   if (isLoading || !isPreferencesReady) {
     return null;

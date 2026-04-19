@@ -11,6 +11,7 @@ export default function MessagesLayout() {
       <Stack.Screen name="index" />
       <Stack.Screen name="search" />
       <Stack.Screen name="create-group" />
+      <Stack.Screen name="join/[shortId]" />
       <Stack.Screen name="[conversationId]" />
     </Stack>
   );

@@ -2,8 +2,9 @@ import { conversationService } from '@/src/services/conversationService';
 import { chatSocket } from '@/src/socket/chat.socket';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect } from '@react-navigation/native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
     ActivityIndicator,
     Image,
@@ -87,9 +88,11 @@ export default function MemberRequestsScreen() {
     }
   };
 
-  useEffect(() => {
-    fetchRequests();
-  }, [conversationId]);
+  useFocusEffect(
+    useCallback(() => {
+      fetchRequests();
+    }, [conversationId])
+  );
 
   useEffect(() => {
     const sameConversation = (id: string) => String(id || '') === String(conversationId || '');
