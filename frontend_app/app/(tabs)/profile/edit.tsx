@@ -248,18 +248,23 @@ export default function EditProfileScreen() {
         }
       );
 
-      const ext = asset.mimeType?.split('/')[1] || 'jpg';
+      const ext = 'jpg';
       const uploadFile: LocalUploadFile = {
         uri: manipulated.uri,
         name: `${target}-${Date.now()}.${ext}`,
-        type: asset.mimeType || 'image/jpeg',
+        type: 'image/jpeg',
       };
 
       const uploaded = await uploadService.uploadProfileImage(uploadFile, target);
       setField(target, uploaded.url);
       setSuccessMessage(target === 'avatar' ? 'Đã cập nhật ảnh đại diện.' : 'Đã cập nhật ảnh bìa.');
-    } catch {
-      setErrorMessage('Không thể tải ảnh lên. Vui lòng thử lại.');
+    } catch (error: any) {
+      const rawMessage =
+        error?.response?.data?.message ||
+        error?.message ||
+        'Không thể tải ảnh lên. Vui lòng thử lại.';
+      const message = Array.isArray(rawMessage) ? rawMessage.join(', ') : String(rawMessage);
+      setErrorMessage(message);
     } finally {
       setUploadingTarget(null);
     }
