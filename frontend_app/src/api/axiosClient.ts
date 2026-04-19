@@ -19,14 +19,25 @@ const BASE_URL = API_CONFIG.API_BASE_URL;
 const axiosClient = axios.create({
   baseURL: BASE_URL,
   timeout: 10000,
-  headers: {
-    "Content-Type": "application/json",
-  },
 });
 
 // Add Interceptor to attach Access Token
 axiosClient.interceptors.request.use(
   async (config) => {
+    const isFormDataPayload =
+      typeof FormData !== "undefined" && config.data instanceof FormData;
+
+    // Let React Native/Axios set multipart boundary automatically for FormData.
+    if (isFormDataPayload && config.headers) {
+      if (typeof (config.headers as any).delete === "function") {
+        (config.headers as any).delete("Content-Type");
+        (config.headers as any).delete("content-type");
+      } else {
+        delete (config.headers as any)["Content-Type"];
+        delete (config.headers as any)["content-type"];
+      }
+    }
+
     const token = await SecureStore.getItemAsync("access_token");
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;

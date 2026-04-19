@@ -845,7 +845,8 @@ export default function ChatDetailScreen() {
       `&peerUserId=${encodeURIComponent(String(targetUserId))}` +
       `&role=caller` +
       `&callType=${encodeURIComponent(callType)}` +
-      `&displayName=${encodeURIComponent(displayName || 'Người dùng')}`;
+      `&displayName=${encodeURIComponent(displayName || 'Người dùng')}` +
+      `&_attempt=${Date.now()}`;
 
     router.push(`/(tabs)/video-call/${conversationId}?${query}` as any);
   };
@@ -2764,7 +2765,10 @@ export default function ChatDetailScreen() {
                   },
                 ]}
                 activeOpacity={0.8}
-                onPress={() => { void startCall(callSummary.callType); }}
+                onPress={() => {
+                  const callType = callSummary.callType === 'audio' ? 'audio' : 'video';
+                  void startCall(callType);
+                }}
               >
                 <Ionicons
                   name={callSummary.callType === 'audio' ? 'call-outline' : 'videocam-outline'}

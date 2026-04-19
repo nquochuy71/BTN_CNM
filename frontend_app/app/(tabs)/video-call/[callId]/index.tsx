@@ -12,6 +12,7 @@ import * as SecureStore from 'expo-secure-store';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     Image,
+    InteractionManager,
     Platform,
     StyleSheet,
     Text,
@@ -101,6 +102,7 @@ export default function VideoCallScreen() {
     autoAnswer?: string | string[];
     sessionId?: string | string[];
     displayName?: string | string[];
+    _attempt?: string | string[];
   }>();
 
   const callEngineRef = useRef(new WebRTCService());
@@ -122,6 +124,8 @@ export default function VideoCallScreen() {
   } | null>(null);
   const localSignalTagRef = useRef(createSignalTag());
   const activeSignalTagRef = useRef('');
+  /** Timestamp set when call:initiate is emitted; used to ignore stale rejects. */
+  const initiatedAtRef = useRef<number>(0);
 
   const callId = toSafeString(rawParams.callId);
   const conversationId = toSafeString(rawParams.conversationId) || callId;
@@ -131,6 +135,7 @@ export default function VideoCallScreen() {
   const autoAnswer = toSafeString(rawParams.autoAnswer) === '1';
   const routeSessionId = toSafeString(rawParams.sessionId);
   const initialDisplayName = toSafeString(rawParams.displayName) || 'Người dùng';
+  const attemptKey = toSafeString(rawParams._attempt) || '';
 
   const [localStream, setLocalStream] = useState<any>(null);
   const [remoteStream, setRemoteStream] = useState<any>(null);
@@ -144,6 +149,15 @@ export default function VideoCallScreen() {
   const [peerAvatar, setPeerAvatar] = useState(
     `https://api.dicebear.com/7.x/avataaars/png?seed=${encodeURIComponent(peerUserId || initialDisplayName)}`
   );
+
+  const [isTransitionComplete, setIsTransitionComplete] = useState(false);
+
+  useEffect(() => {
+    const handle = InteractionManager.runAfterInteractions(() => {
+      setIsTransitionComplete(true);
+    });
+    return () => handle.cancel();
+  }, []);
 
   const localStreamURL = useMemo(() => localStream?.toURL() || '', [localStream]);
   const remoteStreamURL = useMemo(() => remoteStream?.toURL() || '', [remoteStream]);
@@ -340,22 +354,11 @@ export default function VideoCallScreen() {
       };
 
       sendEndSignal();
-      setTimeout(sendEndSignal, 250);
-      setTimeout(sendEndSignal, 900);
-
-      if (!callSocket.isConnected()) {
-        void ensureCallSocketReady().then((ready) => {
-          if (ready) {
-            sendEndSignal();
-          }
-        });
-      }
     }
 
     finalizeAndExit({ status: 'ended' });
   }, [
     conversationId,
-    ensureCallSocketReady,
     finalizeAndExit,
     getActiveSessionId,
     navigateBackToConversation,
@@ -444,6 +447,19 @@ export default function VideoCallScreen() {
     callEngine.setEventHandlers({
       onLocalStream: (stream) => {
         if (!mounted || isEndingRef.current) return;
+
+        if (callType === 'video') {
+          const videoTrack = stream?.getVideoTracks?.()[0];
+          if (videoTrack) {
+            // Keep UI state aligned with the real track state and force camera on
+            // for fresh call sessions where some devices start disabled.
+            if (!videoTrack.enabled) {
+              videoTrack.enabled = true;
+            }
+            setIsVideoOff(!videoTrack.enabled);
+          }
+        }
+
         setLocalStream(stream);
       },
       onRemoteStream: (stream) => {
@@ -543,8 +559,8 @@ export default function VideoCallScreen() {
               signalTag,
             } as any,
           });
-        } catch (err: any) {
-          callSocket.socket?.emit('call:error:log', { error: 'onIceCandidate failed: ' + (err.message || err.toString()) });
+        } catch {
+          console.warn('[CallScreen] onIceCandidate emit failed');
         }
       },
     });
@@ -567,18 +583,12 @@ export default function VideoCallScreen() {
       adoptSessionId(offerData.sessionId);
 
       try {
-        callSocket.socket?.emit('call:info:log', { msg: 'Starting processCallOffer' });
         setCallStatus('connecting');
         armMediaSetupTimeout();
-
-        callSocket.socket?.emit('call:info:log', { msg: 'About to setRemoteDescription' });
         await callEngine.setRemoteDescription(offerData.sdp);
-
-        callSocket.socket?.emit('call:info:log', { msg: 'About to createAnswer' });
         const answerSdp = await callEngine.createAnswer();
         const signalTag = getOutgoingSignalTag();
 
-        callSocket.socket?.emit('call:info:log', { msg: 'About to emitAnswerSdp' });
         callSocket.emitAnswerSdp(
           {
             targetUserId: peerUserId,
@@ -591,7 +601,6 @@ export default function VideoCallScreen() {
           },
           (response) => {
             if (!response?.success && !isEndingRef.current) {
-              callSocket.socket?.emit('call:error:log', { error: 'Emit answer failed: ' + response?.error });
               finalizeAndExit({
                 status: 'failed',
                 showError: response?.error || 'Không thể gửi answer SDP.',
@@ -600,7 +609,6 @@ export default function VideoCallScreen() {
           }
         );
       } catch (err: any) {
-        callSocket.socket?.emit('call:error:log', { error: 'Process Call Offer failed: ' + (err.message || err.toString()) });
         finalizeAndExit({ status: 'failed', showError: 'Không thể xử lý offer.' });
       }
     };
@@ -640,7 +648,6 @@ export default function VideoCallScreen() {
           },
           (response) => {
             if (!response?.success && !isEndingRef.current) {
-              callSocket.socket?.emit('call:error:log', { error: 'Emit offer failed: ' + response?.error });
               finalizeAndExit({
                 status: 'failed',
                 showError: response?.error || 'Không thể gửi offer cho người nhận.',
@@ -648,8 +655,7 @@ export default function VideoCallScreen() {
             }
           }
         );
-      } catch (err: any) {
-        callSocket.socket?.emit('call:error:log', { error: 'handleCallAnswered failed: ' + (err.message || err.toString()) });
+      } catch {
         finalizeAndExit({ status: 'failed', showError: 'Không thể tạo offer cho cuộc gọi.' });
       }
     };
@@ -660,12 +666,11 @@ export default function VideoCallScreen() {
       sessionId?: string;
       sdp: { type: string | null; sdp: string };
     }) => {
-      callSocket.socket?.emit('call:info:log', { msg: 'handleCallOffer triggered!' });
-      if (role !== 'callee') { callSocket.socket?.emit('call:error:log', { error: 'handleCallOffer dropped: role not callee' }); return; }
-      if (data.conversationId !== conversationId) { callSocket.socket?.emit('call:error:log', { error: 'handleCallOffer dropped: conversationId mismatch' }); return; }
-      if (data.callerId !== peerUserId) { callSocket.socket?.emit('call:error:log', { error: `handleCallOffer dropped: callerId mismatch. Expected ${peerUserId}, got ${data.callerId}` }); return; }
+      if (role !== 'callee') return;
+      if (data.conversationId !== conversationId) return;
+      if (data.callerId !== peerUserId) return;
       if (isEndingRef.current) return;
-      if (!isMatchingSession(data.sessionId)) { callSocket.socket?.emit('call:error:log', { error: 'handleCallOffer dropped: session mismatch' }); return; }
+      if (!isMatchingSession(data.sessionId)) return;
 
       const offerSignalTag = getSignalTagFromSdp(data.sdp);
       if (!alignActiveSignalTag(offerSignalTag)) {
@@ -693,11 +698,11 @@ export default function VideoCallScreen() {
       sessionId?: string;
       sdp: { type: string | null; sdp: string };
     }) => {
-      if (role !== 'caller') { callSocket.socket?.emit('call:error:log', { error: 'handleCallAnswerSdp dropped: role not caller' }); return; }
-      if (data.conversationId !== conversationId) { callSocket.socket?.emit('call:error:log', { error: 'handleCallAnswerSdp dropped: conversation mismatch' }); return; }
-      if (data.answererId !== peerUserId) { callSocket.socket?.emit('call:error:log', { error: `handleCallAnswerSdp dropped: answererId mismatch. Expected ${peerUserId}, got ${data.answererId}` }); return; }
+      if (role !== 'caller') return;
+      if (data.conversationId !== conversationId) return;
+      if (data.answererId !== peerUserId) return;
       if (isEndingRef.current) return;
-      if (!isMatchingSession(data.sessionId)) { callSocket.socket?.emit('call:error:log', { error: 'handleCallAnswerSdp dropped: session mismatch' }); return; }
+      if (!isMatchingSession(data.sessionId)) return;
 
       const answerSignalTag = getSignalTagFromSdp(data.sdp);
       if (!alignActiveSignalTag(answerSignalTag)) {
@@ -725,10 +730,10 @@ export default function VideoCallScreen() {
         sdpMid?: string | null;
       };
     }) => {
-      if (data.conversationId !== conversationId) { callSocket.socket?.emit('call:error:log', { error: 'handleCallIceCandidate dropped: conversation mismatch' }); return; }
-      if (data.senderId !== peerUserId) { callSocket.socket?.emit('call:error:log', { error: `handleCallIceCandidate dropped: senderId mismatch. Expected ${peerUserId}, got ${data.senderId}` }); return; }
+      if (data.conversationId !== conversationId) return;
+      if (data.senderId !== peerUserId) return;
       if (isEndingRef.current) return;
-      if (!isMatchingSession(data.sessionId)) { callSocket.socket?.emit('call:error:log', { error: 'handleCallIceCandidate dropped: session mismatch' }); return; }
+      if (!isMatchingSession(data.sessionId)) return;
 
       const candidateSignalTag = getSignalTagFromCandidate(data.candidate);
       if (!alignActiveSignalTag(candidateSignalTag)) {
@@ -751,14 +756,26 @@ export default function VideoCallScreen() {
       if (data.conversationId !== conversationId) return;
       if (isEndingRef.current) return;
 
-      // Ignore late reject events from a previous attempt while a new caller
-      // flow is still establishing and has not received a session yet.
-      if (
-        role === 'caller' &&
-        callStatusRef.current === 'dialing' &&
-        !data.sessionId
-      ) {
-        return;
+      // ── Stale-reject guard ──
+      // If this call attempt was initiated very recently (< 2s ago) and the
+      // reject event does NOT carry a sessionId that matches ours, it is
+      // almost certainly a left-over from the *previous* rejected call on
+      // the same conversationId.  Discard it.
+      const msSinceInitiate = Date.now() - initiatedAtRef.current;
+      if (role === 'caller' && msSinceInitiate < 2000) {
+        const ourSession = activeSessionIdRef.current;
+        // If we already obtained a session and the reject carries a different
+        // (or no) session, it's stale.
+        if (ourSession && data.sessionId && data.sessionId !== ourSession) {
+          console.log('[CallScreen] Ignored stale call:rejected (session mismatch)');
+          return;
+        }
+        // If we haven't obtained a session yet (initiate hasn't acked) but
+        // the reject also has no session, it's from the old call.
+        if (!ourSession && !data.sessionId) {
+          console.log('[CallScreen] Ignored stale call:rejected (no session, recent initiate)');
+          return;
+        }
       }
 
       if (!isMatchingSession(data.sessionId)) return;
@@ -856,6 +873,7 @@ export default function VideoCallScreen() {
 
         if (role === 'caller') {
           setCallStatus('dialing');
+          initiatedAtRef.current = Date.now();
 
           callSocket.emitInitiateCall(
             {
@@ -937,6 +955,7 @@ export default function VideoCallScreen() {
   }, [
     adoptSessionId,
     alignActiveSignalTag,
+    attemptKey,
     autoAnswer,
     armMediaSetupTimeout,
     callType,
@@ -983,7 +1002,13 @@ export default function VideoCallScreen() {
       <SafeAreaView style={styles.container}>
         <LinearGradient colors={['#12233d', '#0f3b75', '#0a1630']} style={styles.audioGradient}>
           {remoteStreamURL && RTCView ? (
-            <RTCView key={`audio-${remoteStreamURL}-${remoteTrackCount}`} streamURL={remoteStreamURL} style={styles.hiddenAudioStream} objectFit="cover" />
+            <RTCView
+              key={`audio-${remoteStreamURL}-${remoteTrackCount}`}
+              streamURL={remoteStreamURL}
+              style={styles.hiddenAudioStream}
+              objectFit="cover"
+              zOrder={0}
+            />
           ) : null}
 
           <View style={styles.audioTopBar}>
@@ -1027,7 +1052,13 @@ export default function VideoCallScreen() {
     <SafeAreaView style={styles.container}>
       <View style={styles.videoRoot}>
         {remoteStream && remoteStreamURL && RTCView ? (
-          <RTCView key={`remote-${remoteStreamURL}-${remoteTrackCount}`} streamURL={remoteStreamURL} style={styles.remoteVideoStream} objectFit="cover" />
+          <RTCView
+            key={`remote-${remoteStreamURL}-${remoteTrackCount}`}
+            streamURL={remoteStreamURL}
+            style={styles.remoteVideoStream}
+            objectFit="cover"
+            zOrder={0}
+          />
         ) : (
           <LinearGradient colors={['#0f172a', '#111827', '#020617']} style={styles.videoPlaceholder}>
             {renderAvatar(92)}
@@ -1051,13 +1082,14 @@ export default function VideoCallScreen() {
           </TouchableOpacity>
         </View>
 
-        {localStreamURL && !isVideoOff && RTCView ? (
+        {localStreamURL && isTransitionComplete && !isVideoOff && RTCView ? (
           <View style={styles.localPreviewWrap}>
             <RTCView
               streamURL={localStreamURL}
               style={styles.localPreviewStream}
               objectFit="cover"
               mirror
+              zOrder={2}
             />
           </View>
         ) : (

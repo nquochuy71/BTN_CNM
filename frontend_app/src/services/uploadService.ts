@@ -1,5 +1,5 @@
-import { BaseService } from './baseService';
 import axiosClient from '../api/axiosClient';
+import { BaseService } from './baseService';
 
 export type UploadPurpose = 'chat' | 'avatar' | 'background' | 'post';
 
