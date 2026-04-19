@@ -14,6 +14,7 @@ import {
   ToggleButton,
   CircularProgress,
   Popover,
+  Slider,
 } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import CloudUploadIcon from "@mui/icons-material/CloudUpload";
@@ -22,6 +23,9 @@ import Picker from '@emoji-mart/react';
 import DeleteIcon from "@mui/icons-material/Delete";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import ErrorIcon from "@mui/icons-material/Error";
+import GradientIcon from "@mui/icons-material/Gradient";
+import PaletteIcon from "@mui/icons-material/Palette";
+import ImageIcon from "@mui/icons-material/Image";
 import { ChatTheme } from "@/constants/chatThemes";
 import { themeService } from "@/services/theme.service";
 import { mediaUploadService } from "@/services/media-upload.service";
@@ -32,6 +36,14 @@ interface CustomThemeCreatorProps {
   onThemeCreated: (theme: ChatTheme) => void;
 }
 
+const GRADIENT_ANGLES = [0, 45, 90, 135, 180, 225, 270, 315];
+const ANGLE_LABELS: Record<number, string> = {
+  0: '↑', 45: '↗', 90: '→', 135: '↘', 180: '↓', 225: '↙', 270: '←', 315: '↖',
+};
+
+const buildGradient = (angle: number, c1: string, c2: string, stop: number) =>
+  `linear-gradient(${angle}deg, ${c1}, ${stop}%, ${c2})`;
+
 export default function CustomThemeCreator({
   open,
   onClose,
@@ -40,10 +52,16 @@ export default function CustomThemeCreator({
   const [name, setName] = useState("Theme của tôi");
   const [icon, setIcon] = useState("🎨");
   const [background, setBackground] = useState("#f0f2f5");
-  const [bgType, setBgType] = useState<"color" | "css" | "image">("color");
+  const [bgType, setBgType] = useState<"color" | "gradient" | "image">("color");
   const [isUploading, setIsUploading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
+
+  // Gradient state
+  const [gradientColor1, setGradientColor1] = useState("#667eea");
+  const [gradientColor2, setGradientColor2] = useState("#764ba2");
+  const [gradientAngle, setGradientAngle] = useState(135);
+  const [gradientStop, setGradientStop] = useState(50);
 
   // New state for staging and preview
   const [pendingFile, setPendingFile] = useState<File | null>(null);
@@ -88,7 +106,12 @@ export default function CustomThemeCreator({
     
     let finalBackground = background;
 
-    if (pendingFile && !isUploaded) {
+    // Build gradient string if gradient mode
+    if (bgType === 'gradient') {
+      finalBackground = buildGradient(gradientAngle, gradientColor1, gradientColor2, gradientStop);
+    }
+
+    if (bgType === 'image' && pendingFile && !isUploaded) {
       try {
         const result = await mediaUploadService.uploadFile(pendingFile, "background");
         finalBackground = `url('${result.url}')`;
@@ -189,10 +212,12 @@ export default function CustomThemeCreator({
             fullWidth
             color="primary"
           >
-            <ToggleButton value="color">Bảng màu (HEX)</ToggleButton>
-            <ToggleButton value="image">Tải ảnh (S3)</ToggleButton>
+            <ToggleButton value="color"><PaletteIcon sx={{ mr: 0.5, fontSize: 18 }} />Đơn sắc</ToggleButton>
+            <ToggleButton value="gradient"><GradientIcon sx={{ mr: 0.5, fontSize: 18 }} />Chuyển sắc</ToggleButton>
+            <ToggleButton value="image"><ImageIcon sx={{ mr: 0.5, fontSize: 18 }} />Hình ảnh</ToggleButton>
           </ToggleButtonGroup>
 
+          {/* === CHẾ ĐỘ ĐƠN SẮC === */}
           {bgType === "color" && (
             <Box sx={{ display: "flex", alignItems: "center", gap: 2, mt: 1 }}>
               <input
@@ -214,7 +239,101 @@ export default function CustomThemeCreator({
             </Box>
           )}
 
+          {/* === CHẾ ĐỘ CHUYỂN SẮC (GRADIENT) === */}
+          {bgType === "gradient" && (
+            <Box sx={{ mt: 1, display: 'flex', flexDirection: 'column', gap: 2 }}>
+              {/* 2 Color pickers */}
+              <Box sx={{ display: 'flex', gap: 2, alignItems: 'center' }}>
+                <Box sx={{ flex: 1 }}>
+                  <Typography variant="caption" color="text.secondary" sx={{ mb: 0.5, display: 'block' }}>Màu bắt đầu</Typography>
+                  <input
+                    type="color"
+                    value={gradientColor1}
+                    onChange={(e) => setGradientColor1(e.target.value)}
+                    style={{ width: '100%', height: 40, border: '1px solid #ccc', borderRadius: 6, cursor: 'pointer', padding: 0 }}
+                  />
+                </Box>
+                <Typography sx={{ mt: 2 }} color="text.disabled">→</Typography>
+                <Box sx={{ flex: 1 }}>
+                  <Typography variant="caption" color="text.secondary" sx={{ mb: 0.5, display: 'block' }}>Màu kết thúc</Typography>
+                  <input
+                    type="color"
+                    value={gradientColor2}
+                    onChange={(e) => setGradientColor2(e.target.value)}
+                    style={{ width: '100%', height: 40, border: '1px solid #ccc', borderRadius: 6, cursor: 'pointer', padding: 0 }}
+                  />
+                </Box>
+              </Box>
 
+              {/* Tỉ lệ màu */}
+              <Box>
+                <Typography variant="caption" color="text.secondary">
+                  Tỉ lệ màu: {gradientStop}% — {100 - gradientStop}%
+                </Typography>
+                <Slider
+                  value={gradientStop}
+                  onChange={(_, val) => setGradientStop(val as number)}
+                  min={10}
+                  max={90}
+                  valueLabelDisplay="auto"
+                  valueLabelFormat={(v) => `${v}%`}
+                  sx={{ mt: 0.5 }}
+                />
+              </Box>
+
+              {/* Hướng đổ màu */}
+              <Box>
+                <Typography variant="caption" color="text.secondary" sx={{ mb: 1, display: 'block' }}>Hướng đổ màu</Typography>
+                <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+                  {GRADIENT_ANGLES.map((angle) => (
+                    <Box
+                      key={angle}
+                      onClick={() => setGradientAngle(angle)}
+                      sx={{
+                        width: 44,
+                        height: 44,
+                        borderRadius: '10px',
+                        background: buildGradient(angle, gradientColor1, gradientColor2, gradientStop),
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: 16,
+                        color: '#fff',
+                        textShadow: '0 1px 3px rgba(0,0,0,0.4)',
+                        border: gradientAngle === angle ? '3px solid #1877f2' : '2px solid #E2E8F0',
+                        transition: 'all 0.15s ease',
+                        transform: gradientAngle === angle ? 'scale(1.1)' : 'scale(1)',
+                        boxShadow: gradientAngle === angle ? '0 0 0 3px rgba(24,119,242,0.2)' : 'none',
+                        '&:hover': { transform: 'scale(1.08)' },
+                      }}
+                    >
+                      {ANGLE_LABELS[angle]}
+                    </Box>
+                  ))}
+                </Box>
+              </Box>
+
+              {/* Preview */}
+              <Box>
+                <Typography variant="caption" color="text.secondary" sx={{ mb: 0.5, display: 'block' }}>Xem trước</Typography>
+                <Box sx={{
+                  width: '100%',
+                  height: 70,
+                  borderRadius: '12px',
+                  background: buildGradient(gradientAngle, gradientColor1, gradientColor2, gradientStop),
+                  boxShadow: '0 4px 12px rgba(0,0,0,0.1)',
+                  border: '1px solid #E2E8F0',
+                  transition: 'background 0.3s ease',
+                }} />
+                <Typography variant="caption" color="text.disabled" sx={{ mt: 0.5, display: 'block', fontSize: 11 }}>
+                  {buildGradient(gradientAngle, gradientColor1, gradientColor2, gradientStop)}
+                </Typography>
+              </Box>
+            </Box>
+          )}
+
+          {/* === CHẾ ĐỘ HÌNH ẢNH === */}
           {bgType === "image" && (
             <Box
               sx={{
@@ -331,7 +450,7 @@ export default function CustomThemeCreator({
         <Button 
           onClick={handleSave} 
           variant="contained" 
-          disabled={loading || !name || (!background && !pendingFile)}
+          disabled={loading || !name || (bgType === 'image' && !background && !pendingFile)}
         >
           {loading ? (
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>

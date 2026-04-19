@@ -890,6 +890,8 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         data.themeId
       );
 
+      this.logger.log(`[ChatGateway] Successfully updated theme for conversation ${data.conversationId} to theme ${data.themeId}. Emitting sockets...`);
+
       this.emitThemeUpdated(data.conversationId, data.themeId);
 
       // Get user info for system message

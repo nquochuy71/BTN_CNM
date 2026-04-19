@@ -19,6 +19,9 @@ import * as SecureStore from 'expo-secure-store';
 import * as Sharing from 'expo-sharing';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { LinearGradient } from 'expo-linear-gradient';
+import { getThemeById, ChatTheme, CHAT_THEMES } from '@/src/constants/chatThemes';
+import { themeService } from '@/src/services/theme.service';
 import {
   ActivityIndicator,
   Dimensions,
@@ -35,9 +38,11 @@ import {
   TextInput,
   TouchableOpacity,
   useColorScheme,
-  View
+  View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { StatusBar } from 'expo-status-bar';
+import { Image as ExpoImage } from 'expo-image';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const CHAT_MAX_UPLOAD_FILES = 10;
 const CHAT_IMAGE_SIZE = Math.min(260, Math.round(Dimensions.get('window').width * 0.65));
@@ -180,7 +185,9 @@ export default function ChatDetailScreen() {
   const initialGroupAvatarsRaw = Array.isArray(params.groupAvatars) ? params.groupAvatars[0] : params.groupAvatars;
   const { name: initialName, avatar: initialAvatar, status: initialStatus } = params;
 
+  const insets = useSafeAreaInsets();
   const { user } = useAuthStore();
+  const refetchedThemeIdRef = useRef<string | null>(null);
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
   const [messageText, setMessageText] = useState('');
@@ -231,6 +238,13 @@ export default function ChatDetailScreen() {
   const hasInitialAutoScrolledRef = useRef(false);
   const isNearBottomRef = useRef(true);
   const isKeyboardVisibleRef = useRef(false);
+
+  const [dbThemes, setDbThemes] = useState<ChatTheme[]>([]);
+
+  useEffect(() => {
+    themeService.getAllAvailableThemes().then(setDbThemes).catch(console.error);
+  }, []);
+
 
   const KeyboardContainer = KeyboardAvoidingView;
 
@@ -551,7 +565,35 @@ export default function ChatDetailScreen() {
   const isCurrentUserAdmin = Boolean(currentUserParticipant?.isAdmin) || isCreator;
   const onlyAdminCanChat = Boolean(isGroupConversation && conversation?.settings?.onlyAdminCanChat);
   const canCurrentUserCompose = !onlyAdminCanChat || isCurrentUserAdmin;
-  const activeQuickReaction = String(conversation?.quickReaction || '👍');
+
+  const activeThemeId = conversation?.theme || 'default';
+  const currentTheme = useMemo(() => getThemeById(String(activeThemeId), dbThemes), [activeThemeId, dbThemes]);
+
+  // Ensure dbThemes stays fresh if the socket broadcasts a new theme ID
+  useEffect(() => {
+    if (activeThemeId && activeThemeId !== 'default') {
+      const foundInHardcoded = CHAT_THEMES.some((t) => t.id === activeThemeId);
+      const foundInDb = dbThemes.some((t) => t.id === activeThemeId);
+
+      // Prevent infinite loop by tracking which ID we already tried to refetch
+      if (!foundInHardcoded && !foundInDb && refetchedThemeIdRef.current !== activeThemeId) {
+        console.log('[MessageList] activeThemeId missing from dbThemes, refetching:', activeThemeId);
+        refetchedThemeIdRef.current = activeThemeId;
+        themeService.getAllAvailableThemes()
+          .then(setDbThemes)
+          .catch(e => console.log('[MessageList] Failed to refetch dbThemes:', e));
+      }
+    }
+  }, [activeThemeId, dbThemes.length]);
+  const activeQuickReaction = useMemo(() => {
+    if (conversation?.quickReaction && conversation.quickReaction !== '👍') {
+      return conversation.quickReaction;
+    }
+    if (currentTheme?.icon && currentTheme.icon !== '💬' && currentTheme.icon !== '👍') {
+      return currentTheme.icon;
+    }
+    return conversation?.quickReaction || currentTheme?.icon || '👍';
+  }, [conversation?.quickReaction, currentTheme?.icon]);
 
   const isCurrentUserMessage = useCallback(
     (message: Message) => resolveSenderId(message.senderId) === String(user?._id || ''),
@@ -1005,8 +1047,10 @@ export default function ChatDetailScreen() {
       }
 
       void fetchMessages(String(conversationId));
+      // Re-fetch conversation info (includes theme) when screen regains focus
+      void fetchConversationInfo();
       return undefined;
-    }, [conversationId, fetchMessages])
+    }, [conversationId, fetchMessages, fetchConversationInfo])
   );
 
   useEffect(() => {
@@ -1397,6 +1441,24 @@ export default function ChatDetailScreen() {
     chatSocket.onQuickReactionUpdated(handleQuickReactionUpdated);
     return () => {
       chatSocket.offQuickReactionUpdated(handleQuickReactionUpdated);
+    };
+  }, [conversationId]);
+
+  // Listen for theme updates via socket so chat background updates immediately
+  useEffect(() => {
+    const handleThemeUpdated = (data: any) => {
+      if (String(data?.conversationId || '') !== String(conversationId || '')) return;
+      const themeId = data?.themeId;
+      if (!themeId) return;
+      setConversation((prev: any) => {
+        if (!prev) return prev;
+        return { ...prev, theme: themeId };
+      });
+    };
+
+    chatSocket.onThemeUpdated(handleThemeUpdated);
+    return () => {
+      chatSocket.offThemeUpdated(handleThemeUpdated);
     };
   }, [conversationId]);
 
@@ -2664,13 +2726,57 @@ export default function ChatDetailScreen() {
     };
   };
 
-  const renderMessageItem = ({ item }: { item: Message }) => {
+  const isSameDay = (d1: string | Date, d2: string | Date) => {
+    const date1 = new Date(d1);
+    const date2 = new Date(d2);
+    return (
+      date1.getFullYear() === date2.getFullYear() &&
+      date1.getMonth() === date2.getMonth() &&
+      date1.getDate() === date2.getDate()
+    );
+  };
+
+  const renderDateSeparator = (dateStr: string) => {
+    const date = new Date(dateStr);
+    const now = new Date();
+    let display = "";
+
+    if (isSameDay(date, now)) {
+      display = `${date.getHours().toString().padStart(2, '0')}:${date.getMinutes().toString().padStart(2, '0')} Hôm nay`;
+    } else {
+      display = `${date.getDate()} Thg ${date.getMonth() + 1}, ${date.getFullYear()}`;
+    }
+
+    return (
+      <View style={styles.dateSeparatorWrapper}>
+        <View style={styles.dateSeparatorPill}>
+          <Text style={styles.dateSeparatorText}>{display}</Text>
+        </View>
+      </View>
+    );
+  };
+
+  const renderMessageItem = ({ item, index }: { item: Message; index: number }) => {
+    const prevMessage = index > 0 ? messages[index - 1] : null;
+    const showDate = !prevMessage || !isSameDay(item.createdAt, prevMessage.createdAt);
+
+    return (
+      <View key={item._id}>
+        {showDate && renderDateSeparator(item.createdAt)}
+        {renderOriginalMessageItem({ item, index })}
+      </View>
+    );
+  };
+
+  const renderOriginalMessageItem = ({ item }: { item: Message; index?: number }) => {
     if (item.type === 'SYSTEM') {
       const contentDisplay = parseSystemMessage(item.content, conversation?.participants || [], user?._id);
 
       return (
-        <View style={styles.systemMessageContainer}>
-          <Text style={styles.systemMessageText}>{contentDisplay}</Text>
+        <View style={styles.systemMessageWrapper}>
+          <View style={styles.systemMessagePill}>
+            <Text style={styles.systemMessageText}>{contentDisplay}</Text>
+          </View>
         </View>
       );
     }
@@ -3324,8 +3430,51 @@ export default function ChatDetailScreen() {
     );
   };
 
-  return (
-    <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#000' : '#fff' }]}>
+  const renderBackgroundWrapper = (children: React.ReactNode) => {
+    const bg = currentTheme.background || '';
+    if (bg.includes('gradient')) {
+      const colorsMatches = bg.match(/(#[0-9a-fA-F]{3,8}|rgba?\([^)]+\))/g);
+      const colors = colorsMatches && colorsMatches.length >= 2 ? colorsMatches : ['#fff', '#fff'];
+      return (
+        <LinearGradient colors={colors as [string, string, ...string[]]} start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }} style={{ flex: 1 }}>
+          {children}
+        </LinearGradient>
+      );
+    } else if (bg.includes('url(') || bg.startsWith('http')) {
+      const urlMatch = bg.match(/url\(['"]?([^'"\)]+)['"]?\)/);
+      const uriRaw = urlMatch ? urlMatch[1] : (bg.startsWith('http') ? bg : null);
+      if (uriRaw) {
+        const uri = uriRaw.trim();
+        console.log('[Theme][BackgroundRendering] Extracting background image URI:', uri);
+        const { width, height } = Dimensions.get('window');
+        return (
+          <View style={{ flex: 1, backgroundColor: isDark ? '#000' : '#fff' }}>
+            <ExpoImage
+              source={{ uri }}
+              style={{ position: 'absolute', top: 0, left: 0, width, height }}
+              contentFit="cover"
+              transition={300}
+              onLoad={() => console.log('[Theme][BackgroundRendering] ExpoImage Loaded successfully for:', uri)}
+              onError={(e) => console.log('[Theme][BackgroundRendering] ExpoImage Failed for:', uri, e)}
+            />
+            {/* Overlay to ensure messages are readable on varied backgrounds */}
+            <View style={{ position: 'absolute', top: 0, left: 0, width, height, backgroundColor: 'rgba(0,0,0,0.45)' }} />
+            {children}
+          </View>
+        );
+      }
+    }
+    return (
+      <View style={{ flex: 1, backgroundColor: bg || (isDark ? '#000' : '#fff') }}>
+        {children}
+      </View>
+    );
+  };
+
+  return renderBackgroundWrapper(
+    <SafeAreaView style={[styles.container, { backgroundColor: 'transparent' }]} edges={['left', 'right']}>
+      <StatusBar style={isDark ? 'light' : 'dark'} translucent backgroundColor="transparent" />
+
       {/* Header */}
       <View
         style={[
@@ -3333,6 +3482,8 @@ export default function ChatDetailScreen() {
           {
             backgroundColor: isDark ? '#1a1a1a' : '#fff',
             borderBottomColor: isDark ? '#333' : '#e5e5e5',
+            paddingTop: insets.top + 10,  // Include the original 10 padding
+            height: 60 + insets.top,      // Expand height to accommodate the notch/status bar
           },
         ]}
       >
@@ -3683,6 +3834,7 @@ export default function ChatDetailScreen() {
                 {
                   backgroundColor: isDark ? '#1a1a1a' : '#fff',
                   borderTopColor: isDark ? '#333' : '#e5e5e5',
+                  paddingBottom: showEmojiPicker ? 8 : Math.max(insets.bottom, 8),
                 },
               ]}
             >
@@ -3767,7 +3919,7 @@ export default function ChatDetailScreen() {
 
             {/* Emoji Picker Panel */}
             {showEmojiPicker && (
-              <View style={[styles.emojiPickerContainer, { backgroundColor: isDark ? '#1a1a1a' : '#fff', borderTopColor: isDark ? '#333' : '#e5e5e5' }]}>
+              <View style={[styles.emojiPickerContainer, { backgroundColor: isDark ? '#1a1a1a' : '#fff', borderTopColor: isDark ? '#333' : '#e5e5e5', paddingBottom: insets.bottom, height: 260 + insets.bottom }]}>
                 <View style={styles.emojiCategoryTabs}>
                   <ScrollView horizontal showsHorizontalScrollIndicator={false}>
                     {EMOJI_CATEGORIES.map((cat, idx) => (
@@ -3807,6 +3959,7 @@ export default function ChatDetailScreen() {
               {
                 backgroundColor: isDark ? '#1a1a1a' : '#fff',
                 borderTopColor: isDark ? '#333' : '#e5e5e5',
+                paddingBottom: Math.max(insets.bottom, 12),
               },
             ]}
           >
@@ -4274,6 +4427,40 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
   },
+  dateSeparatorWrapper: {
+    alignItems: 'center',
+    marginVertical: 16,
+    width: '100%',
+  },
+  dateSeparatorPill: {
+    backgroundColor: 'rgba(0, 0, 0, 0.25)',
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  dateSeparatorText: {
+    color: '#fff',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  systemMessageWrapper: {
+    alignItems: 'center',
+    marginVertical: 8,
+    width: '100%',
+    paddingHorizontal: 20,
+  },
+  systemMessagePill: {
+    backgroundColor: 'rgba(0, 0, 0, 0.25)',
+    paddingHorizontal: 16,
+    paddingVertical: 6,
+    borderRadius: 20,
+  },
+  systemMessageText: {
+    textAlign: 'center',
+    fontSize: 12,
+    color: '#fff',
+    fontWeight: '500',
+  },
   messageContainer: { marginBottom: 2, alignItems: 'flex-end', flexShrink: 1, maxWidth: '90%' },
   userMessageContainer: { alignItems: 'flex-end' },
   otherMessageContainer: { alignItems: 'flex-start' },
@@ -4450,8 +4637,6 @@ const styles = StyleSheet.create({
   typingIndicator: { paddingHorizontal: 16, paddingVertical: 4 },
   typingText: { fontSize: 13, fontStyle: 'italic', fontWeight: '500' },
   typingContainer: { flexDirection: 'row', alignItems: 'center' },
-  systemMessageContainer: { marginVertical: 12, alignItems: 'center', paddingHorizontal: 16 },
-  systemMessageText: { fontSize: 13, color: '#888', textAlign: 'center' },
   actionModalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.38)',
