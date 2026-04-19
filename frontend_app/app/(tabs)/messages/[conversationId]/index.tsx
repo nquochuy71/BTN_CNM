@@ -7,6 +7,8 @@ import { emitConversationDeleted, emitLocalConversationRead, onAiStreamComplete,
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { ConversationData, ConversationParticipant, SettingsUpdatedEvent } from '@/src/types/conversation';
 import { appAlert } from '@/src/utils/appAlertAdapter';
+import { shouldShowBlockedGroupAlert } from '@/src/utils/blockedGroupAlertGuard';
+import { buildGroupInviteRoute, parseShareGroupMessage } from '@/src/utils/groupInviteLink';
 import { parseSystemMessage } from '@/src/utils/messageParser';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
@@ -1034,16 +1036,20 @@ export default function ChatDetailScreen() {
       emitConversationDeleted({ conversationId: String(blockedConversationId) });
     }
 
+    if (!shouldShowBlockedGroupAlert(String(blockedConversationId || conversationId || ''))) {
+      router.replace('/(tabs)/messages');
+      return;
+    }
+
     appAlert('Không thể truy cập', 'Bạn đã rời nhóm hoặc không còn là thành viên của nhóm này.', [
       {
         text: 'OK',
         onPress: () => {
-          router.dismissAll();
           router.replace('/(tabs)/messages');
         },
       },
     ]);
-  }, [router]);
+  }, [conversationId, router]);
 
   const ensureCallSocketReady = useCallback(async () => {
     if (callSocket.isConnected()) {
@@ -3416,14 +3422,29 @@ export default function ChatDetailScreen() {
 
           {messageType === 'SHARE_GROUP' ? (
             (() => {
-              const lines = (textContent || '').split('\n');
-              const groupName = lines[0] || 'Nhóm';
-              const inviteText = lines[1] || 'Bấm vào đây để tham gia nhóm';
-              const link = lines[2] || '';
+              const { groupName, inviteText, shortId, primaryLink, fallbackLink } = parseShareGroupMessage(textContent || '');
+
+              const openGroupInvite = () => {
+                if (shortId) {
+                  router.push(buildGroupInviteRoute(shortId) as any);
+                  return;
+                }
+
+                const url = primaryLink || fallbackLink || '';
+                if (!url) {
+                  appAlert('Không thể mở link', 'Link mời nhóm không hợp lệ.');
+                  return;
+                }
+
+                Linking.openURL(url).catch(() => {
+                  appAlert('Không thể mở link', 'Không thể mở link mời nhóm.');
+                });
+              };
+
               return (
                 <TouchableOpacity
                   activeOpacity={0.8}
-                  onPress={() => { if (link) Linking.openURL(link).catch(() => { }); }}
+                  onPress={openGroupInvite}
                   onLongPress={() => openMessageAction(item)}
                   delayLongPress={260}
                   style={styles.shareGroupCard}
@@ -3437,7 +3458,7 @@ export default function ChatDetailScreen() {
                       <Text style={styles.shareGroupInvite} numberOfLines={1}>{inviteText}</Text>
                     </View>
                   </View>
-                  {link ? (
+                  {(shortId || primaryLink || fallbackLink) ? (
                     <View style={styles.shareGroupFooter}>
                       <Text style={styles.shareGroupLink}>Tham gia nhóm</Text>
                     </View>
@@ -5274,7 +5295,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 14,
     gap: 12,
-    backgroundColor: 'linear-gradient(135deg, #0068ff, #00c6ff)',
+    backgroundColor: '#0a66ff',
   },
   shareGroupIconWrap: {
     width: 44,

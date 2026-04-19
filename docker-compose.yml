@@ -50,37 +50,6 @@ services:
     environment:
       - OLLAMA_HOST=http://ollama:11434
 
-  # ───── Backend ─────
-  backend:
-    image: xuanho17102004/project-zalo-backend:latest
-    container_name: zalo-backend
-    ports:
-      - "8080:8080"
-    env_file:
-      - ./backend/.env
-    environment:
-      REDIS_HOST: zalo-redis
-      REDIS_PORT: 6379
-      REDIS_PASSWORD: 123
-      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
-      OLLAMA_URL: http://ollama:11434
-    depends_on:
-      - rabbitmq
-      - zalo-redis
-      - ollama
-    restart: unless-stopped
-
-  # ───── Frontend ─────
-  frontend:
-    image: xuanho17102004/project-zalo-frontend:latest
-    container_name: zalo-frontend
-    ports:
-      - "3000:3000"
-    env_file:
-      - ./frontend/.env
-    depends_on:
-      - backend
-    restart: unless-stopped
 
 volumes:
   rabbitmq_data:

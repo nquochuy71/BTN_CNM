@@ -160,6 +160,35 @@ export class Account {
 
   @Prop({ type: [String], default: [] })
   fcmTokens: string[]; // Lưu các FCM tokens của thiết bị người dùng
+
+  // ==================== ADMIN VIOLATION TRACKING ====================
+
+  @Prop({ default: 0 })
+  violationCount: number; // Tổng số lần vi phạm
+
+  @Prop({ type: [Object], default: [] })
+  violationHistory: Array<{
+    type: string;        // WARN / BLOCK / DELETE_POST / RESTRICT
+    reason: string;
+    details?: string;
+    durationDays?: number;
+    postId?: string;
+    adminId: string;
+    createdAt: Date;
+  }>;
+
+  @Prop({ default: false })
+  isRestricted: boolean; // Hạn chế đăng bài
+
+  @Prop()
+  restrictedUntil: Date; // Thời hạn hạn chế
+
+  @Prop()
+  blockReason: string; // Lý do khóa tài khoản (do admin)
+
+  @Prop()
+  restrictReason: string; // Lý do hạn chế tài khoản
 }
 
 export const AccountSchema = SchemaFactory.createForClass(Account);
+

@@ -2,6 +2,36 @@ import axiosClient from '../api/axiosClient';
 import { BaseService } from './baseService';
 import { CHAT_REST_ENDPOINTS } from '../contracts/chat.contract';
 
+export interface GroupInvitePreviewMember {
+    _id: string;
+    firstName?: string;
+    lastName?: string;
+    avatar?: string;
+}
+
+export interface GroupInvitePreviewResponse {
+    _id: string;
+    conversationId?: string;
+    shortId?: string;
+    type?: string;
+    nickname?: string;
+    avatar?: string;
+    memberCount: number;
+    requireApproval: boolean;
+    alreadyMember?: boolean;
+    members: GroupInvitePreviewMember[];
+}
+
+export interface JoinGroupByInviteResponse {
+    conversationId: string;
+    shortId?: string;
+    requireApproval: boolean;
+    status?: 'joined' | 'request-sent';
+    joined?: boolean;
+    requestSent?: boolean;
+    result?: any;
+}
+
 class ConversationService extends BaseService<any> {
     constructor() {
         super(CHAT_REST_ENDPOINTS.conversation.root);
@@ -79,16 +109,31 @@ class ConversationService extends BaseService<any> {
         return payload?.data || payload;
     }
 
-    async getGroupByInviteLink(shortId: string) {
+    async getGroupByInviteLink(shortId: string): Promise<GroupInvitePreviewResponse> {
         const payload = await axiosClient.get(CHAT_REST_ENDPOINTS.conversation.joinByShortId(shortId));
-        return payload?.data || payload;
+        const data = payload?.data || payload;
+        return {
+            ...data,
+            conversationId: data?.conversationId || data?._id,
+            members: Array.isArray(data?.members) ? data.members : [],
+            memberCount: Number(data?.memberCount || 0),
+            requireApproval: Boolean(data?.requireApproval),
+            alreadyMember: Boolean(data?.alreadyMember),
+        };
     }
 
-    async joinGroupByInviteLink(shortId: string, description?: string) {
+    async joinGroupByInviteLink(shortId: string, description?: string): Promise<JoinGroupByInviteResponse> {
         const payload = await axiosClient.post(CHAT_REST_ENDPOINTS.conversation.joinByShortId(shortId), {
             description,
         });
-        return payload?.data || payload;
+        const data = payload?.data || payload;
+        return {
+            ...data,
+            conversationId: data?.conversationId || data?.result?._id,
+            requireApproval: Boolean(data?.requireApproval),
+            joined: data?.joined ?? !Boolean(data?.requireApproval),
+            requestSent: data?.requestSent ?? Boolean(data?.requireApproval),
+        };
     }
 }
 

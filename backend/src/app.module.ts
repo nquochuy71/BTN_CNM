@@ -26,6 +26,11 @@ import { LocalStrategy } from './auth/passport/local.strategy';
 import { GoogleStrategy } from './auth/passport/google.strategy';
 import { MediaUploadModule } from './media-upload/media-upload.module';
 import { AiModule } from './ai/ai.module';
+import { AdminModule } from './admin/admin.module';
+import { ReportModule } from './report/report.module';
+import { AdminLogModule } from './admin-log/admin-log.module';
+import { SetupModule } from './setup/setup.module';
+import { ThemeModule } from './theme/theme.module';
 
 const mongooseAutoPopulate = require('mongoose-autopopulate');
 @Module({
@@ -57,6 +62,11 @@ const mongooseAutoPopulate = require('mongoose-autopopulate');
     StoryModule,
     RedisModule,
     AiModule,
+    AdminModule,
+    ReportModule,
+    AdminLogModule,
+    SetupModule,
+    ThemeModule,
   ],
 
   controllers: [AppController],

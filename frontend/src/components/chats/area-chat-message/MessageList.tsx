@@ -114,7 +114,7 @@ export interface MessageListProps {
     isFetchingPreviousPage: boolean;
     isFetchingNextPage: boolean;
     isActiveMember: boolean;
-    chatTheme: { background?: string; messageBgOwn?: string; messageBgOther?: string };
+    chatTheme: { background?: string };
     highlightedMessageId: string | null;
     editingMessageId: string | null;
     lastOwnMessageId: string | null;
@@ -808,21 +808,8 @@ export const MessageList: React.FC<MessageListProps> = ({
                                                                 <Paper
                                                                     sx={{
                                                                         px: 1.75, pl: message.isForwarded ? 1.35 : 1.75, py: 0.85,
-                                                                        bgcolor: isOwn ? chatTheme.messageBgOwn : chatTheme.messageBgOther,
-                                                                        color: (() => {
-                                                                            const bg = isOwn ? chatTheme.messageBgOwn : chatTheme.messageBgOther;
-                                                                            if (bg && bg !== '#dbf0ff' && bg !== '#ffffff' && bg !== '#fff') {
-                                                                                const hex = bg.replace('#', '');
-                                                                                if (hex.length === 6) {
-                                                                                    const r = parseInt(hex.slice(0, 2), 16);
-                                                                                    const g = parseInt(hex.slice(2, 4), 16);
-                                                                                    const b = parseInt(hex.slice(4, 6), 16);
-                                                                                    const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-                                                                                    return luminance < 0.5 ? '#ffffff' : '#081c36';
-                                                                                }
-                                                                            }
-                                                                            return '#081c36';
-                                                                        })(),
+                                                                        bgcolor: isOwn ? '#dbf0ff' : '#ffffff',
+                                                                        color: isOwn ? '#081c36' : '#081c36', // Or conditionally based on any custom hardcoded value if needed. Both are light.
                                                                         borderRadius: isOwn ? `18px ${isGroupStart ? '18px' : '4px'} ${isGroupEnd ? '18px' : '4px'} 18px` : `${isGroupStart ? '18px' : '4px'} 18px 18px ${isGroupEnd ? '18px' : '4px'}`,
                                                                         wordBreak: "break-word",
                                                                         borderLeft: message.isForwarded ? '2px solid #4b93ff' : undefined,

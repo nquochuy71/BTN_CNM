@@ -25,6 +25,39 @@ import { normalizeAvatarUrl } from "@/utils/avatarFallback";
 import { getAvatarFallback } from "@/utils/avatarFallback";
 import Picker from '@emoji-mart/react';
 import data from '@emoji-mart/data';
+import { init } from 'emoji-mart';
+
+init({ data });
+
+const EMOJI_TAB_STYLES = {
+    active: {
+        flex: 1,
+        py: 1.5,
+        textAlign: 'center' as const,
+        cursor: 'pointer',
+        fontWeight: 700,
+        color: '#0068ff',
+        fontSize: 14,
+        textTransform: 'uppercase' as const,
+        borderBottom: '3px solid #0068ff',
+        transition: 'all 0.2s',
+        bgcolor: '#fff',
+    },
+    inactive: {
+        flex: 1, 
+        py: 1.5, 
+        textAlign: 'center' as const,
+        cursor: 'pointer',
+        fontWeight: 500,
+        color: '#7589a3',
+        fontSize: 14, 
+        textTransform: 'uppercase' as const,
+        borderBottom: '3px solid transparent',
+        transition: 'all 0.2s',
+        bgcolor: '#f8f9fa',
+        '&:hover': { bgcolor: '#f3f4f6' },
+    }
+};
 
 // Import ReactQuill dynamically to avoid SSR issues
 const ReactQuill = dynamic(() => import("react-quill-new"), { ssr: false });
@@ -592,42 +625,30 @@ export const ChatInputArea: React.FC<ChatInputAreaProps> = ({
                     },
                 }}
             >
-                <Box sx={{ width: 400, height: 500, display: 'flex', flexDirection: 'column', bgcolor: 'white' }}>
-                    <Box sx={{ display: 'flex', borderBottom: '1px solid #e4e6eb', bgcolor: 'white' }}>
+                <Box sx={{ width: 370, height: 500, display: 'flex', flexDirection: 'column', bgcolor: 'white' }}>
+                    <Box sx={{ display: 'flex', borderBottom: '1px solid #dce0e3' }}>
                         <Box
                             onClick={() => setEmojiPickerTab('STICKER')}
-                            sx={{
-                                flex: 1, py: 1.5, textAlign: 'center', cursor: 'pointer',
-                                fontWeight: emojiPickerTab === 'STICKER' ? 700 : 500,
-                                color: emojiPickerTab === 'STICKER' ? '#1d4ed8' : '#6b7280',
-                                fontSize: 14, textTransform: 'uppercase',
-                                borderBottom: emojiPickerTab === 'STICKER' ? '3px solid #1d4ed8' : '3px solid transparent',
-                                '&:hover': { bgcolor: '#f3f4f6' },
-                            }}
+                            sx={emojiPickerTab === 'STICKER' ? EMOJI_TAB_STYLES.active : EMOJI_TAB_STYLES.inactive}
                         >
-                            STICKER
+                            NHÃN DÁN
                         </Box>
                         <Box
                             onClick={() => setEmojiPickerTab('EMOJI')}
-                            sx={{
-                                flex: 1, py: 1.5, textAlign: 'center', cursor: 'pointer',
-                                fontWeight: emojiPickerTab === 'EMOJI' ? 700 : 500,
-                                color: emojiPickerTab === 'EMOJI' ? '#1d4ed8' : '#6b7280',
-                                fontSize: 14, textTransform: 'uppercase',
-                                borderBottom: emojiPickerTab === 'EMOJI' ? '3px solid #1d4ed8' : '3px solid transparent',
-                                '&:hover': { bgcolor: '#f3f4f6' },
-                            }}
+                            sx={emojiPickerTab === 'EMOJI' ? EMOJI_TAB_STYLES.active : EMOJI_TAB_STYLES.inactive}
                         >
-                            EMOJI
+                            BIỂU TƯỢNG
                         </Box>
                     </Box>
 
                     {emojiPickerTab === 'EMOJI' && (
-                        <Box sx={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', bgcolor: '#f0f2f5' }}>
+                        <Box sx={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
                             <Box sx={{
-                                flex: 1, overflow: 'auto', p: 1.5,
+                                flex: 1, overflow: 'auto', p: 0,
+                                padding: '0 4px',
+                                display: 'flex',
+                                justifyContent: 'center',
                                 '& .emoji-mart': { bgcolor: 'transparent', border: 'none' },
-                                '& .emoji-mart-scroll': { maxHeight: '380px' },
                             }}>
                                 <Picker
                                     data={data}
@@ -649,7 +670,7 @@ export const ChatInputArea: React.FC<ChatInputAreaProps> = ({
                     )}
                     {emojiPickerTab === 'STICKER' && (
                         <Box sx={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#6b7280' }}>
-                            <Typography>Sticker sẽ được thêm sau</Typography>
+                            <Typography>Nhãn dán sẽ được thêm sau</Typography>
                         </Box>
                     )}
                 </Box>

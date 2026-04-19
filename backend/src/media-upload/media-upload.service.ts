@@ -140,6 +140,10 @@ export class MediaUploadService {
       s3Config.forcePathStyle = true;
     }
 
+    // Recommended for better stability with various S3 environments and avoiding signature issues
+    (s3Config as any).requestChecksumCalculation = 'WHEN_REQUIRED';
+    (s3Config as any).responseChecksumValidation = 'WHEN_REQUIRED';
+
     this.s3Client = new S3Client(s3Config);
 
     this.prefixByPurpose = {
@@ -219,9 +223,16 @@ export class MediaUploadService {
           ContentLength: file.size,
         })
       );
-    } catch (error) {
-      console.error('S3 upload failed:', error);
-      throw new InternalServerErrorException('Failed to upload file to S3');
+    } catch (error: any) {
+      console.error('S3 upload failed:', {
+        message: error.message,
+        code: error.Code || error.$metadata?.httpStatusCode,
+        bucket: this.bucketName,
+        key: objectKey,
+        region: this.region,
+        stack: error.stack,
+      });
+      throw new InternalServerErrorException(`Failed to upload file to S3: ${error.message}`);
     }
 
     return {

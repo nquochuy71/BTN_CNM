@@ -5,25 +5,27 @@ import { chatSocket } from '@/src/socket/chat.socket';
 import { emitConversationDeleted } from '@/src/socket/message-emitter';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { appAlert } from '@/src/utils/appAlertAdapter';
+import { shouldShowBlockedGroupAlert } from '@/src/utils/blockedGroupAlertGuard';
+import { buildGroupInviteDeepLink, buildGroupInviteWebFallback } from '@/src/utils/groupInviteLink';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-    ActivityIndicator,
-    Dimensions,
-    FlatList,
-    Image,
-    Linking,
-    Modal,
-    ScrollView,
-    Share,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    useColorScheme,
-    View
+  ActivityIndicator,
+  Dimensions,
+  FlatList,
+  Image,
+  Linking,
+  Modal,
+  ScrollView,
+  Share,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  useColorScheme,
+  View
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -179,11 +181,16 @@ export default function ChatInfoScreen() {
 
         if (isGroup && myParticipant && (myParticipant.leftAt || myParticipant.kickedAt)) {
           emitConversationDeleted({ conversationId: String(conversationId) });
+
+          if (!shouldShowBlockedGroupAlert(String(conversationId || ''))) {
+            router.replace('/(tabs)/messages');
+            return;
+          }
+
           appAlert('Không thể truy cập', 'Bạn đã rời nhóm hoặc không còn là thành viên của nhóm này.', [
             {
               text: 'OK',
               onPress: () => {
-                router.dismissAll();
                 router.replace('/(tabs)/messages');
               },
             },
@@ -388,8 +395,10 @@ export default function ChatInfoScreen() {
     .filter(Boolean);
   const groupAvatarUris = liveGroupAvatarUris.length > 0 ? liveGroupAvatarUris : routeGroupAvatarUris;
   const groupMemberTotal = activeGroupParticipants.length || memberCount;
-  const groupCode = String(conversationId || '').slice(-8) || 'uajpwk203';
-  const groupLink = `${API_CONFIG.WEB_APP_URL}/join/${groupCode}`;
+  const groupCode = String(conversationId || '').slice(-8);
+  const groupDeepLink = groupCode ? buildGroupInviteDeepLink(groupCode) : '';
+  const groupWebFallback = groupCode ? buildGroupInviteWebFallback(groupCode, API_CONFIG.WEB_APP_URL) : '';
+  const groupLink = groupDeepLink || groupWebFallback;
   const activeQuickReaction = conversation?.quickReaction || '👍';
   const activeThemeId = String(conversation?.theme || 'default');
 
@@ -642,7 +651,6 @@ export default function ChatInfoScreen() {
               }
 
               emitConversationDeleted({ conversationId: String(conversationId) });
-              router.dismissAll();
               router.replace('/(tabs)/messages');
             });
           },
@@ -695,6 +703,11 @@ export default function ChatInfoScreen() {
   };
 
   const handleCopyGroupLink = async () => {
+    if (!groupLink) {
+      appAlert('Lỗi', 'Không thể tạo link nhóm lúc này.');
+      return;
+    }
+
     try {
       await Clipboard.setStringAsync(groupLink);
       appAlert('Đã sao chép', 'Link nhóm đã được sao chép vào clipboard.');
@@ -704,10 +717,23 @@ export default function ChatInfoScreen() {
   };
 
   const handleShareGroupLink = async () => {
+    if (!groupLink) {
+      appAlert('Lỗi', 'Không thể tạo link nhóm lúc này.');
+      return;
+    }
+
+    const sharePayload = [
+      `Tham gia nhóm "${defaultName}"`,
+      `Mở bằng app: ${groupDeepLink || groupLink}`,
+      groupWebFallback && groupWebFallback !== groupDeepLink
+        ? `Nếu chưa cài app: ${groupWebFallback}`
+        : '',
+    ].filter(Boolean).join('\n');
+
     try {
       await Share.share({
-        message: `Tham gia nhóm "${defaultName}": ${groupLink}`,
-        url: groupLink,
+        message: sharePayload,
+        url: groupDeepLink || groupLink,
       });
     } catch {
       // User cancelled share
@@ -733,7 +759,12 @@ export default function ChatInfoScreen() {
   const handleShareLinkToConversations = async () => {
     if (shareLinkSelected.length === 0) return;
     setShareLinkSending(true);
-    const content = `${defaultName}\nBấm vào đây để tham gia nhóm\n${groupLink}`;
+    const content = [
+      defaultName,
+      'Bấm vào đây để tham gia nhóm',
+      groupDeepLink || groupLink,
+      groupWebFallback && groupWebFallback !== groupDeepLink ? groupWebFallback : '',
+    ].filter(Boolean).join('\n');
     let sent = 0;
     for (const convId of shareLinkSelected) {
       try {

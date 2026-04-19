@@ -32,6 +32,15 @@ export class AccountService {
     };
   }
 
+  private computeVerifiedFlag(account: any): boolean {
+    return !!(
+      account?.mfaSetupCompleted ||
+      account?.mfaEmailVerified ||
+      account?.mfaTotpEnabled ||
+      account?.mfaRsaEnabled
+    );
+  }
+
   async saveFcmToken(userId: string, token: string) {
     await this.accountModel.updateOne(
       { _id: userId },
@@ -228,7 +237,10 @@ export class AccountService {
     }
 
     const { selfProfileBlocked, selfBlockedAt, selfBlockExpireAt, ...profileData } = account as any;
-    return profileData;
+    return {
+      ...profileData,
+      isVerified: this.computeVerifiedFlag(account),
+    };
   }
 
   async findByUsername(username: string) {
@@ -326,12 +338,16 @@ export class AccountService {
     const account = await this.accountModel
       .findById(id)
       .select(
-        'firstName lastName email phone avatar background gender birthday username status lastActive addresses bio createdAt'
+        'firstName lastName email phone avatar background gender birthday username status lastActive addresses bio createdAt mfaEmailVerified mfaTotpEnabled mfaRsaEnabled mfaSetupCompleted'
       );
     if (!account) {
       throw new UnauthorizedException('Không tìm thấy người dùng hoặc tài khoản đã bị vô hiệu hóa');
     }
-    return account;
+    const data = account.toObject();
+    return {
+      ...data,
+      isVerified: this.computeVerifiedFlag(data),
+    };
   }
 
   // Get profile by username
@@ -339,7 +355,7 @@ export class AccountService {
     const account = await this.accountModel
       .findOne({ username })
       .select(
-        'firstName lastName email phone avatar background gender birthday username status lastActive addresses bio createdAt selfProfileBlocked selfBlockedAt selfBlockExpireAt'
+        'firstName lastName email phone avatar background gender birthday username status lastActive addresses bio createdAt selfProfileBlocked selfBlockedAt selfBlockExpireAt mfaEmailVerified mfaTotpEnabled mfaRsaEnabled mfaSetupCompleted'
       );
     if (!account) {
       throw new BadRequestException('Không tìm thấy người dùng');
@@ -356,7 +372,10 @@ export class AccountService {
     // Remove internal fields from response
     const { selfProfileBlocked, selfBlockedAt, selfBlockExpireAt, ...profileData } =
       account.toObject();
-    return profileData;
+    return {
+      ...profileData,
+      isVerified: this.computeVerifiedFlag(account),
+    };
   }
 
   // Toggle profile block (hide profile from others)

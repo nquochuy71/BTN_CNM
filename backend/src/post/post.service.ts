@@ -116,10 +116,10 @@ export class PostService {
       );
     }
     await (
-      await savedPost.populate('userId', 'firstName lastName avatar username')
+      await savedPost.populate('userId', 'firstName lastName avatar username mfaEmailVerified mfaTotpEnabled mfaRsaEnabled mfaSetupCompleted')
     ).populate({
       path: 'sharedPostId',
-      populate: { path: 'userId', select: 'firstName lastName avatar username' },
+      populate: { path: 'userId', select: 'firstName lastName avatar username mfaEmailVerified mfaTotpEnabled mfaRsaEnabled mfaSetupCompleted' },
     });
 
     return savedPost;
@@ -146,10 +146,10 @@ export class PostService {
     const [data, total] = await Promise.all([
       this.postModel
         .find(filter)
-        .populate('userId', 'firstName lastName avatar username')
+        .populate('userId', 'firstName lastName avatar username mfaEmailVerified mfaTotpEnabled mfaRsaEnabled mfaSetupCompleted')
         .populate({
           path: 'sharedPostId',
-          populate: { path: 'userId', select: 'firstName lastName avatar username' },
+          populate: { path: 'userId', select: 'firstName lastName avatar username mfaEmailVerified mfaTotpEnabled mfaRsaEnabled mfaSetupCompleted' },
         })
         .sort({ createdAt: -1 })
         .skip(skip)
@@ -229,10 +229,10 @@ export class PostService {
       const [data, total] = await Promise.all([
         this.postModel
           .find(filter)
-          .populate('userId', 'firstName lastName avatar username')
+          .populate('userId', 'firstName lastName avatar username mfaEmailVerified mfaTotpEnabled mfaRsaEnabled mfaSetupCompleted')
           .populate({
             path: 'sharedPostId',
-            populate: { path: 'userId', select: 'firstName lastName avatar username' },
+            populate: { path: 'userId', select: 'firstName lastName avatar username mfaEmailVerified mfaTotpEnabled mfaRsaEnabled mfaSetupCompleted' },
           })
           .sort({ createdAt: -1 })
           .skip(skip)
@@ -321,10 +321,10 @@ export class PostService {
     const [data, total] = await Promise.all([
       this.postModel
         .find(filter)
-        .populate('userId', 'firstName lastName avatar username')
+        .populate('userId', 'firstName lastName avatar username mfaEmailVerified mfaTotpEnabled mfaRsaEnabled mfaSetupCompleted')
         .populate({
           path: 'sharedPostId',
-          populate: { path: 'userId', select: 'firstName lastName avatar username' },
+          populate: { path: 'userId', select: 'firstName lastName avatar username mfaEmailVerified mfaTotpEnabled mfaRsaEnabled mfaSetupCompleted' },
         })
         .sort({ createdAt: -1 })
         .skip(skip)
@@ -368,10 +368,10 @@ export class PostService {
   async findOne(id: string): Promise<Post> {
     const post = await this.postModel
       .findOne({ _id: new Types.ObjectId(id), isDeleted: false })
-      .populate('userId', 'firstName lastName avatar username')
+      .populate('userId', 'firstName lastName avatar username mfaEmailVerified mfaTotpEnabled mfaRsaEnabled mfaSetupCompleted')
       .populate({
         path: 'sharedPostId',
-        populate: { path: 'userId', select: 'firstName lastName avatar username' },
+        populate: { path: 'userId', select: 'firstName lastName avatar username mfaEmailVerified mfaTotpEnabled mfaRsaEnabled mfaSetupCompleted' },
       })
       .exec();
 
@@ -453,10 +453,10 @@ export class PostService {
     const [data, total] = await Promise.all([
       this.postModel
         .find(privacyFilter)
-        .populate('userId', 'firstName lastName avatar username')
+        .populate('userId', 'firstName lastName avatar username mfaEmailVerified mfaTotpEnabled mfaRsaEnabled mfaSetupCompleted')
         .populate({
           path: 'sharedPostId',
-          populate: { path: 'userId', select: 'firstName lastName avatar username' },
+          populate: { path: 'userId', select: 'firstName lastName avatar username mfaEmailVerified mfaTotpEnabled mfaRsaEnabled mfaSetupCompleted' },
         })
         .sort({ createdAt: -1 })
         .skip(skip)
@@ -533,7 +533,7 @@ export class PostService {
 
     const updatedPost = await this.postModel
       .findByIdAndUpdate(id, { $set: updatePostDto }, { new: true })
-      .populate('userId', 'firstName lastName avatar username')
+      .populate('userId', 'firstName lastName avatar username mfaEmailVerified mfaTotpEnabled mfaRsaEnabled mfaSetupCompleted')
       .exec();
 
     // Update hashtags if content changed
@@ -627,11 +627,11 @@ export class PostService {
     const [data, total] = await Promise.all([
       this.postModel
         .find(filter)
-        .populate('userId', 'firstName lastName avatar username')
+        .populate('userId', 'firstName lastName avatar username mfaEmailVerified mfaTotpEnabled mfaRsaEnabled mfaSetupCompleted')
         .populate('groupId', 'name avatar privacy')
         .populate({
           path: 'sharedPostId',
-          populate: { path: 'userId', select: 'firstName lastName avatar username' },
+          populate: { path: 'userId', select: 'firstName lastName avatar username mfaEmailVerified mfaTotpEnabled mfaRsaEnabled mfaSetupCompleted' },
         })
         .sort({ createdAt: -1 })
         .skip(skip)
@@ -672,3 +672,6 @@ export class PostService {
     };
   }
 }
+
+
+
