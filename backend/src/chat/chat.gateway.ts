@@ -1639,6 +1639,35 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
   }
 
+  // Khôi phục hội thoại đã ẩn cho user
+  @SubscribeMessage('conversation:restore')
+  async handleRestoreConversation(
+    @MessageBody() data: { conversationId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      const conversation = await this.conversationService.restoreConversationForUser(
+        data.conversationId,
+        userId
+      );
+
+      // Join room back after restore so client receives new events for this conversation
+      client.join(`room:${data.conversationId}`);
+
+      // Push to all user sessions to keep multi-device list in sync
+      this.server.to(`user:${userId}`).emit('conversation:created', conversation);
+
+      return { success: true, conversation };
+    } catch (err: any) {
+      return { success: false, error: err.message };
+    }
+  }
+
   // Xóa lịch sử trò chuyện cho user (giữ conversation, ẩn messages cũ)
   @SubscribeMessage('conversation:deleteHistory')
   async handleDeleteHistory(

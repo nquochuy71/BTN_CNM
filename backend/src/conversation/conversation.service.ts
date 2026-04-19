@@ -176,7 +176,8 @@ export class ConversationService {
     // Default list keeps hidden conversations excluded.
     // When user is actively searching, include hidden conversations so they can be discovered again.
     if (!hasSearch) {
-      participantFilter.deletedAt = { $exists: false };
+      // `deletedAt = Date` means hidden. `deletedAt = null` (or missing field) means visible.
+      participantFilter.deletedAt = null;
     }
 
     const filter: any = {
@@ -1374,6 +1375,31 @@ export class ConversationService {
         { new: true }
       )
       .populate('participants.user', 'firstName lastName username avatar')
+      .exec();
+  }
+
+  // Restore conversation visibility for a specific user (clear soft-delete marker)
+  async restoreConversationForUser(conversationId: string, userId: string) {
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) {
+      throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+    }
+
+    const isInConversation = await this.isUserInConversation(conversationId, userId);
+    if (!isInConversation) {
+      throw new ForbiddenException('Bạn không phải thành viên của cuộc trò chuyện này');
+    }
+
+    const userObjectId = new Types.ObjectId(userId);
+
+    return await this.conversationModel
+      .findOneAndUpdate(
+        { _id: conversationId, 'participants.user': userObjectId },
+        { $set: { 'participants.$.deletedAt': null } },
+        { new: true }
+      )
+      .populate('participants.user', 'firstName lastName username avatar')
+      .populate('lastMessage', 'content type createdAt senderId attachments isForwarded')
       .exec();
   }
 
