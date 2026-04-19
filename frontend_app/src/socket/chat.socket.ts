@@ -805,6 +805,35 @@ class ChatSocket {
     this.socket?.off(CHAT_SOCKET_EVENTS.listen.messageReacted, callback);
   }
 
+  onPollUpdated(callback: (data: any) => void) {
+    this.socket?.on(CHAT_SOCKET_EVENTS.listen.pollUpdated, callback);
+  }
+
+  offPollUpdated(callback: (data: any) => void) {
+    this.socket?.off(CHAT_SOCKET_EVENTS.listen.pollUpdated, callback);
+  }
+
+  createPoll(
+    data: {
+      conversationId: string;
+      question: string;
+      options: string[];
+      allowMultiple?: boolean;
+      isAnonymous?: boolean;
+      closedAt?: string;
+    },
+    callback?: SocketAckCallback,
+  ) {
+    this.emitWithAck(CHAT_SOCKET_EVENTS.emit.pollCreate, data, callback);
+  }
+
+  votePoll(
+    data: { messageId: string; optionId: string; conversationId: string },
+    callback?: SocketAckCallback,
+  ) {
+    this.emitWithAck(CHAT_SOCKET_EVENTS.emit.pollVote, data, callback);
+  }
+
   // --- Mute / Pin Conversation ---
 
   toggleMuteConversation(conversationId: string, callback?: SocketAckCallback) {

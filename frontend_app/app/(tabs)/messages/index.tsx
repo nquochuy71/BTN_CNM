@@ -50,7 +50,7 @@ interface Conversation {
     type?: string;
     isForwarded?: boolean;
   };
-  unreadCount: number | Record<string, number>;
+  unreadCount?: number | Record<string, number>;
   isGroup: boolean;
   participants: Participant[];
 }
@@ -139,12 +139,53 @@ export default function MessagesScreen() {
   const [searchText, setSearchText] = useState('');
   const [selectedTab, setSelectedTab] = useState<'all' | 'unread'>('all');
   const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [searchedGroups, setSearchedGroups] = useState<Conversation[]>([]);
+  const [isSearchingGroups, setIsSearchingGroups] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
   // Track conversations that were marked as read by current user
   // to prevent message:new from resetting unreadCount back
   const readConversationsRef = useRef<Set<string>>(new Set());
+  const groupSearchRequestRef = useRef(0);
+
+  const toTimestamp = (value: any): number => {
+    if (value === null || value === undefined) return 0;
+
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        const ts = toTimestamp(item);
+        if (ts > 0) return ts;
+      }
+      return 0;
+    }
+
+    if (value instanceof Date) {
+      return value.getTime();
+    }
+
+    if (typeof value === 'number') {
+      return Number.isFinite(value) ? value : 0;
+    }
+
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      const numeric = Number(trimmed);
+
+      if (!Number.isNaN(numeric) && Number.isFinite(numeric) && /^\d+$/.test(trimmed)) {
+        return numeric;
+      }
+
+      const parsed = Date.parse(trimmed);
+      return Number.isNaN(parsed) ? 0 : parsed;
+    }
+
+    if (typeof value === 'object' && value && '$date' in value) {
+      return toTimestamp((value as any).$date);
+    }
+
+    return 0;
+  };
   const currentUserId = String(user?._id || '');
 
   const getConversationActivityTimestamp = (conversation: any): number => {
@@ -365,6 +406,65 @@ export default function MessagesScreen() {
     if (!currentUserId) return;
     fetchConversations({ hydrateFromCache: true });
   }, [currentUserId]);
+
+  useEffect(() => {
+    const keyword = searchText.trim();
+
+    if (!keyword) {
+      setSearchedGroups([]);
+      setIsSearchingGroups(false);
+      return;
+    }
+
+    const currentRequestId = ++groupSearchRequestRef.current;
+    let cancelled = false;
+
+    const timer = setTimeout(async () => {
+      setIsSearchingGroups(true);
+
+      try {
+        const data = await conversationService.getGroupConversations({
+          sort: 'recent',
+          search: keyword,
+        });
+
+        if (cancelled || currentRequestId !== groupSearchRequestRef.current) {
+          return;
+        }
+
+        const currentUserId = String(user?._id || '');
+        const normalized = (Array.isArray(data) ? data : [])
+          .filter((conversation: any) => {
+            const participant = conversation?.participants?.find(
+              (p: any) => String(p?.user?._id || p?.user || '') === currentUserId
+            );
+
+            if (!participant) return true;
+            return !participant.leftAt && !participant.kickedAt;
+          })
+          .map((conversation: any) => ({
+            ...conversation,
+            isGroup: true,
+            name: conversation?.name || conversation?.nickname || '',
+          }));
+
+        setSearchedGroups(dedupeAndSortConversations(normalized) as Conversation[]);
+      } catch {
+        if (!cancelled && currentRequestId === groupSearchRequestRef.current) {
+          setSearchedGroups([]);
+        }
+      } finally {
+        if (!cancelled && currentRequestId === groupSearchRequestRef.current) {
+          setIsSearchingGroups(false);
+        }
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [searchText, user?._id]);
 
   useEffect(() => {
     const handleMemberAdded = (data: any) => {
@@ -722,7 +822,12 @@ export default function MessagesScreen() {
   }, [currentUserId]);
 
   const filteredConversations = useMemo(() => {
-    let list = conversations.filter(isConversationActiveForCurrentUser);
+    const hasSearchKeyword = Boolean(searchText.trim());
+    const mergedConversations = hasSearchKeyword
+      ? dedupeAndSortConversations([...conversations, ...searchedGroups])
+      : conversations;
+
+    let list = mergedConversations.filter(isConversationActiveForCurrentUser);
     if (selectedTab === 'unread') {
       list = list.filter(c => {
         const uc = getUnreadCount(c.unreadCount, currentUserId);
@@ -742,6 +847,7 @@ export default function MessagesScreen() {
       });
     }
     return list;
+  }, [conversations, searchedGroups, selectedTab, searchText, t, user?._id]);
   }, [conversations, selectedTab, searchText, t, currentUserId]);
 
   const renderConversationItem = ({ item }: { item: Conversation }) => {
@@ -987,6 +1093,16 @@ export default function MessagesScreen() {
       ) : (
         <FlatList
           data={filteredConversations}
+          ListHeaderComponent={
+            isSearchingGroups && searchText.trim()
+              ? (
+                <View style={styles.searchLoadingRow}>
+                  <ActivityIndicator size="small" color="#0084ff" />
+                  <Text style={[styles.searchLoadingText, { color: isDark ? '#999' : '#666' }]}>Đang tìm nhóm ẩn...</Text>
+                </View>
+              )
+              : null
+          }
           renderItem={renderConversationItem}
           keyExtractor={(item) => item._id}
           ItemSeparatorComponent={() => (
@@ -1093,6 +1209,17 @@ const styles = StyleSheet.create({
   },
   time: { fontSize: 12, marginLeft: 8 },
   centerContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  searchLoadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 10,
+  },
+  searchLoadingText: {
+    fontSize: 13,
+    fontWeight: '500',
+  },
   emptyContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingVertical: 100 },
 });
 

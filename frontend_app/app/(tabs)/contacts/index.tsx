@@ -1,5 +1,5 @@
 import { SearchHeader } from '@/src/components/common/SearchHeader';
-import { conversationService } from '@/src/services/conversationService';
+import { GroupSortOption, conversationService } from '@/src/services/conversationService';
 import { relationshipService } from '@/src/services/relationshipService';
 import { onConversationNicknameUpdated } from '@/src/socket/message-emitter';
 import { Ionicons } from '@expo/vector-icons';
@@ -9,6 +9,7 @@ import {
     ActivityIndicator,
     Dimensions,
     FlatList,
+  Image,
     StatusBar,
     StyleSheet,
     Text,
@@ -23,9 +24,6 @@ import { Contact } from '@/src/types/contact';
 
 const { width } = Dimensions.get('window');
 
-// Mock data for groups since logic isn't requested/available
-const GROUPS_DATA: any[] = [];
-
 type ContactWithMeta = Contact & {
   originalName: string;
   nickname?: string;
@@ -39,12 +37,15 @@ export default function ContactsScreen() {
   const [searchText, setSearchText] = useState('');
   const [contacts, setContacts] = useState<ContactWithMeta[]>([]);
   const [groups, setGroups] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loadingFriends, setLoadingFriends] = useState(true);
+  const [loadingGroups, setLoadingGroups] = useState(false);
   const [activeTab, setActiveTab] = useState<'friends' | 'groups'>('friends');
+  const [groupSort, setGroupSort] = useState<GroupSortOption>('recent');
+  const [debouncedGroupSearch, setDebouncedGroupSearch] = useState('');
 
   const fetchFriends = async () => {
     try {
-      setLoading(true);
+      setLoadingFriends(true);
       const [data, apiConvs] = await Promise.all([
         relationshipService.getFriends(),
         conversationService.getMyConversations().catch(() => []) 
@@ -83,13 +84,52 @@ export default function ContactsScreen() {
     } catch (error) {
       console.error('Failed to fetch contacts:', error);
     } finally {
-      setLoading(false);
+      setLoadingFriends(false);
     }
   };
+
+  const fetchGroups = useCallback(async () => {
+    try {
+      setLoadingGroups(true);
+      const data = await conversationService.getGroupConversations({
+        sort: groupSort,
+        search: debouncedGroupSearch || undefined,
+      });
+
+      if (Array.isArray(data)) {
+        setGroups(data);
+      } else {
+        setGroups([]);
+      }
+    } catch (error) {
+      console.error('Failed to fetch groups:', error);
+      setGroups([]);
+    } finally {
+      setLoadingGroups(false);
+    }
+  }, [groupSort, debouncedGroupSearch]);
 
   useEffect(() => {
     fetchFriends();
   }, []);
+
+  useEffect(() => {
+    if (activeTab !== 'groups') {
+      setDebouncedGroupSearch('');
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      setDebouncedGroupSearch(searchText.trim());
+    }, 250);
+
+    return () => clearTimeout(timer);
+  }, [searchText, activeTab]);
+
+  useEffect(() => {
+    if (activeTab !== 'groups') return;
+    fetchGroups();
+  }, [activeTab, fetchGroups]);
 
   useEffect(() => {
     const unsubscribeNicknameUpdated = onConversationNicknameUpdated((data: any) => {
@@ -122,6 +162,31 @@ export default function ContactsScreen() {
   const filteredContacts = useMemo(() => {
     return contacts.filter(c => c.name.toLowerCase().includes(searchText.toLowerCase()));
   }, [searchText, contacts]);
+
+  const groupSortLabelMap: Record<GroupSortOption, string> = {
+    recent: 'Mới nhất',
+    oldest: 'Cũ nhất',
+    'name-asc': 'Tên A-Z',
+    'name-desc': 'Tên Z-A',
+  };
+
+  const cycleGroupSort = () => {
+    const sequence: GroupSortOption[] = ['recent', 'oldest', 'name-asc', 'name-desc'];
+    const currentIndex = sequence.indexOf(groupSort);
+    const nextIndex = currentIndex === -1 ? 0 : (currentIndex + 1) % sequence.length;
+    setGroupSort(sequence[nextIndex]);
+  };
+
+  const getGroupDisplayName = (group: any) => String(group?.name || group?.nickname || 'Nhóm').trim() || 'Nhóm';
+  const getGroupMemberCount = (group: any) => {
+    const participants = Array.isArray(group?.participants) ? group.participants : [];
+    if (participants.length > 0) {
+      const activeMembers = participants.filter((p: any) => !p?.leftAt && !p?.kickedAt);
+      return activeMembers.length || participants.length;
+    }
+
+    return Number(group?.memberCount || 0);
+  };
 
   const renderItem = useCallback(({ item }: { item: ContactWithMeta }) => (
     <ContactItem
@@ -196,51 +261,67 @@ export default function ContactsScreen() {
             <Text style={{ fontWeight: '600', color: isDark ? '#999' : '#333', fontSize: 14 }}>
               Nhóm đang tham gia ({groups.length})
             </Text>
-            <TouchableOpacity style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <TouchableOpacity style={{ flexDirection: 'row', alignItems: 'center' }} onPress={cycleGroupSort}>
               <Ionicons name="swap-vertical" size={16} color={isDark ? '#999' : '#666'} />
-              <Text style={{ color: isDark ? '#999' : '#666', fontSize: 14, marginLeft: 4 }}>Sắp xếp</Text>
+              <Text style={{ color: isDark ? '#999' : '#666', fontSize: 14, marginLeft: 4 }}>
+                {groupSortLabelMap[groupSort]}
+              </Text>
             </TouchableOpacity>
           </View>
+
+          {debouncedGroupSearch ? (
+            <Text style={{ paddingHorizontal: 16, paddingBottom: 8, color: isDark ? '#9ca3af' : '#6b7280', fontSize: 13 }}>
+              Kết quả cho "{debouncedGroupSearch}"
+            </Text>
+          ) : null}
 
           <FlatList
             data={groups}
             keyExtractor={(item) => item._id}
             contentContainerStyle={{ paddingBottom: 20 }}
-            refreshing={loading}
-            onRefresh={fetchFriends}
+            refreshing={loadingGroups}
+            onRefresh={fetchGroups}
             renderItem={({ item }) => (
               <TouchableOpacity 
                 style={[styles.groupItem, { backgroundColor: isDark ? '#1a1a1a' : '#fff' }]}
                 onPress={() => router.push({
                   pathname: `/(tabs)/messages/${item._id}`,
                   params: {
-                    name: item.name || 'Nhóm mới',
+                    name: getGroupDisplayName(item),
                     avatar: item.avatar || 'https://ui-avatars.com/api/?name=Group&background=random'
                   }
                 } as any)}
               >
                 <View style={styles.groupAvatarContainer}>
-                  <View style={styles.groupAvatarMock}>
-                    <Ionicons name="people" size={24} color="#666" />
-                  </View>
+                  {item?.avatar ? (
+                    <Image source={{ uri: item.avatar }} style={styles.groupAvatarMock} />
+                  ) : (
+                    <View style={styles.groupAvatarMock}>
+                      <Ionicons name="people" size={24} color="#666" />
+                    </View>
+                  )}
                   <View style={styles.groupBadge}>
-                    <Text style={styles.groupBadgeText}>{item.participants?.length || 0}</Text>
+                    <Text style={styles.groupBadgeText}>{getGroupMemberCount(item)}</Text>
                   </View>
                 </View>
                 <View style={styles.groupInfo}>
                   <Text style={[styles.groupName, { color: isDark ? '#fff' : '#000' }]} numberOfLines={1}>
-                    {item.name || 'Nhóm'}
+                    {getGroupDisplayName(item)}
                   </Text>
                   <Text style={{ color: isDark ? '#999' : '#666', fontSize: 13, marginTop: 2 }} numberOfLines={1}>
-                    {item.participants?.length || 0} thành viên
+                    {getGroupMemberCount(item)} thành viên
                   </Text>
                 </View>
               </TouchableOpacity>
             )}
             ListEmptyComponent={
-              <Text style={{ textAlign: 'center', marginTop: 20, color: '#666' }}>
-                Bạn chưa tham gia nhóm nào.
-              </Text>
+              loadingGroups ? (
+                <ActivityIndicator style={{ marginTop: 20 }} color={Colors.primary} />
+              ) : (
+                <Text style={{ textAlign: 'center', marginTop: 20, color: '#666' }}>
+                  {debouncedGroupSearch ? 'Không tìm thấy nhóm phù hợp.' : 'Bạn chưa tham gia nhóm nào.'}
+                </Text>
+              )
             }
           />
         </View>
@@ -251,7 +332,7 @@ export default function ContactsScreen() {
     return (
       <>
         {/* Contacts List */}
-        {loading && contacts.length === 0 ? (
+        {loadingFriends && contacts.length === 0 ? (
           <ActivityIndicator style={{ marginTop: 20 }} color={Colors.primary} />
         ) : (
           <FlatList
@@ -260,7 +341,7 @@ export default function ContactsScreen() {
             keyExtractor={(item) => item.id}
             contentContainerStyle={styles.listContent}
             onRefresh={fetchFriends}
-            refreshing={loading}
+            refreshing={loadingFriends}
             ListHeaderComponent={renderListHeader}
             ListEmptyComponent={
               <Text style={{ textAlign: 'center', marginTop: 20, color: '#666' }}>

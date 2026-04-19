@@ -1,5 +1,6 @@
 import { API_CONFIG } from '@/src/config/api.config';
 import { conversationService } from '@/src/services/conversationService';
+import { ChatUploadFile, chatUploadService } from '@/src/services/chatUploadService';
 import { messageService } from '@/src/services/messageService';
 import { chatSocket } from '@/src/socket/chat.socket';
 import { emitConversationDeleted } from '@/src/socket/message-emitter';
@@ -9,6 +10,7 @@ import { shouldShowBlockedGroupAlert } from '@/src/utils/blockedGroupAlertGuard'
 import { buildGroupInviteDeepLink, buildGroupInviteWebFallback } from '@/src/utils/groupInviteLink';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
+import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -48,6 +50,21 @@ const THEME_OPTIONS = [
   { id: 'slate', name: 'Slate', color: '#475569' },
 ];
 
+const normalizeUploadMimeType = (asset: any) => {
+  if (asset?.mimeType) return asset.mimeType;
+  return 'image/jpeg';
+};
+
+const buildUploadFileName = (asset: any) => {
+  if (asset?.fileName && String(asset.fileName).trim()) {
+    return asset.fileName;
+  }
+
+  const mimeType = normalizeUploadMimeType(asset);
+  const extFromMime = mimeType.split('/')[1] || 'jpg';
+  return `group-avatar-${Date.now()}.${extFromMime}`;
+};
+
 function extractGroupSettings(rawConversation: any): GroupSettingsState {
   const source = rawConversation?.settings || {};
   return {
@@ -79,6 +96,8 @@ export default function ChatInfoScreen() {
   const [isUpdatingTheme, setUpdatingTheme] = useState(false);
 
   const [isLeavingGroup, setIsLeavingGroup] = useState(false);
+  const [isDeletingHistory, setIsDeletingHistory] = useState(false);
+  const [isDeletingConversation, setIsDeletingConversation] = useState(false);
   const [isGroupAvatarLoaded, setIsGroupAvatarLoaded] = useState(Boolean(routeAvatar));
 
   // Mute / Pin conversation
@@ -91,6 +110,7 @@ export default function ChatInfoScreen() {
   const [isGroupNameModalVisible, setGroupNameModalVisible] = useState(false);
   const [groupNameInput, setGroupNameInput] = useState('');
   const [isUpdatingGroupName, setUpdatingGroupName] = useState(false);
+  const [isUpdatingGroupAvatar, setUpdatingGroupAvatar] = useState(false);
 
   // Media/File/Link preview state
   const [mediaPreview, setMediaPreview] = useState<any[]>([]);
@@ -369,6 +389,9 @@ export default function ChatInfoScreen() {
   );
   const isCreator = Boolean(currentUserId && creatorId && currentUserId === creatorId);
   const isDeputy = Boolean(currentParticipant?.isAdmin) && !isCreator;
+  const canEditGroupProfile = Boolean(
+    isGroupConversation && (isCreator || isDeputy || conversation?.settings?.allowMembersToChangeName !== false)
+  );
   const canManageGroupSettings = isGroupConversation && (isCreator || isDeputy);
   const canAddMembers = !isGroupConversation
     ? false
@@ -598,25 +621,59 @@ export default function ChatInfoScreen() {
   };
 
   const handleDeleteConversation = () => {
+    if (!conversationId || isDeletingConversation) return;
+
     appAlert(
-      'Xóa lịch sử trò chuyện',
-      'Bạn có chắc chắn muốn xóa toàn bộ lịch sử trò chuyện này không? Hành động này không thể hoàn tác.',
+      'Ẩn cuộc trò chuyện',
+      'Bạn có muốn ẩn cuộc trò chuyện này khỏi danh sách của mình không?',
       [
         { text: 'Hủy', style: 'cancel' },
         {
-          text: 'Xóa',
+          text: 'Ẩn',
           style: 'destructive',
           onPress: () => {
-            chatSocket.deleteHistory(conversationId, (res: any) => {
+            setIsDeletingConversation(true);
+            chatSocket.deleteConversation(String(conversationId), (res: any) => {
+              setIsDeletingConversation(false);
+
               if (res && !res.success) {
-                appAlert('Lỗi', res.error || 'Xóa lịch sử trò chuyện thất bại.');
+                appAlert('Lỗi', res.error || 'Ẩn cuộc trò chuyện thất bại.');
               } else {
-                // Navigate back to messages list
-                router.back();
+                emitConversationDeleted({ conversationId: String(conversationId) });
+                router.replace('/(tabs)/messages');
               }
             });
           }
         }
+      ]
+    );
+  };
+
+  const handleDeleteHistory = () => {
+    if (!conversationId || isDeletingHistory) return;
+
+    appAlert(
+      'Xóa lịch sử trò chuyện',
+      'Bạn có chắc chắn muốn xóa lịch sử trò chuyện không? Bạn vẫn ở trong nhóm sau thao tác này.',
+      [
+        { text: 'Hủy', style: 'cancel' },
+        {
+          text: 'Xóa lịch sử',
+          style: 'destructive',
+          onPress: () => {
+            setIsDeletingHistory(true);
+            chatSocket.deleteHistory(String(conversationId), (res: any) => {
+              setIsDeletingHistory(false);
+
+              if (res && !res.success) {
+                appAlert('Lỗi', res.error || 'Xóa lịch sử trò chuyện thất bại.');
+                return;
+              }
+
+              appAlert('Thành công', 'Đã xóa lịch sử trò chuyện. Nhóm vẫn được giữ nguyên trong danh sách.');
+            });
+          },
+        },
       ]
     );
   };
@@ -700,6 +757,76 @@ export default function ChatInfoScreen() {
       setConversation((prev: any) => prev ? { ...prev, name: groupNameInput.trim() } : prev);
       setGroupNameModalVisible(false);
     });
+  };
+
+  const applyGroupAvatarViaSocket = (targetConversationId: string, avatarUrl: string) =>
+    new Promise<void>((resolve, reject) => {
+      chatSocket.changeGroupAvatar(targetConversationId, avatarUrl, (res: any) => {
+        if (res && res.success === false) {
+          reject(new Error(res.error || 'Không thể cập nhật ảnh nhóm qua socket.'));
+          return;
+        }
+
+        resolve();
+      });
+    });
+
+  const handleChangeGroupAvatar = async () => {
+    if (!conversationId || isUpdatingGroupAvatar) return;
+
+    const canProceed = guardGroupAction(
+      canEditGroupProfile,
+      'Bạn không có quyền đổi ảnh đại diện nhóm.'
+    );
+    if (!canProceed) return;
+
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        appAlert('Quyền truy cập', 'Bạn cần cấp quyền thư viện để đổi ảnh nhóm.');
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.9,
+      });
+
+      if (result.canceled || !result.assets?.length) {
+        return;
+      }
+
+      const asset = result.assets[0];
+      const file: ChatUploadFile = {
+        uri: asset.uri,
+        name: buildUploadFileName(asset),
+        type: normalizeUploadMimeType(asset),
+      };
+
+      setUpdatingGroupAvatar(true);
+      const uploadResult = await chatUploadService.uploadSingleFile(file);
+      const uploadedAvatarUrl = String(uploadResult?.url || '').trim();
+
+      if (!uploadedAvatarUrl) {
+        throw new Error('Không nhận được URL ảnh sau khi tải lên.');
+      }
+
+      try {
+        await applyGroupAvatarViaSocket(String(conversationId), uploadedAvatarUrl);
+      } catch {
+        await conversationService.updateGroupAvatar(String(conversationId), uploadedAvatarUrl);
+      }
+
+      setIsGroupAvatarLoaded(false);
+      setConversation((prev: any) => prev ? { ...prev, avatar: uploadedAvatarUrl } : prev);
+    } catch (error: any) {
+      console.log('Error changing group avatar:', error);
+      appAlert('Lỗi', error?.message || 'Không thể đổi ảnh đại diện nhóm.');
+    } finally {
+      setUpdatingGroupAvatar(false);
+    }
   };
 
   const handleCopyGroupLink = async () => {
@@ -910,11 +1037,26 @@ export default function ChatInfoScreen() {
                 </View>
               )
             )}
+
+            {canEditGroupProfile ? (
+              <TouchableOpacity
+                style={[styles.avatarActionButton, { backgroundColor: isDark ? '#2d3748' : '#fff' }]}
+                onPress={handleChangeGroupAvatar}
+                disabled={isUpdatingGroupAvatar}
+                activeOpacity={0.8}
+              >
+                {isUpdatingGroupAvatar ? (
+                  <ActivityIndicator size="small" color="#0084ff" />
+                ) : (
+                  <Ionicons name="camera" size={16} color={isDark ? '#e2e8f0' : '#334155'} />
+                )}
+              </TouchableOpacity>
+            ) : null}
           </View>
 
           <View style={styles.profileNameRow}>
             <Text style={[styles.profileName, { color: textColor }]}>{defaultName}</Text>
-            {isGroupConversation && (isCreator || isDeputy || conversation?.settings?.allowMembersToChangeName !== false) ? (
+            {canEditGroupProfile ? (
               <TouchableOpacity
                 style={[styles.nameEditButton, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}
                 onPress={() => {
@@ -1233,7 +1375,24 @@ export default function ChatInfoScreen() {
             <View style={styles.sectionSpacing} />
 
             <View style={[styles.sectionBlock, { backgroundColor: sectionBg, marginBottom: 40 }]}>
-              {renderOption('trash-outline', 'Xóa lịch sử trò chuyện', handleDeleteConversation, true)}
+              {renderOption(
+                'time-outline',
+                'Xóa lịch sử trò chuyện',
+                isDeletingHistory ? undefined : handleDeleteHistory,
+                true,
+                isDeletingHistory ? <ActivityIndicator size="small" color="#ff3b30" /> : undefined,
+                undefined,
+                !isDeletingHistory
+              )}
+              {renderOption(
+                'trash-outline',
+                'Ẩn cuộc trò chuyện',
+                isDeletingConversation ? undefined : handleDeleteConversation,
+                true,
+                isDeletingConversation ? <ActivityIndicator size="small" color="#ff3b30" /> : undefined,
+                undefined,
+                !isDeletingConversation
+              )}
               {renderOption(
                 'log-out-outline',
                 'Rời nhóm',
@@ -1250,7 +1409,24 @@ export default function ChatInfoScreen() {
             <View style={styles.sectionSpacing} />
 
             <View style={[styles.sectionBlock, { backgroundColor: sectionBg, marginBottom: 40 }]}>
-              {renderOption('trash-outline', 'Xóa lịch sử trò chuyện', handleDeleteConversation, true)}
+              {renderOption(
+                'time-outline',
+                'Xóa lịch sử trò chuyện',
+                isDeletingHistory ? undefined : handleDeleteHistory,
+                true,
+                isDeletingHistory ? <ActivityIndicator size="small" color="#ff3b30" /> : undefined,
+                undefined,
+                !isDeletingHistory
+              )}
+              {renderOption(
+                'trash-outline',
+                'Ẩn cuộc trò chuyện',
+                isDeletingConversation ? undefined : handleDeleteConversation,
+                true,
+                isDeletingConversation ? <ActivityIndicator size="small" color="#ff3b30" /> : undefined,
+                undefined,
+                !isDeletingConversation
+              )}
             </View>
           </>
         )}
@@ -1631,8 +1807,15 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: 15,
+    borderWidth: 1,
+    borderColor: '#d1d5db',
     alignItems: 'center',
     justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.15,
+    shadowRadius: 2,
+    elevation: 2,
   },
   profileNameRow: {
     flexDirection: 'row',

@@ -111,6 +111,14 @@ export class ConversationController {
     );
   }
 
+  @Get('detail/:id')
+  findConversationDetail(
+    @Param('id') conversationId: string,
+    @UserInfo() user: Account
+  ) {
+    return this.conversationService.findConversationDetailForUser(conversationId, user._id.toString());
+  }
+
   @Get(':id')
   findConversationByUserId(@Param('id') userId: string) {
     return this.conversationService.findConversationByUserId(userId);

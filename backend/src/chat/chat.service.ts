@@ -49,8 +49,7 @@ export class ChatService {
       $or: [{ conversationId: objectId }, { conversationId: conversationId }],
     };
 
-    // Get the deletedAt timestamp for this user in the conversation
-    let userDeletedAt: Date | null = null;
+    // Get deleteHistory timestamp for this user in the conversation
     let userDeleteHistoryAt: Date | null = null;
     if (userId) {
       const conversation = await this.conversationModel.findById(conversationId);
@@ -58,23 +57,15 @@ export class ChatService {
         const participant = conversation.participants.find(
           (p: any) => p.user && p.user._id.toString() === userId
         );
-        if (participant && participant.deletedAt) {
-          userDeletedAt = participant.deletedAt;
-        }
         if (participant && (participant as any).isDeleteHistory) {
           userDeleteHistoryAt = (participant as any).isDeleteHistory;
         }
       }
     }
 
-    // Xác định thời điểm ẩn messages: lấy thời điểm muộn nhất giữa deletedAt và isDeleteHistory
-    let hideMessagesBefore: Date | null = null;
-    if (userDeletedAt && userDeleteHistoryAt) {
-      hideMessagesBefore =
-        userDeletedAt > userDeleteHistoryAt ? userDeletedAt : userDeleteHistoryAt;
-    } else {
-      hideMessagesBefore = userDeletedAt || userDeleteHistoryAt;
-    }
+    // Only deleteHistory should hide historical messages.
+    // conversation.deletedAt is used to hide the conversation from list, not to erase message history.
+    const hideMessagesBefore: Date | null = userDeleteHistoryAt;
 
     // Determine sort direction based on cursor type
     let sortDirection: 1 | -1 = -1; // default: newest first (before cursor)

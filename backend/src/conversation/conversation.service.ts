@@ -14,7 +14,7 @@ import {
 import { Model, Types } from 'mongoose';
 import { Conversation, ConversationDocument } from '../conversation/entities/conversation.entity';
 import { InjectModel } from '@nestjs/mongoose';
-import { Message } from '../chat/entities/message.entity';
+import { Message, MessageType } from '../chat/entities/message.entity';
 import { Account, AccountDocument } from '../account/entities/account.entity';
 
 @Injectable()
@@ -27,6 +27,29 @@ export class ConversationService {
 
   private isParticipantActive(participant: any): boolean {
     return !participant?.kickedAt && !participant?.leftAt;
+  }
+
+  private async appendSystemJoinMessage(conversationId: string, joinedUserId: string) {
+    const joinedUser = await this.accountModel.findById(joinedUserId).lean();
+    const joinedName = joinedUser
+      ? `${joinedUser.firstName || ''} ${joinedUser.lastName || ''}`.trim() || joinedUser.username || 'Ai đó'
+      : 'Ai đó';
+
+    const systemMessage = await this.messageModel.create({
+      conversationId: new Types.ObjectId(conversationId),
+      senderId: new Types.ObjectId(),
+      type: MessageType.SYSTEM,
+      content: `${joinedName} đã tham gia nhóm`,
+    });
+
+    await this.conversationModel
+      .updateOne(
+        { _id: conversationId },
+        { $set: { lastMessage: systemMessage._id, lastMessageAt: new Date() } }
+      )
+      .exec();
+
+    return systemMessage;
   }
 
   async create(createConversationDto: CreateConversationDto) {
@@ -143,13 +166,23 @@ export class ConversationService {
   }
 
   async findGroupConversations(userId: string, options?: { sort?: string; search?: string }) {
+    const normalizedSearch = String(options?.search || '').trim();
+    const hasSearch = normalizedSearch.length > 0;
+
+    const participantFilter: any = {
+      user: userId,
+    };
+
+    // Default list keeps hidden conversations excluded.
+    // When user is actively searching, include hidden conversations so they can be discovered again.
+    if (!hasSearch) {
+      participantFilter.deletedAt = { $exists: false };
+    }
+
     const filter: any = {
       type: 'GROUP',
       participants: {
-        $elemMatch: {
-          user: userId,
-          deletedAt: { $exists: false },
-        },
+        $elemMatch: participantFilter,
       },
     };
 
@@ -179,11 +212,13 @@ export class ConversationService {
       .sort(sortOption)
       .exec();
 
-    if (options?.search) {
-      const searchLower = options.search.toLowerCase();
-      conversations = conversations.filter((conv) =>
-        conv.nickname?.toLowerCase().includes(searchLower)
-      );
+    if (hasSearch) {
+      const searchLower = normalizedSearch.toLowerCase();
+      conversations = conversations.filter((conv) => {
+        const convWithName = conv as Conversation & { name?: string };
+        const searchableName = String(conv.nickname || convWithName.name || '');
+        return searchableName.toLowerCase().includes(searchLower);
+      });
     }
 
     return conversations;
@@ -243,6 +278,27 @@ export class ConversationService {
       .populate('lastMessage', 'content type createdAt senderId attachments isForwarded')
       .populate('pinnedMessage')
       .exec();
+  }
+
+  async findConversationDetailForUser(conversationId: string, userId: string) {
+    const conversation = await this.findById(conversationId);
+    if (!conversation) {
+      throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+    }
+
+    const participant = conversation.participants.find(
+      (p) => {
+        const participantUserId =
+          p.user && (p.user as any)._id ? (p.user as any)._id.toString() : p.user?.toString?.();
+        return participantUserId === userId;
+      }
+    );
+
+    if (!participant || participant.kickedAt || participant.leftAt) {
+      throw new ForbiddenException('Bạn không phải thành viên của cuộc trò chuyện này');
+    }
+
+    return conversation;
   }
 
   async createGroup(creatorId: string, memberIds: string[], groupName?: string, avatar?: string) {
@@ -730,6 +786,9 @@ export class ConversationService {
       skipPermissionCheck: true,
       skipRequesterMembershipCheck: true,
     });
+
+    await this.appendSystemJoinMessage(conversationId, userId);
+
     return {
       conversationId,
       shortId,

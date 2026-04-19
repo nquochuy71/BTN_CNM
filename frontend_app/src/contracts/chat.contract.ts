@@ -31,6 +31,8 @@ export const CHAT_SOCKET_EVENTS = {
     groupGetJoinRequests: "group:getJoinRequests",
     groupApproveJoin: "group:approveJoin",
     groupRejectJoin: "group:rejectJoin",
+    pollCreate: "poll:create",
+    pollVote: "poll:vote",
     messageReact: "message:react",
     messageUnreact: "message:unreact",
   },
@@ -68,6 +70,7 @@ export const CHAT_SOCKET_EVENTS = {
     groupJoinRequested: "group:joinRequested",
     groupJoinApproved: "group:joinApproved",
     groupJoinRejected: "group:joinRejected",
+    pollUpdated: "poll:updated",
     conversationCreated: "conversation:created",
   },
 } as const;
@@ -96,6 +99,8 @@ export const CHAT_REST_ENDPOINTS = {
   },
   conversation: {
     root: "/conversation",
+    groups: "/conversation/groups",
+    detailById: (conversationId: string) => `/conversation/detail/${conversationId}`,
     byId: (conversationId: string) => `/conversation/${conversationId}`,
     alone: "/conversation/alone",
     group: "/conversation/group",

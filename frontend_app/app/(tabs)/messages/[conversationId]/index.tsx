@@ -3,7 +3,7 @@ import { conversationService } from '@/src/services/conversationService';
 import { messageService } from '@/src/services/messageService';
 import { callSocket } from '@/src/socket/call.socket';
 import { chatSocket } from '@/src/socket/chat.socket';
-import { emitConversationDeleted, emitLocalConversationRead, onAiStreamComplete, onAiStreamToken, onAiTaskEnd, onAiTaskStart, onNewMessage } from '@/src/socket/message-emitter';
+import { emitConversationDeleted, emitLocalConversationRead, onAiStreamComplete, onAiStreamToken, onAiTaskEnd, onAiTaskStart, onJumpToMessage, onNewMessage } from '@/src/socket/message-emitter';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { ConversationData, ConversationParticipant, SettingsUpdatedEvent } from '@/src/types/conversation';
 import { appAlert } from '@/src/utils/appAlertAdapter';
@@ -81,6 +81,20 @@ interface MessageCallData {
   callDuration?: number;
 }
 
+interface PollOption {
+  id: string;
+  text: string;
+  voters: string[];
+}
+
+interface MessagePollData {
+  question: string;
+  options: PollOption[];
+  allowMultiple?: boolean;
+  isAnonymous?: boolean;
+  closedAt?: string;
+}
+
 interface Message {
   _id: string;
   conversationId?: string;
@@ -106,6 +120,7 @@ interface Message {
     role?: string;
   };
   callData?: MessageCallData;
+  pollData?: MessagePollData;
 }
 
 type PendingOutgoingMessage = {
@@ -176,6 +191,10 @@ function FullscreenVideoPlayer({ url, onClose }: { url: string; onClose: () => v
 export default function ChatDetailScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<any>();
+  const jumpToMessageIdFromRoute = useMemo(
+    () => String(Array.isArray(params.jumpToMessageId) ? params.jumpToMessageId[0] : params.jumpToMessageId || ''),
+    [params.jumpToMessageId]
+  );
   const isNewFromContact = params.isNewFromContact === 'true';
   const initialIsGroup = Array.isArray(params.isGroup) ? params.isGroup[0] === 'true' : params.isGroup === 'true';
   const initialMemberCount = Number(Array.isArray(params.memberCount) ? params.memberCount[0] : params.memberCount) || 0;
@@ -223,6 +242,11 @@ export default function ChatDetailScreen() {
   const [forwardLoading, setForwardLoading] = useState(false);
   const [videoPlayerUrl, setVideoPlayerUrl] = useState<string | null>(null);
   const [forwardSentIds, setForwardSentIds] = useState<Set<string>>(new Set());
+  const [pollModalVisible, setPollModalVisible] = useState(false);
+  const [pollQuestion, setPollQuestion] = useState('');
+  const [pollOptions, setPollOptions] = useState<string[]>(['', '']);
+  const [pollAllowMultiple, setPollAllowMultiple] = useState(false);
+  const [isCreatingPoll, setIsCreatingPoll] = useState(false);
   // AI Chat state
   const [showAiMenu, setShowAiMenu] = useState(false);
   const [activeAiMode, setActiveAiMode] = useState<{ mode: string; prefix: string; label: string; iconName: string; color: string } | null>(null);
@@ -232,12 +256,29 @@ export default function ChatDetailScreen() {
   const aiStreamContentRef = useRef('');
   const flatListRef = useRef<FlatList>(null);
   const pendingOutgoingRef = useRef<PendingOutgoingMessage[]>([]);
+  const consumedJumpMessageRef = useRef('');
+  const jumpLockRef = useRef(false);
+  const jumpLockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const handledBlockedAccessRef = useRef(false);
   const hasInitialAutoScrolledRef = useRef(false);
   const isNearBottomRef = useRef(true);
   const isKeyboardVisibleRef = useRef(false);
   const attachmentFileNameCacheRef = useRef<Map<string, string>>(new Map());
   const messageSearchInputRef = useRef<TextInput>(null);
+
+  const beginJumpLock = useCallback((durationMs: number = 1200) => {
+    jumpLockRef.current = true;
+    isNearBottomRef.current = false;
+
+    if (jumpLockTimerRef.current) {
+      clearTimeout(jumpLockTimerRef.current);
+    }
+
+    jumpLockTimerRef.current = setTimeout(() => {
+      jumpLockRef.current = false;
+      jumpLockTimerRef.current = null;
+    }, durationMs);
+  }, []);
 
   const KeyboardContainer = KeyboardAvoidingView;
 
@@ -263,6 +304,44 @@ export default function ChatDetailScreen() {
     return sender._id || '';
   };
 
+  const normalizePollData = (rawPollData: any): MessagePollData | undefined => {
+    if (!rawPollData || typeof rawPollData !== 'object') {
+      return undefined;
+    }
+
+    const normalizeVoterId = (voterLike: any) => {
+      if (!voterLike) return '';
+      if (typeof voterLike === 'string') return voterLike;
+      return String(voterLike?._id || voterLike?.id || '');
+    };
+
+    const optionsRaw = Array.isArray(rawPollData.options) ? rawPollData.options : [];
+    const options = optionsRaw
+      .map((option: any) => {
+        const normalizedVoters = Array.isArray(option?.voters)
+          ? option.voters.map(normalizeVoterId).filter(Boolean)
+          : [];
+
+        return {
+          id: String(option?.id || ''),
+          text: String(option?.text || ''),
+          voters: normalizedVoters,
+        } as PollOption;
+      })
+      .filter((option: PollOption) => option.id && option.text);
+
+    if (!options.length) {
+      return undefined;
+    }
+
+    return {
+      question: String(rawPollData.question || ''),
+      options,
+      allowMultiple: Boolean(rawPollData.allowMultiple),
+      isAnonymous: Boolean(rawPollData.isAnonymous),
+      closedAt: rawPollData.closedAt ? String(rawPollData.closedAt) : undefined,
+    };
+  };
   const getExplicitAttachmentFileName = (attachment: any) =>
     String(
       attachment?.fileName ||
@@ -459,6 +538,8 @@ export default function ChatDetailScreen() {
       _id: String(message?._id || message?.id || `msg-${Date.now()}`),
       senderId: normalizedSenderId,
       ...(senderFromPopulated ? { sender: senderFromPopulated } : {}),
+      attachments: Array.isArray(message?.attachments) ? message.attachments : [],
+      pollData: normalizePollData(message?.pollData),
       attachments: normalizedAttachments,
       replyTo: maskReplyReferenceState(normalizedReply, fallbackMessages),
     } as Message;
@@ -1378,7 +1459,7 @@ export default function ChatDetailScreen() {
           }
 
           const updated = [...prev, normalizedIncoming];
-          if (isNearBottomRef.current || isKeyboardVisibleRef.current) {
+          if (!jumpLockRef.current && (isNearBottomRef.current || isKeyboardVisibleRef.current)) {
             scrollToLatest(false, true);
           }
           return updated;
@@ -1568,7 +1649,7 @@ export default function ChatDetailScreen() {
 
   useEffect(() => {
     if (!messages.length) return;
-    if (isNearBottomRef.current || isKeyboardVisibleRef.current) {
+    if (!jumpLockRef.current && (isNearBottomRef.current || isKeyboardVisibleRef.current)) {
       scrollToLatest(false);
     }
   }, [messages.length, scrollToLatest]);
@@ -1831,6 +1912,29 @@ export default function ChatDetailScreen() {
     chatSocket.onMessageReacted(handleMessageReacted);
     return () => chatSocket.offMessageReacted(handleMessageReacted);
   }, []);
+
+  useEffect(() => {
+    const handlePollUpdated = (data: any) => {
+      const updatedMessageId = String(data?._id || data?.messageId || '');
+      const incomingConversationId = String(data?.conversationId || data?.conversation?._id || '');
+
+      if (!updatedMessageId) return;
+      if (incomingConversationId && incomingConversationId !== String(conversationId || '')) return;
+
+      setMessages((prev) =>
+        prev.map((message) =>
+          String(message._id || '') === updatedMessageId
+            ? normalizeIncomingMessage(data, prev)
+            : message
+        )
+      );
+    };
+
+    chatSocket.onPollUpdated(handlePollUpdated);
+    return () => {
+      chatSocket.offPollUpdated(handlePollUpdated);
+    };
+  }, [conversationId]);
 
   const EMOTION_TYPES = [
     { type: 'LIKE', emoji: '👍' },
@@ -2242,14 +2346,22 @@ export default function ChatDetailScreen() {
     flatListRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0.5 });
   };
 
-  const jumpToReplyMessage = async (replyTo?: ReplyToInfo) => {
-    const replyMessageId = String(replyTo?._id || '').trim();
-    if (!replyMessageId) {
+  const jumpToMessageById = useCallback(async (
+    targetMessageId: string,
+    options?: {
+      notFoundAlertMessage?: string;
+      fallbackErrorMessage?: string;
+    }
+  ) => {
+    const normalizedMessageId = String(targetMessageId || '').trim();
+    if (!normalizedMessageId) {
       return;
     }
 
+    beginJumpLock();
+
     const localIndex = messages.findIndex(
-      (message) => String(message._id || '') === replyMessageId,
+      (message) => String(message._id || '') === normalizedMessageId,
     );
 
     if (localIndex >= 0) {
@@ -2268,7 +2380,7 @@ export default function ChatDetailScreen() {
     try {
       const aroundRes = await messageService.getMessagesAround(
         String(conversationId),
-        replyMessageId,
+        normalizedMessageId,
         40,
       );
 
@@ -2279,7 +2391,9 @@ export default function ChatDetailScreen() {
           : [];
 
       if (aroundRaw.length === 0) {
-        appAlert('Không tìm thấy', 'Không thể tải tin nhắn được trả lời.');
+        if (options?.notFoundAlertMessage) {
+          appAlert('Không tìm thấy', options.notFoundAlertMessage);
+        }
         return;
       }
 
@@ -2305,7 +2419,7 @@ export default function ChatDetailScreen() {
         );
 
         const targetIndex = merged.findIndex(
-          (message) => String(message._id || '') === replyMessageId,
+          (message) => String(message._id || '') === normalizedMessageId,
         );
 
         if (targetIndex >= 0) {
@@ -2316,15 +2430,79 @@ export default function ChatDetailScreen() {
               viewPosition: 0.45,
             });
           }, 80);
+        } else if (options?.notFoundAlertMessage) {
+          appAlert('Không tìm thấy', options.notFoundAlertMessage);
         }
 
         return merged;
       });
     } catch (error) {
-      console.error('Failed to jump to replied message:', error);
-      appAlert('Không tìm thấy', 'Không thể tải tin nhắn được trả lời.');
+      console.error('Failed to jump to target message:', error);
+      if (options?.fallbackErrorMessage) {
+        appAlert('Không tìm thấy', options.fallbackErrorMessage);
+      }
     }
+  }, [beginJumpLock, conversationId, messages]);
+
+  useEffect(() => {
+    return () => {
+      if (jumpLockTimerRef.current) {
+        clearTimeout(jumpLockTimerRef.current);
+      }
+    };
+  }, []);
+
+  const jumpToReplyMessage = async (replyTo?: ReplyToInfo) => {
+    const replyMessageId = String(replyTo?._id || '').trim();
+    if (!replyMessageId) {
+      return;
+    }
+
+    await jumpToMessageById(replyMessageId, {
+      notFoundAlertMessage: 'Không thể tải tin nhắn được trả lời.',
+      fallbackErrorMessage: 'Không thể tải tin nhắn được trả lời.',
+    });
   };
+
+  useEffect(() => {
+    const unsubscribe = onJumpToMessage((data) => {
+      const incomingConversationId = String(data?.conversationId || '');
+      const incomingMessageId = String(data?.messageId || '');
+
+      if (!incomingConversationId || !incomingMessageId) return;
+      if (incomingConversationId !== String(conversationId || '')) return;
+
+      void jumpToMessageById(incomingMessageId, {
+        notFoundAlertMessage: 'Không tìm thấy tin nhắn trong lịch sử hiện có.',
+        fallbackErrorMessage: 'Không thể mở vị trí tin nhắn.',
+      });
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, [conversationId, jumpToMessageById]);
+
+  useEffect(() => {
+    const incomingMessageId = String(jumpToMessageIdFromRoute || '').trim();
+    const incomingConversationId = String(conversationId || '').trim();
+
+    if (!incomingMessageId || !incomingConversationId) {
+      return;
+    }
+
+    const jumpKey = `${incomingConversationId}:${incomingMessageId}`;
+    if (consumedJumpMessageRef.current === jumpKey) {
+      return;
+    }
+
+    consumedJumpMessageRef.current = jumpKey;
+
+    void jumpToMessageById(incomingMessageId, {
+      notFoundAlertMessage: 'Không tìm thấy tin nhắn trong lịch sử hiện có.',
+      fallbackErrorMessage: 'Không thể mở vị trí tin nhắn.',
+    });
+  }, [conversationId, jumpToMessageById, jumpToMessageIdFromRoute]);
 
   const handleSendMessage = () => {
     if (!canCurrentUserCompose) {
@@ -2989,6 +3167,123 @@ export default function ChatDetailScreen() {
     };
   };
 
+  const canCreatePoll = Boolean(
+    isGroupConversation && (
+      isCurrentUserAdmin ||
+      conversation?.settings?.allowMembersToCreatePoll !== false
+    )
+  );
+
+  const resetPollComposer = () => {
+    setPollQuestion('');
+    setPollOptions(['', '']);
+    setPollAllowMultiple(false);
+  };
+
+  const closePollComposer = () => {
+    if (isCreatingPoll) return;
+    setPollModalVisible(false);
+    resetPollComposer();
+  };
+
+  const updatePollOptionAt = (index: number, value: string) => {
+    setPollOptions((prev) => prev.map((item, idx) => (idx === index ? value : item)));
+  };
+
+  const addPollOptionInput = () => {
+    setPollOptions((prev) => {
+      if (prev.length >= 10) return prev;
+      return [...prev, ''];
+    });
+  };
+
+  const removePollOptionInput = (index: number) => {
+    setPollOptions((prev) => {
+      if (prev.length <= 2) return prev;
+      return prev.filter((_, idx) => idx !== index);
+    });
+  };
+
+  const handleCreatePoll = () => {
+    if (!conversationId) {
+      appAlert('Không thể tạo bình chọn', 'Thiếu thông tin cuộc trò chuyện.');
+      return;
+    }
+
+    const trimmedQuestion = pollQuestion.trim();
+    const trimmedOptions = pollOptions.map((option) => option.trim()).filter(Boolean);
+
+    if (!trimmedQuestion) {
+      appAlert('Thiếu câu hỏi', 'Vui lòng nhập câu hỏi bình chọn.');
+      return;
+    }
+
+    if (trimmedOptions.length < 2) {
+      appAlert('Thiếu lựa chọn', 'Bình chọn cần ít nhất 2 lựa chọn.');
+      return;
+    }
+
+    setIsCreatingPoll(true);
+    chatSocket.createPoll(
+      {
+        conversationId: String(conversationId),
+        question: trimmedQuestion,
+        options: trimmedOptions,
+        allowMultiple: pollAllowMultiple,
+      },
+      (res: any) => {
+        setIsCreatingPoll(false);
+
+        if (!res?.success) {
+          appAlert('Không thể tạo bình chọn', res?.error || 'Không thể tạo bình chọn.');
+          return;
+        }
+
+        if (res?.message?._id) {
+          setMessages((prev) => {
+            const normalized = normalizeIncomingMessage(res.message, prev);
+            const exists = prev.some((message) => String(message._id || '') === String(normalized._id || ''));
+            if (exists) return prev;
+            return [...prev, normalized];
+          });
+          scrollToLatest(false, true);
+        }
+
+        setPollModalVisible(false);
+        resetPollComposer();
+      }
+    );
+  };
+
+  const handleVotePoll = (pollMessage: Message, optionId: string) => {
+    if (!conversationId) return;
+
+    chatSocket.votePoll(
+      {
+        messageId: String(pollMessage._id || ''),
+        optionId,
+        conversationId: String(conversationId),
+      },
+      (res: any) => {
+        if (!res?.success) {
+          appAlert('Không thể bình chọn', res?.error || 'Không thể bình chọn.');
+          return;
+        }
+
+        if (res?.message?._id) {
+          setMessages((prev) =>
+            prev.map((message) =>
+              String(message._id || '') === String(res.message._id || '')
+                ? normalizeIncomingMessage(res.message, prev)
+                : message
+            )
+          );
+        }
+      }
+    );
+  };
+
+  const renderMessageItem = ({ item }: { item: Message }) => {
   const renderMessageItem = ({ item, index }: { item: Message; index: number }) => {
     const previousMessage = index > 0 ? messages[index - 1] : null;
     const currentDayKey = getMessageDayKey(item.createdAt);
@@ -3302,6 +3597,172 @@ export default function ChatDetailScreen() {
 
     const senderAvatar = getSenderAvatar();
     const senderName = getSenderName();
+
+    if (messageType === 'POLL') {
+      const pollData = item.pollData;
+
+      if (!pollData) {
+        return (
+          <View style={[
+            styles.messageRow,
+            isMe ? styles.messageRowMe : styles.messageRowOther,
+          ]}>
+            {!isMe && (
+              senderAvatar ? (
+                <Image source={{ uri: senderAvatar }} style={styles.messageAvatar} />
+              ) : (
+                <View style={[styles.messageAvatar, styles.messageAvatarInitials]}>
+                  <Text style={styles.messageAvatarInitialsText}>{getSenderInitial()}</Text>
+                </View>
+              )
+            )}
+
+            <View style={[
+              styles.messageContainer,
+              isMe ? styles.userMessageContainer : styles.otherMessageContainer,
+            ]}>
+              {!isMe && isGroupConversation && senderName ? (
+                <Text style={[styles.senderNameText, { color: isDark ? '#aaa' : '#666' }]}>{senderName}</Text>
+              ) : null}
+
+              <View style={[
+                styles.pollCard,
+                {
+                  backgroundColor: isDark ? '#202327' : '#fff',
+                  borderColor: isDark ? '#3a3f45' : '#d9e5f7',
+                },
+              ]}>
+                <Text style={[styles.pollHeaderLabel, { color: '#0a66ff' }]}>BÌNH CHỌN</Text>
+                <Text style={[styles.pollQuestion, { color: isDark ? '#f4f4f5' : '#111827' }]}>
+                  Đang tải bình chọn...
+                </Text>
+              </View>
+            </View>
+          </View>
+        );
+      }
+
+      const totalVotes = pollData.options.reduce((sum, option) => sum + (option.voters?.length || 0), 0);
+      const loggedInUserId = String(user?._id || '');
+      const isClosed = Boolean(
+        pollData.closedAt && new Date(String(pollData.closedAt)).getTime() < Date.now()
+      );
+
+      return (
+        <View style={[
+          styles.messageRow,
+          isMe ? styles.messageRowMe : styles.messageRowOther,
+        ]}>
+          {!isMe && (
+            senderAvatar ? (
+              <Image source={{ uri: senderAvatar }} style={styles.messageAvatar} />
+            ) : (
+              <View style={[styles.messageAvatar, styles.messageAvatarInitials]}>
+                <Text style={styles.messageAvatarInitialsText}>{getSenderInitial()}</Text>
+              </View>
+            )
+          )}
+
+          <View style={[
+            styles.messageContainer,
+            isMe ? styles.userMessageContainer : styles.otherMessageContainer,
+          ]}>
+            {!isMe && isGroupConversation && senderName ? (
+              <Text style={[styles.senderNameText, { color: isDark ? '#aaa' : '#666' }]}>{senderName}</Text>
+            ) : null}
+
+            <View style={[
+              styles.pollCard,
+              {
+                backgroundColor: isDark ? '#202327' : '#fff',
+                borderColor: isDark ? '#3a3f45' : '#d9e5f7',
+              },
+            ]}>
+              <View style={styles.pollTitleRow}>
+                <Ionicons name="bar-chart-outline" size={16} color="#0a66ff" />
+                <Text style={styles.pollHeaderLabel}>BÌNH CHỌN</Text>
+                {isClosed ? (
+                  <View style={styles.pollClosedBadge}>
+                    <Ionicons name="lock-closed-outline" size={10} color="#ef4444" />
+                    <Text style={styles.pollClosedText}>Đã đóng</Text>
+                  </View>
+                ) : null}
+              </View>
+
+              <Text style={[styles.pollQuestion, { color: isDark ? '#f4f4f5' : '#111827' }]}>
+                {pollData.question || item.content || 'Bình chọn'}
+              </Text>
+
+              {pollData.allowMultiple ? (
+                <Text style={[styles.pollHint, { color: isDark ? '#a1a1aa' : '#64748b' }]}>Có thể chọn nhiều đáp án</Text>
+              ) : null}
+
+              <View style={styles.pollOptionsWrap}>
+                {pollData.options.map((option) => {
+                  const voters = Array.isArray(option.voters) ? option.voters : [];
+                  const voteCount = voters.length;
+                  const percentage = totalVotes > 0 ? Math.round((voteCount / totalVotes) * 100) : 0;
+                  const hasVoted = voters.some((voterId) => String(voterId) === loggedInUserId);
+
+                  return (
+                    <TouchableOpacity
+                      key={option.id}
+                      activeOpacity={isClosed ? 1 : 0.8}
+                      disabled={isClosed}
+                      onPress={() => handleVotePoll(item, option.id)}
+                      style={[
+                        styles.pollOption,
+                        {
+                          borderColor: hasVoted ? '#0a66ff' : (isDark ? '#434a54' : '#dbe4ef'),
+                          backgroundColor: hasVoted
+                            ? (isDark ? 'rgba(10,102,255,0.2)' : 'rgba(10,102,255,0.1)')
+                            : (isDark ? '#292d32' : '#f8fafc'),
+                          opacity: isClosed && !hasVoted ? 0.8 : 1,
+                        },
+                      ]}
+                    >
+                      <View
+                        style={[
+                          styles.pollOptionProgress,
+                          {
+                            width: `${percentage}%`,
+                            backgroundColor: hasVoted
+                              ? (isDark ? 'rgba(59,130,246,0.26)' : 'rgba(59,130,246,0.16)')
+                              : (isDark ? 'rgba(148,163,184,0.16)' : 'rgba(148,163,184,0.14)'),
+                          },
+                        ]}
+                      />
+                      <View style={styles.pollOptionContent}>
+                        <View style={styles.pollOptionLabelWrap}>
+                          {hasVoted ? <Ionicons name="checkmark-circle" size={14} color="#0a66ff" /> : null}
+                          <Text style={[styles.pollOptionText, { color: isDark ? '#f4f4f5' : '#111827' }]} numberOfLines={2}>
+                            {option.text}
+                          </Text>
+                        </View>
+                        <Text style={[styles.pollOptionMeta, { color: isDark ? '#cbd5e1' : '#475569' }]}>
+                          {voteCount > 0 ? `${voteCount} • ${percentage}%` : ''}
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              <Text style={[styles.pollSummary, { color: isDark ? '#a1a1aa' : '#64748b' }]}>
+                {totalVotes} lượt bình chọn
+              </Text>
+            </View>
+
+            <View style={styles.messageMetaRow}>
+              <Text style={[styles.messageTime, { color: isDark ? '#999' : '#666' }]}>
+                {new Date(item.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
+              </Text>
+            </View>
+          </View>
+        </View>
+      );
+    }
+
     const hasReplyPreview = Boolean(item.replyTo);
     const bubblePalette = hasReplyPreview
       ? (isMe
@@ -3908,12 +4369,16 @@ export default function ChatDetailScreen() {
                   <Text style={[styles.loadOlderText, { color: isDark ? '#9ca3af' : '#6b7280' }]}>Đang tải tin nhắn cũ...</Text>
                 </View>
               ) : hasMoreOlderMessages && messages.length > 0 ? (
-                <TouchableOpacity style={styles.loadOlderButton} onPress={() => void loadOlderMessages()}>
-                  <Text style={styles.loadOlderButtonText}>Tải thêm tin nhắn cũ</Text>
-                </TouchableOpacity>
+                <View style={styles.loadOlderWrap}>
+                  <Text style={[styles.loadOlderText, { color: isDark ? '#9ca3af' : '#6b7280' }]}>Kéo lên để tải tin nhắn cũ</Text>
+                </View>
               ) : null
             }
             onContentSizeChange={() => {
+              if (jumpLockRef.current) {
+                return;
+              }
+
               if (!hasInitialAutoScrolledRef.current && messages.length > 0) {
                 hasInitialAutoScrolledRef.current = true;
                 scrollToLatest(false, true);
@@ -3930,7 +4395,12 @@ export default function ChatDetailScreen() {
                 (nativeEvent.contentOffset.y + nativeEvent.layoutMeasurement.height);
               isNearBottomRef.current = distanceToBottom <= 110;
 
-              if (nativeEvent.contentOffset.y <= 24) {
+              if (nativeEvent.contentOffset.y <= 72) {
+                void loadOlderMessages();
+              }
+            }}
+            onScrollEndDrag={({ nativeEvent }) => {
+              if (nativeEvent.contentOffset.y <= 72) {
                 void loadOlderMessages();
               }
             }}
@@ -4170,6 +4640,24 @@ export default function ChatDetailScreen() {
               >
                 <Ionicons name={showEmojiPicker ? 'keypad' : 'happy-outline'} size={24} color="#0084ff" />
               </TouchableOpacity>
+
+              {canCreatePoll ? (
+                <TouchableOpacity
+                  style={styles.actionButton}
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    setShowEmojiPicker(false);
+                    setPollModalVisible(true);
+                  }}
+                  disabled={isCreatingPoll}
+                >
+                  {isCreatingPoll ? (
+                    <ActivityIndicator size="small" color="#0084ff" />
+                  ) : (
+                    <Ionicons name="bar-chart-outline" size={22} color="#0084ff" />
+                  )}
+                </TouchableOpacity>
+              ) : null}
 
               <TextInput
                 style={[
@@ -4640,6 +5128,123 @@ export default function ChatDetailScreen() {
       {videoPlayerUrl ? (
         <FullscreenVideoPlayer url={videoPlayerUrl} onClose={() => setVideoPlayerUrl(null)} />
       ) : null}
+
+      <Modal
+        visible={pollModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={closePollComposer}
+      >
+        <View style={styles.centeredModalOverlay}>
+          <View style={[styles.pollComposerModal, { backgroundColor: isDark ? '#1f1f1f' : '#fff' }]}>
+            <View style={styles.pollComposerHeader}>
+              <Text style={[styles.pollComposerTitle, { color: isDark ? '#fff' : '#111827' }]}>Tạo bình chọn</Text>
+              <TouchableOpacity onPress={closePollComposer} disabled={isCreatingPoll}>
+                <Ionicons name="close" size={22} color={isDark ? '#cbd5e1' : '#64748b'} />
+              </TouchableOpacity>
+            </View>
+
+            <TextInput
+              style={[
+                styles.pollComposerQuestionInput,
+                {
+                  color: isDark ? '#f3f4f6' : '#111827',
+                  backgroundColor: isDark ? '#111827' : '#f8fafc',
+                  borderColor: isDark ? '#374151' : '#dbe4ef',
+                },
+              ]}
+              value={pollQuestion}
+              onChangeText={setPollQuestion}
+              multiline
+              maxLength={220}
+              placeholder="Nhập câu hỏi bình chọn"
+              placeholderTextColor={isDark ? '#6b7280' : '#94a3b8'}
+            />
+
+            <ScrollView style={styles.pollComposerOptionsWrap}>
+              {pollOptions.map((option, idx) => (
+                <View key={`poll-option-${idx}`} style={styles.pollComposerOptionRow}>
+                  <TextInput
+                    style={[
+                      styles.pollComposerOptionInput,
+                      {
+                        color: isDark ? '#f3f4f6' : '#111827',
+                        backgroundColor: isDark ? '#111827' : '#f8fafc',
+                        borderColor: isDark ? '#374151' : '#dbe4ef',
+                      },
+                    ]}
+                    value={option}
+                    onChangeText={(value) => updatePollOptionAt(idx, value)}
+                    placeholder={`Lựa chọn ${idx + 1}`}
+                    placeholderTextColor={isDark ? '#6b7280' : '#94a3b8'}
+                    maxLength={120}
+                  />
+
+                  {pollOptions.length > 2 ? (
+                    <TouchableOpacity
+                      style={styles.pollComposerRemoveOptionButton}
+                      onPress={() => removePollOptionInput(idx)}
+                      disabled={isCreatingPoll}
+                    >
+                      <Ionicons name="remove-circle-outline" size={20} color="#ef4444" />
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+              ))}
+            </ScrollView>
+
+            <View style={styles.pollComposerControlsRow}>
+              <TouchableOpacity
+                style={styles.pollComposerControlButton}
+                onPress={addPollOptionInput}
+                disabled={isCreatingPoll || pollOptions.length >= 10}
+              >
+                <Ionicons name="add-circle-outline" size={18} color="#2563eb" />
+                <Text style={styles.pollComposerControlText}>Thêm lựa chọn</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.pollComposerControlButton}
+                onPress={() => setPollAllowMultiple((prev) => !prev)}
+                disabled={isCreatingPoll}
+              >
+                <Ionicons
+                  name={pollAllowMultiple ? 'checkbox-outline' : 'square-outline'}
+                  size={18}
+                  color="#2563eb"
+                />
+                <Text style={styles.pollComposerControlText}>Cho phép chọn nhiều</Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.pollComposerActions}>
+              <TouchableOpacity
+                style={[styles.pollComposerActionButton, styles.pollComposerCancelButton]}
+                onPress={closePollComposer}
+                disabled={isCreatingPoll}
+              >
+                <Text style={styles.pollComposerCancelText}>Hủy</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.pollComposerActionButton,
+                  styles.pollComposerSubmitButton,
+                  isCreatingPoll && { opacity: 0.7 },
+                ]}
+                onPress={handleCreatePoll}
+                disabled={isCreatingPoll}
+              >
+                {isCreatingPoll ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <Text style={styles.pollComposerSubmitText}>Tạo</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
     </SafeAreaView>
   );
@@ -5327,6 +5932,194 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
     color: '#0068ff',
+  },
+  pollCard: {
+    minWidth: 230,
+    maxWidth: 310,
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+  },
+  pollTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  pollHeaderLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.2,
+    color: '#0a66ff',
+  },
+  pollClosedBadge: {
+    marginLeft: 'auto',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: 'rgba(239,68,68,0.12)',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  pollClosedText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#ef4444',
+  },
+  pollQuestion: {
+    marginTop: 8,
+    fontSize: 14,
+    lineHeight: 19,
+    fontWeight: '600',
+  },
+  pollHint: {
+    marginTop: 4,
+    fontSize: 11,
+    fontWeight: '500',
+  },
+  pollOptionsWrap: {
+    marginTop: 8,
+    gap: 6,
+  },
+  pollOption: {
+    borderWidth: 1,
+    borderRadius: 10,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  pollOptionProgress: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+  },
+  pollOptionContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  pollOptionLabelWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flex: 1,
+    marginRight: 8,
+  },
+  pollOptionText: {
+    fontSize: 13,
+    fontWeight: '500',
+    flex: 1,
+  },
+  pollOptionMeta: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  pollSummary: {
+    marginTop: 8,
+    fontSize: 11,
+    fontWeight: '500',
+  },
+  pollComposerModal: {
+    width: '92%',
+    maxHeight: '78%',
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    paddingBottom: 14,
+  },
+  pollComposerHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  pollComposerTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+  },
+  pollComposerQuestionInput: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    minHeight: 72,
+    textAlignVertical: 'top',
+    fontSize: 14,
+  },
+  pollComposerOptionsWrap: {
+    marginTop: 10,
+    maxHeight: 240,
+  },
+  pollComposerOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  pollComposerOptionInput: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 14,
+  },
+  pollComposerRemoveOptionButton: {
+    width: 34,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 8,
+  },
+  pollComposerControlsRow: {
+    marginTop: 4,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  pollComposerControlButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    paddingHorizontal: 4,
+  },
+  pollComposerControlText: {
+    fontSize: 13,
+    color: '#2563eb',
+    fontWeight: '600',
+  },
+  pollComposerActions: {
+    marginTop: 10,
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 8,
+  },
+  pollComposerActionButton: {
+    minWidth: 88,
+    height: 38,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
+  pollComposerCancelButton: {
+    backgroundColor: '#e5e7eb',
+  },
+  pollComposerCancelText: {
+    color: '#374151',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  pollComposerSubmitButton: {
+    backgroundColor: '#2563eb',
+  },
+  pollComposerSubmitText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '700',
   },
   // Reaction Detail Modal
   reactionDetailModal: {
