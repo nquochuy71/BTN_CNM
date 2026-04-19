@@ -96,6 +96,8 @@ export default function ChatInfoScreen() {
   const [isUpdatingTheme, setUpdatingTheme] = useState(false);
 
   const [isLeavingGroup, setIsLeavingGroup] = useState(false);
+  const [isDeletingHistory, setIsDeletingHistory] = useState(false);
+  const [isDeletingConversation, setIsDeletingConversation] = useState(false);
   const [isGroupAvatarLoaded, setIsGroupAvatarLoaded] = useState(Boolean(routeAvatar));
 
   // Mute / Pin conversation
@@ -607,25 +609,59 @@ export default function ChatInfoScreen() {
   };
 
   const handleDeleteConversation = () => {
+    if (!conversationId || isDeletingConversation) return;
+
     appAlert(
-      'Xóa lịch sử trò chuyện',
-      'Bạn có chắc chắn muốn xóa toàn bộ lịch sử trò chuyện này không? Hành động này không thể hoàn tác.',
+      'Ẩn cuộc trò chuyện',
+      'Bạn có muốn ẩn cuộc trò chuyện này khỏi danh sách của mình không?',
       [
         { text: 'Hủy', style: 'cancel' },
         {
-          text: 'Xóa',
+          text: 'Ẩn',
           style: 'destructive',
           onPress: () => {
-            chatSocket.deleteHistory(conversationId, (res: any) => {
+            setIsDeletingConversation(true);
+            chatSocket.deleteConversation(String(conversationId), (res: any) => {
+              setIsDeletingConversation(false);
+
               if (res && !res.success) {
-                appAlert('Lỗi', res.error || 'Xóa lịch sử trò chuyện thất bại.');
+                appAlert('Lỗi', res.error || 'Ẩn cuộc trò chuyện thất bại.');
               } else {
-                // Navigate back to messages list
-                router.back();
+                emitConversationDeleted({ conversationId: String(conversationId) });
+                router.replace('/(tabs)/messages');
               }
             });
           }
         }
+      ]
+    );
+  };
+
+  const handleDeleteHistory = () => {
+    if (!conversationId || isDeletingHistory) return;
+
+    appAlert(
+      'Xóa lịch sử trò chuyện',
+      'Bạn có chắc chắn muốn xóa lịch sử trò chuyện không? Bạn vẫn ở trong nhóm sau thao tác này.',
+      [
+        { text: 'Hủy', style: 'cancel' },
+        {
+          text: 'Xóa lịch sử',
+          style: 'destructive',
+          onPress: () => {
+            setIsDeletingHistory(true);
+            chatSocket.deleteHistory(String(conversationId), (res: any) => {
+              setIsDeletingHistory(false);
+
+              if (res && !res.success) {
+                appAlert('Lỗi', res.error || 'Xóa lịch sử trò chuyện thất bại.');
+                return;
+              }
+
+              appAlert('Thành công', 'Đã xóa lịch sử trò chuyện. Nhóm vẫn được giữ nguyên trong danh sách.');
+            });
+          },
+        },
       ]
     );
   };
@@ -1320,7 +1356,24 @@ export default function ChatInfoScreen() {
             <View style={styles.sectionSpacing} />
 
             <View style={[styles.sectionBlock, { backgroundColor: sectionBg, marginBottom: 40 }]}>
-              {renderOption('trash-outline', 'Xóa lịch sử trò chuyện', handleDeleteConversation, true)}
+              {renderOption(
+                'time-outline',
+                'Xóa lịch sử trò chuyện',
+                isDeletingHistory ? undefined : handleDeleteHistory,
+                true,
+                isDeletingHistory ? <ActivityIndicator size="small" color="#ff3b30" /> : undefined,
+                undefined,
+                !isDeletingHistory
+              )}
+              {renderOption(
+                'trash-outline',
+                'Ẩn cuộc trò chuyện',
+                isDeletingConversation ? undefined : handleDeleteConversation,
+                true,
+                isDeletingConversation ? <ActivityIndicator size="small" color="#ff3b30" /> : undefined,
+                undefined,
+                !isDeletingConversation
+              )}
               {renderOption(
                 'log-out-outline',
                 'Rời nhóm',
@@ -1337,7 +1390,24 @@ export default function ChatInfoScreen() {
             <View style={styles.sectionSpacing} />
 
             <View style={[styles.sectionBlock, { backgroundColor: sectionBg, marginBottom: 40 }]}>
-              {renderOption('trash-outline', 'Xóa lịch sử trò chuyện', handleDeleteConversation, true)}
+              {renderOption(
+                'time-outline',
+                'Xóa lịch sử trò chuyện',
+                isDeletingHistory ? undefined : handleDeleteHistory,
+                true,
+                isDeletingHistory ? <ActivityIndicator size="small" color="#ff3b30" /> : undefined,
+                undefined,
+                !isDeletingHistory
+              )}
+              {renderOption(
+                'trash-outline',
+                'Ẩn cuộc trò chuyện',
+                isDeletingConversation ? undefined : handleDeleteConversation,
+                true,
+                isDeletingConversation ? <ActivityIndicator size="small" color="#ff3b30" /> : undefined,
+                undefined,
+                !isDeletingConversation
+              )}
             </View>
           </>
         )}

@@ -143,13 +143,23 @@ export class ConversationService {
   }
 
   async findGroupConversations(userId: string, options?: { sort?: string; search?: string }) {
+    const normalizedSearch = String(options?.search || '').trim();
+    const hasSearch = normalizedSearch.length > 0;
+
+    const participantFilter: any = {
+      user: userId,
+    };
+
+    // Default list keeps hidden conversations excluded.
+    // When user is actively searching, include hidden conversations so they can be discovered again.
+    if (!hasSearch) {
+      participantFilter.deletedAt = { $exists: false };
+    }
+
     const filter: any = {
       type: 'GROUP',
       participants: {
-        $elemMatch: {
-          user: userId,
-          deletedAt: { $exists: false },
-        },
+        $elemMatch: participantFilter,
       },
     };
 
@@ -179,11 +189,13 @@ export class ConversationService {
       .sort(sortOption)
       .exec();
 
-    if (options?.search) {
-      const searchLower = options.search.toLowerCase();
-      conversations = conversations.filter((conv) =>
-        conv.nickname?.toLowerCase().includes(searchLower)
-      );
+    if (hasSearch) {
+      const searchLower = normalizedSearch.toLowerCase();
+      conversations = conversations.filter((conv) => {
+        const convWithName = conv as Conversation & { name?: string };
+        const searchableName = String(conv.nickname || convWithName.name || '');
+        return searchableName.toLowerCase().includes(searchLower);
+      });
     }
 
     return conversations;
