@@ -840,7 +840,7 @@ export default function MessagesScreen() {
         if (c.type === 'ALONE') {
           return 'my document'.includes(searchLower) || 'cloud của tôi'.includes(searchLower);
         }
-        const otherParticipant = c.participants.find(p => p.user._id !== user?._id);
+        const otherParticipant = c.participants.find((p: Participant) => p.user._id !== user?._id);
         const nickname = otherParticipant?.nickname;
         const name = c.isGroup ? (c.name || c.nickname || t('messages.defaultGroupName')) : (nickname || `${otherParticipant?.user.firstName} ${otherParticipant?.user.lastName}`);
         return name?.toLowerCase().includes(searchLower);
@@ -848,7 +848,6 @@ export default function MessagesScreen() {
     }
     return list;
   }, [conversations, searchedGroups, selectedTab, searchText, t, user?._id]);
-  }, [conversations, selectedTab, searchText, t, currentUserId]);
 
   const renderConversationItem = ({ item }: { item: Conversation }) => {
     const isAlone = item.type === 'ALONE';
