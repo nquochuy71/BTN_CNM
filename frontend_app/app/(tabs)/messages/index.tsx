@@ -11,14 +11,14 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
-  FlatList,
-  Image,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  useColorScheme,
-  View,
+    ActivityIndicator,
+    FlatList,
+    Image,
+    StyleSheet,
+    Text,
+    TouchableOpacity,
+    useColorScheme,
+    View,
 } from 'react-native';
 
 interface Participant {
@@ -67,6 +67,67 @@ const resolveSenderIdString = (senderId: string | { _id: string } | undefined): 
   if (!senderId) return '';
   if (typeof senderId === 'object' && senderId._id) return String(senderId._id);
   return String(senderId);
+};
+
+const toTimestamp = (value: any): number => {
+  if (value === null || value === undefined) return 0;
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const ts = toTimestamp(item);
+      if (ts > 0) return ts;
+    }
+    return 0;
+  }
+
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    const numeric = Number(trimmed);
+    if (!Number.isNaN(numeric) && Number.isFinite(numeric) && /^\d+$/.test(trimmed)) {
+      return numeric;
+    }
+    const parsed = Date.parse(trimmed);
+    return Number.isNaN(parsed) ? 0 : parsed;
+  }
+
+  if (typeof value === 'object' && value && '$date' in value) {
+    return toTimestamp((value as any).$date);
+  }
+
+  return 0;
+};
+
+const normalizeUnreadCountForUser = (conversation: any, userId: string): number => {
+  const backendUnread = getUnreadCount(conversation?.unreadCount, userId);
+  const lastMessage = conversation?.lastMessage;
+  const lastMessageTs = toTimestamp(lastMessage?.createdAt || conversation?.lastMessageAt);
+  const lastMessageSenderId = resolveSenderIdString(lastMessage?.senderId);
+
+  if (!lastMessageTs || !lastMessageSenderId) {
+    return Math.max(0, Number.isFinite(backendUnread) ? backendUnread : 0);
+  }
+
+  if (lastMessageSenderId === userId) {
+    return 0;
+  }
+
+  const myParticipant = (conversation?.participants || []).find(
+    (participant: any) => String(participant?.user?._id || participant?.user || '') === userId
+  );
+  const lastReadAtTs = toTimestamp(myParticipant?.lastReadAt);
+
+  if (lastReadAtTs > 0 && lastMessageTs <= lastReadAtTs) {
+    return 0;
+  }
+
+  if (backendUnread > 0) {
+    return backendUnread;
+  }
+
+  return 1;
 };
 
 export default function MessagesScreen() {
@@ -125,6 +186,7 @@ export default function MessagesScreen() {
 
     return 0;
   };
+  const currentUserId = String(user?._id || '');
 
   const getConversationActivityTimestamp = (conversation: any): number => {
     const messageTimestamp = Math.max(
@@ -212,6 +274,10 @@ export default function MessagesScreen() {
   };
 
   const fetchConversations = async (options?: { hydrateFromCache?: boolean }) => {
+    if (!currentUserId) {
+      return;
+    }
+
     const shouldHydrateFromCache = options?.hydrateFromCache ?? conversations.length === 0;
     const isManualRefresh = options?.hydrateFromCache === false;
 
@@ -248,7 +314,12 @@ export default function MessagesScreen() {
       }
 
       const activeCachedConversations = dedupeAndSortConversations(
-        cachedConversations.filter(isConversationActiveForCurrentUser)
+        cachedConversations
+          .filter(isConversationActiveForCurrentUser)
+          .map((conversation: any) => ({
+            ...conversation,
+            unreadCount: normalizeUnreadCountForUser(conversation, currentUserId),
+          }))
       );
 
       if (shouldHydrateFromCache && activeCachedConversations.length > 0) {
@@ -273,7 +344,7 @@ export default function MessagesScreen() {
         const prevConversation = activeCachedConversations.find(c => c._id === apiConversation._id);
 
         // Check cache - nếu server đã confirm unreadCount = 0 nhưng API còn trả về data cũ
-        if (unreadCountCache.shouldUseCacheSync(apiConversation._id, apiConversation.unreadCount, user?._id)) {
+        if (unreadCountCache.shouldUseCacheSync(apiConversation._id, apiConversation.unreadCount, currentUserId)) {
           console.log(`[MessageList] Sử dụng cached unreadCount cho conversation ${apiConversation._id}`);
           const cached = unreadCountCache.getCacheSync(apiConversation._id);
           return { ...apiConversation, unreadCount: cached };
@@ -281,7 +352,7 @@ export default function MessagesScreen() {
 
         // If this conversation was marked as read by user AND current state shows 0
         if (readConversationsRef.current.has(apiConversation._id) && prevConversation) {
-          const prevUnread = getUnreadCount(prevConversation.unreadCount, user?._id || '');
+          const prevUnread = getUnreadCount(prevConversation.unreadCount, currentUserId);
 
           if (prevUnread === 0) {
             console.log(`[MessageList] Sử dụng local state unreadCount=0 cho conversation ${apiConversation._id}`);
@@ -289,7 +360,10 @@ export default function MessagesScreen() {
           }
         }
 
-        return apiConversation;
+        return {
+          ...apiConversation,
+          unreadCount: normalizeUnreadCountForUser(apiConversation, currentUserId),
+        };
       });
 
       const preparedMergedConversations = dedupeAndSortConversations(mergedConversations);
@@ -329,8 +403,9 @@ export default function MessagesScreen() {
   };
 
   useEffect(() => {
+    if (!currentUserId) return;
     fetchConversations({ hydrateFromCache: true });
-  }, []);
+  }, [currentUserId]);
 
   useEffect(() => {
     const keyword = searchText.trim();
@@ -453,7 +528,7 @@ export default function MessagesScreen() {
       chatSocket.offConversationAdminUpdated(handleAdminUpdated);
       chatSocket.offGroupJoinApproved(handleJoinApproved);
     };
-  }, [user?._id]);
+  }, [currentUserId]);
 
   // Listen for user online/offline status changes
   useEffect(() => {
@@ -495,6 +570,8 @@ export default function MessagesScreen() {
   }, [user?._id]);
 
   useEffect(() => {
+    if (!currentUserId) return;
+
     // Setup event emitter listeners - these persist across screen transitions
     console.log('[MessageList] Setting up message emitter listeners');
 
@@ -506,7 +583,6 @@ export default function MessagesScreen() {
       const msgSenderId = typeof msg.senderId === 'object' && msg.senderId?._id
         ? String(msg.senderId._id)
         : String(msg.senderId || '');
-      const currentUserId = String(user?._id || '');
       const isFromSelf = msgSenderId === currentUserId;
 
       setConversations(prev => {
@@ -576,7 +652,7 @@ export default function MessagesScreen() {
       }
 
       // 2. Update SQLite database to persist correct unreadCount
-      const unreadCountForUser = getUnreadCount(data.unreadCount, user?._id || '');
+      const unreadCountForUser = getUnreadCount(data.unreadCount, currentUserId);
 
       chatDB.updateUnreadCount(data.conversationId, data.unreadCount).catch((error) => {
         console.warn('[MessageList] Failed to update unreadCount in database:', error);
@@ -743,7 +819,7 @@ export default function MessagesScreen() {
       unsubscribeConversationCreated();
       unsubscribeConversationNicknameUpdated();
     };
-  }, []);
+  }, [currentUserId]);
 
   const filteredConversations = useMemo(() => {
     const hasSearchKeyword = Boolean(searchText.trim());
@@ -754,7 +830,7 @@ export default function MessagesScreen() {
     let list = mergedConversations.filter(isConversationActiveForCurrentUser);
     if (selectedTab === 'unread') {
       list = list.filter(c => {
-        const uc = getUnreadCount(c.unreadCount, user?._id || '');
+        const uc = getUnreadCount(c.unreadCount, currentUserId);
         return uc > 0;
       });
     }
@@ -772,6 +848,7 @@ export default function MessagesScreen() {
     }
     return list;
   }, [conversations, searchedGroups, selectedTab, searchText, t, user?._id]);
+  }, [conversations, selectedTab, searchText, t, currentUserId]);
 
   const renderConversationItem = ({ item }: { item: Conversation }) => {
     const isAlone = item.type === 'ALONE';
@@ -850,7 +927,7 @@ export default function MessagesScreen() {
     }
 
     // Extract unreadCount - backend sends object with user IDs as keys
-    const unreadCountValue = getUnreadCount(item.unreadCount, user?._id || '');
+    const unreadCountValue = getUnreadCount(item.unreadCount, currentUserId);
 
     // Debug logging
     console.log(`[Render] ${displayName} - unreadCount raw: ${JSON.stringify(item.unreadCount)}, extracted: ${unreadCountValue}, isMe: ${isMe}, should bold: ${unreadCountValue > 0 && !isMe}`);
