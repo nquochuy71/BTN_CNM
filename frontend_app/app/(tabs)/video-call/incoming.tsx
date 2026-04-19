@@ -164,7 +164,8 @@ export default function IncomingCallScreen() {
       `&autoAnswer=1` +
       `&callType=${encodeURIComponent(callType)}` +
       (sessionId ? `&sessionId=${encodeURIComponent(sessionId)}` : '') +
-      `&displayName=${encodeURIComponent(callerName)}`;
+      `&displayName=${encodeURIComponent(callerName)}` +
+      `&_attempt=${Date.now()}`;
 
     router.replace(`/(tabs)/video-call/${conversationId}?${query}` as any);
   };
