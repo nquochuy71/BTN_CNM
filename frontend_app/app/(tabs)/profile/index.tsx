@@ -19,12 +19,14 @@ import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { postService } from '@/src/services/postService';
+import { reactionService } from '@/src/services/reactionService';
 import { accountService } from '@/src/services/accountService';
 import { relationshipService } from '@/src/services/relationshipService';
 import { Post } from '@/src/types/post';
 import { PostItem } from '@/src/components/feed/PostItem';
 
 const ITEMS_PER_PAGE = 10;
+type ReactionType = 'LIKE' | 'LOVE' | 'HAHA' | 'WOW' | 'SAD' | 'ANGRY';
 
 const NATURE_COVER_IMAGES: string[] = [];
 
@@ -310,6 +312,70 @@ export default function ProfileScreen() {
     void loadPosts(page + 1, 'more');
   }, [hasMore, loadPosts, loadingInitial, loadingMore, page]);
 
+  const handleReactionPress = useCallback(
+    async (postId: string, type: ReactionType = 'LIKE', fromPicker: boolean = false) => {
+      let hasTargetPost = false;
+
+      setPosts((prevPosts) =>
+        prevPosts.map((post) => {
+          if (post._id !== postId) {
+            return post;
+          }
+
+          hasTargetPost = true;
+
+          const currentIsReact = !!post.reactInfo?.isReact;
+          const currentType = post.reactInfo?.type ?? null;
+          const currentTotalReacts = Number.isFinite(post.totalReacts) ? post.totalReacts : 0;
+
+          let nextIsReact = currentIsReact;
+          let nextType = currentType;
+          let nextTotalReacts = currentTotalReacts;
+
+          if (fromPicker) {
+            if (!currentIsReact) {
+              nextIsReact = true;
+              nextType = type;
+              nextTotalReacts = currentTotalReacts + 1;
+            } else {
+              nextIsReact = true;
+              nextType = type;
+              nextTotalReacts = currentTotalReacts;
+            }
+          } else {
+            const toggledOn = !currentIsReact;
+            nextIsReact = toggledOn;
+            nextType = toggledOn ? 'LIKE' : null;
+            nextTotalReacts = toggledOn
+              ? currentTotalReacts + 1
+              : Math.max(currentTotalReacts - 1, 0);
+          }
+
+          return {
+            ...post,
+            totalReacts: nextTotalReacts,
+            reactInfo: {
+              isReact: nextIsReact,
+              type: nextType,
+            },
+          };
+        })
+      );
+
+      if (!hasTargetPost) {
+        return;
+      }
+
+      try {
+        await reactionService.toggleReaction(postId, type);
+      } catch (error) {
+        console.error('[Profile] Error toggling reaction:', error);
+        void loadPosts(1, 'refresh');
+      }
+    },
+    [loadPosts]
+  );
+
   const handleShareProfile = useCallback(async () => {
     try {
       await Share.share({
@@ -473,6 +539,7 @@ export default function ProfileScreen() {
           <PostItem
             post={item}
             shouldAutoPlay={isProfileFocused && activePostId === item._id}
+            onReactionPress={handleReactionPress}
           />
         )}
         onViewableItemsChanged={onViewableItemsChangedRef.current}
