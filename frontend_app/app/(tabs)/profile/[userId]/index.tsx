@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
+  Modal,
   RefreshControl,
   StyleSheet,
   Text,
@@ -20,12 +21,14 @@ import { appAlert } from '@/src/utils/appAlertAdapter';
 import { accountService } from '@/src/services/accountService';
 import { conversationService } from '@/src/services/conversationService';
 import { postService } from '@/src/services/postService';
+import { reactionService } from '@/src/services/reactionService';
 import { relationshipService } from '@/src/services/relationshipService';
 import { PostItem } from '@/src/components/feed/PostItem';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { Post } from '@/src/types/post';
 
 const ITEMS_PER_PAGE = 10;
+type ReactionType = 'LIKE' | 'LOVE' | 'HAHA' | 'WOW' | 'SAD' | 'ANGRY';
 
 type ProfileTab = 'posts' | 'saved' | 'interactions';
 
@@ -161,6 +164,7 @@ export default function OtherProfileScreen() {
   const [isAvatarLoadFailed, setIsAvatarLoadFailed] = useState(false);
   const [isCoverLoadFailed, setIsCoverLoadFailed] = useState(false);
   const [isCoverUnavailable, setIsCoverUnavailable] = useState(false);
+  const [imageViewerUri, setImageViewerUri] = useState<string | null>(null);
 
   const isFetchingPostsRef = useRef(false);
   const viewabilityConfigRef = useRef({ itemVisiblePercentThreshold: 70 });
@@ -204,6 +208,12 @@ export default function OtherProfileScreen() {
   }, [profileUser?.firstName, profileUser?.fullname, profileUser?.lastName, profileUser?.username]);
 
   const username = profileUser?.username ? `@${profileUser.username}` : '@unknown';
+  const isVerified =
+    !!profileUser?.isVerified ||
+    !!profileUser?.mfaSetupCompleted ||
+    !!profileUser?.mfaEmailVerified ||
+    !!profileUser?.mfaTotpEnabled ||
+    !!profileUser?.mfaRsaEnabled;
   const bio = profileUser?.bio;
   const avatar = resolveAvatarUrl(profileUser?.avatar);
   const hasAvatar = !!avatar;
@@ -234,12 +244,6 @@ export default function OtherProfileScreen() {
 
     return getInitialsFromName(profileUser?.fullname);
   }, [profileUser?.firstName, profileUser?.fullname, profileUser?.lastName]);
-
-  const followersCount = getStatNumber(
-    profileUser?.followersCount,
-    profileUser?.totalFollowers,
-    profileUser?.followers?.length
-  );
 
   const refreshRelationStatus = useCallback(async () => {
     if (!currentUserId || !targetUserId || isSelfProfile) {
@@ -575,6 +579,70 @@ export default function OtherProfileScreen() {
     void loadPosts(page + 1, 'more');
   }, [activeTab, hasMore, loadPosts, loadingInitial, loadingMore, page]);
 
+  const handleReactionPress = useCallback(
+    async (postId: string, type: ReactionType = 'LIKE', fromPicker: boolean = false) => {
+      let hasTargetPost = false;
+
+      setPosts((prevPosts) =>
+        prevPosts.map((post) => {
+          if (post._id !== postId) {
+            return post;
+          }
+
+          hasTargetPost = true;
+
+          const currentIsReact = !!post.reactInfo?.isReact;
+          const currentType = post.reactInfo?.type ?? null;
+          const currentTotalReacts = Number.isFinite(post.totalReacts) ? post.totalReacts : 0;
+
+          let nextIsReact = currentIsReact;
+          let nextType = currentType;
+          let nextTotalReacts = currentTotalReacts;
+
+          if (fromPicker) {
+            if (!currentIsReact) {
+              nextIsReact = true;
+              nextType = type;
+              nextTotalReacts = currentTotalReacts + 1;
+            } else {
+              nextIsReact = true;
+              nextType = type;
+              nextTotalReacts = currentTotalReacts;
+            }
+          } else {
+            const toggledOn = !currentIsReact;
+            nextIsReact = toggledOn;
+            nextType = toggledOn ? 'LIKE' : null;
+            nextTotalReacts = toggledOn
+              ? currentTotalReacts + 1
+              : Math.max(currentTotalReacts - 1, 0);
+          }
+
+          return {
+            ...post,
+            totalReacts: nextTotalReacts,
+            reactInfo: {
+              isReact: nextIsReact,
+              type: nextType,
+            },
+          };
+        })
+      );
+
+      if (!hasTargetPost) {
+        return;
+      }
+
+      try {
+        await reactionService.toggleReaction(postId, type);
+      } catch (error) {
+        console.error('[OtherProfile] Error toggling reaction:', error);
+        void loadPosts(1, 'refresh');
+      }
+    },
+    [loadPosts]
+  );
+
   useFocusEffect(
     useCallback(() => {
       if (!targetUserId) {
@@ -675,6 +743,19 @@ export default function OtherProfileScreen() {
       },
     } as any);
   }, [displayName, router, targetUserId]);
+
+  const handleOpenImageViewer = useCallback((uri?: string) => {
+    const normalizedUri = (uri || '').trim();
+    if (!normalizedUri) {
+      return;
+    }
+
+    setImageViewerUri(normalizedUri);
+  }, []);
+
+  const handleCloseImageViewer = useCallback(() => {
+    setImageViewerUri(null);
+  }, []);
 
   const renderRelationshipActions = () => {
     const disabled = relationLoading || startingChat;
@@ -877,17 +958,22 @@ export default function OtherProfileScreen() {
               <Text style={styles.coverFallbackText}>Không tải được ảnh bìa</Text>
             </View>
           ) : (
-            <Image
-              source={{ uri: resolvedCover }}
-              style={styles.coverImage}
-              onError={() => {
-                if (isCoverLoadFailed) {
-                  setIsCoverUnavailable(true);
-                  return;
-                }
-                setIsCoverLoadFailed(true);
-              }}
-            />
+            <TouchableOpacity
+              activeOpacity={0.95}
+              onPress={() => handleOpenImageViewer(resolvedCover)}
+            >
+              <Image
+                source={{ uri: resolvedCover }}
+                style={styles.coverImage}
+                onError={() => {
+                  if (isCoverLoadFailed) {
+                    setIsCoverUnavailable(true);
+                    return;
+                  }
+                  setIsCoverLoadFailed(true);
+                }}
+              />
+            </TouchableOpacity>
           )}
 
           <View style={styles.coverActionsRow}>
@@ -932,60 +1018,63 @@ export default function OtherProfileScreen() {
           </View>
         </View>
 
-        <View style={[styles.profileMetaSection, { backgroundColor: isDark ? '#0a0f16' : '#ffffff' }]}>
-          <View style={styles.identityRow}>
-            {hasAvatar && !isAvatarLoadFailed ? (
-              <Image
-                source={{ uri: avatar }}
-                style={styles.avatar}
-                onError={() => setIsAvatarLoadFailed(true)}
-              />
-            ) : (
-              <View style={[styles.avatar, styles.avatarFallback]}>
-                <Text style={styles.avatarFallbackText}>{profileInitials}</Text>
+        <View style={[styles.profileMetaFrame, { backgroundColor: isDark ? '#0a0f16' : '#ffffff' }]}>
+          <View style={styles.profileMetaSection}>
+            <View style={styles.identityRow}>
+              {hasAvatar && !isAvatarLoadFailed ? (
+                <TouchableOpacity activeOpacity={0.9} onPress={() => handleOpenImageViewer(avatar)}>
+                  <Image
+                    source={{ uri: avatar }}
+                    style={styles.avatar}
+                    onError={() => setIsAvatarLoadFailed(true)}
+                  />
+                </TouchableOpacity>
+              ) : (
+                <View style={[styles.avatar, styles.avatarFallback]}>
+                  <Text style={styles.avatarFallbackText}>{profileInitials}</Text>
+                </View>
+              )}
+
+              <View style={styles.identityTextWrap}>
+                <Text
+                  numberOfLines={1}
+                  style={[styles.nameText, { color: isDark ? '#f1f5f9' : '#0f1720' }]}
+                >
+                  {displayName}
+                </Text>
+                <View style={styles.usernameRow}>
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.usernameText, { color: isDark ? '#8fa3b8' : '#64748b' }]}
+                  >
+                    {username}
+                  </Text>
+                  {isVerified ? <Ionicons name="checkmark-circle" size={16} color="#1d9bf0" /> : null}
+                </View>
               </View>
-            )}
-
-            <View style={styles.identityTextWrap}>
-              <Text
-                numberOfLines={1}
-                style={[styles.nameText, { color: isDark ? '#f1f5f9' : '#0f1720' }]}
-              >
-                {displayName}
-              </Text>
-              <Text
-                numberOfLines={1}
-                style={[styles.usernameText, { color: isDark ? '#8fa3b8' : '#64748b' }]}
-              >
-                {username}
-              </Text>
             </View>
+
+            {bio ? <Text style={[styles.bioText, { color: isDark ? '#d7e0ea' : '#334155' }]}>{bio}</Text> : null}
+
+            <View style={styles.statsRow}>
+              <View style={styles.statItem}>
+                <Text style={[styles.statValue, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{postCount}</Text>
+                <Text style={[styles.statLabel, { color: isDark ? '#8fa3b8' : '#64748b' }]}>Bài viết</Text>
+              </View>
+              <TouchableOpacity style={styles.statItem} onPress={handleOpenFriends} activeOpacity={0.8}>
+                <Text style={[styles.statValue, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{friendsCount}</Text>
+                <Text style={[styles.statLabel, { color: isDark ? '#8fa3b8' : '#64748b' }]}>Bạn bè</Text>
+              </TouchableOpacity>
+            </View>
+
+            {relationStatus === 'PENDING_RECEIVED' ? (
+              <View style={styles.actionsWrap}>{renderRelationshipActions()}</View>
+            ) : null}
+
+            {relationError ? (
+              <Text style={[styles.relationErrorText, { color: isDark ? '#fda4af' : '#e11d48' }]}>{relationError}</Text>
+            ) : null}
           </View>
-
-          {bio ? <Text style={[styles.bioText, { color: isDark ? '#d7e0ea' : '#334155' }]}>{bio}</Text> : null}
-
-          <View style={styles.statsRow}>
-            <View style={styles.statItem}>
-              <Text style={[styles.statValue, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{postCount}</Text>
-              <Text style={[styles.statLabel, { color: isDark ? '#8fa3b8' : '#64748b' }]}>Bài viết</Text>
-            </View>
-            <TouchableOpacity style={styles.statItem} onPress={handleOpenFriends} activeOpacity={0.8}>
-              <Text style={[styles.statValue, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{friendsCount}</Text>
-              <Text style={[styles.statLabel, { color: isDark ? '#8fa3b8' : '#64748b' }]}>Bạn bè</Text>
-            </TouchableOpacity>
-            <View style={styles.statItem}>
-              <Text style={[styles.statValue, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{followersCount}</Text>
-              <Text style={[styles.statLabel, { color: isDark ? '#8fa3b8' : '#64748b' }]}>Theo dõi</Text>
-            </View>
-          </View>
-
-          {relationStatus === 'PENDING_RECEIVED' ? (
-            <View style={styles.actionsWrap}>{renderRelationshipActions()}</View>
-          ) : null}
-
-          {relationError ? (
-            <Text style={[styles.relationErrorText, { color: isDark ? '#fda4af' : '#e11d48' }]}>{relationError}</Text>
-          ) : null}
         </View>
 
       </View>
@@ -1119,7 +1208,11 @@ export default function OtherProfileScreen() {
         data={visiblePosts}
         keyExtractor={(item, index) => `${item._id}-${index}`}
         renderItem={({ item }) => (
-          <PostItem post={item} shouldAutoPlay={isProfileFocused && activePostId === item._id} />
+          <PostItem
+            post={item}
+            shouldAutoPlay={isProfileFocused && activePostId === item._id}
+            onReactionPress={handleReactionPress}
+          />
         )}
         onViewableItemsChanged={onViewableItemsChangedRef.current}
         viewabilityConfig={viewabilityConfigRef.current}
@@ -1169,6 +1262,31 @@ export default function OtherProfileScreen() {
         onEndReachedThreshold={0.25}
         onEndReached={handleLoadMore}
       />
+
+      <Modal
+        visible={!!imageViewerUri}
+        transparent
+        animationType="fade"
+        onRequestClose={handleCloseImageViewer}
+      >
+        <View style={styles.imageViewerOverlay}>
+          <TouchableOpacity
+            style={styles.imageViewerBackdrop}
+            activeOpacity={1}
+            onPress={handleCloseImageViewer}
+          />
+          {imageViewerUri ? (
+            <Image source={{ uri: imageViewerUri }} style={styles.imageViewerImage} resizeMode="contain" />
+          ) : null}
+          <TouchableOpacity
+            style={styles.imageViewerCloseButton}
+            onPress={handleCloseImageViewer}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="close" size={24} color="#ffffff" />
+          </TouchableOpacity>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -1240,9 +1358,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: 'rgba(15,23,32,0.28)',
   },
+  profileMetaFrame: {
+    marginTop: -14,
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    overflow: 'hidden',
+    zIndex: 2,
+  },
   profileMetaSection: {
     paddingHorizontal: 16,
-    paddingTop: 14,
+    paddingTop: 18,
     paddingBottom: 10,
   },
   identityRow: {
@@ -1277,8 +1402,13 @@ const styles = StyleSheet.create({
     lineHeight: 31,
     fontWeight: '800',
   },
-  usernameText: {
+  usernameRow: {
     marginTop: 2,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  usernameText: {
     fontSize: 14,
     fontWeight: '600',
   },
@@ -1449,5 +1579,29 @@ const styles = StyleSheet.create({
   },
   footerSpacing: {
     height: 20,
+  },
+  imageViewerOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.94)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  imageViewerBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  imageViewerImage: {
+    width: '100%',
+    height: '100%',
+  },
+  imageViewerCloseButton: {
+    position: 'absolute',
+    top: 52,
+    right: 20,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(15, 23, 32, 0.5)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });
