@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
+  Modal,
   RefreshControl,
   StyleSheet,
   Text,
@@ -163,6 +164,7 @@ export default function OtherProfileScreen() {
   const [isAvatarLoadFailed, setIsAvatarLoadFailed] = useState(false);
   const [isCoverLoadFailed, setIsCoverLoadFailed] = useState(false);
   const [isCoverUnavailable, setIsCoverUnavailable] = useState(false);
+  const [imageViewerUri, setImageViewerUri] = useState<string | null>(null);
 
   const isFetchingPostsRef = useRef(false);
   const viewabilityConfigRef = useRef({ itemVisiblePercentThreshold: 70 });
@@ -742,6 +744,19 @@ export default function OtherProfileScreen() {
     } as any);
   }, [displayName, router, targetUserId]);
 
+  const handleOpenImageViewer = useCallback((uri?: string) => {
+    const normalizedUri = (uri || '').trim();
+    if (!normalizedUri) {
+      return;
+    }
+
+    setImageViewerUri(normalizedUri);
+  }, []);
+
+  const handleCloseImageViewer = useCallback(() => {
+    setImageViewerUri(null);
+  }, []);
+
   const renderRelationshipActions = () => {
     const disabled = relationLoading || startingChat;
 
@@ -943,17 +958,22 @@ export default function OtherProfileScreen() {
               <Text style={styles.coverFallbackText}>Không tải được ảnh bìa</Text>
             </View>
           ) : (
-            <Image
-              source={{ uri: resolvedCover }}
-              style={styles.coverImage}
-              onError={() => {
-                if (isCoverLoadFailed) {
-                  setIsCoverUnavailable(true);
-                  return;
-                }
-                setIsCoverLoadFailed(true);
-              }}
-            />
+            <TouchableOpacity
+              activeOpacity={0.95}
+              onPress={() => handleOpenImageViewer(resolvedCover)}
+            >
+              <Image
+                source={{ uri: resolvedCover }}
+                style={styles.coverImage}
+                onError={() => {
+                  if (isCoverLoadFailed) {
+                    setIsCoverUnavailable(true);
+                    return;
+                  }
+                  setIsCoverLoadFailed(true);
+                }}
+              />
+            </TouchableOpacity>
           )}
 
           <View style={styles.coverActionsRow}>
@@ -1002,11 +1022,13 @@ export default function OtherProfileScreen() {
           <View style={styles.profileMetaSection}>
             <View style={styles.identityRow}>
               {hasAvatar && !isAvatarLoadFailed ? (
-                <Image
-                  source={{ uri: avatar }}
-                  style={styles.avatar}
-                  onError={() => setIsAvatarLoadFailed(true)}
-                />
+                <TouchableOpacity activeOpacity={0.9} onPress={() => handleOpenImageViewer(avatar)}>
+                  <Image
+                    source={{ uri: avatar }}
+                    style={styles.avatar}
+                    onError={() => setIsAvatarLoadFailed(true)}
+                  />
+                </TouchableOpacity>
               ) : (
                 <View style={[styles.avatar, styles.avatarFallback]}>
                   <Text style={styles.avatarFallbackText}>{profileInitials}</Text>
@@ -1240,6 +1262,31 @@ export default function OtherProfileScreen() {
         onEndReachedThreshold={0.25}
         onEndReached={handleLoadMore}
       />
+
+      <Modal
+        visible={!!imageViewerUri}
+        transparent
+        animationType="fade"
+        onRequestClose={handleCloseImageViewer}
+      >
+        <View style={styles.imageViewerOverlay}>
+          <TouchableOpacity
+            style={styles.imageViewerBackdrop}
+            activeOpacity={1}
+            onPress={handleCloseImageViewer}
+          />
+          {imageViewerUri ? (
+            <Image source={{ uri: imageViewerUri }} style={styles.imageViewerImage} resizeMode="contain" />
+          ) : null}
+          <TouchableOpacity
+            style={styles.imageViewerCloseButton}
+            onPress={handleCloseImageViewer}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="close" size={24} color="#ffffff" />
+          </TouchableOpacity>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -1532,5 +1579,29 @@ const styles = StyleSheet.create({
   },
   footerSpacing: {
     height: 20,
+  },
+  imageViewerOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.94)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  imageViewerBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  imageViewerImage: {
+    width: '100%',
+    height: '100%',
+  },
+  imageViewerCloseButton: {
+    position: 'absolute',
+    top: 52,
+    right: 20,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(15, 23, 32, 0.5)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

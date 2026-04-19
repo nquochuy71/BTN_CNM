@@ -346,13 +346,13 @@ export default function EditProfileScreen() {
   };
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#05070b' : '#f4f7fb' }]}>
+    <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#0a0f16' : '#f4f7fb' }]}>
       <View
         style={[
           styles.header,
           {
-            backgroundColor: isDark ? '#111827' : '#ffffff',
-            borderBottomColor: isDark ? '#1f2937' : '#e2e8f0',
+            backgroundColor: isDark ? '#0a0f16' : '#f4f7fb',
+            borderBottomColor: isDark ? '#1e293b' : '#dbe4ef',
           },
         ]}
       >
@@ -360,7 +360,7 @@ export default function EditProfileScreen() {
           <Ionicons name="chevron-back" size={22} color={isDark ? '#e2e8f0' : '#0f172a'} />
         </TouchableOpacity>
 
-        <Text style={[styles.headerTitle, { color: isDark ? '#f8fafc' : '#0f172a' }]}>Chỉnh sửa hồ sơ</Text>
+        <Text style={[styles.headerTitle, { color: isDark ? '#f1f5f9' : '#0f172a' }]}>Chỉnh sửa hồ sơ</Text>
 
         <TouchableOpacity
           onPress={() => {
@@ -386,10 +386,10 @@ export default function EditProfileScreen() {
             disabled={isBusy}
           >
             {uploadingTarget === 'background' ? (
-              <ActivityIndicator size="small" color="#0f172a" />
+              <ActivityIndicator size="small" color="#ffffff" />
             ) : (
               <>
-                <Ionicons name="images-outline" size={16} color="#0f172a" />
+                <Ionicons name="images-outline" size={16} color="#ffffff" />
                 <Text style={styles.changeBackgroundText}>Thay đổi ảnh bìa</Text>
               </>
             )}
@@ -430,7 +430,7 @@ export default function EditProfileScreen() {
         {errorMessage ? <Text style={styles.errorText}>{errorMessage}</Text> : null}
         {successMessage ? <Text style={styles.successText}>{successMessage}</Text> : null}
 
-        <View style={[styles.formCard, { backgroundColor: isDark ? '#111827' : '#ffffff' }]}>
+        <View style={[styles.formCard, { backgroundColor: isDark ? '#0a0f16' : '#ffffff' }]}>
           <View style={styles.rowInputs}>
             <View style={styles.colInput}>
               <Text style={[styles.label, { color: isDark ? '#9ca3af' : '#64748b' }]}>Tên</Text>
@@ -777,13 +777,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingVertical: 8,
     borderBottomWidth: 1,
   },
   iconButton: {
     width: 36,
     height: 36,
-    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -793,9 +792,9 @@ const styles = StyleSheet.create({
   },
   saveButton: {
     minWidth: 64,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: '#0284c7',
+    height: 32,
+    borderRadius: 6,
+    backgroundColor: '#1e7bfd',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 12,
@@ -806,29 +805,29 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   content: {
-    paddingBottom: 32,
+    paddingBottom: 28,
   },
   mediaSection: {
-    marginHorizontal: 14,
-    marginTop: 14,
+    marginHorizontal: 0,
+    marginTop: 8,
     marginBottom: 12,
-    borderRadius: 16,
+    borderRadius: 0,
     overflow: 'hidden',
-    backgroundColor: '#0f172a',
+    backgroundColor: '#64748b',
   },
   backgroundImage: {
     width: '100%',
-    height: 150,
+    height: 186,
   },
   backgroundGradient: {
-    backgroundColor: '#0068ff',
+    backgroundColor: '#64748b',
   },
   changeBackgroundBtn: {
     position: 'absolute',
     top: 10,
     right: 10,
-    backgroundColor: 'rgba(255,255,255,0.92)',
-    borderRadius: 18,
+    backgroundColor: 'rgba(15,23,32,0.28)',
+    borderRadius: 17,
     paddingHorizontal: 10,
     paddingVertical: 8,
     flexDirection: 'row',
@@ -836,19 +835,19 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   changeBackgroundText: {
-    color: '#0f172a',
+    color: '#ffffff',
     fontSize: 12,
     fontWeight: '600',
   },
   avatarWrap: {
     alignSelf: 'center',
-    marginTop: -40,
+    marginTop: -44,
     marginBottom: 10,
   },
   avatarImage: {
-    width: 94,
-    height: 94,
-    borderRadius: 47,
+    width: 86,
+    height: 86,
+    borderRadius: 43,
     borderWidth: 3,
     borderColor: '#ffffff',
     backgroundColor: '#cbd5e1',
@@ -870,7 +869,7 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: '#0284c7',
+    backgroundColor: '#1e7bfd',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 2,
@@ -880,9 +879,9 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     marginBottom: 14,
     paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 18,
-    backgroundColor: 'rgba(255,255,255,0.15)',
+    paddingVertical: 6,
+    borderRadius: 6,
+    backgroundColor: 'rgba(15,23,32,0.3)',
   },
   changeAvatarText: {
     color: '#ffffff',
@@ -904,9 +903,11 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   formCard: {
-    marginHorizontal: 14,
-    borderRadius: 16,
-    padding: 14,
+    marginHorizontal: 0,
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
     gap: 8,
   },
   rowInputs: {
@@ -923,7 +924,7 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   input: {
-    borderRadius: 10,
+    borderRadius: 6,
     paddingHorizontal: 12,
     paddingVertical: 11,
     fontSize: 14,
@@ -936,7 +937,7 @@ const styles = StyleSheet.create({
     opacity: 0.85,
   },
   selectInput: {
-    borderRadius: 10,
+    borderRadius: 6,
     paddingHorizontal: 12,
     paddingVertical: 11,
     flexDirection: 'row',
