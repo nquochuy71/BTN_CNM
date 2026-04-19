@@ -17,6 +17,7 @@ export const MESSAGE_EVENTS = {
   CONVERSATION_HISTORY_DELETED: "conversation:historyDeleted",
   CONVERSATION_CREATED: "conversation:created",
   CONVERSATION_NICKNAME_UPDATED: "conversation:nickname:updated",
+  JUMP_TO_MESSAGE: "conversation:jump-to-message",
   AI_TASK_START: "ai_task:start",
   AI_STREAM_TOKEN: "ai_stream:token",
   AI_STREAM_COMPLETE: "ai_stream:complete",
@@ -100,6 +101,20 @@ export const onConversationNicknameUpdated = (
 
 export const emitConversationNicknameUpdated = (data: any) => {
   messageEmitter.emit(MESSAGE_EVENTS.CONVERSATION_NICKNAME_UPDATED, data);
+};
+
+export const onJumpToMessage = (
+  callback: (data: { conversationId: string; messageId: string }) => void,
+) => {
+  messageEmitter.on(MESSAGE_EVENTS.JUMP_TO_MESSAGE, callback);
+  return () => messageEmitter.off(MESSAGE_EVENTS.JUMP_TO_MESSAGE, callback);
+};
+
+export const emitJumpToMessage = (data: {
+  conversationId: string;
+  messageId: string;
+}) => {
+  messageEmitter.emit(MESSAGE_EVENTS.JUMP_TO_MESSAGE, data);
 };
 
 // AI events

@@ -3,7 +3,7 @@ import { conversationService } from '@/src/services/conversationService';
 import { messageService } from '@/src/services/messageService';
 import { callSocket } from '@/src/socket/call.socket';
 import { chatSocket } from '@/src/socket/chat.socket';
-import { emitConversationDeleted, emitLocalConversationRead, onAiStreamComplete, onAiStreamToken, onAiTaskEnd, onAiTaskStart, onNewMessage } from '@/src/socket/message-emitter';
+import { emitConversationDeleted, emitLocalConversationRead, onAiStreamComplete, onAiStreamToken, onAiTaskEnd, onAiTaskStart, onJumpToMessage, onNewMessage } from '@/src/socket/message-emitter';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { ConversationData, ConversationParticipant, SettingsUpdatedEvent } from '@/src/types/conversation';
 import { appAlert } from '@/src/utils/appAlertAdapter';
@@ -2071,14 +2071,20 @@ export default function ChatDetailScreen() {
     flatListRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0.5 });
   };
 
-  const jumpToReplyMessage = async (replyTo?: ReplyToInfo) => {
-    const replyMessageId = String(replyTo?._id || '').trim();
-    if (!replyMessageId) {
+  const jumpToMessageById = useCallback(async (
+    targetMessageId: string,
+    options?: {
+      notFoundAlertMessage?: string;
+      fallbackErrorMessage?: string;
+    }
+  ) => {
+    const normalizedMessageId = String(targetMessageId || '').trim();
+    if (!normalizedMessageId) {
       return;
     }
 
     const localIndex = messages.findIndex(
-      (message) => String(message._id || '') === replyMessageId,
+      (message) => String(message._id || '') === normalizedMessageId,
     );
 
     if (localIndex >= 0) {
@@ -2097,7 +2103,7 @@ export default function ChatDetailScreen() {
     try {
       const aroundRes = await messageService.getMessagesAround(
         String(conversationId),
-        replyMessageId,
+        normalizedMessageId,
         40,
       );
 
@@ -2108,7 +2114,9 @@ export default function ChatDetailScreen() {
           : [];
 
       if (aroundRaw.length === 0) {
-        appAlert('Không tìm thấy', 'Không thể tải tin nhắn được trả lời.');
+        if (options?.notFoundAlertMessage) {
+          appAlert('Không tìm thấy', options.notFoundAlertMessage);
+        }
         return;
       }
 
@@ -2134,7 +2142,7 @@ export default function ChatDetailScreen() {
         );
 
         const targetIndex = merged.findIndex(
-          (message) => String(message._id || '') === replyMessageId,
+          (message) => String(message._id || '') === normalizedMessageId,
         );
 
         if (targetIndex >= 0) {
@@ -2145,15 +2153,50 @@ export default function ChatDetailScreen() {
               viewPosition: 0.45,
             });
           }, 80);
+        } else if (options?.notFoundAlertMessage) {
+          appAlert('Không tìm thấy', options.notFoundAlertMessage);
         }
 
         return merged;
       });
     } catch (error) {
-      console.error('Failed to jump to replied message:', error);
-      appAlert('Không tìm thấy', 'Không thể tải tin nhắn được trả lời.');
+      console.error('Failed to jump to target message:', error);
+      if (options?.fallbackErrorMessage) {
+        appAlert('Không tìm thấy', options.fallbackErrorMessage);
+      }
     }
+  }, [conversationId, messages]);
+
+  const jumpToReplyMessage = async (replyTo?: ReplyToInfo) => {
+    const replyMessageId = String(replyTo?._id || '').trim();
+    if (!replyMessageId) {
+      return;
+    }
+
+    await jumpToMessageById(replyMessageId, {
+      notFoundAlertMessage: 'Không thể tải tin nhắn được trả lời.',
+      fallbackErrorMessage: 'Không thể tải tin nhắn được trả lời.',
+    });
   };
+
+  useEffect(() => {
+    const unsubscribe = onJumpToMessage((data) => {
+      const incomingConversationId = String(data?.conversationId || '');
+      const incomingMessageId = String(data?.messageId || '');
+
+      if (!incomingConversationId || !incomingMessageId) return;
+      if (incomingConversationId !== String(conversationId || '')) return;
+
+      void jumpToMessageById(incomingMessageId, {
+        notFoundAlertMessage: 'Không tìm thấy tin nhắn trong lịch sử hiện có.',
+        fallbackErrorMessage: 'Không thể mở vị trí tin nhắn.',
+      });
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, [conversationId, jumpToMessageById]);
 
   const handleSendMessage = () => {
     if (!canCurrentUserCompose) {
@@ -3782,6 +3825,22 @@ export default function ChatDetailScreen() {
         </TouchableOpacity>
         <TouchableOpacity style={styles.headerButton} onPress={() => { void startCall('video'); }}>
           <Ionicons name="videocam" size={20} color="#0084ff" />
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.headerButton}
+          onPress={() => {
+            if (!conversationId) return;
+
+            router.push({
+              pathname: '/(tabs)/messages/search',
+              params: {
+                conversationId: String(conversationId),
+                conversationName: displayName || '',
+              },
+            } as any);
+          }}
+        >
+          <Ionicons name="search" size={20} color="#0084ff" />
         </TouchableOpacity>
         <TouchableOpacity
           style={styles.headerButton}
