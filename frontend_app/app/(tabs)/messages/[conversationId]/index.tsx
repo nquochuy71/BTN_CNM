@@ -538,7 +538,6 @@ export default function ChatDetailScreen() {
       _id: String(message?._id || message?.id || `msg-${Date.now()}`),
       senderId: normalizedSenderId,
       ...(senderFromPopulated ? { sender: senderFromPopulated } : {}),
-      attachments: Array.isArray(message?.attachments) ? message.attachments : [],
       pollData: normalizePollData(message?.pollData),
       attachments: normalizedAttachments,
       replyTo: maskReplyReferenceState(normalizedReply, fallbackMessages),
@@ -3283,7 +3282,6 @@ export default function ChatDetailScreen() {
     );
   };
 
-  const renderMessageItem = ({ item }: { item: Message }) => {
   const renderMessageItem = ({ item, index }: { item: Message; index: number }) => {
     const previousMessage = index > 0 ? messages[index - 1] : null;
     const currentDayKey = getMessageDayKey(item.createdAt);
