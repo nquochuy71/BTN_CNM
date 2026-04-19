@@ -398,6 +398,7 @@ export default function ChatSidebar({
             <Box sx={{ px: 2, pt: 2, pb: 1.5, borderBottom: '1px solid #e4e6eb', mb: '4px !important' }}>
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                     <TextField
+                        id="chat-sidebar-search-input"
                         fullWidth
                         placeholder="Tìm kiếm"
                         size="small"

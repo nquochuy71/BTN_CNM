@@ -1,0 +1,107 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  background: #F8FAFC;
+  color: #0F172A;
+}
+
+/* Ant Design overrides */
+.ant-layout {
+  background: #F8FAFC;
+}
+
+.ant-table-row:hover td {
+  background: #EFF6FF !important;
+}
+
+/* Blocked user row */
+.table-row-blocked td {
+  background: #FFF5F5 !important;
+  opacity: 0.85;
+}
+
+.table-row-deleted td {
+  background: #F8FAFC !important;
+  opacity: 0.6;
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #F1F5F9;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #CBD5E1;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #94A3B8;
+}
+
+/* ProLayout menu active item */
+.ant-menu-item-selected {
+  background: #2563EB !important;
+}
+
+/* Smooth page transition */
+.ant-pro-page-container {
+  animation: fadeIn 0.2s ease-in-out;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ProTable header */
+.ant-table-thead .ant-table-cell {
+  font-weight: 600 !important;
+  font-size: 12px !important;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #64748B !important;
+}
+
+/* Card hover */
+.ant-card-hoverable:hover {
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08) !important;
+  transform: translateY(-1px);
+  transition: all 0.2s ease;
+}
+
+/* Tag */
+.ant-tag {
+  border-radius: 6px !important;
+  font-size: 12px !important;
+}
+
+/* Pro components */
+.ant-pro-table-list-toolbar-title {
+  font-size: 15px !important;
+  font-weight: 700 !important;
+}
+
+/* Modal */
+.ant-modal-content {
+  border-radius: 12px !important;
+}
+
+/* Drawer */
+.ant-drawer-header {
+  border-bottom: 1px solid #E2E8F0 !important;
+}

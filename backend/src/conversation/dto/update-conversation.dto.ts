@@ -1,9 +1,12 @@
 import { PartialType } from '@nestjs/mapped-types';
 import { CreateConversationDto } from './create-conversation.dto';
-import { IsNotEmpty, IsString } from 'class-validator';
+import { IsNotEmpty, IsString, IsOptional } from 'class-validator';
 
-export class UpdateConversationDto extends PartialType(CreateConversationDto) {}
-
+export class UpdateConversationDto extends PartialType(CreateConversationDto) {
+  @IsOptional()
+  @IsString()
+  theme?: string;
+}
 export class UpdateQuickReactionDto {
   quickReactionEmoji: string;
 }

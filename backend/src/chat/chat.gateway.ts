@@ -1693,6 +1693,8 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
   }
 
+  // @deprecated - Use 'conversation:changeTheme' instead (primary handler at line 879)
+  // Keeping for backward compatibility. Both do the same thing.
   @SubscribeMessage('conversation:theme')
   async handleThemeChange(
     @MessageBody() data: { conversationId: string; theme: string },
