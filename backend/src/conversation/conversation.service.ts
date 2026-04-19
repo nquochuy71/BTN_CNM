@@ -14,7 +14,7 @@ import {
 import { Model, Types } from 'mongoose';
 import { Conversation, ConversationDocument } from '../conversation/entities/conversation.entity';
 import { InjectModel } from '@nestjs/mongoose';
-import { Message } from '../chat/entities/message.entity';
+import { Message, MessageType } from '../chat/entities/message.entity';
 import { Account, AccountDocument } from '../account/entities/account.entity';
 
 @Injectable()
@@ -27,6 +27,29 @@ export class ConversationService {
 
   private isParticipantActive(participant: any): boolean {
     return !participant?.kickedAt && !participant?.leftAt;
+  }
+
+  private async appendSystemJoinMessage(conversationId: string, joinedUserId: string) {
+    const joinedUser = await this.accountModel.findById(joinedUserId).lean();
+    const joinedName = joinedUser
+      ? `${joinedUser.firstName || ''} ${joinedUser.lastName || ''}`.trim() || joinedUser.username || 'Ai đó'
+      : 'Ai đó';
+
+    const systemMessage = await this.messageModel.create({
+      conversationId: new Types.ObjectId(conversationId),
+      senderId: new Types.ObjectId(),
+      type: MessageType.SYSTEM,
+      content: `${joinedName} đã tham gia nhóm`,
+    });
+
+    await this.conversationModel
+      .updateOne(
+        { _id: conversationId },
+        { $set: { lastMessage: systemMessage._id, lastMessageAt: new Date() } }
+      )
+      .exec();
+
+    return systemMessage;
   }
 
   async create(createConversationDto: CreateConversationDto) {
@@ -763,6 +786,9 @@ export class ConversationService {
       skipPermissionCheck: true,
       skipRequesterMembershipCheck: true,
     });
+
+    await this.appendSystemJoinMessage(conversationId, userId);
+
     return {
       conversationId,
       shortId,
