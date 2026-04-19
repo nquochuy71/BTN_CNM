@@ -10,7 +10,7 @@ import { appAlert } from '@/src/utils/appAlertAdapter';
 import { shouldShowBlockedGroupAlert } from '@/src/utils/blockedGroupAlertGuard';
 import { buildGroupInviteRoute, parseShareGroupMessage } from '@/src/utils/groupInviteLink';
 import { parseSystemMessage } from '@/src/utils/messageParser';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system';
@@ -22,22 +22,22 @@ import * as Sharing from 'expo-sharing';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
-  Dimensions,
-  FlatList,
-  Image,
-  Keyboard,
-  KeyboardAvoidingView,
-  Linking,
-  Modal,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  useColorScheme,
-  View
+    ActivityIndicator,
+    Dimensions,
+    FlatList,
+    Image,
+    Keyboard,
+    KeyboardAvoidingView,
+    Linking,
+    Modal,
+    Platform,
+    ScrollView,
+    StyleSheet,
+    Text,
+    TextInput,
+    TouchableOpacity,
+    useColorScheme,
+    View
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -210,6 +210,9 @@ export default function ChatDetailScreen() {
   const [reactionDetailVisible, setReactionDetailVisible] = useState(false);
   const [reactionDetailMessage, setReactionDetailMessage] = useState<Message | null>(null);
   const [reactionDetailTab, setReactionDetailTab] = useState<string>('ALL');
+  const [isMessageSearchMode, setMessageSearchMode] = useState(false);
+  const [messageSearchQuery, setMessageSearchQuery] = useState('');
+  const [messageSearchActiveIndex, setMessageSearchActiveIndex] = useState(-1);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [emojiCategoryIndex, setEmojiCategoryIndex] = useState(0);
   // Forward message
@@ -233,6 +236,8 @@ export default function ChatDetailScreen() {
   const hasInitialAutoScrolledRef = useRef(false);
   const isNearBottomRef = useRef(true);
   const isKeyboardVisibleRef = useRef(false);
+  const attachmentFileNameCacheRef = useRef<Map<string, string>>(new Map());
+  const messageSearchInputRef = useRef<TextInput>(null);
 
   const KeyboardContainer = KeyboardAvoidingView;
 
@@ -257,6 +262,57 @@ export default function ChatDetailScreen() {
     if (typeof sender === 'string') return sender;
     return sender._id || '';
   };
+
+  const getExplicitAttachmentFileName = (attachment: any) =>
+    String(
+      attachment?.fileName ||
+      attachment?.name ||
+      attachment?.originalName ||
+      '',
+    ).trim();
+
+  const rememberAttachmentFileNames = useCallback((attachments: any[] | undefined) => {
+    if (!Array.isArray(attachments)) return;
+
+    attachments.forEach((attachment) => {
+      const url = String(attachment?.url || '').trim();
+      const fileName = getExplicitAttachmentFileName(attachment);
+
+      if (url && fileName) {
+        attachmentFileNameCacheRef.current.set(url, fileName);
+      }
+    });
+  }, []);
+
+  const hydrateAttachmentFileNames = useCallback((attachments: any[] | undefined) => {
+    if (!Array.isArray(attachments)) return [];
+
+    return attachments.map((attachment) => {
+      if (!attachment || typeof attachment !== 'object') {
+        return attachment;
+      }
+
+      const url = String(attachment?.url || '').trim();
+      const explicitName = getExplicitAttachmentFileName(attachment);
+
+      if (explicitName) {
+        if (url) {
+          attachmentFileNameCacheRef.current.set(url, explicitName);
+        }
+        return attachment;
+      }
+
+      const cachedName = url ? attachmentFileNameCacheRef.current.get(url) : '';
+      if (!cachedName) {
+        return attachment;
+      }
+
+      return {
+        ...attachment,
+        fileName: cachedName,
+      };
+    });
+  }, []);
 
   const toReplyToInfo = (rawReply: any, fallbackMessages: Message[] = []): ReplyToInfo | undefined => {
     if (!rawReply) return undefined;
@@ -295,7 +351,9 @@ export default function ChatDetailScreen() {
       senderId: senderId,
       isRecalled: Boolean(source?.isRecalled),
       isDeleted: Boolean(source?.isDeleted),
-      attachments: Array.isArray(source?.attachments) ? source.attachments : undefined,
+      attachments: Array.isArray(source?.attachments)
+        ? hydrateAttachmentFileNames(source.attachments)
+        : undefined,
       createdAt: String(source?.createdAt || ''),
       sender: source?.sender,
     };
@@ -392,13 +450,16 @@ export default function ChatDetailScreen() {
       message?.replyTo;
 
     const normalizedReply = toReplyToInfo(replyCandidate, fallbackMessages);
+    const normalizedAttachments = hydrateAttachmentFileNames(
+      Array.isArray(message?.attachments) ? message.attachments : [],
+    );
 
     return {
       ...message,
       _id: String(message?._id || message?.id || `msg-${Date.now()}`),
       senderId: normalizedSenderId,
       ...(senderFromPopulated ? { sender: senderFromPopulated } : {}),
-      attachments: Array.isArray(message?.attachments) ? message.attachments : [],
+      attachments: normalizedAttachments,
       replyTo: maskReplyReferenceState(normalizedReply, fallbackMessages),
     } as Message;
   };
@@ -407,6 +468,58 @@ export default function ChatDetailScreen() {
     const timestamp = new Date(message.createdAt || '').getTime();
     return Number.isFinite(timestamp) ? timestamp : 0;
   };
+
+  const getMessageDayKey = (createdAt?: string) => {
+    const date = new Date(createdAt || '');
+    if (!Number.isFinite(date.getTime())) {
+      return '';
+    }
+
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+      date.getDate(),
+    ).padStart(2, '0')}`;
+  };
+
+  const formatMessageTime = (createdAt?: string) => {
+    const date = new Date(createdAt || '');
+    if (!Number.isFinite(date.getTime())) {
+      return '';
+    }
+
+    return date.toLocaleTimeString('vi-VN', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  };
+
+  const formatDayDividerLabel = (createdAt?: string) => {
+    const date = new Date(createdAt || '');
+    if (!Number.isFinite(date.getTime())) {
+      return '';
+    }
+
+    const today = new Date();
+    const isToday =
+      date.getFullYear() === today.getFullYear() &&
+      date.getMonth() === today.getMonth() &&
+      date.getDate() === today.getDate();
+
+    if (isToday) {
+      return 'Hôm nay';
+    }
+
+    const datePart = date.toLocaleDateString('vi-VN', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    });
+    const timePart = formatMessageTime(createdAt);
+
+    return timePart ? `${timePart} ${datePart}` : datePart;
+  };
+
+  const isSystemDateMarker = (content?: string) =>
+    /^\d{1,2}:\d{2}\s+\d{1,2}\/\d{1,2}\/\d{4}$/.test(String(content || '').trim());
 
   const normalizeUploadMimeType = (asset: any) => {
     if (asset?.mimeType) return asset.mimeType;
@@ -719,6 +832,147 @@ export default function ChatDetailScreen() {
       return <Text key={i}>{part}</Text>;
     });
   };
+
+  const normalizeSearchValue = (value: string) =>
+    String(value || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'd')
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const isFuzzyMessageMatch = (text: string, query: string) => {
+    const normalizedText = normalizeSearchValue(text);
+    const normalizedQuery = normalizeSearchValue(query);
+
+    if (!normalizedQuery || !normalizedText) return false;
+    return normalizedText.includes(normalizedQuery);
+  };
+
+  const getMessageSearchContent = (message: Message) => {
+    if (!message || message.type === 'SYSTEM' || message.isDeleted || message.isRecalled) {
+      return '';
+    }
+
+    const content = String(message.content || '').replace(/@\[([^\]:]+):([^\]]+)\]/g, '@$2');
+    return content.trim();
+  };
+
+  const messageSearchResultIds = useMemo(() => {
+    const query = String(messageSearchQuery || '').trim();
+    if (!query) return [] as string[];
+
+    return messages
+      .filter((message) => isFuzzyMessageMatch(getMessageSearchContent(message), query))
+      .map((message) => String(message._id || ''))
+      .filter(Boolean);
+  }, [messageSearchQuery, messages]);
+
+  const selectedSearchMessageId =
+    messageSearchActiveIndex >= 0 && messageSearchActiveIndex < messageSearchResultIds.length
+      ? messageSearchResultIds[messageSearchActiveIndex]
+      : null;
+
+  const selectedSearchMessageListIndex = useMemo(() => {
+    if (!selectedSearchMessageId) return -1;
+    return messages.findIndex((message) => String(message._id || '') === selectedSearchMessageId);
+  }, [messages, selectedSearchMessageId]);
+
+  const closeMessageSearchMode = () => {
+    setMessageSearchMode(false);
+    setMessageSearchQuery('');
+    setMessageSearchActiveIndex(-1);
+  };
+
+  const gotoPreviousSearchResult = () => {
+    if (messageSearchResultIds.length === 0) return;
+    setMessageSearchActiveIndex((prev) => {
+      if (prev <= 0) return messageSearchResultIds.length - 1;
+      return prev - 1;
+    });
+  };
+
+  const gotoNextSearchResult = () => {
+    if (messageSearchResultIds.length === 0) return;
+    setMessageSearchActiveIndex((prev) => {
+      if (prev < 0 || prev >= messageSearchResultIds.length - 1) return 0;
+      return prev + 1;
+    });
+  };
+
+  const renderMessageTextWithSearch = (content: string, textColor: string, shouldHighlight: boolean) => {
+    if (!shouldHighlight) {
+      return renderMentionText(content, textColor);
+    }
+
+    const query = String(messageSearchQuery || '').trim();
+    if (!query) {
+      return renderMentionText(content, textColor);
+    }
+
+    const lowerContent = content.toLowerCase();
+    const lowerQuery = query.toLowerCase();
+    const foundAt = lowerContent.indexOf(lowerQuery);
+
+    if (foundAt < 0) {
+      return <Text style={{ color: textColor }}>{content}</Text>;
+    }
+
+    const before = content.slice(0, foundAt);
+    const match = content.slice(foundAt, foundAt + query.length);
+    const after = content.slice(foundAt + query.length);
+
+    return (
+      <>
+        <Text style={{ color: textColor }}>{before}</Text>
+        <Text style={styles.messageSearchHighlight}>{match}</Text>
+        <Text style={{ color: textColor }}>{after}</Text>
+      </>
+    );
+  };
+
+  useEffect(() => {
+    const shouldOpenSearch =
+      params?.openSearch === 'true' ||
+      params?.openSearch === true ||
+      params?.searchMode === 'true' ||
+      params?.searchMode === true;
+
+    if (!shouldOpenSearch || isMessageSearchMode) return;
+
+    setMessageSearchMode(true);
+    setTimeout(() => {
+      messageSearchInputRef.current?.focus();
+    }, 80);
+  }, [isMessageSearchMode, params?.openSearch, params?.searchMode]);
+
+  useEffect(() => {
+    if (!isMessageSearchMode) return;
+
+    const query = String(messageSearchQuery || '').trim();
+    if (!query || messageSearchResultIds.length === 0) {
+      setMessageSearchActiveIndex(-1);
+      return;
+    }
+
+    setMessageSearchActiveIndex(messageSearchResultIds.length - 1);
+  }, [isMessageSearchMode, messageSearchQuery, messageSearchResultIds.length]);
+
+  useEffect(() => {
+    if (!isMessageSearchMode || selectedSearchMessageListIndex < 0) return;
+
+    const timer = setTimeout(() => {
+      flatListRef.current?.scrollToIndex({
+        index: selectedSearchMessageListIndex,
+        animated: true,
+        viewPosition: 0.45,
+      });
+    }, 80);
+
+    return () => clearTimeout(timer);
+  }, [isMessageSearchMode, selectedSearchMessageListIndex]);
 
   const getPinnedPreviewText = (message: Message | null) => {
     if (!message) return '';
@@ -2264,12 +2518,13 @@ export default function ChatDetailScreen() {
       const hasVideo = uploadResults.some((item) => item.mediaType === 'VIDEO');
       const messageType = hasVideo ? 'VIDEO' : 'IMAGE';
 
-      const attachments = uploadResults.map((item) => ({
+      const attachments = uploadResults.map((item, index) => ({
         url: item.url,
-        fileName: item.fileName,
+        fileName: files[index]?.name || item.fileName,
         fileSize: item.fileSize,
         mediaType: item.mediaType,
       }));
+      rememberAttachmentFileNames(attachments);
 
       // Optimistic: add media message to UI immediately
       const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -2362,12 +2617,13 @@ export default function ChatDetailScreen() {
         return;
       }
 
-      const attachments = uploadResults.map((item) => ({
+      const attachments = uploadResults.map((item, index) => ({
         url: item.url,
-        fileName: item.fileName,
+        fileName: files[index]?.name || item.fileName,
         fileSize: item.fileSize,
         mediaType: item.mediaType || 'RAW',
       }));
+      rememberAttachmentFileNames(attachments);
 
       // Optimistic: add file message to UI immediately
       const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -2440,6 +2696,7 @@ export default function ChatDetailScreen() {
   };
 
   const resolveAttachmentFileName = (attachment: MessageAttachment) => {
+    const attachmentUrl = String(attachment?.url || '').trim();
     const explicitName = String(
       attachment?.fileName ||
       (attachment as any)?.name ||
@@ -2447,7 +2704,22 @@ export default function ChatDetailScreen() {
       '',
     ).trim();
 
-    return explicitName || inferFileNameFromUrl(attachment?.url) || 'File đính kèm';
+    if (explicitName) {
+      if (attachmentUrl) {
+        attachmentFileNameCacheRef.current.set(attachmentUrl, explicitName);
+      }
+      return explicitName;
+    }
+
+    const cachedName = attachmentUrl
+      ? String(attachmentFileNameCacheRef.current.get(attachmentUrl) || '').trim()
+      : '';
+
+    if (cachedName) {
+      return cachedName;
+    }
+
+    return inferFileNameFromUrl(attachment?.url) || 'File đính kèm';
   };
 
   const resolveDisplayNameBySender = (
@@ -2625,19 +2897,66 @@ export default function ChatDetailScreen() {
     return `${minutes}:${String(seconds).padStart(2, '0')}`;
   };
 
+  const getFileIconConfig = (fileName: string) => {
+    const extension = fileName?.includes('.')
+      ? (fileName.split('.').pop() || '').toLowerCase().trim()
+      : '';
+
+    const extensionLabel = extension ? extension.toUpperCase() : 'FILE';
+
+    if (['doc', 'docx'].includes(extension)) {
+      return { iconName: 'file-word-box', color: '#2b579a', extensionLabel };
+    }
+
+    if (['xls', 'xlsx', 'csv'].includes(extension)) {
+      return { iconName: 'file-excel-box', color: '#217346', extensionLabel };
+    }
+
+    if (['ppt', 'pptx'].includes(extension)) {
+      return { iconName: 'file-powerpoint-box', color: '#d24726', extensionLabel };
+    }
+
+    if (extension === 'pdf') {
+      return { iconName: 'file-pdf-box', color: '#e41e3f', extensionLabel };
+    }
+
+    if (['zip', 'rar', '7z'].includes(extension)) {
+      return { iconName: 'folder-zip-outline', color: '#f0ad4e', extensionLabel };
+    }
+
+    if (extension === 'env') {
+      return { iconName: 'file-code-outline', color: '#4b5563', extensionLabel };
+    }
+
+    if (extension === 'sql') {
+      return { iconName: 'database-outline', color: '#f59e0b', extensionLabel };
+    }
+
+    if (['txt', 'md', 'log'].includes(extension)) {
+      return { iconName: 'file-document-outline', color: '#0891b2', extensionLabel };
+    }
+
+    if (['json', 'yml', 'yaml'].includes(extension)) {
+      return { iconName: 'file-code-outline', color: '#0f766e', extensionLabel };
+    }
+
+    return { iconName: 'file-outline', color: '#6b7280', extensionLabel };
+  };
+
   const getCallLogSummary = (message: Message, isMe: boolean) => {
     const callType = String(message.callData?.callType || '').toLowerCase() === 'audio' ? 'audio' : 'video';
     const callTypeText = callType === 'audio' ? 'Cuộc gọi thoại' : 'Cuộc gọi video';
     const callStatus = String(message.callData?.callStatus || '').toUpperCase();
     const durationLabel = formatCallDurationLabel(message.callData?.callDuration);
+    const subtitleIcon = callType === 'audio' ? 'call-outline' as const : 'videocam-outline' as const;
 
     if (callStatus === 'MISSED') {
       return {
         callType,
-        title: isMe ? 'Không có phản hồi' : 'Cuộc gọi nhỡ',
+        title: isMe ? 'Cuộc gọi đi' : 'Bạn bị nhỡ',
         subtitle: callTypeText,
-        tintColor: '#f59e0b',
-        icon: 'time-outline' as const,
+        titleColor: isMe ? '#000000' : '#e11d48',
+        subtitleIcon,
       };
     }
 
@@ -2646,18 +2965,18 @@ export default function ChatDetailScreen() {
         callType,
         title: isMe ? 'Bạn đã hủy cuộc gọi' : 'Người gọi đã hủy',
         subtitle: callTypeText,
-        tintColor: '#f97316',
-        icon: 'close-circle-outline' as const,
+        titleColor: '#000000',
+        subtitleIcon,
       };
     }
 
     if (callStatus === 'REJECTED') {
       return {
         callType,
-        title: isMe ? 'Cuộc gọi bị từ chối' : 'Bạn đã từ chối cuộc gọi',
+        title: isMe ? 'Người nhận từ chối' : 'Bạn đã từ chối',
         subtitle: callTypeText,
-        tintColor: '#ef4444',
-        icon: 'close-circle-outline' as const,
+        titleColor: isMe ? '#000000' : '#e11d48',
+        subtitleIcon,
       };
     }
 
@@ -2665,23 +2984,56 @@ export default function ChatDetailScreen() {
       callType,
       title: 'Cuộc gọi đã kết thúc',
       subtitle: durationLabel ? `${callTypeText} • ${durationLabel}` : callTypeText,
-      tintColor: '#10b981',
-      icon: 'checkmark-circle-outline' as const,
+      titleColor: '#000000',
+      subtitleIcon,
     };
   };
 
-  const renderMessageItem = ({ item }: { item: Message }) => {
+  const renderMessageItem = ({ item, index }: { item: Message; index: number }) => {
+    const previousMessage = index > 0 ? messages[index - 1] : null;
+    const currentDayKey = getMessageDayKey(item.createdAt);
+    const previousDayKey = previousMessage ? getMessageDayKey(previousMessage.createdAt) : '';
+    const shouldShowDayDivider = Boolean(currentDayKey) && currentDayKey !== previousDayKey;
+    const dayDividerLabel = shouldShowDayDivider ? formatDayDividerLabel(item.createdAt) : '';
+
+    const dayDivider =
+      shouldShowDayDivider && dayDividerLabel ? (
+        <View style={styles.dayDividerContainer}>
+          <Text
+            style={[
+              styles.dayDividerText,
+              {
+                backgroundColor: isDark ? 'rgba(113, 122, 135, 0.72)' : 'rgba(137, 145, 158, 0.75)',
+              },
+            ]}
+          >
+            {dayDividerLabel}
+          </Text>
+        </View>
+      ) : null;
+
     if (item.type === 'SYSTEM') {
+      if (isSystemDateMarker(item.content)) {
+        return dayDivider;
+      }
+
       const contentDisplay = parseSystemMessage(item.content, conversation?.participants || [], user?._id);
 
       return (
-        <View style={styles.systemMessageContainer}>
-          <Text style={styles.systemMessageText}>{contentDisplay}</Text>
-        </View>
+        <>
+          {dayDivider}
+          <View style={styles.systemMessageContainer}>
+            <Text style={styles.systemMessageText}>{contentDisplay}</Text>
+          </View>
+        </>
       );
     }
 
     const isMe = resolveSenderId(item.senderId) === user?._id;
+    const isSelectedSearchHit =
+      isMessageSearchMode &&
+      Boolean(selectedSearchMessageId) &&
+      selectedSearchMessageId === String(item._id || '');
     const attachments = Array.isArray(item.attachments) ? item.attachments : [];
     const messageType = String(item.type || '').toUpperCase();
 
@@ -2709,21 +3061,29 @@ export default function ChatDetailScreen() {
       const callSummary = getCallLogSummary(item, isMe);
       const callCardPalette = isMe
         ? {
-          backgroundColor: '#eef4ff',
-          borderColor: '#d6e4ff',
+          backgroundColor: '#d9f0ff',
+          borderColor: '#c4dff4',
           subtitleColor: '#334155',
+          subtitleIconColor: '#64748b',
+          actionColor: '#1d8ff0',
+          actionDividerColor: '#c4dff4',
         }
         : {
-          backgroundColor: isDark ? '#1f2937' : '#f8fafc',
-          borderColor: isDark ? '#334155' : '#e2e8f0',
-          subtitleColor: isDark ? '#cbd5e1' : '#475569',
+          backgroundColor: isDark ? '#262b33' : '#ffffff',
+          borderColor: isDark ? '#3f4752' : '#e5e7eb',
+          subtitleColor: isDark ? '#d1d5db' : '#334155',
+          subtitleIconColor: isDark ? '#9ca3af' : '#6b7280',
+          actionColor: '#1d8ff0',
+          actionDividerColor: isDark ? '#3f4752' : '#e5e7eb',
         };
 
       return (
-        <View style={[
-          styles.messageRow,
-          isMe ? styles.messageRowMe : styles.messageRowOther,
-        ]}>
+        <>
+          {dayDivider}
+          <View style={[
+            styles.messageRow,
+            isMe ? styles.messageRowMe : styles.messageRowOther,
+          ]}>
           {!isMe && (
             senderAvatar ? (
               <Image source={{ uri: senderAvatar }} style={styles.messageAvatar} />
@@ -2753,21 +3113,22 @@ export default function ChatDetailScreen() {
                 },
               ]}
             >
-              <View style={styles.callLogTitleRow}>
-                <Ionicons name={callSummary.icon} size={18} color={callSummary.tintColor} />
-                <Text style={[styles.callLogTitle, { color: callSummary.tintColor }]}>{callSummary.title}</Text>
-              </View>
+              <View style={styles.callLogBody}>
+                <Text style={[styles.callLogTitle, { color: callSummary.titleColor }]}>{callSummary.title}</Text>
 
-              <Text style={[styles.callLogSubtitle, { color: callCardPalette.subtitleColor }]}>
-                {callSummary.subtitle}
-              </Text>
+                <View style={styles.callLogSubtitleRow}>
+                  <Ionicons name={callSummary.subtitleIcon} size={15} color={callCardPalette.subtitleIconColor} />
+                  <Text style={[styles.callLogSubtitle, { color: callCardPalette.subtitleColor }]}>
+                    {callSummary.subtitle}
+                  </Text>
+                </View>
+              </View>
 
               <TouchableOpacity
                 style={[
                   styles.callLogActionButton,
                   {
-                    borderColor: `${callSummary.tintColor}66`,
-                    backgroundColor: `${callSummary.tintColor}1A`,
+                    borderTopColor: callCardPalette.actionDividerColor,
                   },
                 ]}
                 activeOpacity={0.8}
@@ -2776,22 +3137,18 @@ export default function ChatDetailScreen() {
                   void startCall(callType);
                 }}
               >
-                <Ionicons
-                  name={callSummary.callType === 'audio' ? 'call-outline' : 'videocam-outline'}
-                  size={14}
-                  color={callSummary.tintColor}
-                />
-                <Text style={[styles.callLogActionText, { color: callSummary.tintColor }]}>GỌI LẠI</Text>
+                <Text style={[styles.callLogActionText, { color: callCardPalette.actionColor }]}>GỌI LẠI</Text>
               </TouchableOpacity>
             </View>
 
             <View style={styles.messageMetaRow}>
               <Text style={[styles.messageTime, { color: isDark ? '#999' : '#666' }]}>
-                {new Date(item.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
+                {formatMessageTime(item.createdAt)}
               </Text>
             </View>
           </View>
-        </View>
+          </View>
+        </>
       );
     }
 
@@ -2983,10 +3340,12 @@ export default function ChatDetailScreen() {
         };
 
     return (
-      <View style={[
-        styles.messageRow,
-        isMe ? styles.messageRowMe : styles.messageRowOther,
-      ]}>
+      <>
+        {dayDivider}
+        <View style={[
+          styles.messageRow,
+          isMe ? styles.messageRowMe : styles.messageRowOther,
+        ]}>
         {/* Avatar for received messages */}
         {!isMe && (
           <View>
@@ -3164,7 +3523,7 @@ export default function ChatDetailScreen() {
                       { color: bubblePalette.textColor },
                     ]}
                   >
-                    {renderMentionText(textContent, bubblePalette.textColor)}
+                    {renderMessageTextWithSearch(textContent, bubblePalette.textColor, isSelectedSearchHit)}
                   </Text>
                 )
               )}
@@ -3235,7 +3594,7 @@ export default function ChatDetailScreen() {
             <View style={styles.mediaListContainer}>
               {fileAttachments.map((attachment, index) => {
                 const fileName = resolveAttachmentFileName(attachment);
-                const ext = fileName.includes('.') ? fileName.split('.').pop()?.toUpperCase() || '' : '';
+                const fileIcon = getFileIconConfig(fileName);
                 const fileSizeStr = attachment.fileSize
                   ? attachment.fileSize > 1024 * 1024
                     ? `${(attachment.fileSize / (1024 * 1024)).toFixed(1)} MB`
@@ -3246,20 +3605,20 @@ export default function ChatDetailScreen() {
                   ? {
                     backgroundColor: '#dbeafe',
                     borderColor: '#bfdbfe',
-                    iconBackgroundColor: '#bfdbfe',
-                    iconColor: '#1d4ed8',
+                    iconBackgroundColor: `${fileIcon.color}22`,
+                    iconColor: fileIcon.color,
                     nameColor: '#0f172a',
                     metaColor: '#475569',
-                    actionColor: '#1d4ed8',
+                    actionColor: fileIcon.color,
                   }
                   : {
                     backgroundColor: isDark ? '#2a2a2a' : '#f5f5f5',
                     borderColor: isDark ? '#444' : '#e0e0e0',
-                    iconBackgroundColor: isDark ? '#374151' : '#e5e7eb',
-                    iconColor: '#2563eb',
+                    iconBackgroundColor: `${fileIcon.color}22`,
+                    iconColor: fileIcon.color,
                     nameColor: isDark ? '#fff' : '#111',
                     metaColor: isDark ? '#888' : '#999',
-                    actionColor: isDark ? '#888' : '#999',
+                    actionColor: fileIcon.color,
                   };
 
                 return (
@@ -3281,7 +3640,11 @@ export default function ChatDetailScreen() {
                       styles.fileAttachmentIcon,
                       { backgroundColor: fileCardColors.iconBackgroundColor },
                     ]}>
-                      <Ionicons name="document-text" size={20} color={fileCardColors.iconColor} />
+                      <MaterialCommunityIcons
+                        name={fileIcon.iconName as any}
+                        size={24}
+                        color={fileCardColors.iconColor}
+                      />
                     </View>
                     <View style={styles.fileAttachmentInfo}>
                       <Text
@@ -3291,7 +3654,7 @@ export default function ChatDetailScreen() {
                         {fileName}
                       </Text>
                       <Text style={[styles.fileAttachmentMeta, { color: fileCardColors.metaColor }]}>
-                        {[ext, fileSizeStr].filter(Boolean).join(' · ')}
+                        {[fileIcon.extensionLabel, fileSizeStr].filter(Boolean).join(' · ')}
                       </Text>
                     </View>
                     <TouchableOpacity
@@ -3313,7 +3676,7 @@ export default function ChatDetailScreen() {
               <Text style={[styles.messageMetaText, { color: isDark ? '#999' : '#666' }]}>Đã chỉnh sửa</Text>
             ) : null}
             <Text style={[styles.messageTime, { color: isDark ? '#999' : '#666' }]}>
-              {new Date(item.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
+              {formatMessageTime(item.createdAt)}
             </Text>
           </View>
 
@@ -3341,108 +3704,135 @@ export default function ChatDetailScreen() {
             </TouchableOpacity>
           )}
         </TouchableOpacity>
-      </View>
+        </View>
+      </>
     );
   };
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#000' : '#fff' }]}>
       {/* Header */}
-      <View
-        style={[
-          styles.header,
-          {
-            backgroundColor: isDark ? '#1a1a1a' : '#fff',
-            borderBottomColor: isDark ? '#333' : '#e5e5e5',
-          },
-        ]}
-      >
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="chevron-back" size={28} color="#0084ff" />
-        </TouchableOpacity>
-        {/* Header Avatar */}
-        <TouchableOpacity
-          style={styles.headerAvatarContainer}
-          activeOpacity={canOpenTargetProfile ? 0.72 : 1}
-          onPress={handleOpenChatPartnerProfile}
-          disabled={!canOpenTargetProfile}
+      {isMessageSearchMode ? (
+        <View
+          style={[
+            styles.searchHeader,
+            {
+              backgroundColor: isDark ? '#1a1a1a' : '#fff',
+              borderBottomColor: isDark ? '#333' : '#e5e5e5',
+            },
+          ]}
         >
-          {isAloneConversation ? (
-            <View style={[styles.headerAvatar, { backgroundColor: '#e5efff' }]}>
-              <Ionicons name="cloud-outline" size={20} color="#1d4ed8" />
-            </View>
-          ) : displayAvatar ? (
-            <Image source={{ uri: displayAvatar }} style={styles.headerAvatar} />
-          ) : isGroupConversation && groupAvatarUrisForInfo.length > 0 ? (
-            <View style={styles.headerGroupComposite}>
-              {groupAvatarUrisForInfo.slice(0, 3).map((uri: string, idx: number) => (
-                <Image
-                  key={`hdr-${idx}`}
-                  source={{ uri }}
-                  style={[
-                    styles.headerGroupCompositeItem,
-                    idx === 0 ? { left: 10, top: 0 } : idx === 1 ? { left: 0, top: 16 } : { left: 20, top: 16 },
-                  ]}
-                />
-              ))}
-            </View>
-          ) : (
-            <View style={[styles.headerAvatar, { backgroundColor: isDark ? '#2a4a7f' : '#e5efff' }]}>
-              {isGroupConversation ? (
-                <Ionicons name="people-outline" size={18} color={isDark ? '#fff' : '#1d4ed8'} />
-              ) : (
-                <Text style={{ color: isDark ? '#fff' : '#1d4ed8', fontSize: 16, fontWeight: '700' }}>
-                  {(displayName || 'U').charAt(0).toUpperCase()}
-                </Text>
-              )}
-            </View>
-          )}
-          {isOnline && <View style={styles.headerOnlineBadge} />}
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={styles.headerInfo}
-          activeOpacity={canOpenTargetProfile ? 0.72 : 1}
-          onPress={handleOpenChatPartnerProfile}
-          disabled={!canOpenTargetProfile}
+          <TouchableOpacity onPress={closeMessageSearchMode} style={styles.backButton}>
+            <Ionicons name="chevron-back" size={28} color={isDark ? '#d1d5db' : '#6b7280'} />
+          </TouchableOpacity>
+          <TextInput
+            ref={messageSearchInputRef}
+            style={[styles.searchHeaderInput, { color: isDark ? '#fff' : '#111827' }]}
+            placeholder="Tìm tin nhắn văn bản"
+            placeholderTextColor={isDark ? '#9ca3af' : '#9ca3af'}
+            value={messageSearchQuery}
+            onChangeText={setMessageSearchQuery}
+            autoFocus
+            returnKeyType="search"
+          />
+        </View>
+      ) : (
+        <View
+          style={[
+            styles.header,
+            {
+              backgroundColor: isDark ? '#1a1a1a' : '#fff',
+              borderBottomColor: isDark ? '#333' : '#e5e5e5',
+            },
+          ]}
         >
-          <Text style={[styles.headerTitle, { color: isDark ? '#fff' : '#000' }]} numberOfLines={1}>
-            {displayName || 'Đang tải...'}
-          </Text>
-          <Text style={[styles.headerSubtitle, { color: isOnline ? '#44b700' : isDark ? '#999' : '#666' }]}>
-            {displayStatus}
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.headerButton} onPress={() => startCall('audio')}>
-          <Ionicons name="call" size={20} color="#0084ff" />
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.headerButton} onPress={() => { void startCall('video'); }}>
-          <Ionicons name="videocam" size={20} color="#0084ff" />
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={styles.headerButton}
-          onPress={() => {
-            const infoAvatar = isGroupConversation
-              ? (conversation?.avatar || (typeof initialAvatar === 'string' ? initialAvatar : '') || '')
-              : (displayAvatar || '');
+          <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+            <Ionicons name="chevron-back" size={28} color="#0084ff" />
+          </TouchableOpacity>
+          {/* Header Avatar */}
+          <TouchableOpacity
+            style={styles.headerAvatarContainer}
+            activeOpacity={canOpenTargetProfile ? 0.72 : 1}
+            onPress={handleOpenChatPartnerProfile}
+            disabled={!canOpenTargetProfile}
+          >
+            {isAloneConversation ? (
+              <View style={[styles.headerAvatar, { backgroundColor: '#e5efff' }]}>
+                <Ionicons name="cloud-outline" size={20} color="#1d4ed8" />
+              </View>
+            ) : displayAvatar ? (
+              <Image source={{ uri: displayAvatar }} style={styles.headerAvatar} />
+            ) : isGroupConversation && groupAvatarUrisForInfo.length > 0 ? (
+              <View style={styles.headerGroupComposite}>
+                {groupAvatarUrisForInfo.slice(0, 3).map((uri: string, idx: number) => (
+                  <Image
+                    key={`hdr-${idx}`}
+                    source={{ uri }}
+                    style={[
+                      styles.headerGroupCompositeItem,
+                      idx === 0 ? { left: 10, top: 0 } : idx === 1 ? { left: 0, top: 16 } : { left: 20, top: 16 },
+                    ]}
+                  />
+                ))}
+              </View>
+            ) : (
+              <View style={[styles.headerAvatar, { backgroundColor: isDark ? '#2a4a7f' : '#e5efff' }]}>
+                {isGroupConversation ? (
+                  <Ionicons name="people-outline" size={18} color={isDark ? '#fff' : '#1d4ed8'} />
+                ) : (
+                  <Text style={{ color: isDark ? '#fff' : '#1d4ed8', fontSize: 16, fontWeight: '700' }}>
+                    {(displayName || 'U').charAt(0).toUpperCase()}
+                  </Text>
+                )}
+              </View>
+            )}
+            {isOnline && <View style={styles.headerOnlineBadge} />}
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.headerInfo}
+            activeOpacity={canOpenTargetProfile ? 0.72 : 1}
+            onPress={handleOpenChatPartnerProfile}
+            disabled={!canOpenTargetProfile}
+          >
+            <Text style={[styles.headerTitle, { color: isDark ? '#fff' : '#000' }]} numberOfLines={1}>
+              {displayName || 'Đang tải...'}
+            </Text>
+            <Text style={[styles.headerSubtitle, { color: isOnline ? '#44b700' : isDark ? '#999' : '#666' }]}>
+              {displayStatus}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.headerButton} onPress={() => startCall('audio')}>
+            <Ionicons name="call" size={20} color="#0084ff" />
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.headerButton} onPress={() => { void startCall('video'); }}>
+            <Ionicons name="videocam" size={20} color="#0084ff" />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.headerButton}
+            onPress={() => {
+              const infoAvatar = isGroupConversation
+                ? (conversation?.avatar || (typeof initialAvatar === 'string' ? initialAvatar : '') || '')
+                : (displayAvatar || '');
 
-            if (infoAvatar) {
-              Image.prefetch(infoAvatar).catch(() => undefined);
-            }
+              if (infoAvatar) {
+                Image.prefetch(infoAvatar).catch(() => undefined);
+              }
 
-            router.push({
-              pathname: `/(tabs)/messages/${conversationId}/info`,
-              params: {
-                name: displayName || '',
-                avatar: infoAvatar,
-                isGroup: isGroupConversation ? 'true' : 'false',
-                groupAvatars: isGroupConversation ? JSON.stringify(groupAvatarUrisForInfo) : undefined,
-              },
-            } as any);
-          }}
-        >
-          <Ionicons name="information-circle" size={22} color="#0084ff" />
-        </TouchableOpacity>
-      </View>
+              router.push({
+                pathname: `/(tabs)/messages/${conversationId}/info`,
+                params: {
+                  name: displayName || '',
+                  avatar: infoAvatar,
+                  isGroup: isGroupConversation ? 'true' : 'false',
+                  groupAvatars: isGroupConversation ? JSON.stringify(groupAvatarUrisForInfo) : undefined,
+                },
+              } as any);
+            }}
+          >
+            <Ionicons name="information-circle" size={22} color="#0084ff" />
+          </TouchableOpacity>
+        </View>
+      )}
 
       {(isPinnedLoading || pinnedMessage) ? (
         <View
@@ -3600,6 +3990,50 @@ export default function ChatDetailScreen() {
           </View>
         )}
 
+        {isMessageSearchMode ? (
+          <View
+            style={[
+              styles.searchResultBar,
+              {
+                backgroundColor: isDark ? '#1a1a1a' : '#fff',
+                borderTopColor: isDark ? '#333' : '#e5e7eb',
+              },
+            ]}
+          >
+            <Text style={[styles.searchResultText, { color: isDark ? '#d1d5db' : '#6b7280' }]}>
+              {!messageSearchQuery.trim()
+                ? 'Nhập từ khóa để tìm trong cuộc trò chuyện'
+                : messageSearchResultIds.length === 0
+                  ? 'Không tìm thấy kết quả'
+                  : `Kết quả thứ ${messageSearchActiveIndex + 1}/${messageSearchResultIds.length}`}
+            </Text>
+            <View style={styles.searchResultActions}>
+              <TouchableOpacity
+                style={styles.searchResultButton}
+                onPress={gotoPreviousSearchResult}
+                disabled={messageSearchResultIds.length === 0}
+              >
+                <Ionicons
+                  name="chevron-up"
+                  size={20}
+                  color={messageSearchResultIds.length === 0 ? '#9ca3af' : '#6b7280'}
+                />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.searchResultButton}
+                onPress={gotoNextSearchResult}
+                disabled={messageSearchResultIds.length === 0}
+              >
+                <Ionicons
+                  name="chevron-down"
+                  size={20}
+                  color={messageSearchResultIds.length === 0 ? '#9ca3af' : '#6b7280'}
+                />
+              </TouchableOpacity>
+            </View>
+          </View>
+        ) : null}
+
         {/* Typing Indicator */}
         {isTyping && (
           <View style={styles.typingIndicator}>
@@ -3608,7 +4042,7 @@ export default function ChatDetailScreen() {
         )}
 
         {/* Message Input */}
-        {canCurrentUserCompose ? (
+        {!isMessageSearchMode && (canCurrentUserCompose ? (
           <>
             {/* Reply preview bar */}
             {replyToMessage && (
@@ -3836,7 +4270,7 @@ export default function ChatDetailScreen() {
               Nhóm đang bật chế độ chỉ quản trị viên được nhắn tin.
             </Text>
           </View>
-        )}
+        ))}
       </KeyboardContainer>
 
       <Modal
@@ -4221,6 +4655,20 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     height: 60,
   },
+  searchHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    minHeight: 60,
+  },
+  searchHeaderInput: {
+    flex: 1,
+    fontSize: 16,
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+  },
   backButton: { padding: 8 },
   headerAvatarContainer: { position: 'relative', marginRight: 8 },
   headerAvatar: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
@@ -4328,43 +4776,48 @@ const styles = StyleSheet.create({
   },
   callLogCard: {
     borderWidth: 1,
-    borderRadius: 14,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    minWidth: 210,
-    maxWidth: 290,
-    gap: 6,
+    borderRadius: 16,
+    minWidth: 220,
+    maxWidth: 300,
+    overflow: 'hidden',
   },
-  callLogTitleRow: {
+  callLogBody: {
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    paddingBottom: 10,
+  },
+  callLogSubtitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    marginTop: 4,
   },
   callLogTitle: {
     fontSize: 14,
     fontWeight: '700',
   },
   callLogSubtitle: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '500',
   },
   callLogActionButton: {
-    alignSelf: 'flex-start',
-    marginTop: 2,
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    flexDirection: 'row',
+    borderTopWidth: 1,
     alignItems: 'center',
-    gap: 4,
+    justifyContent: 'center',
+    paddingVertical: 11,
   },
   callLogActionText: {
-    fontSize: 11,
+    fontSize: 14,
     fontWeight: '700',
-    letterSpacing: 0.2,
+    letterSpacing: 0.35,
   },
   messageText: { fontSize: 15, lineHeight: 20 },
+  messageSearchHighlight: {
+    backgroundColor: '#fef08a',
+    color: '#1f2937',
+    borderRadius: 2,
+    overflow: 'hidden',
+  },
   recalledMessageText: {
     fontStyle: 'italic',
     opacity: 0.9,
@@ -4471,6 +4924,47 @@ const styles = StyleSheet.create({
   typingIndicator: { paddingHorizontal: 16, paddingVertical: 4 },
   typingText: { fontSize: 13, fontStyle: 'italic', fontWeight: '500' },
   typingContainer: { flexDirection: 'row', alignItems: 'center' },
+  searchResultBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderTopWidth: 1,
+  },
+  searchResultText: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  searchResultActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginLeft: 8,
+  },
+  searchResultButton: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dayDividerContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginVertical: 8,
+    paddingHorizontal: 16,
+  },
+  dayDividerText: {
+    fontSize: 12,
+    color: '#ffffff',
+    textAlign: 'center',
+    fontWeight: '600',
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 5,
+    overflow: 'hidden',
+  },
   systemMessageContainer: { marginVertical: 12, alignItems: 'center', paddingHorizontal: 16 },
   systemMessageText: { fontSize: 13, color: '#888', textAlign: 'center' },
   actionModalOverlay: {
@@ -4670,12 +5164,12 @@ const styles = StyleSheet.create({
     maxWidth: 290,
   },
   fileAttachmentIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 8,
+    width: 40,
+    height: 40,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 10,
+    marginRight: 12,
   },
   fileAttachmentInfo: {
     minWidth: 130,

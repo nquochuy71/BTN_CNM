@@ -31,11 +31,18 @@ export default function IncomingCallScreen() {
   }>();
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
+  const ringTimeoutMs = useMemo(() => {
+    const configured = Number(API_CONFIG.CALL_RING_TIMEOUT_MS);
+    if (!Number.isFinite(configured) || configured <= 0) {
+      return 30000;
+    }
+    return configured;
+  }, []);
   const [isLoadingProfile, setIsLoadingProfile] = useState(true);
   const [callerName, setCallerName] = useState('Cuộc gọi đến');
   const [callerAvatar, setCallerAvatar] = useState('https://api.dicebear.com/7.x/avataaars/svg?seed=caller');
   const [remainingSeconds, setRemainingSeconds] = useState(
-    Math.ceil(API_CONFIG.CALL_RING_TIMEOUT_MS / 1000)
+    Math.ceil(ringTimeoutMs / 1000)
   );
   const ringIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const hasRespondedRef = useRef(false);
@@ -90,13 +97,8 @@ export default function IncomingCallScreen() {
   }, [callerId]);
 
   useEffect(() => {
-    if (!callerId || !conversationId) {
-      clearRingInterval();
-      return;
-    }
-
     hasRespondedRef.current = false;
-    setRemainingSeconds(Math.ceil(API_CONFIG.CALL_RING_TIMEOUT_MS / 1000));
+    setRemainingSeconds(Math.ceil(ringTimeoutMs / 1000));
 
     const startedAt = Date.now();
     ringIntervalRef.current = setInterval(() => {
@@ -105,26 +107,34 @@ export default function IncomingCallScreen() {
       }
 
       const elapsed = Date.now() - startedAt;
-      const remaining = Math.max(0, Math.ceil((API_CONFIG.CALL_RING_TIMEOUT_MS - elapsed) / 1000));
+      const remaining = Math.max(0, Math.ceil((ringTimeoutMs - elapsed) / 1000));
       setRemainingSeconds(remaining);
-
-      if (remaining <= 0) {
-        hasRespondedRef.current = true;
-        clearRingInterval();
-        callSocket.emitRejectCall({
-          callerId,
-          conversationId,
-          sessionId: sessionId || undefined,
-          reason: 'timeout',
-        });
-        router.back();
-      }
-    }, 500);
+    }, 250);
 
     return () => {
       clearRingInterval();
     };
-  }, [callerId, conversationId, router, sessionId]);
+  }, [ringTimeoutMs]);
+
+  useEffect(() => {
+    if (remainingSeconds > 0 || hasRespondedRef.current) {
+      return;
+    }
+
+    hasRespondedRef.current = true;
+    clearRingInterval();
+
+    if (callerId && conversationId) {
+      callSocket.emitRejectCall({
+        callerId,
+        conversationId,
+        sessionId: sessionId || undefined,
+        reason: 'timeout',
+      });
+    }
+
+    router.back();
+  }, [callerId, conversationId, remainingSeconds, router, sessionId]);
 
   useEffect(() => {
     if (!conversationId) return;

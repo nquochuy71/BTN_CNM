@@ -1,3 +1,4 @@
+import { API_CONFIG } from '@/src/config/api.config';
 import { conversationService } from '@/src/services/conversationService';
 import { messageService } from '@/src/services/messageService';
 import { chatSocket } from '@/src/socket/chat.socket';
@@ -6,7 +7,6 @@ import { useAuthStore } from '@/src/store/useAuthStore';
 import { appAlert } from '@/src/utils/appAlertAdapter';
 import { shouldShowBlockedGroupAlert } from '@/src/utils/blockedGroupAlertGuard';
 import { buildGroupInviteDeepLink, buildGroupInviteWebFallback } from '@/src/utils/groupInviteLink';
-import { API_CONFIG } from '@/src/config/api.config';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -531,6 +531,18 @@ export default function ChatInfoScreen() {
     setQuickReactionModalVisible(true);
   };
 
+  const openMessageSearch = () => {
+    if (!conversationId) return;
+
+    router.replace({
+      pathname: `/(tabs)/messages/${conversationId}`,
+      params: {
+        openSearch: 'true',
+        isGroup: isGroupConversation ? 'true' : 'false',
+      },
+    } as any);
+  };
+
   const handleChangeQuickReaction = (emoji: string) => {
     if (!conversationId || isUpdatingQuickReaction) return;
 
@@ -927,6 +939,13 @@ export default function ChatInfoScreen() {
 
           {/* Quick Actions - both DM and Group */}
           <View style={styles.quickActionsContainer}>
+            <TouchableOpacity style={styles.quickActionItem} onPress={openMessageSearch}>
+              <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
+                <Ionicons name="search" size={22} color={textColor} />
+              </View>
+              <Text style={[styles.quickActionText, { color: textColor }]}>Tìm{'\n'}tin nhắn</Text>
+            </TouchableOpacity>
+
             {isGroupConversation ? (
               <TouchableOpacity style={styles.quickActionItem} onPress={openAddMember}>
                 <View style={[styles.quickActionIconBg, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}>
