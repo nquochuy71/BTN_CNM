@@ -219,7 +219,6 @@ export default function ChatDetailScreen() {
   const [editingContent, setEditingContent] = useState('');
   const [isSubmittingEdit, setSubmittingEdit] = useState(false);
   const [pinnedMessage, setPinnedMessage] = useState<Message | null>(null);
-  const [isPinnedLoading, setPinnedLoading] = useState(false);
   const [pinningMessageId, setPinningMessageId] = useState<string | null>(null);
   const [isUnpinning, setUnpinning] = useState(false);
   const [isLoadingOlder, setLoadingOlder] = useState(false);
@@ -1064,31 +1063,17 @@ export default function ChatDetailScreen() {
     return 'Tin nhắn đã ghim';
   };
 
-  const fetchPinnedMessage = useCallback(
-    (silent: boolean = true) => {
-      if (!conversationId) return;
+  const fetchPinnedMessage = useCallback(() => {
+    if (!conversationId) return;
 
-      if (!silent) {
-        setPinnedLoading(true);
+    chatSocket.getPinnedMessage(String(conversationId), (res: any) => {
+      if (!res?.success) {
+        return;
       }
 
-      chatSocket.getPinnedMessage(String(conversationId), (res: any) => {
-        if (!silent) {
-          setPinnedLoading(false);
-        }
-
-        if (!res?.success) {
-          if (!silent) {
-            appAlert('Lỗi', res?.error || 'Không thể tải tin nhắn đã ghim.');
-          }
-          return;
-        }
-
-        setPinnedMessage((res?.pinnedMessage as Message) || null);
-      });
-    },
-    [conversationId]
-  );
+      setPinnedMessage((res?.pinnedMessage as Message) || null);
+    });
+  }, [conversationId]);
 
   useEffect(() => {
     if (!isGroupConversation || !displayAvatar) return;
@@ -1882,18 +1867,18 @@ export default function ChatDetailScreen() {
   }, [conversationId]);
 
   useEffect(() => {
-    if (!conversationId || !conversation) return;
-    fetchPinnedMessage(false);
-  }, [conversationId, conversation, fetchPinnedMessage]);
+    if (!conversationId) return;
+    fetchPinnedMessage();
+  }, [conversationId, fetchPinnedMessage]);
 
   useFocusEffect(
     useCallback(() => {
-      if (conversationId && conversation) {
-        fetchPinnedMessage(true);
+      if (conversationId) {
+        fetchPinnedMessage();
       }
 
       return () => undefined;
-    }, [conversationId, conversation, fetchPinnedMessage])
+    }, [conversationId, fetchPinnedMessage])
   );
 
   // Listen for message reactions
@@ -4293,13 +4278,13 @@ export default function ChatDetailScreen() {
         </View>
       )}
 
-      {(isPinnedLoading || pinnedMessage) ? (
+      {pinnedMessage ? (
         <View
           style={[
             styles.pinnedBar,
             {
-              backgroundColor: isDark ? '#171717' : '#f8fbff',
-              borderBottomColor: isDark ? '#333' : '#dbe7f5',
+              backgroundColor: isDark ? '#101828' : '#f8fbff',
+              borderBottomColor: isDark ? '#243244' : '#dbe7f5',
             },
           ]}
         >
@@ -4307,33 +4292,38 @@ export default function ChatDetailScreen() {
             style={styles.pinnedMain}
             activeOpacity={0.8}
             onPress={jumpToPinnedMessage}
-            disabled={!pinnedMessage}
           >
-            <Ionicons name="pin" size={16} color="#0084ff" />
+            <View style={[styles.pinnedIconBadge, { backgroundColor: isDark ? '#1d4ed8' : '#2563eb' }]}>
+              <MaterialCommunityIcons name="pin" size={12} color="#fff" style={{ transform: [{ rotate: '30deg' }] }} />
+            </View>
             <View style={styles.pinnedTextWrap}>
-              <Text style={[styles.pinnedTitle, { color: isDark ? '#e5e7eb' : '#1f2937' }]}>Tin nhắn đã ghim</Text>
+              <View style={styles.pinnedTitleRow}>
+                <Text style={[styles.pinnedTitle, { color: isDark ? '#dbeafe' : '#1e3a8a' }]}>Tin nhắn ghim</Text>
+                <Ionicons name="chevron-forward" size={14} color={isDark ? '#93c5fd' : '#3b82f6'} />
+              </View>
               <Text
                 style={[styles.pinnedContent, { color: isDark ? '#9ca3af' : '#4b5563' }]}
                 numberOfLines={1}
               >
-                {isPinnedLoading ? 'Đang tải tin nhắn ghim...' : getPinnedPreviewText(pinnedMessage)}
+                {getPinnedPreviewText(pinnedMessage)}
               </Text>
             </View>
           </TouchableOpacity>
 
-          {pinnedMessage ? (
-            <TouchableOpacity
-              style={styles.unpinButton}
-              onPress={() => unpinCurrentMessage(false)}
-              disabled={isUnpinning}
-            >
-              {isUnpinning ? (
-                <ActivityIndicator size="small" color="#0084ff" />
-              ) : (
-                <Ionicons name="close-circle-outline" size={20} color={isDark ? '#cbd5e1' : '#475569'} />
-              )}
-            </TouchableOpacity>
-          ) : null}
+          <TouchableOpacity
+            style={[
+              styles.unpinButton,
+              { backgroundColor: isDark ? '#1f2937' : '#eef2ff' },
+            ]}
+            onPress={() => unpinCurrentMessage(false)}
+            disabled={isUnpinning}
+          >
+            {isUnpinning ? (
+              <ActivityIndicator size="small" color="#2563eb" />
+            ) : (
+              <MaterialCommunityIcons name="pin-off-outline" size={18} color={isDark ? '#cbd5e1' : '#475569'} />
+            )}
+          </TouchableOpacity>
         </View>
       ) : null}
 
@@ -5297,21 +5287,33 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     borderBottomWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
   },
   pinnedMain: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
+  },
+  pinnedIconBadge: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   pinnedTextWrap: {
     flex: 1,
   },
+  pinnedTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
   pinnedTitle: {
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '800',
   },
   pinnedContent: {
     marginTop: 2,
@@ -5319,7 +5321,11 @@ const styles = StyleSheet.create({
   },
   unpinButton: {
     marginLeft: 8,
-    padding: 4,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   messagesList: { paddingHorizontal: 4, paddingTop: 12, paddingBottom: 22 },
   messagesListView: { flex: 1 },

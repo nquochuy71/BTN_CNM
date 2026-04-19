@@ -657,6 +657,14 @@ class ChatSocket {
     );
   }
 
+  restoreConversation(conversationId: string, callback?: SocketAckCallback) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.conversationRestore,
+      { conversationId },
+      callback,
+    );
+  }
+
   deleteHistory(conversationId: string, callback?: SocketAckCallback) {
     this.emitWithAck(
       CHAT_SOCKET_EVENTS.emit.conversationDeleteHistory,

@@ -20,6 +20,7 @@ export const CHAT_SOCKET_EVENTS = {
     conversationSettings: "conversation:settings",
     conversationLeave: "conversation:leave",
     conversationDelete: "conversation:delete",
+    conversationRestore: "conversation:restore",
     conversationDeleteHistory: "conversation:deleteHistory",
     conversationMute: "conversation:mute",
     conversationToggleMute: "conversation:toggle-mute",

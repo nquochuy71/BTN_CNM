@@ -3,7 +3,7 @@ import { conversationService } from '@/src/services/conversationService';
 import { ChatUploadFile, chatUploadService } from '@/src/services/chatUploadService';
 import { messageService } from '@/src/services/messageService';
 import { chatSocket } from '@/src/socket/chat.socket';
-import { emitConversationDeleted } from '@/src/socket/message-emitter';
+import { emitConversationCreated, emitConversationDeleted } from '@/src/socket/message-emitter';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { appAlert } from '@/src/utils/appAlertAdapter';
 import { shouldShowBlockedGroupAlert } from '@/src/utils/blockedGroupAlertGuard';
@@ -22,6 +22,7 @@ import {
   Modal,
   ScrollView,
   Share,
+  Switch,
   StyleSheet,
   Text,
   TextInput,
@@ -72,6 +73,28 @@ function extractGroupSettings(rawConversation: any): GroupSettingsState {
   };
 }
 
+function isConversationHiddenForUser(rawConversation: any, userId: string): boolean {
+  if (!rawConversation || !userId) return false;
+
+  const participant = (rawConversation?.participants || []).find(
+    (p: any) => String(p?.user?._id || p?.user || '') === String(userId)
+  );
+
+  if (!participant?.deletedAt) return false;
+
+  const deletedAtTs = new Date(participant.deletedAt).getTime();
+  if (!Number.isFinite(deletedAtTs) || deletedAtTs <= 0) return false;
+
+  const lastMessageAtRaw = rawConversation?.lastMessageAt || rawConversation?.lastMessage?.createdAt;
+  const lastMessageAtTs = lastMessageAtRaw ? new Date(lastMessageAtRaw).getTime() : 0;
+
+  if (!Number.isFinite(lastMessageAtTs) || lastMessageAtTs <= 0) {
+    return true;
+  }
+
+  return lastMessageAtTs <= deletedAtTs;
+}
+
 export default function ChatInfoScreen() {
   const router = useRouter();
   const { conversationId, name, avatar, isGroup, groupAvatars } = useLocalSearchParams<any>();
@@ -97,7 +120,8 @@ export default function ChatInfoScreen() {
 
   const [isLeavingGroup, setIsLeavingGroup] = useState(false);
   const [isDeletingHistory, setIsDeletingHistory] = useState(false);
-  const [isDeletingConversation, setIsDeletingConversation] = useState(false);
+  const [isConversationHidden, setIsConversationHidden] = useState(false);
+  const [isTogglingConversationHidden, setIsTogglingConversationHidden] = useState(false);
   const [isGroupAvatarLoaded, setIsGroupAvatarLoaded] = useState(Boolean(routeAvatar));
 
   // Mute / Pin conversation
@@ -387,6 +411,11 @@ export default function ChatInfoScreen() {
   const currentParticipant = conversation?.participants?.find(
     (p: any) => String(p?.user?._id || p?.user || '') === currentUserId
   );
+
+  useEffect(() => {
+    setIsConversationHidden(isConversationHiddenForUser(conversation, currentUserId));
+  }, [conversation, currentUserId]);
+
   const isCreator = Boolean(currentUserId && creatorId && currentUserId === creatorId);
   const isDeputy = Boolean(currentParticipant?.isAdmin) && !isCreator;
   const canEditGroupProfile = Boolean(
@@ -620,33 +649,78 @@ export default function ChatInfoScreen() {
     });
   };
 
-  const handleDeleteConversation = () => {
-    if (!conversationId || isDeletingConversation) return;
+  const handleSetConversationHidden = (nextHiddenState: boolean) => {
+    if (!conversationId || isTogglingConversationHidden) return;
 
-    appAlert(
-      'Ẩn cuộc trò chuyện',
-      'Bạn có muốn ẩn cuộc trò chuyện này khỏi danh sách của mình không?',
-      [
-        { text: 'Hủy', style: 'cancel' },
-        {
-          text: 'Ẩn',
-          style: 'destructive',
-          onPress: () => {
-            setIsDeletingConversation(true);
-            chatSocket.deleteConversation(String(conversationId), (res: any) => {
-              setIsDeletingConversation(false);
+    const doHideConversation = () => {
+      setIsTogglingConversationHidden(true);
+      chatSocket.deleteConversation(String(conversationId), (res: any) => {
+        setIsTogglingConversationHidden(false);
 
-              if (res && !res.success) {
-                appAlert('Lỗi', res.error || 'Ẩn cuộc trò chuyện thất bại.');
-              } else {
-                emitConversationDeleted({ conversationId: String(conversationId) });
-                router.replace('/(tabs)/messages');
-              }
-            });
-          }
+        if (res && !res.success) {
+          appAlert('Lỗi', res.error || 'Ẩn cuộc trò chuyện thất bại.');
+          return;
         }
-      ]
-    );
+
+        setIsConversationHidden(true);
+        emitConversationDeleted({ conversationId: String(conversationId) });
+        router.replace('/(tabs)/messages');
+      });
+    };
+
+    if (nextHiddenState) {
+      appAlert(
+        'Ẩn cuộc trò chuyện',
+        'Bạn có muốn ẩn cuộc trò chuyện này khỏi danh sách của mình không?',
+        [
+          { text: 'Hủy', style: 'cancel' },
+          {
+            text: 'Ẩn',
+            style: 'destructive',
+            onPress: doHideConversation,
+          },
+        ]
+      );
+      return;
+    }
+
+    setIsTogglingConversationHidden(true);
+    chatSocket.restoreConversation(String(conversationId), (res: any) => {
+      setIsTogglingConversationHidden(false);
+
+      if (res && !res.success) {
+        appAlert('Lỗi', res.error || 'Bỏ ẩn cuộc trò chuyện thất bại.');
+        return;
+      }
+
+      const restoredConversation = res?.conversation;
+
+      setConversation((prev: any) => {
+        if (restoredConversation) {
+          return restoredConversation;
+        }
+
+        if (!prev) return prev;
+        return {
+          ...prev,
+          participants: (prev.participants || []).map((participant: any) => {
+            const participantUserId = String(participant?.user?._id || participant?.user || '');
+            if (participantUserId !== String(currentUserId)) {
+              return participant;
+            }
+
+            return {
+              ...participant,
+              deletedAt: null,
+            };
+          }),
+        };
+      });
+
+      setIsConversationHidden(false);
+      emitConversationCreated(restoredConversation || conversation);
+      router.replace('/(tabs)/messages');
+    });
   };
 
   const handleDeleteHistory = () => {
@@ -929,6 +1003,21 @@ export default function ChatInfoScreen() {
   const textColor = isDark ? '#fff' : '#000';
   const subTextColor = isDark ? '#aaa' : '#888';
   const separatorColor = isDark ? '#333' : '#e5e5e5';
+
+  const hiddenConversationSwitch = isTogglingConversationHidden ? (
+    <ActivityIndicator size="small" color="#0084ff" />
+  ) : (
+    <Switch
+      value={isConversationHidden}
+      onValueChange={handleSetConversationHidden}
+      disabled={isTogglingConversationHidden}
+      trackColor={{
+        false: isDark ? '#3f3f46' : '#d1d5db',
+        true: '#0084ff',
+      }}
+      thumbColor="#ffffff"
+    />
+  );
 
   const renderOption = (
     icon: string,
@@ -1385,13 +1474,13 @@ export default function ChatInfoScreen() {
                 !isDeletingHistory
               )}
               {renderOption(
-                'trash-outline',
+                'eye-off-outline',
                 'Ẩn cuộc trò chuyện',
-                isDeletingConversation ? undefined : handleDeleteConversation,
-                true,
-                isDeletingConversation ? <ActivityIndicator size="small" color="#ff3b30" /> : undefined,
-                undefined,
-                !isDeletingConversation
+                () => handleSetConversationHidden(!isConversationHidden),
+                false,
+                hiddenConversationSwitch,
+                isConversationHidden ? 'Cuộc trò chuyện đang bị ẩn khỏi danh sách của bạn.' : undefined,
+                false
               )}
               {renderOption(
                 'log-out-outline',
@@ -1419,13 +1508,13 @@ export default function ChatInfoScreen() {
                 !isDeletingHistory
               )}
               {renderOption(
-                'trash-outline',
+                'eye-off-outline',
                 'Ẩn cuộc trò chuyện',
-                isDeletingConversation ? undefined : handleDeleteConversation,
-                true,
-                isDeletingConversation ? <ActivityIndicator size="small" color="#ff3b30" /> : undefined,
-                undefined,
-                !isDeletingConversation
+                () => handleSetConversationHidden(!isConversationHidden),
+                false,
+                hiddenConversationSwitch,
+                isConversationHidden ? 'Cuộc trò chuyện đang bị ẩn khỏi danh sách của bạn.' : undefined,
+                false
               )}
             </View>
           </>
