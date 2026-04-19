@@ -257,6 +257,27 @@ export class ConversationService {
       .exec();
   }
 
+  async findConversationDetailForUser(conversationId: string, userId: string) {
+    const conversation = await this.findById(conversationId);
+    if (!conversation) {
+      throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+    }
+
+    const participant = conversation.participants.find(
+      (p) => {
+        const participantUserId =
+          p.user && (p.user as any)._id ? (p.user as any)._id.toString() : p.user?.toString?.();
+        return participantUserId === userId;
+      }
+    );
+
+    if (!participant || participant.kickedAt || participant.leftAt) {
+      throw new ForbiddenException('Bạn không phải thành viên của cuộc trò chuyện này');
+    }
+
+    return conversation;
+  }
+
   async createGroup(creatorId: string, memberIds: string[], groupName?: string, avatar?: string) {
     if (!memberIds || memberIds.length < 1) {
       throw new BadRequestException('Nhóm cần ít nhất 2 thành viên (bao gồm bạn)');
