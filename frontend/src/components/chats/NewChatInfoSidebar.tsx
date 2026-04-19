@@ -46,6 +46,8 @@ import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import ShareIcon from "@mui/icons-material/Share";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import ScheduleIcon from "@mui/icons-material/Schedule";
+import PaletteIcon from "@mui/icons-material/Palette";
+import ThemePickerDialog from "./ThemePickerDialog";
 import { useSocket } from "@/contexts/SocketContext";
 import { chatService } from "@/services/chat.service";
 import { uploadService } from "@/services/upload.service";
@@ -287,6 +289,8 @@ export default function NewChatInfoSidebar({
   const [filesExpanded, setFilesExpanded] = useState(true);
   const [linksExpanded, setLinksExpanded] = useState(true);
   const [securityExpanded, setSecurityExpanded] = useState(false);
+  const [customizeExpanded, setCustomizeExpanded] = useState(false);
+  const [themePickerOpen, setThemePickerOpen] = useState(false);
   const [joinRequestsExpanded, setJoinRequestsExpanded] = useState(true);
   const [membersExpanded, setMembersExpanded] = useState(true);
   const [hideChat, setHideChat] = useState(false);
@@ -319,6 +323,16 @@ export default function NewChatInfoSidebar({
     setNicknameDialogOpen(false);
     setNicknameTargetId(null);
     setNicknameInput("");
+  };
+
+  const handleThemeChange = (themeId: string) => {
+    if (!socketChat) return;
+    socketChat.emit("conversation:changeTheme", {
+      conversationId: conversation._id,
+      themeId,
+    });
+    setThemePickerOpen(false);
+    toast.success("Đã áp dụng chủ đề mới");
   };
 
   // Sync join requests from prop
@@ -1879,6 +1893,54 @@ export default function NewChatInfoSidebar({
 
         <Divider sx={{ my: 1 }} />
 
+        {/* ========== Customize Section ========== */}
+        <Box>
+          <Box
+            sx={{
+              px: 2,
+              py: 1.5,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              cursor: "pointer",
+              "&:hover": { bgcolor: "#f0f2f5" },
+            }}
+            onClick={() => setCustomizeExpanded(!customizeExpanded)}
+          >
+            <Typography fontSize={14} fontWeight={600} color="#050505">
+              Tùy chỉnh cá nhân / nhóm
+            </Typography>
+            {customizeExpanded ? (
+              <ExpandLessIcon sx={{ fontSize: 20, color: "#65676b" }} />
+            ) : (
+              <ExpandMoreIcon sx={{ fontSize: 20, color: "#65676b" }} />
+            )}
+          </Box>
+          <Collapse in={customizeExpanded}>
+            <Box sx={{ px: 2, pb: 1.5 }}>
+              <MenuItem
+                onClick={() => setThemePickerOpen(true)}
+                sx={{
+                  borderRadius: 2,
+                  py: 1,
+                  px: 1,
+                  mb: 0.5,
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 1.5,
+                  "&:hover": { bgcolor: "#f0f2f5" },
+                }}
+              >
+                <PaletteIcon sx={{ fontSize: 20, color: "#1877f2" }} />
+                <Typography fontSize={14} color="#050505">
+                  Đổi chủ đề
+                </Typography>
+              </MenuItem>
+            </Box>
+          </Collapse>
+        </Box>
+
+        <Divider sx={{ my: 1 }} />
 
         {/* ========== Join Requests (Yêu cầu tham gia nhóm) ========== */}
         {
@@ -2364,6 +2426,14 @@ export default function NewChatInfoSidebar({
           </Button>
         </Box>
       </Dialog>
+
+      {/* Theme Picker Dialog */}
+      <ThemePickerDialog
+        open={themePickerOpen}
+        onClose={() => setThemePickerOpen(false)}
+        currentThemeId={conversation.theme || "default"}
+        onSelectTheme={handleThemeChange}
+      />
     </Box>
   );
 }
