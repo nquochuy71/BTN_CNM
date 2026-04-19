@@ -47,19 +47,32 @@ export class ConversationController {
   }
 
   @Get('join/:shortId')
-  async getGroupByInviteLink(@Param('shortId') shortId: string) {
+  async getGroupByInviteLink(
+    @Param('shortId') shortId: string,
+    @UserInfo() user: Account
+  ) {
     const conversation = await this.conversationService.findByShortId(shortId);
     // Return safe public info only
     const activeParticipants = (conversation.participants || []).filter(
       (p: any) => !p.kickedAt && !p.leftAt
     );
+    const currentUserId = user?._id?.toString?.() || '';
+    const alreadyMember = activeParticipants.some(
+      (p: any) => p?.user?._id?.toString?.() === currentUserId
+    );
+    const conversationId = conversation._id.toString();
+    const requireApproval = conversation.settings?.requireApproval || false;
+
     return {
       _id: conversation._id,
+      conversationId,
+      shortId,
       type: conversation.type,
       nickname: conversation.nickname,
       avatar: conversation.avatar,
       memberCount: activeParticipants.length,
-      requireApproval: conversation.settings?.requireApproval || false,
+      requireApproval,
+      alreadyMember,
       members: activeParticipants.slice(0, 5).map((p: any) => ({
         _id: p.user._id,
         firstName: p.user.firstName,

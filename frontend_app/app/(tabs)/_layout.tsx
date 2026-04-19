@@ -169,11 +169,13 @@ function CustomTabBar({ state, descriptors, navigation, colorScheme }: TabBarPro
 
 import * as SecureStore from 'expo-secure-store';
 import { chatDB } from '../../src/db/database';
+import { conversationService } from '../../src/services/conversationService';
 import { postService } from '../../src/services/postService';
 import { userService } from '../../src/services/userService';
 import { callSocket, chatSocket, reactionSocket, socketCore } from '../../src/socket';
 import { useAuthStore } from '../../src/store/useAuthStore';
 import { useNotificationStore } from '../../src/store/useNotificationStore';
+import { appAlert } from '../../src/utils/appAlertAdapter';
 import { unreadCountCache } from '../../src/utils/unreadCountCache';
 
 export default function TabsLayout() {
@@ -189,6 +191,7 @@ export default function TabsLayout() {
     isVideoCallRoute;
   const pathnameRef = useRef(normalizedPathname);
   const lastIncomingCallKeyRef = useRef<{ key: string; ts: number } | null>(null);
+  const lastJoinRequestAlertRef = useRef<{ key: string; ts: number } | null>(null);
   const { user, isAuthenticated } = useAuthStore();
   const addReactionNotification = useNotificationStore((state) => state.addReactionNotification);
   const removeReactionNotification = useNotificationStore((state) => state.removeReactionNotification);
@@ -330,6 +333,72 @@ export default function TabsLayout() {
       callSocket.offCallEnded(clearIncomingOnEnd);
     };
   }, [router]);
+
+  useEffect(() => {
+    const handleJoinRequestedAlert = async (data: any) => {
+      const conversationId = String(data?.conversationId || '');
+      const requestUserId = String(data?.user?._id || '');
+
+      if (!conversationId || !user?._id) return;
+      if (requestUserId && requestUserId === String(user._id)) return;
+
+      const dedupeKey = `${conversationId}:${requestUserId || 'unknown'}`;
+      const now = Date.now();
+      if (
+        lastJoinRequestAlertRef.current?.key === dedupeKey &&
+        now - lastJoinRequestAlertRef.current.ts < 1500
+      ) {
+        return;
+      }
+      lastJoinRequestAlertRef.current = { key: dedupeKey, ts: now };
+
+      try {
+        const conversationRes = await conversationService.getById(conversationId);
+        const conversation = conversationRes?.data || conversationRes;
+
+        if (!conversation || String(conversation?.type || '') !== 'GROUP') return;
+        if (!conversation?.settings?.requireApproval) return;
+
+        const currentUserId = String(user._id || '');
+        const creatorId = String(conversation?.creator?._id || conversation?.creator || '');
+        const me = (conversation?.participants || []).find(
+          (p: any) => String(p?.user?._id || p?.user || '') === currentUserId
+        );
+
+        const isCreator = Boolean(currentUserId && creatorId && currentUserId === creatorId);
+        const isDeputy = Boolean(me?.isAdmin) && !isCreator;
+        if (!isCreator && !isDeputy) return;
+
+        const currentPath = pathnameRef.current || '';
+        const requestsPath = `/messages/${conversationId}/member-requests`;
+        if (currentPath.includes(requestsPath)) return;
+
+        const requesterName = `${data?.user?.firstName || ''} ${data?.user?.lastName || ''}`.trim() || 'Một thành viên';
+        const groupName = conversation?.name || conversation?.nickname || 'nhóm chat';
+
+        appAlert(
+          'Yêu cầu vào nhóm mới',
+          `${requesterName} đã gửi yêu cầu tham gia ${groupName}.`,
+          [
+            { text: 'Đóng', style: 'cancel' },
+            {
+              text: 'Duyệt ngay',
+              onPress: () => {
+                router.push(`/(tabs)/messages/${conversationId}/member-requests` as any);
+              },
+            },
+          ]
+        );
+      } catch {
+        // ignore background fetch failures for notification hint
+      }
+    };
+
+    chatSocket.onGroupJoinRequested(handleJoinRequestedAlert);
+    return () => {
+      chatSocket.offGroupJoinRequested(handleJoinRequestedAlert);
+    };
+  }, [router, user?._id]);
 
   useEffect(() => {
     if (!user?._id) return;

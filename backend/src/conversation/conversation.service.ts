@@ -321,7 +321,15 @@ export class ConversationService {
       .findByIdAndUpdate(conversationId, { $set: { avatar: avatarUrl } }, { new: true })
       .exec();
   }
-  async addMember(conversationId: string, requestUserId: string, newUserId: string) {
+  async addMember(
+    conversationId: string,
+    requestUserId: string,
+    newUserId: string,
+    options?: {
+      skipPermissionCheck?: boolean;
+      skipRequesterMembershipCheck?: boolean;
+    }
+  ) {
     if (!Types.ObjectId.isValid(newUserId)) {
       throw new BadRequestException('ID người dùng không hợp lệ');
     }
@@ -352,17 +360,20 @@ export class ConversationService {
       throw new BadRequestException('Chỉ có thể thêm thành viên vào nhóm chat');
     }
 
+    const skipPermissionCheck = Boolean(options?.skipPermissionCheck);
+    const skipRequesterMembershipCheck = Boolean(options?.skipRequesterMembershipCheck);
+
     const isAdmin = await this.isUserAdmin(conversationId, requestUserId);
     const allowMembersToAdd = conversation.settings?.allowMembersToAdd ?? true;
 
-    if (!allowMembersToAdd && !isAdmin) {
+    if (!skipPermissionCheck && !allowMembersToAdd && !isAdmin) {
       throw new ForbiddenException('Chỉ quản trị viên mới có thể thêm thành viên');
     }
 
     const isMember = conversation.participants.some(
       (p) => p.user.toString() === requestUserId && !p.kickedAt && !p.leftAt
     );
-    if (!isMember) {
+    if (!skipRequesterMembershipCheck && !isMember) {
       throw new ForbiddenException('Bạn không phải thành viên của nhóm này');
     }
 
@@ -697,19 +708,37 @@ export class ConversationService {
 
     // Nếu cần duyệt → tạo yêu cầu
     if (conversation.settings?.requireApproval) {
+      const result = await this.requestJoinGroup(
+        conversationId,
+        userId,
+        description || 'Tham gia qua link nhóm'
+      );
+
       return {
+        conversationId,
+        shortId,
         requireApproval: true,
-        result: await this.requestJoinGroup(
-          conversationId,
-          userId,
-          description || 'Tham gia qua link nhóm'
-        ),
+        status: 'request-sent',
+        joined: false,
+        requestSent: true,
+        result,
       };
     }
 
     // Thêm trực tiếp
-    const updated = await this.addMember(conversationId, userId, userId);
-    return { requireApproval: false, result: updated };
+    const updated = await this.addMember(conversationId, userId, userId, {
+      skipPermissionCheck: true,
+      skipRequesterMembershipCheck: true,
+    });
+    return {
+      conversationId,
+      shortId,
+      requireApproval: false,
+      status: 'joined',
+      joined: true,
+      requestSent: false,
+      result: updated,
+    };
   }
 
   // Gửi yêu cầu tham gia nhóm
