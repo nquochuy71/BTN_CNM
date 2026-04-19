@@ -1026,8 +1026,8 @@ export default function MessagesScreen() {
               {isSystemNicknameMsg ? lastMessageContentDisplay : (isMe ? `${t('messages.prefix.you')}: ${lastMessageContentDisplay}` : `${groupSenderPrefix}${lastMessageContentDisplay}`)}
             </Text>
             {isPinned && (
-              <View style={[styles.pinBadge, { backgroundColor: isDark ? '#1e3a5f' : '#e5efff' }]}>
-                <Ionicons name="pin" size={14} color={isDark ? '#60a5fa' : '#2563eb'} style={{ transform: [{ rotate: '45deg' }] }} />
+              <View style={[styles.pinBadge, { backgroundColor: isDark ? '#1f2937' : '#eef2ff' }]}>
+                <MaterialCommunityIcons name="pin" size={13} color={isDark ? '#93c5fd' : '#2563eb'} style={{ transform: [{ rotate: '30deg' }] }} />
               </View>
             )}
           </View>
