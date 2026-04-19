@@ -209,11 +209,26 @@ export default function SearchMessagesScreen() {
   const handleSelectMessage = (messageId: string) => {
     if (!normalizedConversationId || !messageId) return;
 
-    emitJumpToMessage({
+    const payload = {
       conversationId: normalizedConversationId,
       messageId,
-    });
-    router.back();
+    };
+
+    // Emit before navigation so currently mounted detail screen can react immediately.
+    emitJumpToMessage(payload);
+
+    router.replace({
+      pathname: '/(tabs)/messages/[conversationId]',
+      params: {
+        conversationId: normalizedConversationId,
+        jumpToMessageId: messageId,
+      },
+    } as any);
+
+    // Fallback emit after route transition for cases where stack state changes.
+    setTimeout(() => {
+      emitJumpToMessage(payload);
+    }, 160);
   };
 
   const renderEmpty = () => {

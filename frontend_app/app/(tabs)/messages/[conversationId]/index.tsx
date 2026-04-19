@@ -191,6 +191,10 @@ function FullscreenVideoPlayer({ url, onClose }: { url: string; onClose: () => v
 export default function ChatDetailScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<any>();
+  const jumpToMessageIdFromRoute = useMemo(
+    () => String(Array.isArray(params.jumpToMessageId) ? params.jumpToMessageId[0] : params.jumpToMessageId || ''),
+    [params.jumpToMessageId]
+  );
   const isNewFromContact = params.isNewFromContact === 'true';
   const initialIsGroup = Array.isArray(params.isGroup) ? params.isGroup[0] === 'true' : params.isGroup === 'true';
   const initialMemberCount = Number(Array.isArray(params.memberCount) ? params.memberCount[0] : params.memberCount) || 0;
@@ -249,10 +253,27 @@ export default function ChatDetailScreen() {
   const aiStreamContentRef = useRef('');
   const flatListRef = useRef<FlatList>(null);
   const pendingOutgoingRef = useRef<PendingOutgoingMessage[]>([]);
+  const consumedJumpMessageRef = useRef('');
+  const jumpLockRef = useRef(false);
+  const jumpLockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const handledBlockedAccessRef = useRef(false);
   const hasInitialAutoScrolledRef = useRef(false);
   const isNearBottomRef = useRef(true);
   const isKeyboardVisibleRef = useRef(false);
+
+  const beginJumpLock = useCallback((durationMs: number = 1200) => {
+    jumpLockRef.current = true;
+    isNearBottomRef.current = false;
+
+    if (jumpLockTimerRef.current) {
+      clearTimeout(jumpLockTimerRef.current);
+    }
+
+    jumpLockTimerRef.current = setTimeout(() => {
+      jumpLockRef.current = false;
+      jumpLockTimerRef.current = null;
+    }, durationMs);
+  }, []);
 
   const KeyboardContainer = KeyboardAvoidingView;
 
@@ -1184,7 +1205,7 @@ export default function ChatDetailScreen() {
           }
 
           const updated = [...prev, normalizedIncoming];
-          if (isNearBottomRef.current || isKeyboardVisibleRef.current) {
+          if (!jumpLockRef.current && (isNearBottomRef.current || isKeyboardVisibleRef.current)) {
             scrollToLatest(false, true);
           }
           return updated;
@@ -1374,7 +1395,7 @@ export default function ChatDetailScreen() {
 
   useEffect(() => {
     if (!messages.length) return;
-    if (isNearBottomRef.current || isKeyboardVisibleRef.current) {
+    if (!jumpLockRef.current && (isNearBottomRef.current || isKeyboardVisibleRef.current)) {
       scrollToLatest(false);
     }
   }, [messages.length, scrollToLatest]);
@@ -2083,6 +2104,8 @@ export default function ChatDetailScreen() {
       return;
     }
 
+    beginJumpLock();
+
     const localIndex = messages.findIndex(
       (message) => String(message._id || '') === normalizedMessageId,
     );
@@ -2165,7 +2188,15 @@ export default function ChatDetailScreen() {
         appAlert('Không tìm thấy', options.fallbackErrorMessage);
       }
     }
-  }, [conversationId, messages]);
+  }, [beginJumpLock, conversationId, messages]);
+
+  useEffect(() => {
+    return () => {
+      if (jumpLockTimerRef.current) {
+        clearTimeout(jumpLockTimerRef.current);
+      }
+    };
+  }, []);
 
   const jumpToReplyMessage = async (replyTo?: ReplyToInfo) => {
     const replyMessageId = String(replyTo?._id || '').trim();
@@ -2197,6 +2228,27 @@ export default function ChatDetailScreen() {
       unsubscribe();
     };
   }, [conversationId, jumpToMessageById]);
+
+  useEffect(() => {
+    const incomingMessageId = String(jumpToMessageIdFromRoute || '').trim();
+    const incomingConversationId = String(conversationId || '').trim();
+
+    if (!incomingMessageId || !incomingConversationId) {
+      return;
+    }
+
+    const jumpKey = `${incomingConversationId}:${incomingMessageId}`;
+    if (consumedJumpMessageRef.current === jumpKey) {
+      return;
+    }
+
+    consumedJumpMessageRef.current = jumpKey;
+
+    void jumpToMessageById(incomingMessageId, {
+      notFoundAlertMessage: 'Không tìm thấy tin nhắn trong lịch sử hiện có.',
+      fallbackErrorMessage: 'Không thể mở vị trí tin nhắn.',
+    });
+  }, [conversationId, jumpToMessageById, jumpToMessageIdFromRoute]);
 
   const handleSendMessage = () => {
     if (!canCurrentUserCompose) {
@@ -3948,6 +4000,10 @@ export default function ChatDetailScreen() {
               ) : null
             }
             onContentSizeChange={() => {
+              if (jumpLockRef.current) {
+                return;
+              }
+
               if (!hasInitialAutoScrolledRef.current && messages.length > 0) {
                 hasInitialAutoScrolledRef.current = true;
                 scrollToLatest(false, true);
