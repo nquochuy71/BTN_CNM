@@ -3994,9 +3994,9 @@ export default function ChatDetailScreen() {
                   <Text style={[styles.loadOlderText, { color: isDark ? '#9ca3af' : '#6b7280' }]}>Đang tải tin nhắn cũ...</Text>
                 </View>
               ) : hasMoreOlderMessages && messages.length > 0 ? (
-                <TouchableOpacity style={styles.loadOlderButton} onPress={() => void loadOlderMessages()}>
-                  <Text style={styles.loadOlderButtonText}>Tải thêm tin nhắn cũ</Text>
-                </TouchableOpacity>
+                <View style={styles.loadOlderWrap}>
+                  <Text style={[styles.loadOlderText, { color: isDark ? '#9ca3af' : '#6b7280' }]}>Kéo lên để tải tin nhắn cũ</Text>
+                </View>
               ) : null
             }
             onContentSizeChange={() => {
@@ -4020,7 +4020,12 @@ export default function ChatDetailScreen() {
                 (nativeEvent.contentOffset.y + nativeEvent.layoutMeasurement.height);
               isNearBottomRef.current = distanceToBottom <= 110;
 
-              if (nativeEvent.contentOffset.y <= 24) {
+              if (nativeEvent.contentOffset.y <= 72) {
+                void loadOlderMessages();
+              }
+            }}
+            onScrollEndDrag={({ nativeEvent }) => {
+              if (nativeEvent.contentOffset.y <= 72) {
                 void loadOlderMessages();
               }
             }}
