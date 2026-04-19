@@ -327,6 +327,12 @@ export const PostItem = React.memo(({
   const hiddenMediaCount = Math.max((post.media?.length || 0) - 4, 0);
   const reactInfo = post.reactInfo ?? { isReact: false, type: null };
   const authorName = `${post.userId.firstName} ${post.userId.lastName}`.trim();
+  const isAuthorVerified =
+    !!post.userId?.isVerified ||
+    !!post.userId?.mfaSetupCompleted ||
+    !!post.userId?.mfaEmailVerified ||
+    !!post.userId?.mfaTotpEnabled ||
+    !!post.userId?.mfaRsaEnabled;
   const isUserReacted = reactInfo.isReact;
   const userReactionType = reactInfo.type;
   const parsedContentParts = useMemo(() => {
@@ -1031,10 +1037,17 @@ export const PostItem = React.memo(({
           <Text style={[styles.authorName, { color: isDark ? '#fff' : '#000' }]}>
             {authorName}
           </Text>
-          {post.userId.username && (
-            <Text style={[styles.username, { color: isDark ? '#aaa' : '#666' }]}>
-              @{post.userId.username}
-            </Text>
+          {(post.userId.username || isAuthorVerified) && (
+            <View style={styles.usernameRow}>
+              {post.userId.username ? (
+                <Text style={[styles.username, { color: isDark ? '#aaa' : '#666' }]}>
+                  @{post.userId.username}
+                </Text>
+              ) : null}
+              {isAuthorVerified ? (
+                <Ionicons name="checkmark-circle" size={14} color="#1d9bf0" />
+              ) : null}
+            </View>
           )}
           <Text style={[styles.timestamp, { color: isDark ? '#999' : '#888' }]}>
             {formattedTime}
@@ -1342,6 +1355,12 @@ const styles = StyleSheet.create({
   },
   username: {
     fontSize: 12,
+    marginBottom: 2,
+  },
+  usernameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     marginBottom: 2,
   },
   timestamp: {

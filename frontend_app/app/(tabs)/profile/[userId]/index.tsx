@@ -204,6 +204,12 @@ export default function OtherProfileScreen() {
   }, [profileUser?.firstName, profileUser?.fullname, profileUser?.lastName, profileUser?.username]);
 
   const username = profileUser?.username ? `@${profileUser.username}` : '@unknown';
+  const isVerified =
+    !!profileUser?.isVerified ||
+    !!profileUser?.mfaSetupCompleted ||
+    !!profileUser?.mfaEmailVerified ||
+    !!profileUser?.mfaTotpEnabled ||
+    !!profileUser?.mfaRsaEnabled;
   const bio = profileUser?.bio;
   const avatar = resolveAvatarUrl(profileUser?.avatar);
   const hasAvatar = !!avatar;
@@ -234,12 +240,6 @@ export default function OtherProfileScreen() {
 
     return getInitialsFromName(profileUser?.fullname);
   }, [profileUser?.firstName, profileUser?.fullname, profileUser?.lastName]);
-
-  const followersCount = getStatNumber(
-    profileUser?.followersCount,
-    profileUser?.totalFollowers,
-    profileUser?.followers?.length
-  );
 
   const refreshRelationStatus = useCallback(async () => {
     if (!currentUserId || !targetUserId || isSelfProfile) {
@@ -932,60 +932,61 @@ export default function OtherProfileScreen() {
           </View>
         </View>
 
-        <View style={[styles.profileMetaSection, { backgroundColor: isDark ? '#0a0f16' : '#ffffff' }]}>
-          <View style={styles.identityRow}>
-            {hasAvatar && !isAvatarLoadFailed ? (
-              <Image
-                source={{ uri: avatar }}
-                style={styles.avatar}
-                onError={() => setIsAvatarLoadFailed(true)}
-              />
-            ) : (
-              <View style={[styles.avatar, styles.avatarFallback]}>
-                <Text style={styles.avatarFallbackText}>{profileInitials}</Text>
+        <View style={[styles.profileMetaFrame, { backgroundColor: isDark ? '#0a0f16' : '#ffffff' }]}>
+          <View style={styles.profileMetaSection}>
+            <View style={styles.identityRow}>
+              {hasAvatar && !isAvatarLoadFailed ? (
+                <Image
+                  source={{ uri: avatar }}
+                  style={styles.avatar}
+                  onError={() => setIsAvatarLoadFailed(true)}
+                />
+              ) : (
+                <View style={[styles.avatar, styles.avatarFallback]}>
+                  <Text style={styles.avatarFallbackText}>{profileInitials}</Text>
+                </View>
+              )}
+
+              <View style={styles.identityTextWrap}>
+                <Text
+                  numberOfLines={1}
+                  style={[styles.nameText, { color: isDark ? '#f1f5f9' : '#0f1720' }]}
+                >
+                  {displayName}
+                </Text>
+                <View style={styles.usernameRow}>
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.usernameText, { color: isDark ? '#8fa3b8' : '#64748b' }]}
+                  >
+                    {username}
+                  </Text>
+                  {isVerified ? <Ionicons name="checkmark-circle" size={16} color="#1d9bf0" /> : null}
+                </View>
               </View>
-            )}
-
-            <View style={styles.identityTextWrap}>
-              <Text
-                numberOfLines={1}
-                style={[styles.nameText, { color: isDark ? '#f1f5f9' : '#0f1720' }]}
-              >
-                {displayName}
-              </Text>
-              <Text
-                numberOfLines={1}
-                style={[styles.usernameText, { color: isDark ? '#8fa3b8' : '#64748b' }]}
-              >
-                {username}
-              </Text>
             </View>
+
+            {bio ? <Text style={[styles.bioText, { color: isDark ? '#d7e0ea' : '#334155' }]}>{bio}</Text> : null}
+
+            <View style={styles.statsRow}>
+              <View style={styles.statItem}>
+                <Text style={[styles.statValue, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{postCount}</Text>
+                <Text style={[styles.statLabel, { color: isDark ? '#8fa3b8' : '#64748b' }]}>Bài viết</Text>
+              </View>
+              <TouchableOpacity style={styles.statItem} onPress={handleOpenFriends} activeOpacity={0.8}>
+                <Text style={[styles.statValue, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{friendsCount}</Text>
+                <Text style={[styles.statLabel, { color: isDark ? '#8fa3b8' : '#64748b' }]}>Bạn bè</Text>
+              </TouchableOpacity>
+            </View>
+
+            {relationStatus === 'PENDING_RECEIVED' ? (
+              <View style={styles.actionsWrap}>{renderRelationshipActions()}</View>
+            ) : null}
+
+            {relationError ? (
+              <Text style={[styles.relationErrorText, { color: isDark ? '#fda4af' : '#e11d48' }]}>{relationError}</Text>
+            ) : null}
           </View>
-
-          {bio ? <Text style={[styles.bioText, { color: isDark ? '#d7e0ea' : '#334155' }]}>{bio}</Text> : null}
-
-          <View style={styles.statsRow}>
-            <View style={styles.statItem}>
-              <Text style={[styles.statValue, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{postCount}</Text>
-              <Text style={[styles.statLabel, { color: isDark ? '#8fa3b8' : '#64748b' }]}>Bài viết</Text>
-            </View>
-            <TouchableOpacity style={styles.statItem} onPress={handleOpenFriends} activeOpacity={0.8}>
-              <Text style={[styles.statValue, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{friendsCount}</Text>
-              <Text style={[styles.statLabel, { color: isDark ? '#8fa3b8' : '#64748b' }]}>Bạn bè</Text>
-            </TouchableOpacity>
-            <View style={styles.statItem}>
-              <Text style={[styles.statValue, { color: isDark ? '#f1f5f9' : '#0f1720' }]}>{followersCount}</Text>
-              <Text style={[styles.statLabel, { color: isDark ? '#8fa3b8' : '#64748b' }]}>Theo dõi</Text>
-            </View>
-          </View>
-
-          {relationStatus === 'PENDING_RECEIVED' ? (
-            <View style={styles.actionsWrap}>{renderRelationshipActions()}</View>
-          ) : null}
-
-          {relationError ? (
-            <Text style={[styles.relationErrorText, { color: isDark ? '#fda4af' : '#e11d48' }]}>{relationError}</Text>
-          ) : null}
         </View>
 
       </View>
@@ -1240,9 +1241,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: 'rgba(15,23,32,0.28)',
   },
+  profileMetaFrame: {
+    marginTop: -14,
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    overflow: 'hidden',
+    zIndex: 2,
+  },
   profileMetaSection: {
     paddingHorizontal: 16,
-    paddingTop: 14,
+    paddingTop: 18,
     paddingBottom: 10,
   },
   identityRow: {
@@ -1277,8 +1285,13 @@ const styles = StyleSheet.create({
     lineHeight: 31,
     fontWeight: '800',
   },
-  usernameText: {
+  usernameRow: {
     marginTop: 2,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  usernameText: {
     fontSize: 14,
     fontWeight: '600',
   },
