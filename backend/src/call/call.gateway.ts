@@ -200,6 +200,7 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
     // Only create REJECTED message for DIRECT calls
     if (callData && !callData.isGroup) {
       try {
+        const shouldMarkAsMissed = data.reason === 'busy' || data.reason === 'timeout';
         const message = await this.messageModel.create({
           conversationId: new Types.ObjectId(conversationId),
           senderId: new Types.ObjectId(callerId),
@@ -207,7 +208,7 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
           content: '',
           callData: {
             callType: callData.callType,
-            callStatus: data.reason === 'busy' ? CallStatus.MISSED : CallStatus.REJECTED,
+            callStatus: shouldMarkAsMissed ? CallStatus.MISSED : CallStatus.REJECTED,
           },
         });
 
@@ -253,6 +254,7 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
       try {
         let callDuration: number | undefined;
+        const isTimeoutEnd = data.reason === 'timeout';
         if (callData.answered && callData.answerTime) {
           callDuration = Math.floor((Date.now() - callData.answerTime) / 1000);
         }
@@ -264,7 +266,11 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
           content: '',
           callData: {
             callType: callData.callType,
-            callStatus: callData.answered ? CallStatus.ENDED : CallStatus.CANCELLED,
+            callStatus: callData.answered
+              ? CallStatus.ENDED
+              : isTimeoutEnd
+                ? CallStatus.MISSED
+                : CallStatus.CANCELLED,
             ...(callDuration !== undefined && { callDuration }),
           },
         });
@@ -302,12 +308,13 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
       try {
         let callStatus: CallStatus;
         let callDuration: number | undefined;
+        const isTimeoutEnd = data.reason === 'timeout';
 
         if (callData.answered && callData.answerTime) {
           callStatus = CallStatus.ENDED;
           callDuration = Math.floor((Date.now() - callData.answerTime) / 1000);
         } else {
-          callStatus = CallStatus.CANCELLED;
+          callStatus = isTimeoutEnd ? CallStatus.MISSED : CallStatus.CANCELLED;
         }
 
         const message = await this.messageModel.create({

@@ -8,17 +8,21 @@ export class InitiateCallDto {
 export class AnswerCallDto {
   callerId: string; // ID của User A (người gọi)
   conversationId: string;
+  sessionId?: string;
 }
 // Khi User B từ chối
 export class RejectCallDto {
   callerId: string;
   conversationId: string;
+  sessionId?: string;
   reason?: 'busy' | 'declined' | 'timeout';
 }
 // Khi kết thúc cuộc gọi
 export class EndCallDto {
   targetUserId: string;
   conversationId: string;
+  sessionId?: string;
+  reason?: 'hangup' | 'timeout';
 }
 // ICE Candidate - đường đi kết nối giữa 2 browser
 export class IceCandidateDto {
