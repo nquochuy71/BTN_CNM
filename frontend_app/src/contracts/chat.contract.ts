@@ -99,6 +99,7 @@ export const CHAT_REST_ENDPOINTS = {
   },
   conversation: {
     root: "/conversation",
+    groups: "/conversation/groups",
     byId: (conversationId: string) => `/conversation/${conversationId}`,
     alone: "/conversation/alone",
     group: "/conversation/group",

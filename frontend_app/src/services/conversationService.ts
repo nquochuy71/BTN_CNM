@@ -32,6 +32,8 @@ export interface JoinGroupByInviteResponse {
     result?: any;
 }
 
+export type GroupSortOption = 'recent' | 'oldest' | 'name-asc' | 'name-desc';
+
 class ConversationService extends BaseService<any> {
     constructor() {
         super(CHAT_REST_ENDPOINTS.conversation.root);
@@ -42,6 +44,16 @@ class ConversationService extends BaseService<any> {
      */
     async getMyConversations() {
         const payload = await axiosClient.get(`${this.endpoint}`);
+        return payload?.data || payload;
+    }
+
+    async getGroupConversations(options?: { sort?: GroupSortOption; search?: string }) {
+        const payload = await axiosClient.get(CHAT_REST_ENDPOINTS.conversation.groups, {
+            params: {
+                sort: options?.sort,
+                search: options?.search,
+            },
+        });
         return payload?.data || payload;
     }
 
