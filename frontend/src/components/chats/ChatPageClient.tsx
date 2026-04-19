@@ -1,5 +1,5 @@
 "use client";
-import React, { Suspense, useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { Box } from "@mui/material";
 import { toast } from "sonner";
 import { useAuthStore } from "@/stores/useAuthStore";
@@ -85,11 +85,13 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
     }, [selectedConversation, otherParticipant]);
 
     const otherId = otherParticipant?.user._id || '';
+    const showChatListOnMobile = sidebarMode === "chat" && !selectedConversation;
+    const hideLeftNavOnSmall = sidebarMode === "chat" && Boolean(selectedConversation);
 
     const initiateCall = async (targetUserId: string, callType: "video" | "audio") => {
         const isGroup = selectedConversation?.type === "GROUP";
         try {
-            const stream = await startLocalStream(callType === "video");
+            await startLocalStream(callType === "video");
             if (isGroup) {
                 setGroupCallType(callType);
                 setIsGroupCallInitiator(true);
@@ -118,7 +120,7 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
     const handleAnswerCall = async () => {
         if (!incomingCallData) return;
         try {
-            const stream = await startLocalStream(incomingCallData.callType === "video");
+            await startLocalStream(incomingCallData.callType === "video");
             setIncomingCallOpen(false);
             if (incomingCallData.isGroupCall) {
                 setGroupCallType(incomingCallData.callType);
@@ -211,9 +213,9 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
         });
         socketCall.on("call:answer-sdp", async (data) => { await setRemoteAnswer(data.sdp); });
         socketCall.on("call:ice-candidate", async (data) => { await addIceCandidate(data.candidate); });
-        socketCall.on("call:rejected", (data) => { endCall(); setCallDialogOpen(false); alert("Cuộc gọi bị từ chối"); });
-        socketCall.on("call:ended", (data) => { endCall(); setCallDialogOpen(false); setGroupCallOpen(false); setIncomingCallOpen(false); setIncomingCallData(null); });
-        socketCall.on("group-call:ended", (data) => { endCall(); setGroupCallOpen(false); setIncomingCallOpen(false); setIncomingCallData(null); });
+        socketCall.on("call:rejected", () => { endCall(); setCallDialogOpen(false); alert("Cuộc gọi bị từ chối"); });
+        socketCall.on("call:ended", () => { endCall(); setCallDialogOpen(false); setGroupCallOpen(false); setIncomingCallOpen(false); setIncomingCallData(null); });
+        socketCall.on("group-call:ended", () => { endCall(); setGroupCallOpen(false); setIncomingCallOpen(false); setIncomingCallData(null); });
         return () => {
             socketCall.off("call:incoming"); socketCall.off("call:answered"); socketCall.off("call:offer"); socketCall.off("call:answer-sdp"); socketCall.off("call:ice-candidate"); socketCall.off("call:rejected"); socketCall.off("call:ended"); socketCall.off("group-call:ended");
         };
@@ -431,7 +433,7 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
         };
 
         // Handle conversation history deleted (clear messages, keep conversation)
-        const handleHistoryDeleted = (data: { conversationId: string }) => {
+        const handleHistoryDeleted = () => {
             // Invalidate messages cache to refetch (will return empty after history deleted)
             queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.CONVERSATION_BY_USER] });
         };
@@ -503,25 +505,94 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
 
     return (
         <>
-            <LeftNavigationSidebar mode={sidebarMode} onModeChange={setSidebarMode} />
+            <LeftNavigationSidebar mode={sidebarMode} onModeChange={setSidebarMode} hideOnSmall={hideLeftNavOnSmall} />
             <Box
                 suppressHydrationWarning
-                sx={{ display: "flex", height: "100vh", width: "100vw", bgcolor: "#f0f2f5", overflow: "hidden", position: "relative", pl: "64px" }}
+                sx={{
+                    display: "flex",
+                    height: "100dvh",
+                    width: "100%",
+                    boxSizing: "border-box",
+                    bgcolor: "#f0f2f5",
+                    overflow: "hidden",
+                    position: "relative",
+                    pl: {
+                        xs: hideLeftNavOnSmall ? 0 : "52px",
+                        sm: hideLeftNavOnSmall ? 0 : "56px",
+                        md: "56px",
+                        lg: "60px",
+                        xl: "64px",
+                    },
+                }}
             >
                 {sidebarMode === "chat" ? (
-                    <ChatSidebar
-                        conversations={listConversation?.data || []}
-                        isLoading={isLoadingConversations}
-                        selectedConversationId={selectedConversation?._id}
-                        onSelectConversation={(conv) => { setSelectConversation(conv); router.push(`/chat/${conv._id}`); }}
-                    />
+                    <Box
+                        sx={{
+                            display: {
+                                xs: showChatListOnMobile ? "flex" : "none",
+                                sm: showChatListOnMobile ? "flex" : "none",
+                                md: "flex",
+                            },
+                            minWidth: 0,
+                            maxWidth: "100%",
+                            flexGrow: {
+                                xs: showChatListOnMobile ? 1 : 0,
+                                sm: showChatListOnMobile ? 1 : 0,
+                                md: 0,
+                            },
+                            flexBasis: {
+                                xs: showChatListOnMobile ? "100%" : "auto",
+                                sm: showChatListOnMobile ? "100%" : "auto",
+                                md: "auto",
+                            },
+                        }}
+                    >
+                        <ChatSidebar
+                            conversations={listConversation?.data || []}
+                            isLoading={isLoadingConversations}
+                            selectedConversationId={selectedConversation?._id}
+                            onSelectConversation={(conv) => { setSelectConversation(conv); router.push(`/chat/${conv._id}`); }}
+                        />
+                    </Box>
                 ) : (
-                    <ContactsSidebar conversations={listConversation?.data || []} isLoadingConversations={isLoadingConversations} />
+                    <Box sx={{ display: "flex", flex: 1, minWidth: 0 }}>
+                        <ContactsSidebar conversations={listConversation?.data || []} isLoadingConversations={isLoadingConversations} />
+                    </Box>
                 )}
                 {sidebarMode === "chat" && (selectedConversation ? (
-                    <AreaChatMessages selectedConversation={selectedConversation} userId={user?.id || ""} onVideoCall={() => initiateCall(otherId, 'video')} />
+                    <Box
+                        sx={{
+                            flex: 1,
+                            minWidth: 0,
+                            display: {
+                                xs: "flex",
+                                sm: "flex",
+                                md: "flex",
+                            },
+                        }}
+                    >
+                        <AreaChatMessages
+                            selectedConversation={selectedConversation}
+                            userId={user?.id || ""}
+                            onVideoCall={() => initiateCall(otherId, 'video')}
+                            showBackToListButton={sidebarMode === "chat"}
+                            onBackToList={() => {
+                                setSelectConversation(null);
+                                router.push('/chat');
+                            }}
+                        />
+                    </Box>
                 ) : (
-                    <Box sx={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", bgcolor: "white" }}>
+                    <Box
+                        sx={{
+                            flex: 1,
+                            minWidth: 0,
+                            display: { xs: "none", sm: "none", md: "flex" },
+                            alignItems: "center",
+                            justifyContent: "center",
+                            bgcolor: "white",
+                        }}
+                    >
                         <Box sx={{ textAlign: "center", color: "#65676b" }}>
                             <svg width="100" height="100" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg" style={{ margin: "0 auto 20px" }}>
                                 <circle cx="50" cy="50" r="40" stroke="currentColor" strokeWidth="3" />

@@ -44,13 +44,13 @@ const EMOJI_TAB_STYLES = {
         bgcolor: '#fff',
     },
     inactive: {
-        flex: 1, 
-        py: 1.5, 
+        flex: 1,
+        py: 1.5,
         textAlign: 'center' as const,
         cursor: 'pointer',
         fontWeight: 500,
         color: '#7589a3',
-        fontSize: 14, 
+        fontSize: 14,
         textTransform: 'uppercase' as const,
         borderBottom: '3px solid transparent',
         transition: 'all 0.2s',
@@ -625,7 +625,15 @@ export const ChatInputArea: React.FC<ChatInputAreaProps> = ({
                     },
                 }}
             >
-                <Box sx={{ width: 370, height: 500, display: 'flex', flexDirection: 'column', bgcolor: 'white' }}>
+                <Box
+                    sx={{
+                        width: { xs: 'min(100vw - 16px, 360px)', sm: 360, md: 370 },
+                        height: { xs: 420, sm: 460, md: 500 },
+                        display: 'flex',
+                        flexDirection: 'column',
+                        bgcolor: 'white',
+                    }}
+                >
                     <Box sx={{ display: 'flex', borderBottom: '1px solid #dce0e3' }}>
                         <Box
                             onClick={() => setEmojiPickerTab('STICKER')}
@@ -689,7 +697,7 @@ export const ChatInputArea: React.FC<ChatInputAreaProps> = ({
                     sx: {
                         borderRadius: 3,
                         boxShadow: '0 8px 32px rgba(0,0,0,0.15)',
-                        width: 320,
+                        width: { xs: 'min(100vw - 16px, 320px)', sm: 320 },
                         overflow: 'hidden',
                         bgcolor: 'rgba(255, 255, 255, 0.95)',
                         backdropFilter: 'blur(10px)',
@@ -769,7 +777,7 @@ export const ChatInputArea: React.FC<ChatInputAreaProps> = ({
                         borderRadius: 3,
                         boxShadow: '0 8px 32px rgba(0,0,0,0.12)',
                         maxHeight: 300,
-                        width: 280,
+                        width: { xs: 'min(100vw - 16px, 300px)', sm: 280 },
                         overflow: 'auto',
                         bgcolor: 'rgba(255, 255, 255, 0.9)',
                         backdropFilter: 'blur(10px)',

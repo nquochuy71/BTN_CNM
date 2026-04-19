@@ -113,7 +113,13 @@ const GroupAvatarComposite = ({ participants, size = 80 }: {
   const renderParticipantAvatar = (p: ConversationParticipant, posStyle: object) => {
     const avatarUrl = normalizeAvatarUrl(p.user.avatar);
     const fallbackName = `${p.user.firstName || ''} ${p.user.lastName || ''}`.trim() || p.user.username || 'User';
-    const fb = getAvatarFallback({ fullName: fallbackName });
+    const fb = getAvatarFallback({
+      firstName: p.user.firstName,
+      lastName: p.user.lastName,
+      username: p.user.username,
+      fullName: fallbackName,
+      seed: p.user._id,
+    });
     return (
       <Avatar
         key={p.user._id}
@@ -888,9 +894,15 @@ export default function NewChatInfoSidebar({
                   {(() => {
                     const avatarUrl = normalizeAvatarUrl(p.user.avatar);
                     const fallbackName = `${p.user.firstName || ''} ${p.user.lastName || ''}`.trim() || p.user.username || 'User';
-                    const fb = getAvatarFallback({ fullName: fallbackName });
+                    const fb = getAvatarFallback({
+                      firstName: p.user.firstName,
+                      lastName: p.user.lastName,
+                      username: p.user.username,
+                      fullName: fallbackName,
+                      seed: p.user._id,
+                    });
                     return (
-                      <Avatar src={avatarUrl || undefined} sx={{ width: 40, height: 40, bgcolor: !avatarUrl ? fb.backgroundColor : undefined, fontSize: 16, fontWeight: 700 }}>
+                      <Avatar src={avatarUrl || undefined} sx={{ width: 40, height: 40, bgcolor: !avatarUrl ? fb.backgroundColor : undefined, color: '#ffffff', fontSize: 16, fontWeight: 700 }}>
                         {!avatarUrl ? fb.initials : null}
                       </Avatar>
                     );
@@ -1023,23 +1035,32 @@ export default function NewChatInfoSidebar({
             </Avatar>
           ) : isGroup ? (
             <Box sx={{ position: "relative", mb: 2 }}>
-              {localAvatar ? (
-                <Avatar
-                  src={localAvatar}
-                  sx={{ width: 80, height: 80, bgcolor: "#e4e6eb", cursor: "pointer" }}
-                  onClick={() => {
-                    setLbSlides([{ src: localAvatar }]);
-                    setLbIndex(0);
-                    setLbOpen(true);
-                  }}
-                />
-              ) : conversation.participants && conversation.participants.length > 0 ? (
-                <GroupAvatarComposite participants={conversation.participants} size={80} />
-              ) : (
-                <Avatar sx={{ width: 80, height: 80, bgcolor: "#e4e6eb" }}>
-                  <PeopleIcon sx={{ fontSize: 40, color: "#65676b" }} />
-                </Avatar>
-              )}
+              {(() => {
+                const groupAvatarUrl = normalizeAvatarUrl(localAvatar);
+                if (groupAvatarUrl) {
+                  return (
+                    <Avatar
+                      src={groupAvatarUrl}
+                      sx={{ width: 80, height: 80, bgcolor: "#e4e6eb", cursor: "pointer" }}
+                      onClick={() => {
+                        setLbSlides([{ src: groupAvatarUrl }]);
+                        setLbIndex(0);
+                        setLbOpen(true);
+                      }}
+                    />
+                  );
+                }
+
+                if (conversation.participants && conversation.participants.length > 0) {
+                  return <GroupAvatarComposite participants={conversation.participants} size={80} />;
+                }
+
+                return (
+                  <Avatar sx={{ width: 80, height: 80, bgcolor: "#e4e6eb" }}>
+                    <PeopleIcon sx={{ fontSize: 40, color: "#65676b" }} />
+                  </Avatar>
+                );
+              })()}
               <IconButton
                 size="small"
                 onClick={() => avatarInputRef.current?.click()}
@@ -1070,13 +1091,28 @@ export default function NewChatInfoSidebar({
               />
             </Box>
           ) : (() => {
-            const dmAvatarUrl = normalizeAvatarUrl(localAvatar);
+            const dmAvatarUrl = normalizeAvatarUrl(otherParticipant?.avatar || localAvatar);
             const dmFallbackName = displayName || conversation.nickname || 'User';
-            const dmFb = getAvatarFallback({ fullName: dmFallbackName });
+            const dmFb = getAvatarFallback({
+              firstName: otherParticipant?.firstName,
+              lastName: otherParticipant?.lastName,
+              username: otherParticipant?.username,
+              fullName: dmFallbackName,
+              seed: otherParticipant?._id || conversation._id,
+            });
             return (
               <Avatar
                 src={dmAvatarUrl || undefined}
-                sx={{ width: 80, height: 80, bgcolor: !dmAvatarUrl ? dmFb.backgroundColor : "#e4e6eb", mb: 2, cursor: dmAvatarUrl ? "pointer" : "default", fontSize: 32, fontWeight: 700 }}
+                sx={{
+                  width: 80,
+                  height: 80,
+                  bgcolor: !dmAvatarUrl ? dmFb.backgroundColor : undefined,
+                  color: "#ffffff",
+                  mb: 2,
+                  cursor: dmAvatarUrl ? "pointer" : "default",
+                  fontSize: 32,
+                  fontWeight: 700,
+                }}
                 onClick={() => {
                   if (dmAvatarUrl) {
                     setLbSlides([{ src: dmAvatarUrl }]);
