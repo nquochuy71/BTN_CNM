@@ -29,3 +29,9 @@ jobs:
           context: ./frontend
           push: true
           tags: xuanho17102004/project-zalo-frontend:latest
+          build-args: |
+            NEXT_PUBLIC_BACKEND_API_URL=${{ secrets.NEXT_PUBLIC_BACKEND_API_URL }}
+            NEXT_PUBLIC_SOCKET_URL=${{ secrets.NEXT_PUBLIC_SOCKET_URL }}
+            NEXT_PUBLIC_PRESET_KEY=${{ secrets.NEXT_PUBLIC_PRESET_KEY }}
+            NEXT_PUBLIC_CLOUD_NAME=${{ secrets.NEXT_PUBLIC_CLOUD_NAME }}
+            NEXT_PUBLIC_APP_URL=${{ secrets.NEXT_PUBLIC_APP_URL }}

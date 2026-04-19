@@ -3,6 +3,7 @@ import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native
 import { Stack, useRouter, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { AppAlertProvider } from '../src/contexts/AppAlertContext';
 import { AppPreferencesProvider, useAppPreferences } from '../src/contexts/AppPreferencesContext';
 import { useAuthStore } from '../src/store/useAuthStore';
@@ -12,11 +13,13 @@ SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
   return (
-    <AppPreferencesProvider>
-      <AppAlertProvider>
-        <RootLayoutContent />
-      </AppAlertProvider>
-    </AppPreferencesProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <AppPreferencesProvider>
+        <AppAlertProvider>
+          <RootLayoutContent />
+        </AppAlertProvider>
+      </AppPreferencesProvider>
+    </GestureHandlerRootView>
   );
 }
 

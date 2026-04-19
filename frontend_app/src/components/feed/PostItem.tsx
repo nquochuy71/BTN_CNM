@@ -5,6 +5,7 @@ import {
   View,
   Text,
   Image,
+  Share,
   TouchableOpacity,
   StyleSheet,
   useColorScheme,
@@ -17,7 +18,7 @@ import {
 import { appAlert } from '@/src/utils/appAlertAdapter';
 import * as Clipboard from 'expo-clipboard';
 import { VideoView, useVideoPlayer } from 'expo-video';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { Post } from '@/src/types/post';
 import { formatDistanceToNow } from 'date-fns';
@@ -57,6 +58,8 @@ type ReactionActor = {
 
 type ReactionFilter = 'ALL' | ReactionType;
 type PostMediaItem = Post['media'][number];
+const HASHTAG_PATTERN = /(#[\w\u00C0-\u024F\u1E00-\u1EFF]+)/g;
+const HASHTAG_TOKEN_PATTERN = /^#[\w\u00C0-\u024F\u1E00-\u1EFF]+$/;
 
 interface PostItemProps {
   post: Post;
@@ -273,10 +276,11 @@ export const PostItem = React.memo(({
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
   const { user: currentUser } = useAuthStore();
-  const { removePost } = useFeedStore();
+  const { removePost, updatePost } = useFeedStore();
 
   const [viewerMediaIndex, setViewerMediaIndex] = useState(0);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isSharing, setIsSharing] = useState(false);
   const [showMediaViewer, setShowMediaViewer] = useState(false);
   const [showReactionPicker, setShowReactionPicker] = useState(false);
   const [showReactionDetails, setShowReactionDetails] = useState(false);
@@ -325,11 +329,30 @@ export const PostItem = React.memo(({
   const authorName = `${post.userId.firstName} ${post.userId.lastName}`.trim();
   const isUserReacted = reactInfo.isReact;
   const userReactionType = reactInfo.type;
+  const parsedContentParts = useMemo(() => {
+    const text = post.content || '';
+    if (!text) return [] as Array<{ value: string; isHashtag: boolean }>;
+
+    return text.split(HASHTAG_PATTERN).filter(Boolean).map((value) => ({
+      value,
+      isHashtag: HASHTAG_TOKEN_PATTERN.test(value),
+    }));
+  }, [post.content]);
+
+  const handleHashtagPress = (hashtag: string) => {
+    const normalized = hashtag.trim();
+    if (!normalized) return;
+
+    router.push({
+      pathname: '/(tabs)/feed/search',
+      params: { q: normalized },
+    } as any);
+  };
 
   const currentReactionVisual = useMemo(() => {
     if (!isUserReacted || !userReactionType) {
       return {
-        iconName: 'heart-outline' as const,
+        iconName: 'thumb-up-outline' as const,
         emoji: null as string | null,
         color: isDark ? '#aaa' : '#666',
       };
@@ -354,7 +377,7 @@ export const PostItem = React.memo(({
         return { iconName: null, emoji: '😠', color: '#e74c3c' };
       default:
         return {
-          iconName: 'heart-outline' as const,
+          iconName: 'thumb-up-outline' as const,
           emoji: null as string | null,
           color: isDark ? '#aaa' : '#666',
         };
@@ -563,6 +586,9 @@ export const PostItem = React.memo(({
     () => Object.values(reactionDetailsCounts).reduce((sum, n) => sum + (n || 0), 0),
     [reactionDetailsCounts]
   );
+  const isCommentsAllowed = post.allowComments !== false;
+  const isSharesAllowed = post.allowShares !== false;
+  const isReactionsAllowed = post.allowReactions !== false;
 
   const handleTopReactionsPress = async () => {
     setShowReactionDetails(true);
@@ -584,6 +610,7 @@ export const PostItem = React.memo(({
 
   // Handle reactions (with picker on long press)
   const handleReactionPressIn = () => {
+    if (!isReactionsAllowed) return;
     isLongPressRef.current = false;
     pressTimerRef.current = setTimeout(() => {
       isLongPressRef.current = true;
@@ -608,12 +635,20 @@ export const PostItem = React.memo(({
 
   const handleReactionPress = () => {
     handleReactionPressOut();
+    if (!isReactionsAllowed) {
+      appAlert('Thông báo', 'Bài viết này đã tắt tính năng bày tỏ cảm xúc.');
+      return;
+    }
     if (!isLongPressRef.current) {
       onReactionPress?.(post._id, 'LIKE', false);
     }
   };
 
   const handleReactionSelect = async (reactionType: ReactionType) => {
+    if (!isReactionsAllowed) {
+      setShowReactionPicker(false);
+      return;
+    }
     setShowReactionPicker(false);
     try {
       onReactionPress?.(post._id, reactionType, true);
@@ -652,9 +687,6 @@ export const PostItem = React.memo(({
       case 'delete':
         await handleDeletePost();
         break;
-      case 'report':
-        handleReportPost();
-        break;
       case 'copy-link':
         await handleCopyLink();
         break;
@@ -665,8 +697,93 @@ export const PostItem = React.memo(({
   };
 
   const buildPostLink = () => {
-    const baseOrigin = API_CONFIG.API_BASE_URL.replace('/api/v1', '');
-    return `${baseOrigin}/post/${post._id}`;
+    const fallbackBase = API_CONFIG.API_BASE_URL.replace(/\/api\/v\d+\/?$/, '');
+    const base = (API_CONFIG.WEB_APP_URL || fallbackBase).replace(/\/$/, '');
+    return `${base}/post/${post._id}`;
+  };
+
+  const handleRepost = async () => {
+    if (!isSharesAllowed) {
+      appAlert('Thông báo', 'Bài viết này đã tắt tính năng chia sẻ.');
+      return;
+    }
+
+    if (!currentUser?._id) {
+      appAlert('Thông báo', 'Bạn cần đăng nhập để chia sẻ bài viết.');
+      return;
+    }
+
+    if (isSharing) return;
+
+    setIsSharing(true);
+    try {
+      await postService.create({
+        userId: currentUser._id,
+        sharedPostId: post._id,
+        privacy: 'PUBLIC',
+      });
+
+      const nextPost = {
+        ...post,
+        totalShares: Math.max((post.totalShares || 0) + 1, 0),
+      };
+      updatePost(post._id, nextPost);
+      onPostUpdated?.(post._id, nextPost);
+
+      appAlert('Thành công', 'Đã chia sẻ bài viết lên bảng tin của bạn.');
+    } catch (error: any) {
+      const message =
+        error?.response?.data?.message ||
+        error?.message ||
+        'Không thể chia sẻ bài viết lúc này.';
+      appAlert('Lỗi', Array.isArray(message) ? message.join(', ') : message);
+    } finally {
+      setIsSharing(false);
+    }
+  };
+
+  const handleNativeShare = async () => {
+    try {
+      const link = buildPostLink();
+      await Share.share({
+        title: 'Chia sẻ bài viết',
+        message: `Xem bài viết này: ${link}`,
+        url: link,
+      });
+    } catch {
+      appAlert('Lỗi', 'Không thể mở chia sẻ hệ thống. Vui lòng thử lại.');
+    }
+  };
+
+  const handleSharePost = () => {
+    if (!isSharesAllowed) {
+      appAlert('Thông báo', 'Bài viết này đã tắt tính năng chia sẻ.');
+      return;
+    }
+
+    if (isSharing) return;
+
+    appAlert('Chia sẻ bài viết', 'Chọn cách bạn muốn chia sẻ:', [
+      {
+        text: 'Đăng lại lên bảng tin',
+        onPress: () => {
+          void handleRepost();
+        },
+      },
+      {
+        text: 'Chia sẻ qua ứng dụng khác',
+        onPress: () => {
+          void handleNativeShare();
+        },
+      },
+      {
+        text: 'Sao chép liên kết',
+        onPress: () => {
+          void handleCopyLink();
+        },
+      },
+      { text: 'Huỷ', style: 'cancel' },
+    ]);
   };
 
   const handleCopyLink = async () => {
@@ -715,37 +832,12 @@ export const PostItem = React.memo(({
     );
   };
 
-  const handleReportPost = () => {
-    const submitReport = async (reason: string) => {
-      try {
-        await postService.reportPost(post._id, reason);
-        appAlert('Cảm ơn bạn', 'Báo cáo đã được gửi thành công.');
-      } catch (error: any) {
-        const status = error?.response?.status;
-        if (status === 404) {
-          appAlert('Thông báo', 'Backend chưa hỗ trợ endpoint báo cáo bài viết.');
-          return;
-        }
-
-        const errorMessage = error?.response?.data?.message || 'Không thể gửi báo cáo lúc này.';
-        appAlert('Lỗi', errorMessage);
-      }
-    };
-
-    appAlert(
-      'Báo cáo bài viết',
-      'Vui lòng chọn lý do báo cáo:',
-      [
-        { text: 'Spam', onPress: () => void submitReport('SPAM') },
-        { text: 'Nội dung độc hại', onPress: () => void submitReport('HARMFUL_CONTENT') },
-        { text: 'Bài viết sai lạc', onPress: () => void submitReport('MISLEADING') },
-        { text: 'Khác', onPress: () => void submitReport('OTHER') },
-        { text: 'Huỷ', style: 'cancel' },
-      ]
-    );
-  };
-
   const handleCommentPress = () => {
+    if (!isCommentsAllowed) {
+      appAlert('Thông báo', 'Bài viết này đã tắt tính năng bình luận.');
+      return;
+    }
+
     if (onCommentPress) {
       onCommentPress(post._id);
       return;
@@ -968,7 +1060,21 @@ export const PostItem = React.memo(({
 
       {/* Content */}
       <Text style={[styles.content, { color: isDark ? '#fff' : '#000' }]}>
-        {post.content}
+        {parsedContentParts.length > 0
+          ? parsedContentParts.map((part, index) =>
+              part.isHashtag ? (
+                <Text
+                  key={`${post._id}-content-${index}`}
+                  style={styles.hashtagLink}
+                  onPress={() => handleHashtagPress(part.value)}
+                >
+                  {part.value}
+                </Text>
+              ) : (
+                <Text key={`${post._id}-content-${index}`}>{part.value}</Text>
+              )
+            )
+          : post.content}
       </Text>
 
       {/* Media Grid */}
@@ -997,7 +1103,7 @@ export const PostItem = React.memo(({
             onPress={handleReactionPress}
             onPressIn={handleReactionPressIn}
             onPressOut={handleReactionPressOut}
-            disabled={isLoadingReaction}
+            disabled={isLoadingReaction || !isReactionsAllowed}
             activeOpacity={0.7}
           >
             {isLoadingReaction ? (
@@ -1007,13 +1113,13 @@ export const PostItem = React.memo(({
                 {currentReactionVisual.emoji ? (
                   <Text style={styles.reactionEmoji}>{currentReactionVisual.emoji}</Text>
                 ) : (
-                  <Ionicons
-                    name={currentReactionVisual.iconName || 'heart-outline'}
+                  <MaterialCommunityIcons
+                    name={currentReactionVisual.iconName || 'thumb-up-outline'}
                     size={20}
-                    color={currentReactionVisual.color}
+                    color={isReactionsAllowed ? currentReactionVisual.color : isDark ? '#666' : '#aaa'}
                   />
                 )}
-                <Text style={[styles.actionText, { color: currentReactionVisual.color }]}>
+                <Text style={[styles.actionText, { color: isReactionsAllowed ? currentReactionVisual.color : isDark ? '#666' : '#aaa' }]}>
                   {post.totalReacts}
                 </Text>
               </>
@@ -1024,35 +1130,35 @@ export const PostItem = React.memo(({
         <TouchableOpacity
           style={[styles.actionButton, styles.actionInlineContent]}
           onPress={handleCommentPress}
+          disabled={!isCommentsAllowed}
           activeOpacity={0.7}
         >
           <Ionicons
             name="chatbubble-outline"
             size={20}
-            color={isDark ? '#aaa' : '#666'}
+            color={isCommentsAllowed ? (isDark ? '#aaa' : '#666') : isDark ? '#666' : '#aaa'}
           />
-          <Text style={[styles.actionText, { color: isDark ? '#aaa' : '#666' }]}>
+          <Text style={[styles.actionText, { color: isCommentsAllowed ? (isDark ? '#aaa' : '#666') : isDark ? '#666' : '#aaa' }]}>
             {post.totalComments}
           </Text>
         </TouchableOpacity>
 
         <TouchableOpacity
           style={[styles.actionButton, styles.actionInlineContent]}
-          onPress={() => {
-            appAlert(
-              'Chia sẻ',
-              'Tính năng chia sẻ sẽ được cập nhật trong phiên bản tiếp theo',
-              [{ text: 'OK' }]
-            );
-          }}
+          onPress={handleSharePost}
+          disabled={isSharing || !isSharesAllowed}
           activeOpacity={0.7}
         >
-          <Ionicons
-            name="share-social-outline"
-            size={20}
-            color={isDark ? '#aaa' : '#666'}
-          />
-          <Text style={[styles.actionText, { color: isDark ? '#aaa' : '#666' }]}>
+          {isSharing ? (
+            <ActivityIndicator size="small" color={isDark ? '#aaa' : '#666'} />
+          ) : (
+            <Ionicons
+              name="share-social-outline"
+              size={20}
+              color={isSharesAllowed ? (isDark ? '#aaa' : '#666') : isDark ? '#666' : '#aaa'}
+            />
+          )}
+          <Text style={[styles.actionText, { color: isSharesAllowed ? (isDark ? '#aaa' : '#666') : isDark ? '#666' : '#aaa' }]}>
             {post.totalShares}
           </Text>
         </TouchableOpacity>
@@ -1250,6 +1356,10 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     paddingHorizontal: 12,
     paddingBottom: 8,
+  },
+  hashtagLink: {
+    color: '#0084FF',
+    fontWeight: '600',
   },
   mediaContainer: {
     position: 'relative',

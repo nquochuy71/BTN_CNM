@@ -6,13 +6,13 @@ import {
   TouchableOpacity,
   StyleSheet,
   Image,
-  Alert,
 } from 'react-native';
 import { appAlert } from '@/src/utils/appAlertAdapter';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useColorScheme } from 'react-native';
+import { Swipeable } from 'react-native-gesture-handler';
 import { useNotificationStore, type PostReactionNotification } from '@/src/store/useNotificationStore';
 
 function getRelativeTime(iso: string): string {
@@ -94,54 +94,66 @@ export default function NotificationsScreen() {
 
     router.push({
       pathname: '/(tabs)/feed/[postId]',
-      params: { postId: item.postId },
+      params: { postId: item.postId, source: 'notification' },
     } as any);
   };
 
-  const renderNotificationItem = ({ item }: { item: PostReactionNotification }) => (
+  const handleBackPress = () => {
+    router.replace('/(tabs)/feed');
+  };
+
+  const renderRightActions = (item: PostReactionNotification) => (
     <TouchableOpacity
-      onPress={() => handlePressNotification(item)}
-      style={[
-        styles.notificationItem,
-        {
-          backgroundColor: item.isRead
-            ? isDark
-              ? '#121212'
-              : '#fff'
-            : isDark
-              ? '#1d2430'
-              : '#eef5ff',
-          borderColor: isDark ? '#2a2a2a' : '#e7edf7',
-        },
-      ]}
+      style={[styles.swipeDeleteAction, { backgroundColor: isDark ? '#3a1b1f' : '#ffe9eb' }]}
+      onPress={() => handleDeleteNotification(item)}
+      activeOpacity={0.8}
     >
-      {item.actorAvatar ? (
-        <Image source={{ uri: item.actorAvatar }} style={styles.avatar} />
-      ) : (
-        <View style={[styles.avatar, styles.fallbackAvatar, { backgroundColor: isDark ? '#333' : '#ddd' }]}>
-          <Text style={[styles.avatarInitials, { color: isDark ? '#f5f5f5' : '#444' }]}>{getInitials(item.actorName)}</Text>
-        </View>
-      )}
-      <View style={styles.notificationContent}>
-        <Text style={[styles.notificationText, { color: isDark ? '#fff' : '#000' }]}>
-          <Text style={{ fontWeight: '600' }}>{item.actorName}</Text> {getReactionText(item.reactionType)}
-        </Text>
-        <Text style={[styles.timestamp, { color: isDark ? '#999' : '#666' }]}>
-          {getRelativeTime(item.createdAt)}
-        </Text>
-      </View>
-      <View style={styles.rightColumn}>
-        {!item.isRead && <View style={styles.unreadDot} />}
-        <Text style={styles.reactionEmoji}>{getReactionIcon(item.reactionType)}</Text>
-        <TouchableOpacity
-          style={styles.deleteButton}
-          onPress={() => handleDeleteNotification(item)}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-        >
-          <Ionicons name="trash-outline" size={16} color={isDark ? '#999' : '#888'} />
-        </TouchableOpacity>
-      </View>
+      <Ionicons name="trash-outline" size={18} color={isDark ? '#ff8b94' : '#c9212b'} />
+      <Text style={[styles.swipeDeleteText, { color: isDark ? '#ff9ba3' : '#c9212b' }]}>Xóa</Text>
     </TouchableOpacity>
+  );
+
+  const renderNotificationItem = ({ item }: { item: PostReactionNotification }) => (
+    <Swipeable
+      overshootRight={false}
+      renderRightActions={() => renderRightActions(item)}
+      rightThreshold={28}
+    >
+      <TouchableOpacity
+        onPress={() => handlePressNotification(item)}
+        style={[
+          styles.notificationItem,
+          {
+            backgroundColor: item.isRead
+              ? isDark
+                ? '#141414'
+                : '#fff'
+              : isDark
+                ? '#1a2230'
+                : '#edf4ff',
+          },
+        ]}
+      >
+        {item.actorAvatar ? (
+          <Image source={{ uri: item.actorAvatar }} style={styles.avatar} />
+        ) : (
+          <View style={[styles.avatar, styles.fallbackAvatar, { backgroundColor: isDark ? '#333' : '#ddd' }]}>
+            <Text style={[styles.avatarInitials, { color: isDark ? '#f5f5f5' : '#444' }]}>{getInitials(item.actorName)}</Text>
+          </View>
+        )}
+        <View style={styles.notificationContent}>
+          <Text style={[styles.notificationText, { color: isDark ? '#fff' : '#000' }]}>
+            <Text style={{ fontWeight: '600' }}>{item.actorName}</Text> {getReactionText(item.reactionType)}
+          </Text>
+          <Text style={[styles.timestamp, { color: isDark ? '#999' : '#666' }]}>
+            {getRelativeTime(item.createdAt)}
+          </Text>
+        </View>
+        <View style={styles.rightColumn}>
+          {!item.isRead && <View style={styles.unreadDot} />}
+        </View>
+      </TouchableOpacity>
+    </Swipeable>
   );
 
   return (
@@ -152,11 +164,10 @@ export default function NotificationsScreen() {
           styles.header,
           {
             backgroundColor: isDark ? '#171717' : '#fff',
-            borderBottomColor: isDark ? '#333' : '#e5e5e5',
           },
         ]}
       >
-        <TouchableOpacity onPress={() => router.back()}>
+        <TouchableOpacity onPress={handleBackPress}>
           <Ionicons name="chevron-back" size={28} color="#0084ff" />
         </TouchableOpacity>
         <Text style={[styles.headerTitle, { color: isDark ? '#fff' : '#000' }]}>
@@ -202,7 +213,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingVertical: 12,
-    borderBottomWidth: 1,
   },
   headerTitle: { fontSize: 18, fontWeight: '600' },
   readAllText: {
@@ -212,22 +222,19 @@ const styles = StyleSheet.create({
   summaryRow: {
     paddingHorizontal: 16,
     paddingVertical: 8,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#dfe4ec',
   },
   summaryText: {
     fontSize: 12,
     fontWeight: '500',
   },
-  listContent: { paddingVertical: 10, paddingHorizontal: 10 },
+  listContent: { paddingVertical: 8, paddingHorizontal: 12 },
   notificationItem: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 12,
     paddingVertical: 12,
-    borderWidth: 1,
-    borderRadius: 12,
-    marginBottom: 8,
+    borderRadius: 10,
+    marginBottom: 6,
   },
   fallbackAvatar: {
     justifyContent: 'center',
@@ -243,8 +250,9 @@ const styles = StyleSheet.create({
   timestamp: { fontSize: 12, marginTop: 4 },
   rightColumn: {
     alignItems: 'center',
-    gap: 7,
+    justifyContent: 'center',
     marginLeft: 8,
+    width: 16,
   },
   unreadDot: {
     width: 8,
@@ -252,16 +260,18 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     backgroundColor: '#ff3b30',
   },
-  reactionEmoji: {
-    fontSize: 18,
-  },
-  deleteButton: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
+  swipeDeleteAction: {
+    width: 72,
+    height: '100%',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(127,127,127,0.12)',
+    gap: 4,
+    marginBottom: 6,
+    borderRadius: 10,
+  },
+  swipeDeleteText: {
+    fontSize: 11,
+    fontWeight: '700',
   },
   emptyContainer: {
     flex: 1,

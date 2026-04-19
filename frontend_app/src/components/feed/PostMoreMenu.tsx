@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { appAlert } from '@/src/utils/appAlertAdapter';
 
-export type PostMenuAction = 'view-detail' | 'edit' | 'delete' | 'report' | 'copy-link' | 'hide-post';
+export type PostMenuAction = 'view-detail' | 'edit' | 'delete' | 'copy-link' | 'hide-post';
 
 interface PostMoreMenuProps {
   postId: string;
@@ -18,7 +18,6 @@ interface PostMoreMenuProps {
   onAction?: (action: PostMenuAction) => void;
   onDelete?: (postId: string) => Promise<void>;
   onEdit?: (postId: string) => void;
-  onReport?: (postId: string) => void;
   onCopyLink?: (postId: string) => void;
   onHidePost?: (postId: string) => void;
   isDeleting?: boolean;
@@ -35,7 +34,6 @@ export const PostMoreMenu = React.forwardRef<
       onAction,
       onDelete,
       onEdit,
-      onReport,
       onCopyLink,
       onHidePost,
       isDeleting = false,
@@ -98,12 +96,6 @@ export const PostMoreMenu = React.forwardRef<
         return;
       }
 
-      if (action === 'report') {
-        onReport?.(postId);
-        onAction?.('report');
-        return;
-      }
-
       if (action === 'copy-link') {
         onCopyLink?.(postId);
         onAction?.('copy-link');
@@ -131,7 +123,6 @@ export const PostMoreMenu = React.forwardRef<
           ]
         : [
             { key: 'hide-post' as const, label: 'Ẩn bài viết' },
-            { key: 'report' as const, label: 'Báo cáo', destructive: true },
           ]),
     ];
 

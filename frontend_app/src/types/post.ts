@@ -51,6 +51,13 @@ export interface Post {
   content: string;
   media: MediaItem[];
   privacy: "PUBLIC" | "FRIEND" | "PRIVATE";
+  background?: string | null;
+  sharedPostId?: string | Post | null;
+  isAnonymous?: boolean;
+  allowComments?: boolean;
+  allowShares?: boolean;
+  allowReactions?: boolean;
+  type?: "POST" | "LIVESTREAM" | "SHARE";
   totalReacts: number;
   totalComments: number;
   totalShares: number;
@@ -89,9 +96,16 @@ export interface GetNewsFeedResponse {
  */
 export interface CreatePostRequest {
   userId?: string;
-  content: string;
-  media: MediaItem[];
-  privacy: "PUBLIC" | "FRIEND" | "PRIVATE";
+  content?: string;
+  media?: MediaItem[];
+  privacy?: "PUBLIC" | "FRIEND" | "PRIVATE";
+  background?: string | null;
+  sharedPostId?: string | null;
+  isAnonymous?: boolean;
+  allowComments?: boolean;
+  allowShares?: boolean;
+  allowReactions?: boolean;
+  type?: "POST" | "LIVESTREAM" | "SHARE";
 }
 
 /**
