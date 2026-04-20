@@ -1,6 +1,8 @@
+import { CHAT_THEMES, ChatTheme, getThemeById } from '@/src/constants/chatThemes';
 import { ChatUploadFile, chatUploadService } from '@/src/services/chatUploadService';
 import { conversationService } from '@/src/services/conversationService';
 import { messageService } from '@/src/services/messageService';
+import { themeService } from '@/src/services/theme.service';
 import { callSocket } from '@/src/socket/call.socket';
 import { chatSocket } from '@/src/socket/chat.socket';
 import { emitConversationDeleted, emitLocalConversationRead, onAiStreamComplete, onAiStreamToken, onAiTaskEnd, onAiTaskStart, onJumpToMessage, onNewMessage } from '@/src/socket/message-emitter';
@@ -15,40 +17,40 @@ import { useFocusEffect } from '@react-navigation/native';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system';
 import * as FileSystemLegacy from 'expo-file-system/legacy';
+import { Image as ExpoImage } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
 import * as Sharing from 'expo-sharing';
+import { StatusBar } from 'expo-status-bar';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { LinearGradient } from 'expo-linear-gradient';
-import { getThemeById, ChatTheme, CHAT_THEMES } from '@/src/constants/chatThemes';
-import { themeService } from '@/src/services/theme.service';
 import {
-  ActivityIndicator,
-  Dimensions,
-  FlatList,
-  Image,
-  Keyboard,
-  KeyboardAvoidingView,
-  Linking,
-  Modal,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  useColorScheme,
-  View,
+    ActivityIndicator,
+    Dimensions,
+    FlatList,
+    Image,
+    Keyboard,
+    KeyboardAvoidingView,
+    Linking,
+    Modal,
+    Platform,
+    ScrollView,
+    StyleSheet,
+    Text,
+    TextInput,
+    TouchableOpacity,
+    useColorScheme,
+    View,
 } from 'react-native';
-import { StatusBar } from 'expo-status-bar';
-import { Image as ExpoImage } from 'expo-image';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const CHAT_MAX_UPLOAD_FILES = 10;
 const CHAT_IMAGE_SIZE = Math.min(260, Math.round(Dimensions.get('window').width * 0.65));
 const MESSAGE_EDIT_WINDOW_MS = 15 * 60 * 1000;
+const MESSAGE_SEARCH_PAGE_LIMIT = 50;
+const MESSAGE_SEARCH_MAX_PAGES = 120;
 const RECALLED_MESSAGE_CONTENT = 'Tin nhắn đã được thu hồi';
 const DELETED_MESSAGE_CONTENT = 'Tin nhắn đã bị xóa';
 
@@ -238,6 +240,8 @@ export default function ChatDetailScreen() {
   const [isMessageSearchMode, setMessageSearchMode] = useState(false);
   const [messageSearchQuery, setMessageSearchQuery] = useState('');
   const [messageSearchActiveIndex, setMessageSearchActiveIndex] = useState(-1);
+  const [messageSearchResultIds, setMessageSearchResultIds] = useState<string[]>([]);
+  const [isSearchingMessages, setSearchingMessages] = useState(false);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [emojiCategoryIndex, setEmojiCategoryIndex] = useState(0);
   // Forward message
@@ -271,6 +275,8 @@ export default function ChatDetailScreen() {
   const isKeyboardVisibleRef = useRef(false);
   const attachmentFileNameCacheRef = useRef<Map<string, string>>(new Map());
   const messageSearchInputRef = useRef<TextInput>(null);
+  const messageSearchRequestIdRef = useRef(0);
+  const messageSearchLoadedMessageIdRef = useRef('');
 
   const beginJumpLock = useCallback((durationMs: number = 1200) => {
     jumpLockRef.current = true;
@@ -954,42 +960,99 @@ export default function ChatDetailScreen() {
     });
   };
 
-  const normalizeSearchValue = (value: string) =>
-    String(value || '')
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/đ/g, 'd')
-      .replace(/Đ/g, 'd')
-      .toLowerCase()
-      .replace(/\s+/g, ' ')
-      .trim();
-
-  const isFuzzyMessageMatch = (text: string, query: string) => {
-    const normalizedText = normalizeSearchValue(text);
-    const normalizedQuery = normalizeSearchValue(query);
-
-    if (!normalizedQuery || !normalizedText) return false;
-    return normalizedText.includes(normalizedQuery);
-  };
-
-  const getMessageSearchContent = (message: Message) => {
-    if (!message || message.type === 'SYSTEM' || message.isDeleted || message.isRecalled) {
-      return '';
+  useEffect(() => {
+    if (!isMessageSearchMode) {
+      messageSearchRequestIdRef.current += 1;
+      setSearchingMessages(false);
+      setMessageSearchResultIds([]);
+      return;
     }
 
-    const content = String(message.content || '').replace(/@\[([^\]:]+):([^\]]+)\]/g, '@$2');
-    return content.trim();
-  };
-
-  const messageSearchResultIds = useMemo(() => {
     const query = String(messageSearchQuery || '').trim();
-    if (!query) return [] as string[];
+    const normalizedConversationId = String(conversationId || '').trim();
+    messageSearchLoadedMessageIdRef.current = '';
 
-    return messages
-      .filter((message) => isFuzzyMessageMatch(getMessageSearchContent(message), query))
-      .map((message) => String(message._id || ''))
-      .filter(Boolean);
-  }, [messageSearchQuery, messages]);
+    if (!query || !normalizedConversationId) {
+      messageSearchRequestIdRef.current += 1;
+      setSearchingMessages(false);
+      setMessageSearchResultIds([]);
+      return;
+    }
+
+    const requestId = messageSearchRequestIdRef.current + 1;
+    messageSearchRequestIdRef.current = requestId;
+    let disposed = false;
+
+    const fetchSearchResults = async () => {
+      setSearchingMessages(true);
+      setMessageSearchResultIds([]);
+
+      const seen = new Set<string>();
+      const collectedIds: string[] = [];
+      let page = 1;
+      let hasMore = true;
+
+      while (hasMore && page <= MESSAGE_SEARCH_MAX_PAGES) {
+        const res = await messageService.searchMessages(
+          normalizedConversationId,
+          query,
+          page,
+          MESSAGE_SEARCH_PAGE_LIMIT,
+        );
+
+        if (disposed || requestId !== messageSearchRequestIdRef.current) {
+          return;
+        }
+
+        const incoming = Array.isArray(res?.data)
+          ? res.data
+          : Array.isArray(res)
+            ? res
+            : [];
+
+        incoming.forEach((message: any) => {
+          const messageId = String(message?._id || '').trim();
+          if (!messageId || seen.has(messageId)) {
+            return;
+          }
+
+          seen.add(messageId);
+          collectedIds.push(messageId);
+        });
+
+        const backendHasMore = Boolean(res?.pagination?.hasMore);
+        hasMore = backendHasMore || incoming.length >= MESSAGE_SEARCH_PAGE_LIMIT;
+        if (incoming.length === 0) {
+          break;
+        }
+
+        page += 1;
+      }
+
+      if (disposed || requestId !== messageSearchRequestIdRef.current) {
+        return;
+      }
+
+      // Convert descending search response into chronological order to keep
+      // next/prev navigation behavior consistent with the message list.
+      setMessageSearchResultIds(collectedIds.reverse());
+      setSearchingMessages(false);
+    };
+
+    void fetchSearchResults().catch((error) => {
+      console.error('Failed to search messages in conversation:', error);
+      if (requestId !== messageSearchRequestIdRef.current) {
+        return;
+      }
+
+      setMessageSearchResultIds([]);
+      setSearchingMessages(false);
+    });
+
+    return () => {
+      disposed = true;
+    };
+  }, [conversationId, isMessageSearchMode, messageSearchQuery]);
 
   const selectedSearchMessageId =
     messageSearchActiveIndex >= 0 && messageSearchActiveIndex < messageSearchResultIds.length
@@ -1002,6 +1065,10 @@ export default function ChatDetailScreen() {
   }, [messages, selectedSearchMessageId]);
 
   const closeMessageSearchMode = () => {
+    messageSearchRequestIdRef.current += 1;
+    messageSearchLoadedMessageIdRef.current = '';
+    setSearchingMessages(false);
+    setMessageSearchResultIds([]);
     setMessageSearchMode(false);
     setMessageSearchQuery('');
     setMessageSearchActiveIndex(-1);
@@ -2489,6 +2556,34 @@ export default function ChatDetailScreen() {
       }
     }
   }, [beginJumpLock, conversationId, messages]);
+
+  useEffect(() => {
+    if (!isMessageSearchMode || !selectedSearchMessageId) {
+      messageSearchLoadedMessageIdRef.current = '';
+      return;
+    }
+
+    const targetMessageId = String(selectedSearchMessageId || '').trim();
+    if (!targetMessageId) {
+      return;
+    }
+
+    const isMessageLoaded = messages.some(
+      (message) => String(message._id || '') === targetMessageId,
+    );
+
+    if (isMessageLoaded) {
+      messageSearchLoadedMessageIdRef.current = '';
+      return;
+    }
+
+    if (messageSearchLoadedMessageIdRef.current === targetMessageId) {
+      return;
+    }
+
+    messageSearchLoadedMessageIdRef.current = targetMessageId;
+    void jumpToMessageById(targetMessageId);
+  }, [isMessageSearchMode, jumpToMessageById, messages, selectedSearchMessageId]);
 
   useEffect(() => {
     return () => {
@@ -4583,7 +4678,9 @@ export default function ChatDetailScreen() {
             <Text style={[styles.searchResultText, { color: isDark ? '#d1d5db' : '#6b7280' }]}>
               {!messageSearchQuery.trim()
                 ? 'Nhập từ khóa để tìm trong cuộc trò chuyện'
-                : messageSearchResultIds.length === 0
+                : isSearchingMessages
+                  ? 'Đang tìm trong toàn bộ cuộc trò chuyện...'
+                  : messageSearchResultIds.length === 0
                   ? 'Không tìm thấy kết quả'
                   : `Kết quả thứ ${messageSearchActiveIndex + 1}/${messageSearchResultIds.length}`}
             </Text>
@@ -4591,23 +4688,23 @@ export default function ChatDetailScreen() {
               <TouchableOpacity
                 style={styles.searchResultButton}
                 onPress={gotoPreviousSearchResult}
-                disabled={messageSearchResultIds.length === 0}
+                disabled={isSearchingMessages || messageSearchResultIds.length === 0}
               >
                 <Ionicons
                   name="chevron-up"
                   size={20}
-                  color={messageSearchResultIds.length === 0 ? '#9ca3af' : '#6b7280'}
+                  color={isSearchingMessages || messageSearchResultIds.length === 0 ? '#9ca3af' : '#6b7280'}
                 />
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.searchResultButton}
                 onPress={gotoNextSearchResult}
-                disabled={messageSearchResultIds.length === 0}
+                disabled={isSearchingMessages || messageSearchResultIds.length === 0}
               >
                 <Ionicons
                   name="chevron-down"
                   size={20}
-                  color={messageSearchResultIds.length === 0 ? '#9ca3af' : '#6b7280'}
+                  color={isSearchingMessages || messageSearchResultIds.length === 0 ? '#9ca3af' : '#6b7280'}
                 />
               </TouchableOpacity>
             </View>
