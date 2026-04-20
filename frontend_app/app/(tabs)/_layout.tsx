@@ -78,33 +78,33 @@ function CustomTabBar({ state, descriptors, navigation, colorScheme }: TabBarPro
     state.routes.findIndex((route: any) => route.name === routeName);
 
   const tabs = [
-    { 
-      name: 'messages', 
-      icon: 'message-text', 
+    {
+      name: 'messages',
+      icon: 'message-text',
       iconOutline: 'message-text-outline',
       IconComponent: MaterialCommunityIcons,
-      label: t('tabs.messages') 
+      label: t('tabs.messages')
     },
-    { 
-      name: 'contacts', 
-      icon: 'account-group', 
+    {
+      name: 'contacts',
+      icon: 'account-group',
       iconOutline: 'account-group-outline',
       IconComponent: MaterialCommunityIcons,
-      label: t('tabs.contacts') 
+      label: t('tabs.contacts')
     },
-    { 
-      name: 'feed', 
-      icon: 'compass', 
+    {
+      name: 'feed',
+      icon: 'compass',
       iconOutline: 'compass-outline',
       IconComponent: MaterialCommunityIcons,
-      label: t('tabs.feed') 
+      label: t('tabs.feed')
     },
-    { 
-      name: 'profile', 
-      icon: 'account-circle', 
+    {
+      name: 'profile',
+      icon: 'account-circle',
       iconOutline: 'account-circle-outline',
       IconComponent: MaterialCommunityIcons,
-      label: t('tabs.profile') 
+      label: t('tabs.profile')
     },
   ];
 
@@ -256,7 +256,6 @@ export default function TabsLayout() {
       isGroupCall?: boolean;
     }) => {
       if (!data?.callerId || !data?.conversationId) return;
-      if (data.isGroupCall) return;
 
       const currentPath = pathnameRef.current;
       const isIncomingCallScreen = /\/video-call\/incoming(\/|$)/.test(currentPath);
@@ -289,6 +288,7 @@ export default function TabsLayout() {
         `conversationId=${encodeURIComponent(data.conversationId)}` +
         `&callerId=${encodeURIComponent(data.callerId)}` +
         `&callType=${encodeURIComponent(data.callType)}` +
+        `&isGroupCall=${data.isGroupCall ? '1' : '0'}` +
         (data.sessionId ? `&sessionId=${encodeURIComponent(data.sessionId)}` : '') +
         `&_attempt=${encodeURIComponent(String(now))}`;
 
@@ -324,14 +324,20 @@ export default function TabsLayout() {
       clearIncomingMarker(data);
     };
 
+    const clearIncomingOnGroupEnd = (data: { conversationId?: string }) => {
+      clearIncomingMarker(data);
+    };
+
     callSocket.onIncomingCall(handleIncomingCall);
     callSocket.onCallRejected(clearIncomingOnReject);
     callSocket.onCallEnded(clearIncomingOnEnd);
+    callSocket.onGroupCallEnded(clearIncomingOnGroupEnd);
 
     return () => {
       callSocket.offIncomingCall(handleIncomingCall);
       callSocket.offCallRejected(clearIncomingOnReject);
       callSocket.offCallEnded(clearIncomingOnEnd);
+      callSocket.offGroupCallEnded(clearIncomingOnGroupEnd);
     };
   }, [router]);
 

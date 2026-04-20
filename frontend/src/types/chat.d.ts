@@ -14,7 +14,12 @@ export type MessageType =
   | "POLL"
   | "SHARE_GROUP";
 
-export type CallStatus = "MISSED" | "CANCELLED" | "REJECTED" | "ENDED";
+export type CallStatus =
+  | "ONGOING"
+  | "MISSED"
+  | "CANCELLED"
+  | "REJECTED"
+  | "ENDED";
 
 export interface CallData {
   callType: "video" | "audio";

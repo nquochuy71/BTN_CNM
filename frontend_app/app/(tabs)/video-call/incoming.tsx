@@ -8,12 +8,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-    Image,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    Vibration,
-    View,
+  Image,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  Vibration,
+  View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -32,6 +32,7 @@ export default function IncomingCallScreen() {
     conversationId?: string | string[];
     callType?: string | string[];
     sessionId?: string | string[];
+    isGroupCall?: string | string[];
     displayName?: string | string[];
     avatar?: string | string[];
     _attempt?: string | string[];
@@ -84,6 +85,10 @@ export default function IncomingCallScreen() {
   const callerId = toSafeString(params.callerId);
   const conversationId = toSafeString(params.conversationId);
   const sessionId = toSafeString(params.sessionId);
+  const isGroupCall = useMemo(() => {
+    const raw = toSafeString(params.isGroupCall).toLowerCase();
+    return raw === '1' || raw === 'true';
+  }, [params.isGroupCall]);
   const attemptKey = toSafeString(params._attempt);
   const callType = useMemo(() => {
     const type = toSafeString(params.callType);
@@ -207,10 +212,23 @@ export default function IncomingCallScreen() {
       router.back();
     };
 
+    const handleGroupCallEnded = (data: { conversationId?: string }) => {
+      if (!data?.conversationId || data.conversationId !== conversationId) return;
+      if (hasRespondedRef.current) return;
+
+      hasRespondedRef.current = true;
+      clearVibrationLoop();
+      void callToneService.stopIncomingRingtone();
+      clearRingInterval();
+      router.back();
+    };
+
     callSocket.onCallEnded(handleCallEnded);
+    callSocket.onGroupCallEnded(handleGroupCallEnded);
 
     return () => {
       callSocket.offCallEnded(handleCallEnded);
+      callSocket.offGroupCallEnded(handleGroupCallEnded);
     };
   }, [conversationId, router, sessionId]);
 
@@ -223,6 +241,20 @@ export default function IncomingCallScreen() {
     if (!conversationId || !callerId) {
       appAlert('Không thể nhận cuộc gọi', 'Thiếu thông tin cuộc gọi.');
       router.back();
+      return;
+    }
+
+    if (isGroupCall) {
+      const query =
+        `conversationId=${encodeURIComponent(conversationId)}` +
+        `&role=callee` +
+        `&autoAnswer=1` +
+        `&callType=${encodeURIComponent(callType)}` +
+        `&callerId=${encodeURIComponent(callerId)}` +
+        `&displayName=${encodeURIComponent(callerName)}` +
+        `&_attempt=${Date.now()}`;
+
+      router.replace(`/(tabs)/video-call/group/${conversationId}?${query}` as any);
       return;
     }
 
@@ -278,7 +310,9 @@ export default function IncomingCallScreen() {
         <Image source={{ uri: callerAvatar }} style={styles.callerAvatar} />
         <Text style={styles.callerName}>{callerName}</Text>
         <Text style={styles.callTypeText}>
-          {callType === 'audio' ? 'Cuộc gọi thoại đến' : 'Cuộc gọi video đến'}
+          {callType === 'audio'
+            ? (isGroupCall ? 'Cuộc gọi thoại nhóm đến' : 'Cuộc gọi thoại đến')
+            : (isGroupCall ? 'Cuộc gọi video nhóm đến' : 'Cuộc gọi video đến')}
         </Text>
       </View>
 

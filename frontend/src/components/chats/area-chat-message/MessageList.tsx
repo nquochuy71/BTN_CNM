@@ -129,6 +129,7 @@ export interface MessageListProps {
     handleOpenReactions: (e: React.MouseEvent<HTMLElement>, messageId: string) => void;
     handleOpenReactionDetail: (message: MessageResponse) => void;
     handleSearchMessageClick: (messageId: string) => void;
+    handleCallMessageAction?: (callType: 'video' | 'audio', callStatus: string) => void;
     // Lightbox
     setLightboxImages: (imgs: { src: string }[]) => void;
     setLightboxIndex: (idx: number) => void;
@@ -176,6 +177,7 @@ export const MessageList: React.FC<MessageListProps> = ({
     handleOpenReactions,
     handleOpenReactionDetail,
     handleSearchMessageClick,
+    handleCallMessageAction,
     setLightboxImages,
     setLightboxIndex,
     setLightboxOpen,
@@ -432,7 +434,7 @@ export const MessageList: React.FC<MessageListProps> = ({
                             if (message.type === 'CALL') {
                                 const callData = message.callData as { callType?: string; callStatus?: string; callDuration?: number } | undefined;
                                 const isVideoCall = callData?.callType === 'video';
-                                const callStatus = callData?.callStatus || 'ENDED';
+                                const callStatus = String(callData?.callStatus || 'ENDED').toUpperCase();
                                 const duration = callData?.callDuration || 0;
                                 const formatDuration = (seconds: number) => {
                                     const mins = Math.floor(seconds / 60);
@@ -441,6 +443,7 @@ export const MessageList: React.FC<MessageListProps> = ({
                                 };
                                 const getCallInfo = () => {
                                     switch (callStatus) {
+                                        case 'ONGOING': return { text: 'Cuộc gọi đang diễn ra', color: '#2563eb', showDuration: false };
                                         case 'MISSED': return { text: 'Cuộc gọi nhỡ', color: '#ef4444', showDuration: false };
                                         case 'CANCELLED': return { text: isOwn ? 'Đã hủy cuộc gọi' : 'Cuộc gọi nhỡ', color: '#f97316', showDuration: false };
                                         case 'REJECTED': return { text: isOwn ? 'Cuộc gọi bị từ chối' : 'Đã từ chối cuộc gọi', color: '#f97316', showDuration: false };
@@ -448,23 +451,36 @@ export const MessageList: React.FC<MessageListProps> = ({
                                     }
                                 };
                                 const callInfo = getCallInfo();
+                                const actionLabel = callStatus === 'ONGOING' ? 'THAM GIA' : 'GỌI LẠI';
                                 return (
                                     <React.Fragment key={message._id}>
                                         {timeDividerNode}
                                         <Box sx={{ display: "flex", justifyContent: "center", alignItems: "center", px: 2, py: 1 }}>
-                                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, bgcolor: '#f3f4f6', borderRadius: 2, px: 2, py: 1 }}>
-                                                <Box sx={{ width: 36, height: 36, borderRadius: '50%', bgcolor: callInfo.color, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                                    {isVideoCall ? <VideocamIcon sx={{ color: 'white', fontSize: 20 }} /> : <PhoneIcon sx={{ color: 'white', fontSize: 20 }} />}
+                                            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, bgcolor: '#f3f4f6', borderRadius: 2, px: 2, py: 1, width: 'min(420px, 100%)' }}>
+                                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
+                                                    <Box sx={{ width: 36, height: 36, borderRadius: '50%', bgcolor: callInfo.color, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                                                        {isVideoCall ? <VideocamIcon sx={{ color: 'white', fontSize: 20 }} /> : <PhoneIcon sx={{ color: 'white', fontSize: 20 }} />}
+                                                    </Box>
+                                                    <Box sx={{ minWidth: 0 }}>
+                                                        <Typography fontSize={13} fontWeight={500} color="#111827" noWrap>
+                                                            {isVideoCall ? 'Cuộc gọi video' : 'Cuộc gọi thoại'}
+                                                        </Typography>
+                                                        <Typography fontSize={12} color={callInfo.color} noWrap>
+                                                            {callInfo.text}
+                                                            {callInfo.showDuration && ` - ${formatDuration(duration)}`}
+                                                        </Typography>
+                                                    </Box>
                                                 </Box>
-                                                <Box>
-                                                    <Typography fontSize={13} fontWeight={500} color="#111827">
-                                                        {isVideoCall ? 'Cuộc gọi video' : 'Cuộc gọi thoại'}
-                                                    </Typography>
-                                                    <Typography fontSize={12} color={callInfo.color}>
-                                                        {callInfo.text}
-                                                        {callInfo.showDuration && ` - ${formatDuration(duration)}`}
-                                                    </Typography>
-                                                </Box>
+                                                {handleCallMessageAction ? (
+                                                    <Button
+                                                        size="small"
+                                                        variant="text"
+                                                        sx={{ minWidth: 0, px: 0.5, fontSize: 12, fontWeight: 700, color: '#0068ff', flexShrink: 0 }}
+                                                        onClick={() => handleCallMessageAction(isVideoCall ? 'video' : 'audio', callStatus)}
+                                                    >
+                                                        {actionLabel}
+                                                    </Button>
+                                                ) : null}
                                             </Box>
                                         </Box>
                                     </React.Fragment>

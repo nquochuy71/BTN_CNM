@@ -541,6 +541,11 @@ export default function VideoCallScreen() {
         console.log('[CallScreen] Remote stream received, toURL:', stream?.toURL?.());
 
         const trackCount = Array.isArray(stream?.getTracks?.()) ? stream.getTracks().length : 0;
+
+        // Attach stream immediately to avoid missing late-added tracks on some devices.
+        setRemoteStream(stream);
+        setRemoteTrackCount(trackCount);
+
         if (trackCount <= 0) {
           return;
         }
@@ -555,8 +560,6 @@ export default function VideoCallScreen() {
           clearTimeout(preConnectDisconnectTimeoutRef.current);
           preConnectDisconnectTimeoutRef.current = null;
         }
-        setRemoteStream(stream);
-        setRemoteTrackCount(trackCount);
         setCallStatus('connected');
       },
       onConnectionStateChange: (state) => {

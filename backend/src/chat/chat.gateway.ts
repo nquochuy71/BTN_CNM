@@ -280,6 +280,20 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @MessageBody() data: { conversationId: string },
     @ConnectedSocket() client: Socket
   ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    const canJoinConversation = await this.conversationService.isUserInConversation(
+      data.conversationId,
+      userId
+    );
+    if (!canJoinConversation) {
+      client.leave(`room:${data.conversationId}`);
+      return { success: false, error: 'User is not allowed in this conversation' };
+    }
+
     client.join(`room:${data.conversationId}`);
     return { success: true };
   }
@@ -1229,6 +1243,48 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   // Phân quyền admin
+  @SubscribeMessage('conversation:dissolve')
+  async handleDissolveGroup(
+    @MessageBody() data: { conversationId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      const updated = await this.conversationService.dissolveGroup(data.conversationId, userId);
+      const deletedPayload = {
+        conversationId: data.conversationId,
+        reason: 'dissolved',
+        byUserId: userId,
+        conversationName: (updated as any)?.nickname || '',
+      };
+
+      const participantIds = Array.from(
+        new Set(
+          ((updated as any)?.participants || [])
+            .map((participant: any) => this.getParticipantUserId(participant))
+            .filter(Boolean)
+        )
+      );
+
+      participantIds.forEach((participantId) => {
+        this.server.to(`user:${participantId}`).emit('conversation:deleted', deletedPayload);
+      });
+
+      const roomSockets = await this.server.in(`room:${data.conversationId}`).fetchSockets();
+      roomSockets.forEach((socket) => {
+        socket.leave(`room:${data.conversationId}`);
+      });
+
+      return { success: true, conversation: updated };
+    } catch (err: any) {
+      return { success: false, error: err.message };
+    }
+  }
+
   @SubscribeMessage('conversation:admin')
   async handleAdminChange(
     @MessageBody() data: { conversationId: string; targetUserId: string; isAdmin: boolean },

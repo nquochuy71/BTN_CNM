@@ -65,6 +65,7 @@ export class ConversationService {
     const conversations = await this.conversationModel
       .find({
         'participants.user': new Types.ObjectId(userId),
+        isDeleted: { $ne: true },
       })
       .populate('participants.user', 'firstName lastName username avatar status lastActive')
       .populate('lastMessage', 'content type createdAt senderId attachments isForwarded')
@@ -182,6 +183,7 @@ export class ConversationService {
 
     const filter: any = {
       type: 'GROUP',
+      isDeleted: { $ne: true },
       participants: {
         $elemMatch: participantFilter,
       },
@@ -283,6 +285,9 @@ export class ConversationService {
 
   async findConversationDetailForUser(conversationId: string, userId: string) {
     const conversation = await this.findById(conversationId);
+    if ((conversation as any)?.isDeleted) {
+      throw new NotFoundException('NhÃ³m nÃ y Ä‘Ã£ bá»‹ giáº£i tÃ¡n');
+    }
     if (!conversation) {
       throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
     }
@@ -335,10 +340,67 @@ export class ConversationService {
   async isUserInConversation(conversationId: string, userId: string): Promise<boolean> {
     const conversation = await this.conversationModel.findById(conversationId);
     if (!conversation) return false;
+    if (conversation.isDeleted) return false;
 
     return conversation.participants.some(
       (p) => p.user.toString() === userId && !p.kickedAt && !p.leftAt
     );
+  }
+
+  async dissolveGroup(conversationId: string, userId: string) {
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) {
+      throw new NotFoundException('KhÃ´ng tÃ¬m tháº¥y cuá»™c trÃ² chuyá»‡n');
+    }
+
+    if (conversation.type !== 'GROUP') {
+      throw new BadRequestException('Chá»‰ cÃ³ thá»ƒ giáº£i tÃ¡n nhÃ³m chat');
+    }
+
+    if (conversation.creator?.toString() !== userId) {
+      throw new ForbiddenException('Chá»‰ trÆ°á»Ÿng nhÃ³m má»›i cÃ³ thá»ƒ giáº£i tÃ¡n nhÃ³m');
+    }
+
+    if (conversation.isDeleted) {
+      return await this.conversationModel
+        .findById(conversationId)
+        .populate('participants.user', 'firstName lastName username avatar')
+        .populate('lastMessage', 'content type createdAt senderId attachments isForwarded')
+        .exec();
+    }
+
+    const dissolvedAt = new Date();
+    const currentParticipants = Array.isArray((conversation as any).participants)
+      ? (conversation as any).participants
+      : [];
+
+    const nextParticipants = currentParticipants.map((participant: any) => {
+      const rawParticipant = participant?.toObject ? participant.toObject() : participant;
+      const isActive = !rawParticipant?.leftAt && !rawParticipant?.kickedAt;
+
+      return {
+        ...rawParticipant,
+        leftAt: rawParticipant?.leftAt || (isActive ? dissolvedAt : rawParticipant?.leftAt),
+        deletedAt: rawParticipant?.deletedAt || dissolvedAt,
+      };
+    });
+
+    return await this.conversationModel
+      .findByIdAndUpdate(
+        conversationId,
+        {
+          $set: {
+            isDeleted: true,
+            deletedAt: dissolvedAt,
+            participants: nextParticipants,
+            joinRequests: [],
+          },
+        },
+        { new: true }
+      )
+      .populate('participants.user', 'firstName lastName username avatar')
+      .populate('lastMessage', 'content type createdAt senderId attachments isForwarded')
+      .exec();
   }
   async updateGroupName(conversationId: string, userId: string, name: string) {
     const conversation = await this.conversationModel.findById(conversationId);

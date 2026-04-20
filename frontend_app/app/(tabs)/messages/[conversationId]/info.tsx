@@ -8,6 +8,7 @@ import { useAuthStore } from '@/src/store/useAuthStore';
 import { appAlert } from '@/src/utils/appAlertAdapter';
 import { shouldShowBlockedGroupAlert } from '@/src/utils/blockedGroupAlertGuard';
 import { buildGroupInviteDeepLink, buildGroupInviteWebFallback } from '@/src/utils/groupInviteLink';
+import { buildFallbackUploadFileName, normalizePickerMimeType } from '@/src/utils/uploadMime';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
@@ -69,18 +70,13 @@ const GRADIENT_SAMPLES = [
 ];
 
 const normalizeUploadMimeType = (asset: any) => {
-  if (asset?.mimeType) return asset.mimeType;
-  return 'image/jpeg';
+  return normalizePickerMimeType(asset);
 };
 
 const buildUploadFileName = (asset: any) => {
-  if (asset?.fileName && String(asset.fileName).trim()) {
-    return asset.fileName;
-  }
-
-  const mimeType = normalizeUploadMimeType(asset);
-  const extFromMime = mimeType.split('/')[1] || 'jpg';
-  return `group-avatar-${Date.now()}.${extFromMime}`;
+  return buildFallbackUploadFileName('group-avatar', asset, {
+    fallbackExtension: 'jpg',
+  });
 };
 
 function extractGroupSettings(rawConversation: any): GroupSettingsState {
@@ -150,12 +146,12 @@ export default function ChatInfoScreen() {
       const imageUri = imageUriRaw.trim();
       // console.log('[Theme][SwatchRendering] Rendering with ExpoImage. Extracted URI:', imageUri, 'Length:', imageUri.length);
       return (
-        <ExpoImage 
-          source={{ uri: imageUri }} 
-          style={styles.themeSwatch} 
-          contentFit="cover" 
+        <ExpoImage
+          source={{ uri: imageUri }}
+          style={styles.themeSwatch}
+          contentFit="cover"
           transition={300}
-          onLoad={() => {}}
+          onLoad={() => { }}
           onError={(e) => console.log('[Theme][SwatchRendering] ExpoImage Failed for:', imageUri, e)}
         />
       );
@@ -197,6 +193,7 @@ export default function ChatInfoScreen() {
     `linear-gradient(${angle}deg, ${c1}, ${stop}%, ${c2})`;
 
   const [isLeavingGroup, setIsLeavingGroup] = useState(false);
+  const [isDissolvingGroup, setIsDissolvingGroup] = useState(false);
   const [isDeletingHistory, setIsDeletingHistory] = useState(false);
   const [isConversationHidden, setIsConversationHidden] = useState(false);
   const [isTogglingConversationHidden, setIsTogglingConversationHidden] = useState(false);
@@ -475,6 +472,45 @@ export default function ChatInfoScreen() {
         chatSocket.offConversationAvatarUpdated(handleAvatarUpdated);
       };
     }
+  }, [conversationId, router, user?._id]);
+
+  useEffect(() => {
+    if (!conversationId) {
+      return;
+    }
+
+    chatSocket.joinRoom(String(conversationId));
+
+    const handleConversationDeleted = (data: any) => {
+      if (String(data?.conversationId || '') !== String(conversationId || '')) {
+        return;
+      }
+
+      emitConversationDeleted({ conversationId: String(conversationId) });
+
+      const wasDissolved = data?.reason === 'dissolved';
+      const wasDeletedByCurrentUser =
+        String(data?.byUserId || '') === String(user?._id || '');
+
+      if (wasDissolved && !wasDeletedByCurrentUser) {
+        appAlert('Nhóm đã giải tán', 'Trưởng nhóm đã giải tán nhóm chat này.', [
+          {
+            text: 'OK',
+            onPress: () => {
+              router.replace('/(tabs)/messages');
+            },
+          },
+        ]);
+        return;
+      }
+
+      router.replace('/(tabs)/messages');
+    };
+
+    chatSocket.onConversationDeleted(handleConversationDeleted);
+    return () => {
+      chatSocket.offConversationDeleted(handleConversationDeleted);
+    };
   }, [conversationId, router, user?._id]);
 
   const otherParticipantParams = conversation?.participants?.find((p: any) => p.user._id !== user?._id);
@@ -865,6 +901,36 @@ export default function ChatInfoScreen() {
 
               if (res && !res.success) {
                 appAlert('Lỗi', res.error || 'Rời nhóm thất bại.');
+                return;
+              }
+
+              emitConversationDeleted({ conversationId: String(conversationId) });
+              router.replace('/(tabs)/messages');
+            });
+          },
+        },
+      ]
+    );
+  };
+
+  const handleDissolveGroup = () => {
+    if (!conversationId || !isCreator || isDissolvingGroup) return;
+
+    appAlert(
+      'Giải tán nhóm',
+      'Nhóm sẽ bị đóng cho toàn bộ thành viên và không thể khôi phục. Bạn có chắc chắn muốn tiếp tục không?',
+      [
+        { text: 'Hủy', style: 'cancel' },
+        {
+          text: 'Giải tán',
+          style: 'destructive',
+          onPress: () => {
+            setIsDissolvingGroup(true);
+            chatSocket.dissolveGroup(String(conversationId), (res: any) => {
+              setIsDissolvingGroup(false);
+
+              if (res && !res.success) {
+                appAlert('Lỗi', res.error || 'Giải tán nhóm thất bại.');
                 return;
               }
 
@@ -1570,13 +1636,17 @@ export default function ChatInfoScreen() {
                 false
               )}
               {renderOption(
-                'log-out-outline',
-                'Rời nhóm',
-                isLeavingGroup ? undefined : handleLeaveGroup,
+                isCreator ? 'trash-outline' : 'log-out-outline',
+                isCreator ? 'Giải tán nhóm' : 'Rời nhóm',
+                isCreator
+                  ? (isDissolvingGroup ? undefined : handleDissolveGroup)
+                  : (isLeavingGroup ? undefined : handleLeaveGroup),
                 true,
-                isLeavingGroup ? <ActivityIndicator size="small" color="#ff3b30" /> : undefined,
+                isCreator
+                  ? (isDissolvingGroup ? <ActivityIndicator size="small" color="#ff3b30" /> : undefined)
+                  : (isLeavingGroup ? <ActivityIndicator size="small" color="#ff3b30" /> : undefined),
                 undefined,
-                !isLeavingGroup
+                isCreator ? !isDissolvingGroup : !isLeavingGroup
               )}
             </View>
           </>
@@ -1821,9 +1891,9 @@ export default function ChatInfoScreen() {
                         <View key={idx} style={{ marginRight: 12, alignItems: 'center' }}>
                           <View style={{ flexDirection: 'row', gap: 4 }}>
                             {p.colors.map((c, cIdx) => (
-                              <TouchableOpacity 
-                                key={cIdx} 
-                                style={[styles.paletteCircle, { backgroundColor: c }]} 
+                              <TouchableOpacity
+                                key={cIdx}
+                                style={[styles.paletteCircle, { backgroundColor: c }]}
                                 onPress={() => setNewThemeColor(c)}
                               />
                             ))}
@@ -1867,19 +1937,19 @@ export default function ChatInfoScreen() {
                     <Text style={[styles.createThemeLabel, { color: subTextColor, fontSize: 12, marginBottom: 8 }]}>Mẫu gradient phổ biến</Text>
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 16 }}>
                       {GRADIENT_SAMPLES.map((s, idx) => (
-                        <TouchableOpacity 
-                          key={idx} 
+                        <TouchableOpacity
+                          key={idx}
                           onPress={() => {
                             setGradColor1(s.colors[0]);
                             setGradColor2(s.colors[1]);
                           }}
                           style={{ marginRight: 12, alignItems: 'center' }}
                         >
-                          <LinearGradient 
-                            colors={s.colors as [string, string]} 
-                            style={styles.gradientSampleSquare} 
-                            start={{x:0, y:0}} 
-                            end={{x:1, y:1}} 
+                          <LinearGradient
+                            colors={s.colors as [string, string]}
+                            style={styles.gradientSampleSquare}
+                            start={{ x: 0, y: 0 }}
+                            end={{ x: 1, y: 1 }}
                           />
                           <Text style={{ fontSize: 10, color: subTextColor, marginTop: 4 }}>{s.name}</Text>
                         </TouchableOpacity>
@@ -1926,13 +1996,13 @@ export default function ChatInfoScreen() {
                         { angle: 180, label: '↓' }, { angle: 225, label: '↙' },
                         { angle: 270, label: '←' }, { angle: 315, label: '↖' },
                       ].map(({ angle, label }) => (
-                        <TouchableOpacity 
-                          key={`angle-${angle}`} 
-                          style={{ 
-                            width: 36, height: 36, borderRadius: 18, 
-                            alignItems: 'center', justifyContent: 'center', 
-                            backgroundColor: gradAngle === angle ? '#0084ff' : (isDark ? '#333' : '#f0f0f0') 
-                          }} 
+                        <TouchableOpacity
+                          key={`angle-${angle}`}
+                          style={{
+                            width: 36, height: 36, borderRadius: 18,
+                            alignItems: 'center', justifyContent: 'center',
+                            backgroundColor: gradAngle === angle ? '#0084ff' : (isDark ? '#333' : '#f0f0f0')
+                          }}
                           onPress={() => setGradAngle(angle)}
                         >
                           <Text style={{ fontSize: 16, color: gradAngle === angle ? '#fff' : textColor }}>{label}</Text>

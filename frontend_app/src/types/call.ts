@@ -1,14 +1,14 @@
-export type CallType = 'video' | 'audio';
+export type CallType = "video" | "audio";
 
-export type CallRole = 'caller' | 'callee';
+export type CallRole = "caller" | "callee";
 
 export type CallLifecycle =
-  | 'dialing'
-  | 'ringing'
-  | 'connecting'
-  | 'connected'
-  | 'ended'
-  | 'failed';
+  | "dialing"
+  | "ringing"
+  | "connecting"
+  | "connected"
+  | "ended"
+  | "failed";
 
 export interface CallIncomingPayload {
   callerId: string;
@@ -28,7 +28,7 @@ export interface CallRejectedPayload {
   rejecterId: string;
   conversationId: string;
   sessionId?: string;
-  reason?: 'busy' | 'declined' | 'timeout';
+  reason?: "busy" | "declined" | "timeout";
 }
 
 export interface CallEndedPayload {
@@ -66,4 +66,46 @@ export interface CallIceCandidatePayload {
     sdpMLineIndex?: number | null;
     sdpMid?: string | null;
   };
+}
+
+export type GroupCallRelayType = "offer" | "answer" | "ice-candidate";
+
+export interface GroupCallExistingParticipantsPayload {
+  conversationId: string;
+  participants: string[];
+  answerTime?: number;
+}
+
+export interface GroupCallNewPeerPayload {
+  conversationId: string;
+  userId: string;
+}
+
+export interface GroupCallRelayPayload {
+  fromUserId: string;
+  conversationId: string;
+  type: GroupCallRelayType;
+  payload: any;
+}
+
+export interface GroupCallPeerLeftPayload {
+  userId: string;
+  conversationId: string;
+}
+
+export interface GroupCallEndedPayload {
+  endedBy: string;
+  conversationId: string;
+  reason?: string;
+}
+
+export interface GroupCallStatusResponse {
+  success: boolean;
+  active: boolean;
+  conversationId?: string;
+  callerId?: string;
+  callType?: CallType;
+  answerTime?: number;
+  startTime?: number;
+  error?: string;
 }

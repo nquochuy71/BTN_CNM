@@ -82,6 +82,14 @@ export default function ChatSidebar({
         let result = conversations.filter((conversation) => {
             if (conversation.isDeleted) return false;
 
+            const myParticipant = conversation.participants?.find(
+                (participant) => participant.user._id === user?.id
+            );
+
+            if (!myParticipant || myParticipant.kickedAt || myParticipant.leftAt) {
+                return false;
+            }
+
             // Tab "Chưa đọc"
             if (tabValue === 1) {
                 const unreadForUser =
@@ -129,6 +137,11 @@ export default function ChatSidebar({
             return false;
         });
 
+        const referenceOrder = new Map<string, number>();
+        conversations.forEach((conversation, index) => {
+            referenceOrder.set(conversation._id, index);
+        });
+
         result = result.sort((a, b) => {
             // Get current user's participant data
             const aParticipant = a.participants.find(p => p.user._id === user?.id);
@@ -139,6 +152,15 @@ export default function ChatSidebar({
             const bIsPinned = bParticipant?.isPinned ? 1 : 0;
             if (aIsPinned !== bIsPinned) {
                 return bIsPinned - aIsPinned;
+            }
+
+            // Keep pinned conversations in their existing relative order.
+            if (aIsPinned && bIsPinned) {
+                const aRef = referenceOrder.get(a._id) ?? Number.MAX_SAFE_INTEGER;
+                const bRef = referenceOrder.get(b._id) ?? Number.MAX_SAFE_INTEGER;
+                if (aRef !== bRef) {
+                    return aRef - bRef;
+                }
             }
 
             // Then sort by last message time

@@ -16,6 +16,7 @@ import IncomingCallModal from "@/components/call/IncomingCallModal";
 import VideoCallDialog from "@/components/call/VideoCallDialog";
 import { useParams, useRouter } from "next/navigation";
 import { normalizeAvatarUrl } from "@/utils/avatarFallback";
+import { toast } from "sonner";
 
 export default function ChatClient() {
     const user = useAuthStore((state) => state.user);
@@ -30,6 +31,7 @@ export default function ChatClient() {
     const [incomingCallOpen, setIncomingCallOpen] = useState(false);
     const [incomingCallData, setIncomingCallData] = useState<{
         callerId: string;
+        conversationId: string;
         callerName: string;
         callerAvatar: string;
         callType: "video" | "audio";
@@ -107,8 +109,12 @@ export default function ChatClient() {
             });
         } catch (error) {
             console.error('Failed to start call:', error);
-            alert('Không thể bật camera/mic. Vui lòng kiểm tra quyền truy cập.');
+            toast.error('Không thể bật camera/mic. Vui lòng kiểm tra quyền truy cập.');
         }
+    };
+
+    const handleCallMessageAction = (callType: "video" | "audio") => {
+        void initiateCall(otherId, callType);
     };
 
     const handleAnswerCall = async () => {
@@ -120,11 +126,11 @@ export default function ChatClient() {
             setCallDialogOpen(true);
             socketCall?.emit("call:answer", {
                 callerId: incomingCallData.callerId,
-                conversationId: selectedConversation?._id,
+                conversationId: incomingCallData.conversationId,
             });
         } catch (error) {
             console.error('Failed to answer call:', error);
-            alert('Không thể bật camera/mic. Vui lòng kiểm tra quyền truy cập.');
+            toast.error('Không thể bật camera/mic. Vui lòng kiểm tra quyền truy cập.');
             setIncomingCallOpen(false);
         }
     };
@@ -133,7 +139,7 @@ export default function ChatClient() {
         if (!incomingCallData) return;
         socketCall?.emit("call:reject", {
             callerId: incomingCallData.callerId,
-            conversationId: selectedConversation?._id,
+            conversationId: incomingCallData.conversationId,
             reason: "declined",
         });
         setIncomingCallOpen(false);
@@ -164,6 +170,7 @@ export default function ChatClient() {
 
             setIncomingCallData({
                 callerId: data.callerId,
+                conversationId: data.conversationId,
                 callerName: callerFullName,
                 callerAvatar: normalizeAvatarUrl(callerParticipant?.user?.avatar) || "",
                 callType: data.callType,
@@ -227,7 +234,7 @@ export default function ChatClient() {
             console.log("Call rejected:", data);
             endCall();
             setCallDialogOpen(false);
-            alert("Cuộc gọi bị từ chối");
+            toast.info("Cuộc gọi bị từ chối");
         });
 
         socketCall.on("call:ended", (data) => {
@@ -250,6 +257,21 @@ export default function ChatClient() {
     // Socket chat events for updating sidebar
     useEffect(() => {
         if (!socketChat) return;
+
+        const removeConversationFromCache = (conversationIdToRemove: string) => {
+            if (!conversationIdToRemove) return;
+
+            queryClient.setQueryData<{ data: ConversationResponseData[] }>(
+                [QUERY_KEYS.CONVERSATION_BY_USER, user?.id],
+                (oldData) => {
+                    if (!oldData?.data) return oldData;
+                    return {
+                        ...oldData,
+                        data: oldData.data.filter((conversation) => conversation._id !== conversationIdToRemove),
+                    };
+                }
+            );
+        };
 
         const handleNewMessage = (msg: MessageResponse) => {
             const isFromOther = msg.senderId !== user?.id;
@@ -345,16 +367,74 @@ export default function ChatClient() {
             );
         };
 
+        const handleConversationCreated = (data: ConversationResponseData | { conversation?: ConversationResponseData }) => {
+            const incomingConversation = ((data as any)?.conversation || data) as ConversationResponseData | undefined;
+            const incomingConversationId = String(incomingConversation?._id || '');
+            if (!incomingConversation || !incomingConversationId) return;
+
+            queryClient.setQueryData<{ data: ConversationResponseData[] }>(
+                [QUERY_KEYS.CONVERSATION_BY_USER, user?.id],
+                (oldData) => {
+                    if (!oldData?.data) return oldData;
+
+                    const previousConversations = oldData.data;
+                    const existing = previousConversations.find((conversation) => conversation._id === incomingConversationId);
+                    const merged = existing
+                        ? {
+                            ...existing,
+                            ...incomingConversation,
+                            participants: incomingConversation.participants || existing.participants,
+                        }
+                        : incomingConversation;
+
+                    const withoutCurrent = previousConversations.filter((conversation) => conversation._id !== incomingConversationId);
+                    return { ...oldData, data: [merged, ...withoutCurrent] };
+                }
+            );
+        };
+
+        const handleMemberRemoved = (data: { conversation?: ConversationResponseData; removedUserId?: string }) => {
+            const removedConversationId = String(data?.conversation?._id || '');
+            if (!removedConversationId) return;
+
+            if (String(data?.removedUserId || '') === String(user?.id || '')) {
+                removeConversationFromCache(removedConversationId);
+                if (selectedConversation?._id === removedConversationId) {
+                    setSelectConversation(null);
+                    router.push('/chat');
+                }
+                return;
+            }
+
+            if (selectedConversation?._id === removedConversationId && data?.conversation?.participants) {
+                setSelectConversation((prev) => prev ? { ...prev, participants: data.conversation!.participants } : prev);
+            }
+        };
+
+        const handleKicked = (data: { conversationId: string }) => {
+            removeConversationFromCache(data.conversationId);
+            if (selectedConversation?._id === data.conversationId) {
+                setSelectConversation(null);
+                router.push('/chat');
+            }
+        };
+
         socketChat.on("message:new", handleNewMessage);
+        socketChat.on("conversation:created", handleConversationCreated);
         socketChat.on("conversation:read", handleConversationRead);
         socketChat.on("conversation:muted", handleConversationMuted);
+        socketChat.on("conversation:member:removed", handleMemberRemoved);
+        socketChat.on("conversation:kicked", handleKicked);
 
         return () => {
             socketChat.off("message:new", handleNewMessage);
+            socketChat.off("conversation:created", handleConversationCreated);
             socketChat.off("conversation:read", handleConversationRead);
             socketChat.off("conversation:muted", handleConversationMuted);
+            socketChat.off("conversation:member:removed", handleMemberRemoved);
+            socketChat.off("conversation:kicked", handleKicked);
         };
-    }, [socketChat, user?.id, queryClient, selectedConversation, listConversation]);
+    }, [socketChat, user?.id, queryClient, selectedConversation, listConversation, router]);
 
     return (
         <Box
@@ -380,6 +460,7 @@ export default function ChatClient() {
                     selectedConversation={selectedConversation}
                     userId={user?.id || ""}
                     onVideoCall={() => initiateCall(otherId, 'video')}
+                    onCallMessageAction={(callType) => handleCallMessageAction(callType)}
                 />
             ) : (
                 <Box

@@ -1,3 +1,4 @@
+import Constants from "expo-constants";
 import { Platform } from "react-native";
 
 /**
@@ -8,7 +9,80 @@ import { Platform } from "react-native";
 // ============ CONFIGURATION ============
 // Đọc IP và Port từ biến môi trường (.env), mặc định fallback
 
-const DEVICE_IP = process.env.EXPO_PUBLIC_DEVICE_IP || "192.168.1.179";
+const DEFAULT_DEVICE_IP =
+  process.env.EXPO_PUBLIC_API_FALLBACK_HOST ||
+  (Platform.OS === "android" ? "10.0.2.2" : "localhost");
+
+const parseCsv = (value?: string): string[] => {
+  if (!value) return [];
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+};
+
+const extractHost = (value?: string | null): string | null => {
+  if (!value) return null;
+
+  const trimmed = String(value).trim();
+  if (!trimmed) return null;
+
+  const parseCandidates = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)
+    ? [trimmed]
+    : [trimmed, `http://${trimmed}`, `https://${trimmed}`, `exp://${trimmed}`];
+
+  for (const candidate of parseCandidates) {
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.hostname) {
+        return parsed.hostname;
+      }
+    } catch {
+      // Continue with next candidate.
+    }
+  }
+
+  const withoutScheme = trimmed.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "");
+  const hostWithPort = withoutScheme.split("/")[0];
+  const host = hostWithPort.split(":")[0];
+  return host || null;
+};
+
+const normalizeLocalhostForPlatform = (host: string): string => {
+  if (
+    Platform.OS === "android" &&
+    (host === "localhost" || host === "127.0.0.1")
+  ) {
+    return "10.0.2.2";
+  }
+
+  return host;
+};
+
+const resolveRuntimeHost = (): string | null => {
+  const runtimeHostSources = [
+    process.env.EXPO_PUBLIC_DEVICE_IP,
+    process.env.EXPO_PUBLIC_API_HOST,
+    (Constants as any)?.expoConfig?.hostUri,
+    (Constants as any)?.manifest2?.extra?.expoClient?.hostUri,
+    (Constants as any)?.manifest?.debuggerHost,
+    (Constants as any)?.manifest?.hostUri,
+    (Constants as any)?.expoGoConfig?.debuggerHost,
+    (Constants as any)?.linkingUri,
+    ...parseCsv(process.env.EXPO_PUBLIC_API_CANDIDATE_HOSTS),
+  ];
+
+  for (const source of runtimeHostSources) {
+    const host = extractHost(source);
+    if (host) {
+      return normalizeLocalhostForPlatform(host);
+    }
+  }
+
+  return null;
+};
+
+const DEVICE_IP = resolveRuntimeHost() || DEFAULT_DEVICE_IP;
 
 const API_PORT = process.env.EXPO_PUBLIC_API_PORT || 8080;
 const DEV_SERVER =
@@ -18,14 +92,6 @@ const DEFAULT_STUN_SERVERS = [
   "stun:stun.l.google.com:19302",
   "stun:stun1.l.google.com:19302",
 ];
-
-const parseCsv = (value?: string): string[] => {
-  if (!value) return [];
-  return value
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
-};
 
 const getIceServers = () => {
   const stunFromEnv = parseCsv(process.env.EXPO_PUBLIC_STUN_URLS);
