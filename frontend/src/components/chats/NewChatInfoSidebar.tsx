@@ -78,6 +78,7 @@ interface NewChatInfoSidebarProps {
   onManageGroup?: () => void;
   onDeleteHistory?: () => void;
   onLeaveGroup?: () => void;
+  onDissolveGroup?: () => void;
   onReport?: () => void;
 }
 
@@ -216,6 +217,7 @@ export default function NewChatInfoSidebar({
   onAddMember,
   onDeleteHistory,
   onLeaveGroup,
+  onDissolveGroup,
   onReport,
 }: NewChatInfoSidebarProps) {
   const { socketChat } = useSocket();
@@ -434,7 +436,15 @@ export default function NewChatInfoSidebar({
   const [selectedMember, setSelectedMember] = useState<ConversationParticipant | null>(null);
 
   const isAlone = conversation.type === 'ALONE';
-  const isCreator = conversation.creator === userId;
+  const creatorId = useMemo(() => {
+    const creator = conversation.creator;
+    if (creator && typeof creator === 'object') {
+      return String((creator as { _id?: string })._id || '');
+    }
+
+    return String(creator || '');
+  }, [conversation.creator]);
+  const isCreator = creatorId === String(userId);
   // Check if current user is admin (deputy)
   const myParticipant = (conversation.participants || []).find(
     (p) => p.user._id === userId
@@ -873,7 +883,7 @@ export default function NewChatInfoSidebar({
               `${p.user.firstName || ""} ${p.user.lastName || ""}`.trim() ||
               p.user.username ||
               "Unknown";
-            const isMemberCreator = p.user._id === conversation.creator;
+            const isMemberCreator = p.user._id === creatorId;
             const isMemberAdmin = p.isAdmin;
             const isMe = p.user._id === userId;
 
@@ -962,7 +972,7 @@ export default function NewChatInfoSidebar({
           onClose={() => { setMemberMenuAnchor(null); setSelectedMember(null); }}
           PaperProps={{ sx: { borderRadius: 2, minWidth: 180 } }}
         >
-          {isCreator && selectedMember && selectedMember.user._id !== conversation.creator && (
+          {isCreator && selectedMember && selectedMember.user._id !== creatorId && (
             <MenuItem onClick={() => selectedMember && handleToggleAdminStatus(selectedMember)}>
               <VpnKeyIcon sx={{ fontSize: 18, mr: 1, color: "#1877f2" }} />
               <Typography fontSize={13} color="#1877f2">
@@ -970,7 +980,7 @@ export default function NewChatInfoSidebar({
               </Typography>
             </MenuItem>
           )}
-          {selectedMember && selectedMember.user._id !== conversation.creator &&
+          {selectedMember && selectedMember.user._id !== creatorId &&
             (!selectedMember.isAdmin || isCreator) && (
               <MenuItem onClick={() => selectedMember && handleRemoveMember(selectedMember)}>
                 <PersonRemoveIcon sx={{ fontSize: 18, mr: 1, color: "#e41e3f" }} />
@@ -2362,12 +2372,23 @@ export default function NewChatInfoSidebar({
                 cursor: "pointer",
                 "&:hover": { bgcolor: "#f0f2f5" },
               }}
-              onClick={onLeaveGroup}
+              onClick={isCreator ? onDissolveGroup : onLeaveGroup}
             >
-              <ExitToAppIcon sx={{ fontSize: 20, color: "#e41e3f" }} />
-              <Typography fontSize={14} fontWeight={600} color="#050505">
-                Rời nhóm
-              </Typography>
+              {isCreator ? (
+                <DeleteIcon sx={{ fontSize: 20, color: "#e41e3f" }} />
+              ) : (
+                <ExitToAppIcon sx={{ fontSize: 20, color: "#e41e3f" }} />
+              )}
+              {isCreator ? (
+                <Typography fontSize={14} fontWeight={600} color="#050505">
+                  Giải tán nhóm
+                </Typography>
+              ) : (
+                <Typography fontSize={14} fontWeight={600} color="#050505">
+                  Rời nhóm
+                </Typography>
+              )}
+
             </Box>
           )}
         </Box>

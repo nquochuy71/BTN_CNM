@@ -121,6 +121,7 @@ export interface ChatDialogsProps {
     handleManageGroup: () => void;
     handleDeleteHistoryClick: () => void;
     handleLeaveGroup: () => void;
+    handleDissolveGroup: () => void;
     handleReport: () => void;
 }
 
@@ -141,7 +142,7 @@ export function ChatDialogs(props: ChatDialogsProps) {
         moreMenuAnchor, setMoreMenuAnchor, createPollDialogOpen, setCreatePollDialogOpen, virtuosoRef,
         sidebarOpen, setSidebarOpen, searchOpen, setSearchOpen, handleSearchMessageClick,
         handleMuteToggle, handlePinToggle, handleCreateGroup, handleAddMember, handleManageGroup,
-        handleDeleteHistoryClick, handleLeaveGroup, handleReport,
+        handleDeleteHistoryClick, handleLeaveGroup, handleDissolveGroup, handleReport,
     } = props;
 
     const queryClient = useQueryClient();
@@ -464,6 +465,7 @@ export function ChatDialogs(props: ChatDialogsProps) {
                             onManageGroup={handleManageGroup}
                             onDeleteHistory={handleDeleteHistoryClick}
                             onLeaveGroup={handleLeaveGroup}
+                            onDissolveGroup={handleDissolveGroup}
                             onReport={handleReport}
                         />
                     </Box>

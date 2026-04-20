@@ -12,6 +12,7 @@ import { appAlert } from '@/src/utils/appAlertAdapter';
 import { shouldShowBlockedGroupAlert } from '@/src/utils/blockedGroupAlertGuard';
 import { buildGroupInviteRoute, parseShareGroupMessage } from '@/src/utils/groupInviteLink';
 import { parseSystemMessage } from '@/src/utils/messageParser';
+import { buildFallbackUploadFileName, normalizePickerMimeType } from '@/src/utils/uploadMime';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import * as DocumentPicker from 'expo-document-picker';
@@ -135,6 +136,7 @@ type PendingOutgoingMessage = {
   type: string;
   content: string;
   replyTo?: ReplyToInfo;
+  attachmentSignature?: string;
 };
 
 
@@ -621,19 +623,30 @@ export default function ChatDetailScreen() {
     /^\d{1,2}:\d{2}\s+\d{1,2}\/\d{1,2}\/\d{4}$/.test(String(content || '').trim());
 
   const normalizeUploadMimeType = (asset: any) => {
-    if (asset?.mimeType) return asset.mimeType;
-    if (asset?.type === 'video') return 'video/mp4';
-    return 'image/jpeg';
+    return normalizePickerMimeType(asset);
   };
 
   const buildUploadFileName = (asset: any, index: number) => {
-    if (asset?.fileName && String(asset.fileName).trim()) {
-      return asset.fileName;
+    return buildFallbackUploadFileName('chat-media', asset, {
+      index,
+      fallbackExtension: asset?.type === 'video' ? 'mp4' : 'jpg',
+    });
+  };
+
+  const buildAttachmentSignature = (attachments?: MessageAttachment[]) => {
+    if (!Array.isArray(attachments) || attachments.length === 0) {
+      return '';
     }
 
-    const mimeType = normalizeUploadMimeType(asset);
-    const extFromMime = mimeType.split('/')[1] || (asset?.type === 'video' ? 'mp4' : 'jpg');
-    return `chat-media-${Date.now()}-${index}.${extFromMime}`;
+    return attachments
+      .map((attachment) => {
+        const fileName = String(attachment?.fileName || '').trim().toLowerCase();
+        const mediaType = String(attachment?.mediaType || '').trim().toUpperCase();
+        const fileSize = Number(attachment?.fileSize || 0);
+        return [fileName, mediaType, Number.isFinite(fileSize) ? String(fileSize) : '0'].join('::');
+      })
+      .sort()
+      .join('||');
   };
 
   const resolveReplyTargetForSend = (candidate: Message | null) => {
@@ -1462,13 +1475,22 @@ export default function ChatDetailScreen() {
           let normalizedIncoming = normalizeIncomingMessage(msg, prev);
           const incomingType = String(normalizedIncoming.type || 'TEXT').toUpperCase();
           const incomingContent = String(normalizedIncoming.content || '').trim();
+          const incomingAttachmentSignature = buildAttachmentSignature(normalizedIncoming.attachments);
 
           let pendingMatchIndex = -1;
           for (let i = pendingOutgoingRef.current.length - 1; i >= 0; i--) {
             const pending = pendingOutgoingRef.current[i];
             const sameType = String(pending.type || 'TEXT').toUpperCase() === incomingType;
             const sameContent = String(pending.content || '').trim() === incomingContent;
-            if (sameType && sameContent) {
+            const sameAttachments =
+              Boolean(incomingAttachmentSignature) &&
+              Boolean(pending.attachmentSignature) &&
+              incomingAttachmentSignature === pending.attachmentSignature;
+
+            if (
+              sameAttachments ||
+              (sameType && sameContent && (!pending.attachmentSignature || !incomingAttachmentSignature))
+            ) {
               pendingMatchIndex = i;
               break;
             }
@@ -1531,7 +1553,16 @@ export default function ChatDetailScreen() {
               .filter(({ message }) => {
                 const sameType = String(message.type || 'TEXT').toUpperCase() === incomingType;
                 const sameContent = String(message.content || '').trim() === incomingContent;
-                return sameType && sameContent;
+                const tempAttachmentSignature = buildAttachmentSignature(message.attachments);
+                const sameAttachments =
+                  Boolean(incomingAttachmentSignature) &&
+                  Boolean(tempAttachmentSignature) &&
+                  incomingAttachmentSignature === tempAttachmentSignature;
+
+                return (
+                  sameAttachments ||
+                  (sameType && sameContent && (!tempAttachmentSignature || !incomingAttachmentSignature))
+                );
               });
 
             if (tempIndex < 0) {
@@ -1814,6 +1845,77 @@ export default function ChatDetailScreen() {
       chatSocket.offGroupJoinApproved(handleJoinApproved);
     };
   }, [conversationId, user?._id, isCurrentUserActiveMember, handleBlockedGroupAccess]);
+
+  useEffect(() => {
+    const handleConversationProfileUpdated = (data: any) => {
+      const incomingConversation = data?.conversation;
+      const incomingConversationId = String(
+        incomingConversation?._id || data?.conversationId || ''
+      );
+
+      if (!incomingConversation || incomingConversationId !== String(conversationId || '')) {
+        return;
+      }
+
+      if (!isCurrentUserActiveMember(incomingConversation)) {
+        handleBlockedGroupAccess(incomingConversationId);
+        return;
+      }
+
+      setConversation((prev) => ({
+        ...(prev || {}),
+        ...incomingConversation,
+        participants: incomingConversation.participants || prev?.participants || [],
+        settings: {
+          ...(prev?.settings || {}),
+          ...(incomingConversation.settings || {}),
+        },
+      }));
+    };
+
+    const handleConversationDeleted = (data: any) => {
+      if (String(data?.conversationId || '') !== String(conversationId || '')) {
+        return;
+      }
+
+      emitConversationDeleted({ conversationId: String(conversationId || '') });
+
+      if (handledBlockedAccessRef.current) {
+        router.replace('/(tabs)/messages');
+        return;
+      }
+
+      handledBlockedAccessRef.current = true;
+
+      const wasDissolved = data?.reason === 'dissolved';
+      const wasDeletedByCurrentUser =
+        String(data?.byUserId || '') === String(user?._id || '');
+
+      if (wasDissolved && !wasDeletedByCurrentUser) {
+        appAlert('Nhóm đã giải tán', 'Trưởng nhóm đã giải tán nhóm chat này.', [
+          {
+            text: 'OK',
+            onPress: () => {
+              router.replace('/(tabs)/messages');
+            },
+          },
+        ]);
+        return;
+      }
+
+      router.replace('/(tabs)/messages');
+    };
+
+    chatSocket.onConversationNameUpdated(handleConversationProfileUpdated);
+    chatSocket.onConversationAvatarUpdated(handleConversationProfileUpdated);
+    chatSocket.onConversationDeleted(handleConversationDeleted);
+
+    return () => {
+      chatSocket.offConversationNameUpdated(handleConversationProfileUpdated);
+      chatSocket.offConversationAvatarUpdated(handleConversationProfileUpdated);
+      chatSocket.offConversationDeleted(handleConversationDeleted);
+    };
+  }, [conversationId, handleBlockedGroupAccess, isCurrentUserActiveMember, router, user?._id]);
 
   useEffect(() => {
     const handleQuickReactionUpdated = (data: any) => {
@@ -2785,6 +2887,8 @@ export default function ChatDetailScreen() {
       return;
     }
 
+    let pendingMediaTempId: string | null = null;
+
     try {
       const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
 
@@ -2823,6 +2927,48 @@ export default function ChatDetailScreen() {
         return;
       }
 
+      const draftContent = messageText.trim();
+      const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      pendingMediaTempId = tempId;
+      const localAttachments: MessageAttachment[] = assets
+        .slice(0, files.length)
+        .map((asset: any, index: number) => ({
+          url: asset.uri,
+          fileName: files[index]?.name,
+          fileSize: Number(asset?.fileSize || 0),
+          mediaType: asset?.type === 'video' ? 'VIDEO' : 'IMAGE',
+        }));
+      const localAttachmentSignature = buildAttachmentSignature(localAttachments);
+      const localHasVideo = localAttachments.some((attachment) => attachment.mediaType === 'VIDEO');
+      const localMessageType = localHasVideo ? 'VIDEO' : 'IMAGE';
+
+      pendingOutgoingRef.current.push({
+        tempId,
+        type: localMessageType,
+        content: draftContent,
+        attachmentSignature: localAttachmentSignature,
+      });
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          _id: tempId,
+          conversationId,
+          content: draftContent,
+          senderId: user?._id || '',
+          type: localMessageType,
+          createdAt: new Date().toISOString(),
+          attachments: localAttachments,
+          sender: {
+            firstName: user?.firstName || '',
+            lastName: user?.lastName || '',
+            avatar: user?.avatar || '',
+          },
+        },
+      ]);
+      isNearBottomRef.current = true;
+      scrollToLatest(false, true);
+
       setIsUploadingMedia(true);
       const uploadResults =
         files.length === 1
@@ -2830,6 +2976,10 @@ export default function ChatDetailScreen() {
           : await chatUploadService.uploadMultipleFiles(files);
 
       if (!uploadResults || uploadResults.length === 0) {
+        pendingOutgoingRef.current = pendingOutgoingRef.current.filter(
+          (pending) => pending.tempId !== tempId,
+        );
+        setMessages((prev) => prev.filter((message) => message._id !== tempId));
         appAlert('Upload thất bại', 'Không nhận được dữ liệu upload từ máy chủ.');
         return;
       }
@@ -2845,46 +2995,65 @@ export default function ChatDetailScreen() {
       }));
       rememberAttachmentFileNames(attachments);
 
-      // Optimistic: add media message to UI immediately
-      const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      const optimisticMsg: Message = {
-        _id: tempId,
-        conversationId,
-        content: messageText.trim(),
-        senderId: user?._id || '',
-        type: messageType,
-        createdAt: new Date().toISOString(),
-        attachments,
-        sender: {
-          firstName: user?.firstName || '',
-          lastName: user?.lastName || '',
-          avatar: user?.avatar || '',
-        },
-      };
-      isNearBottomRef.current = true;
-      setMessages(prev => [...prev, optimisticMsg]);
-      scrollToLatest(false, true);
-
       const payload = {
         conversationId,
         senderId: user?._id,
         type: messageType,
-        content: messageText.trim(),
+        content: draftContent,
         attachments,
       };
 
       chatSocket.sendMessage(payload, (res: any) => {
         if (!res?.success) {
           // Remove optimistic message on failure
+          pendingOutgoingRef.current = pendingOutgoingRef.current.filter(
+            (pending) => pending.tempId !== tempId,
+          );
           setMessages(prev => prev.filter(m => m._id !== tempId));
           console.error('Failed to send media message:', res?.error || res);
           appAlert('Không thể gửi', 'Gửi tin nhắn media thất bại. Vui lòng thử lại.');
+          return;
+        }
+
+        const ackMessage = res?.message;
+        if (ackMessage?._id) {
+          setMessages((prev) => {
+            const tempIndex = prev.findIndex((message) => String(message._id || '') === tempId);
+            if (tempIndex < 0) {
+              return prev;
+            }
+
+            const normalizedAck = normalizeIncomingMessage(ackMessage, prev);
+            const tempMessage = prev[tempIndex];
+            const updated = [...prev];
+            updated[tempIndex] = {
+              ...tempMessage,
+              ...normalizedAck,
+              attachments:
+                (normalizedAck.attachments && normalizedAck.attachments.length > 0)
+                  ? normalizedAck.attachments
+                  : tempMessage.attachments,
+            };
+
+            return updated;
+          });
+
+          pendingOutgoingRef.current = pendingOutgoingRef.current.filter(
+            (pending) => pending.tempId !== tempId,
+          );
         }
       });
 
       setMessageText('');
       chatSocket.emitTypingStop(conversationId);
     } catch (error: any) {
+      if (pendingMediaTempId) {
+        pendingOutgoingRef.current = pendingOutgoingRef.current.filter(
+          (pending) => pending.tempId !== pendingMediaTempId,
+        );
+        setMessages((prev) => prev.filter((message) => message._id !== pendingMediaTempId));
+      }
+
       const backendMessage =
         error?.response?.data?.message ||
         error?.response?.message ||

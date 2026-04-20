@@ -19,6 +19,7 @@ export const CHAT_SOCKET_EVENTS = {
     conversationAdmin: "conversation:admin",
     conversationSettings: "conversation:settings",
     conversationLeave: "conversation:leave",
+    conversationDissolve: "conversation:dissolve",
     conversationDelete: "conversation:delete",
     conversationRestore: "conversation:restore",
     conversationDeleteHistory: "conversation:deleteHistory",
@@ -55,6 +56,7 @@ export const CHAT_SOCKET_EVENTS = {
     conversationDeleted: "conversation:deleted",
     conversationHistoryDeleted: "conversation:historyDeleted",
     conversationNicknameUpdated: "conversation:nicknameUpdated",
+    conversationNicknameUpdatedLegacy: "conversation:nickname:updated",
     conversationQuickReactionUpdated: "conversation:quick-reaction:updated",
     conversationQuickReactionUpdatedLegacy: "conversation:quickReactionUpdated",
     conversationThemeUpdated: "conversation:theme:updated",
@@ -101,7 +103,8 @@ export const CHAT_REST_ENDPOINTS = {
   conversation: {
     root: "/conversation",
     groups: "/conversation/groups",
-    detailById: (conversationId: string) => `/conversation/detail/${conversationId}`,
+    detailById: (conversationId: string) =>
+      `/conversation/detail/${conversationId}`,
     byId: (conversationId: string) => `/conversation/${conversationId}`,
     alone: "/conversation/alone",
     group: "/conversation/group",

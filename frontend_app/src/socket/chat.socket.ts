@@ -26,10 +26,21 @@ type SocketAckCallback<T = any> = (res: NormalizedSocketAck<T>) => void;
 class ChatSocket {
   private socket: Socket | null = null;
   private currentUserId: string | null = null;
+  private joinedConversationRooms = new Set<string>();
   private dualListenerRegistry = new Map<
     string,
     Map<Function, (data: any) => void>
   >();
+
+  private flushJoinedRooms() {
+    if (!this.socket?.connected) {
+      return;
+    }
+
+    this.joinedConversationRooms.forEach((conversationId) => {
+      this.socket?.emit(CHAT_SOCKET_EVENTS.emit.room, { conversationId });
+    });
+  }
 
   private emitWithAck<T = any>(
     event: string,
@@ -64,6 +75,11 @@ class ChatSocket {
       new Map<Function, (data: any) => void>();
 
     if (callbackMap.has(callback)) {
+      const existingWrapper = callbackMap.get(callback);
+      if (existingWrapper) {
+        this.socket.on(eventA, existingWrapper);
+        this.socket.on(eventB, existingWrapper);
+      }
       return;
     }
 
@@ -121,12 +137,23 @@ class ChatSocket {
   }
 
   connect(userId: string, token: string) {
-    if (this.socket && this.socket.connected && this.currentUserId === userId) {
-      console.log("[ChatSocket] Already connected for user:", userId);
+    if (this.socket && this.currentUserId === userId) {
+      this.socket.auth = { token };
+
+      if (this.socket.connected) {
+        console.log("[ChatSocket] Already connected for user:", userId);
+        return;
+      }
+
+      console.log(
+        "[ChatSocket] Reconnecting existing socket for user:",
+        userId,
+      );
+      this.socket.connect();
       return;
     }
 
-    if (this.socket) {
+    if (this.socket && this.currentUserId !== userId) {
       this.disconnect();
     }
 
@@ -138,7 +165,10 @@ class ChatSocket {
       auth: { token },
       transports: ["websocket"],
       reconnection: true,
-      reconnectionAttempts: 5,
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: API_CONFIG.SOCKET_RECONNECTION_DELAY,
+      reconnectionDelayMax: 5000,
+      timeout: 20000,
     });
 
     this.setupListeners();
@@ -148,6 +178,7 @@ class ChatSocket {
     if (!this.socket) return;
 
     this.socket.on("connect", () => {
+      this.flushJoinedRooms();
       console.log("[ChatSocket] ✅ Connected with socket ID:", this.socket?.id);
     });
 
@@ -201,11 +232,12 @@ class ChatSocket {
       },
     );
 
-    this.socket.on(
+    this.onDualEvent(
       CHAT_SOCKET_EVENTS.listen.conversationNicknameUpdated,
+      CHAT_SOCKET_EVENTS.listen.conversationNicknameUpdatedLegacy,
       (data: any) => {
         console.log(
-          "[ChatSocket] Received conversation:nicknameUpdated from server",
+          "[ChatSocket] Received conversation nickname update from server",
         );
         emitConversationNicknameUpdated(data);
       },
@@ -245,6 +277,8 @@ class ChatSocket {
       this.socket.disconnect();
       this.socket = null;
       this.currentUserId = null;
+      this.joinedConversationRooms.clear();
+      this.dualListenerRegistry.clear();
     }
   }
 
@@ -341,15 +375,17 @@ class ChatSocket {
   }
 
   onConversationNicknameUpdated(callback: (data: any) => void) {
-    this.socket?.on(
+    this.onDualEvent(
       CHAT_SOCKET_EVENTS.listen.conversationNicknameUpdated,
+      CHAT_SOCKET_EVENTS.listen.conversationNicknameUpdatedLegacy,
       callback,
     );
   }
 
   offConversationNicknameUpdated(callback: (data: any) => void) {
-    this.socket?.off(
+    this.offDualEvent(
       CHAT_SOCKET_EVENTS.listen.conversationNicknameUpdated,
+      CHAT_SOCKET_EVENTS.listen.conversationNicknameUpdatedLegacy,
       callback,
     );
   }
@@ -523,8 +559,15 @@ class ChatSocket {
   }
 
   joinRoom(conversationId: string) {
+    if (!conversationId) {
+      return;
+    }
+
+    this.joinedConversationRooms.add(conversationId);
     console.log("[ChatSocket] Joining room:", conversationId);
-    this.socket?.emit(CHAT_SOCKET_EVENTS.emit.room, { conversationId });
+    if (this.socket?.connected) {
+      this.socket.emit(CHAT_SOCKET_EVENTS.emit.room, { conversationId });
+    }
   }
 
   sendMessage(data: any, callback?: SocketAckCallback) {
@@ -676,6 +719,14 @@ class ChatSocket {
   leaveGroup(conversationId: string, callback?: SocketAckCallback) {
     this.emitWithAck(
       CHAT_SOCKET_EVENTS.emit.conversationLeave,
+      { conversationId },
+      callback,
+    );
+  }
+
+  dissolveGroup(conversationId: string, callback?: SocketAckCallback) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.conversationDissolve,
       { conversationId },
       callback,
     );

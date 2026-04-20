@@ -515,11 +515,25 @@ export default function MessagesScreen() {
       }
     };
 
+    const handleNameUpdated = (data: any) => {
+      if (data?.conversation) {
+        applyRealtimeConversationUpdate(data.conversation);
+      }
+    };
+
+    const handleAvatarUpdated = (data: any) => {
+      if (data?.conversation) {
+        applyRealtimeConversationUpdate(data.conversation);
+      }
+    };
+
     chatSocket.onConversationMemberAdded(handleMemberAdded);
     chatSocket.onConversationMemberRemoved(handleMemberRemoved);
     chatSocket.onConversationMemberLeft(handleMemberLeft);
     chatSocket.onConversationAdminUpdated(handleAdminUpdated);
     chatSocket.onGroupJoinApproved(handleJoinApproved);
+    chatSocket.onConversationNameUpdated(handleNameUpdated);
+    chatSocket.onConversationAvatarUpdated(handleAvatarUpdated);
 
     return () => {
       chatSocket.offConversationMemberAdded(handleMemberAdded);
@@ -527,6 +541,8 @@ export default function MessagesScreen() {
       chatSocket.offConversationMemberLeft(handleMemberLeft);
       chatSocket.offConversationAdminUpdated(handleAdminUpdated);
       chatSocket.offGroupJoinApproved(handleJoinApproved);
+      chatSocket.offConversationNameUpdated(handleNameUpdated);
+      chatSocket.offConversationAvatarUpdated(handleAvatarUpdated);
     };
   }, [currentUserId]);
 

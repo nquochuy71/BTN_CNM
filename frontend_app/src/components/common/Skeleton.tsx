@@ -1,13 +1,6 @@
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { useEffect } from 'react';
-import { DimensionValue, StyleSheet, View, ViewStyle } from 'react-native';
-import Animated, {
-    useAnimatedStyle,
-    useSharedValue,
-    withRepeat,
-    withSequence,
-    withTiming
-} from 'react-native-reanimated';
+import React, { useEffect, useRef } from 'react';
+import { Animated, DimensionValue, Easing, StyleSheet, View, ViewStyle } from 'react-native';
 
 interface SkeletonProps {
     width: DimensionValue;
@@ -19,22 +12,31 @@ interface SkeletonProps {
 const AnimatedLinearGradient = Animated.createAnimatedComponent(LinearGradient);
 
 export const Skeleton = ({ width, height, borderRadius = 4, style }: SkeletonProps) => {
-    const opacity = useSharedValue(0.3);
+    const opacity = useRef(new Animated.Value(0.3)).current;
 
     useEffect(() => {
-        opacity.value = withRepeat(
-            withSequence(
-                withTiming(0.7, { duration: 800 }),
-                withTiming(0.3, { duration: 800 })
-            ),
-            -1,
-            true
+        const animation = Animated.loop(
+            Animated.sequence([
+                Animated.timing(opacity, {
+                    toValue: 0.7,
+                    duration: 800,
+                    easing: Easing.inOut(Easing.ease),
+                    useNativeDriver: true,
+                }),
+                Animated.timing(opacity, {
+                    toValue: 0.3,
+                    duration: 800,
+                    easing: Easing.inOut(Easing.ease),
+                    useNativeDriver: true,
+                }),
+            ])
         );
-    }, []);
+        animation.start();
 
-    const animatedStyle = useAnimatedStyle(() => ({
-        opacity: opacity.value,
-    }));
+        return () => {
+            animation.stop();
+        };
+    }, [opacity]);
 
     return (
         <View style={[{ width, height, borderRadius, overflow: 'hidden', backgroundColor: '#E1E9EE' }, style]}>
@@ -42,7 +44,7 @@ export const Skeleton = ({ width, height, borderRadius = 4, style }: SkeletonPro
                 colors={['#E1E9EE', '#F2F8FC', '#E1E9EE']}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 0 }}
-                style={[StyleSheet.absoluteFill, animatedStyle]}
+                style={[StyleSheet.absoluteFill, { opacity }]}
             />
         </View>
     );

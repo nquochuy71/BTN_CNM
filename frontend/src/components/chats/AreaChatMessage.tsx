@@ -494,10 +494,19 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         return !myParticipant.leftAt && !myParticipant.kickedAt;
     }, [selectedConversation.type, selectedConversation.participants, userId]);
 
+    const creatorId = useMemo(() => {
+        const creator = selectedConversation.creator;
+        if (creator && typeof creator === 'object') {
+            return String((creator as { _id?: string })._id || '');
+        }
+
+        return String(creator || '');
+    }, [selectedConversation.creator]);
+
     // Check if user is the group creator
     const isGroupCreator = useMemo(() => {
-        return selectedConversation.type === 'GROUP' && selectedConversation.creator === userId;
-    }, [selectedConversation.type, selectedConversation.creator, userId]);
+        return selectedConversation.type === 'GROUP' && creatorId === String(userId);
+    }, [selectedConversation.type, creatorId, userId]);
 
     // Flatten all pages into single array of messages
     const pages = chatData?.pages;
@@ -1263,7 +1272,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
     const handleSendMessage = () => {
         // Check if only admin can chat is enabled for groups
         if (selectedConversation.type === "GROUP" && selectedConversation.settings?.onlyAdminCanChat) {
-            const isCreator = selectedConversation.creator === userId;
+            const isCreator = creatorId === String(userId);
             const myParticipant = selectedConversation.participants?.find(p => p.user._id === userId);
             const isAdmin = isCreator || myParticipant?.isAdmin;
             if (!isAdmin) {
@@ -1542,6 +1551,35 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                 toast.error(response?.error || "Không thể rời nhóm. Vui lòng thử lại.");
             }
         });
+    };
+
+    const handleDissolveGroup = () => {
+        if (!socketChat || !isGroupCreator) {
+            return;
+        }
+
+        if (typeof window !== "undefined") {
+            const confirmed = window.confirm(
+                "Giải tán nhóm sẽ đóng nhóm cho toàn bộ thành viên. Bạn có chắc chắn muốn tiếp tục?"
+            );
+            if (!confirmed) {
+                return;
+            }
+        }
+
+        socketChat.emit(
+            "conversation:dissolve",
+            { conversationId: selectedConversation._id },
+            (response: { success: boolean; error?: string }) => {
+                if (response?.success) {
+                    toast.success("Đã giải tán nhóm");
+                    queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.CONVERSATION_BY_USER] });
+                    router.push("/chat");
+                } else {
+                    toast.error(response?.error || "Không thể giải tán nhóm. Vui lòng thử lại.");
+                }
+            }
+        );
     };
 
     // Handler for delete history - open dialog instead of confirm
@@ -2021,6 +2059,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                 handleManageGroup={handleManageGroup}
                 handleDeleteHistoryClick={handleDeleteHistoryClick}
                 handleLeaveGroup={handleLeaveGroup}
+                handleDissolveGroup={handleDissolveGroup}
                 handleReport={handleReport}
             />
         </Box >

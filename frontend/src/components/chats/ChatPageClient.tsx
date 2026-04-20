@@ -417,7 +417,7 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
         };
 
         // Handle conversation deleted (remove from list)
-        const handleConversationDeleted = (data: { conversationId: string }) => {
+        const handleConversationDeleted = (data: { conversationId: string; reason?: string; byUserId?: string }) => {
             queryClient.setQueryData<{ data: ConversationResponseData[] }>(
                 [QUERY_KEYS.CONVERSATION_BY_USER, user?.id],
                 (oldData) => {
@@ -426,6 +426,9 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
                     return { ...oldData, data: updatedConversations };
                 }
             );
+            if (data.reason === "dissolved" && data.byUserId !== user?.id) {
+                toast.info("Nhóm này đã bị giải tán");
+            }
             if (selectedConversation && data.conversationId === selectedConversation._id) {
                 setSelectConversation(null);
                 router.push('/chat');
