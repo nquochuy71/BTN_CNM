@@ -890,6 +890,8 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         data.themeId
       );
 
+      this.logger.log(`[ChatGateway] Successfully updated theme for conversation ${data.conversationId} to theme ${data.themeId}. Emitting sockets...`);
+
       this.emitThemeUpdated(data.conversationId, data.themeId);
 
       // Get user info for system message
@@ -1634,6 +1636,35 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       });
 
       return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  // Khôi phục hội thoại đã ẩn cho user
+  @SubscribeMessage('conversation:restore')
+  async handleRestoreConversation(
+    @MessageBody() data: { conversationId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      const conversation = await this.conversationService.restoreConversationForUser(
+        data.conversationId,
+        userId
+      );
+
+      // Join room back after restore so client receives new events for this conversation
+      client.join(`room:${data.conversationId}`);
+
+      // Push to all user sessions to keep multi-device list in sync
+      this.server.to(`user:${userId}`).emit('conversation:created', conversation);
+
+      return { success: true, conversation };
     } catch (err: any) {
       return { success: false, error: err.message };
     }

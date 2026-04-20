@@ -52,6 +52,7 @@ export default function Header() {
 
     const theme = useTheme();
     const isMobile = useMediaQuery(theme.breakpoints.down('md'));
+    const isCompactHeaderRange = useMediaQuery('(min-width:946px) and (max-width:990px)');
     const userAvatar = normalizeAvatarUrl(user?.avatar);
     const userAvatarFallback = getAvatarFallback({
         fullName: user?.fullName,
@@ -323,7 +324,7 @@ export default function Header() {
             >
                 <Toolbar sx={{ justifyContent: 'space-between', py: 0.5 }}>
                     {/* Left Section - Logo & Search */}
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 1 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 1, minWidth: 0 }}>
                         {isMobile ? (
                             <Box
                                 onClick={handleDrawerToggle}
@@ -378,16 +379,17 @@ export default function Header() {
                     <Box
                         sx={{
                             display: { xs: 'none', md: 'flex' },
-                            gap: 1,
+                            gap: { md: 0.25, lg: 1 },
                             flex: 2,
-                            justifyContent: 'center'
+                            justifyContent: 'center',
+                            minWidth: 0,
                         }}
                     >
                         <Tooltip title="Trang chủ" arrow placement="bottom">
                             <Link href={CLIENT_PATH.HOME} style={{ textDecoration: 'none' }}>
                                 <IconButton
                                     sx={{
-                                        px: 4,
+                                        px: { md: 2.25, lg: 4 },
                                         py: 1.5,
                                         borderRadius: pathname === CLIENT_PATH.HOME ? 0 : 2,
                                         borderBottom: pathname === CLIENT_PATH.HOME ? '3px solid' : 'none',
@@ -403,7 +405,7 @@ export default function Header() {
                             <Link href="/friends" style={{ textDecoration: 'none' }}>
                                 <IconButton
                                     sx={{
-                                        px: 4,
+                                        px: { md: 2.25, lg: 4 },
                                         py: 1.5,
                                         borderRadius: pathname === CLIENT_PATH.FRIENDS ? 0 : 2,
                                         borderBottom: pathname === CLIENT_PATH.FRIENDS ? '3px solid' : 'none',
@@ -419,7 +421,7 @@ export default function Header() {
                             <Link href={CLIENT_PATH.REELS} style={{ textDecoration: 'none' }}>
                                 <IconButton
                                     sx={{
-                                        px: 4,
+                                        px: { md: 2.25, lg: 4 },
                                         py: 1.5,
                                         borderRadius: pathname === CLIENT_PATH.REELS ? 0 : 2,
                                         borderBottom: pathname === CLIENT_PATH.REELS ? '3px solid' : 'none',
@@ -435,7 +437,7 @@ export default function Header() {
                             <Link href={CLIENT_PATH.GROUPS} style={{ textDecoration: 'none' }}>
                                 <IconButton
                                     sx={{
-                                        px: 4,
+                                        px: { md: 2.25, lg: 4 },
                                         py: 1.5,
                                         borderRadius: pathname?.startsWith(CLIENT_PATH.GROUPS) ? 0 : 2,
                                         borderBottom: pathname?.startsWith(CLIENT_PATH.GROUPS) ? '3px solid' : 'none',
@@ -451,7 +453,7 @@ export default function Header() {
                             <Link href={CLIENT_PATH.GAMES} style={{ textDecoration: 'none' }}>
                                 <IconButton
                                     sx={{
-                                        px: 4,
+                                        px: { md: 2.25, lg: 4 },
                                         py: 1.5,
                                         borderRadius: pathname === CLIENT_PATH.GAMES ? 0 : 2,
                                         borderBottom: pathname === CLIENT_PATH.GAMES ? '3px solid' : 'none',
@@ -471,10 +473,12 @@ export default function Header() {
                         sx={{
                             display: 'flex',
                             alignItems: 'center',
-                            gap: 1,
+                            gap: { xs: 0.5, md: 0.75, lg: 1 },
                             flex: 1,
                             justifyContent: 'flex-end',
-                            position: 'relative'
+                            position: 'relative',
+                            minWidth: isCompactHeaderRange ? 156 : 0,
+                            flexShrink: 0,
                         }}
                     >
                         <IconButton
@@ -482,6 +486,9 @@ export default function Header() {
                                 bgcolor: iconBg,
                                 width: 40,
                                 height: 40,
+                                '@media (min-width:946px) and (max-width:990px)': {
+                                    display: 'none',
+                                },
                             }}
                         >
                             <AppsIcon sx={{ color: 'text.primary' }} />

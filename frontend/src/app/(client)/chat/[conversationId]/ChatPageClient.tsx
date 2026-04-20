@@ -84,6 +84,8 @@ export default function ChatWithIdPage() {
     const u = otherParticipant?.user;
     return normalizeAvatarUrl(u?.avatar);
   }, [selectedConversation, otherParticipant]);
+  const showChatListOnMobile = sidebarMode === "chat" && !selectedConversation;
+  const hideLeftNavOnSmall = sidebarMode === "chat" && Boolean(selectedConversation);
 
   // Auto-select conversation based on URL param
   useEffect(() => {
@@ -600,47 +602,86 @@ export default function ChatWithIdPage() {
   return (
     <>
       {/* Left Navigation Sidebar */}
-      <LeftNavigationSidebar mode={sidebarMode} onModeChange={setSidebarMode} />
+      <LeftNavigationSidebar mode={sidebarMode} onModeChange={setSidebarMode} hideOnSmall={hideLeftNavOnSmall} />
 
       <Box
         suppressHydrationWarning
         sx={{
           display: "flex",
-          height: "100vh",
-          width: "100vw",
+          height: "100dvh",
+          width: "100%",
+          boxSizing: "border-box",
           bgcolor: "#f0f2f5",
           overflow: "hidden",
           position: "relative",
-          pl: "64px", // Padding left để tránh bị che bởi fixed sidebar
+          pl: {
+            xs: hideLeftNavOnSmall ? 0 : "52px",
+            sm: hideLeftNavOnSmall ? 0 : "56px",
+            md: "56px",
+            lg: "60px",
+            xl: "64px",
+          },
         }}
       >
         {/* Sidebar - switch between Chat and Contacts */}
         {sidebarMode === "chat" ? (
-          <ChatSidebar
-            conversations={listConversation?.data || []}
-            isLoading={isLoadingConversations}
-            selectedConversationId={selectedConversation?._id}
-            onSelectConversation={handleSelectConversation}
-          />
+          <Box
+            sx={{
+              display: {
+                xs: showChatListOnMobile ? "flex" : "none",
+                sm: showChatListOnMobile ? "flex" : "none",
+                md: "flex",
+              },
+              minWidth: 0,
+              maxWidth: "100%",
+              flexGrow: {
+                xs: showChatListOnMobile ? 1 : 0,
+                sm: showChatListOnMobile ? 1 : 0,
+                md: 0,
+              },
+              flexBasis: {
+                xs: showChatListOnMobile ? "100%" : "auto",
+                sm: showChatListOnMobile ? "100%" : "auto",
+                md: "auto",
+              },
+            }}
+          >
+            <ChatSidebar
+              conversations={listConversation?.data || []}
+              isLoading={isLoadingConversations}
+              selectedConversationId={selectedConversation?._id}
+              onSelectConversation={handleSelectConversation}
+            />
+          </Box>
         ) : (
-          <ContactsSidebar
-            conversations={listConversation?.data || []}
-            isLoadingConversations={isLoadingConversations}
-          />
+          <Box sx={{ display: "flex", flex: 1, minWidth: 0 }}>
+            <ContactsSidebar
+              conversations={listConversation?.data || []}
+              isLoadingConversations={isLoadingConversations}
+            />
+          </Box>
         )}
 
         {/* Main Chat Area - only show in chat mode */}
         {sidebarMode === "chat" && (selectedConversation ? (
-          <AreaChatMessages
-            selectedConversation={selectedConversation}
-            userId={user?.id || ""}
-            onVideoCall={() => initiateCall(otherId, 'video')}
-          />
+          <Box sx={{ flex: 1, minWidth: 0, display: "flex" }}>
+            <AreaChatMessages
+              selectedConversation={selectedConversation}
+              userId={user?.id || ""}
+              onVideoCall={() => initiateCall(otherId, 'video')}
+              showBackToListButton={sidebarMode === "chat"}
+              onBackToList={() => {
+                setSelectConversation(null);
+                router.push('/chat');
+              }}
+            />
+          </Box>
         ) : (
           <Box
             sx={{
               flex: 1,
-              display: "flex",
+              minWidth: 0,
+              display: { xs: "none", sm: "none", md: "flex" },
               alignItems: "center",
               justifyContent: "center",
               bgcolor: "white",

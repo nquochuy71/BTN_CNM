@@ -32,6 +32,8 @@ export interface JoinGroupByInviteResponse {
     result?: any;
 }
 
+export type GroupSortOption = 'recent' | 'oldest' | 'name-asc' | 'name-desc';
+
 class ConversationService extends BaseService<any> {
     constructor() {
         super(CHAT_REST_ENDPOINTS.conversation.root);
@@ -45,6 +47,16 @@ class ConversationService extends BaseService<any> {
         return payload?.data || payload;
     }
 
+    async getGroupConversations(options?: { sort?: GroupSortOption; search?: string }) {
+        const payload = await axiosClient.get(CHAT_REST_ENDPOINTS.conversation.groups, {
+            params: {
+                sort: options?.sort,
+                search: options?.search,
+            },
+        });
+        return payload?.data || payload;
+    }
+
     /**
      * Lấy danh sách đoạn chat của một user cụ thể (nếu cần)
      */
@@ -55,15 +67,24 @@ class ConversationService extends BaseService<any> {
 
     /**
      * Lấy thông tin chi tiết của 1 cuộc hội thoại
-     * Vì backend không có endpoint direct GET /conversation/:id (hoặc logic bị sai),
-     * ta sẽ lấy danh sách của mình và lọc ra.
+     * Ưu tiên endpoint chi tiết để vẫn lấy được dữ liệu ngay cả khi hội thoại đang bị ẩn khỏi list.
      */
     async getById(id: string) {
+        try {
+            const payload = await axiosClient.get(CHAT_REST_ENDPOINTS.conversation.detailById(id));
+            const data = payload?.data || payload;
+            if (data && data._id) {
+                return data;
+            }
+        } catch {
+            // Fallback for older backend deployments.
+        }
+
         const conversations = await this.getMyConversations();
         if (Array.isArray(conversations)) {
-            return conversations.find(c => c._id === id);
+            return conversations.find((c) => c._id === id);
         }
-        return conversations; 
+        return conversations;
     }
 
     /**

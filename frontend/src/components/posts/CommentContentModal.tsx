@@ -61,13 +61,37 @@ export default function CommentContentModal({
     }, [commentingPost, initPostReaction]);
 
     return (
-        <Box sx={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', width: 700, maxHeight: '90vh', bgcolor: 'background.paper', borderRadius: 2, boxShadow: 24, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', p: 2, borderBottom: `1px solid ${theme.palette.divider}`, position: 'relative' }}>
-                <Typography sx={{ fontSize: 20, fontWeight: 700, color: 'text.primary' }}>Bài viết của {commentingPost ? getAuthorName(commentingPost) : ''}</Typography>
-                <IconButton onClick={() => setOpenCommentModal(false)} sx={{ position: 'absolute', right: 12, bgcolor: hoverBg, '&:hover': { bgcolor: isDark ? 'rgba(255,255,255,0.15)' : '#d8dadf' } }}><CloseIcon /></IconButton>
+        <Box sx={{
+            position: 'absolute',
+            top: '50%',
+            left: '50%',
+            transform: 'translate(-50%, -50%)',
+            width: { xs: 'calc(100vw - 12px)', sm: 'min(700px, calc(100vw - 32px))' },
+            maxWidth: 700,
+            maxHeight: { xs: 'calc(100dvh - 12px)', sm: '90dvh' },
+            bgcolor: 'background.paper',
+            borderRadius: { xs: 1.5, sm: 2 },
+            boxShadow: 24,
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'hidden',
+            overflowX: 'hidden',
+        }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', p: { xs: 1.25, sm: 2 }, borderBottom: `1px solid ${theme.palette.divider}`, position: 'relative' }}>
+                <Typography sx={{
+                    fontSize: { xs: 18, sm: 20 },
+                    fontWeight: 700,
+                    color: 'text.primary',
+                    textAlign: 'center',
+                    px: { xs: 5, sm: 6 },
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                }}>Bài viết của {commentingPost ? getAuthorName(commentingPost) : ''}</Typography>
+                <IconButton onClick={() => setOpenCommentModal(false)} sx={{ position: 'absolute', right: { xs: 8, sm: 12 }, bgcolor: hoverBg, '&:hover': { bgcolor: isDark ? 'rgba(255,255,255,0.15)' : '#d8dadf' } }}><CloseIcon /></IconButton>
             </Box>
 
-            <Box sx={{ flex: 1, overflow: 'auto', p: 2 }}>
+            <Box sx={{ flex: 1, overflow: 'auto', p: { xs: 1.25, sm: 2 } }}>
                 {commentingPost && renderPostMedia(commentingPost)}
                 {commentingPost && !commentingPost.media?.length && (
                     <Typography sx={{ mb: 2, fontSize: 15, color: 'text.primary' }}>
@@ -75,7 +99,7 @@ export default function CommentContentModal({
                     </Typography>
                 )}
 
-                <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
+                <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 0.75, mb: 1 }}>
                     <Box sx={{
                         display: 'flex', alignItems: 'center', gap: 0.5, cursor: displayTotalReacts > 0 ? 'pointer' : 'default',
                         '&:hover': displayTotalReacts > 0 ? { textDecoration: 'underline' } : {}
@@ -123,22 +147,23 @@ export default function CommentContentModal({
                             <Typography sx={{ fontSize: 15, color: 'text.secondary' }}>{displayTotalReacts}</Typography>
                         )}
                     </Box>
-                    <Typography sx={{ fontSize: 15, color: 'text.secondary' }}>{totalComments} bình luận · {commentingPost?.totalShares} lượt chia sẻ</Typography>
+                    <Typography sx={{ fontSize: { xs: 13, sm: 15 }, color: 'text.secondary', ml: 'auto' }}>{totalComments} bình luận · {commentingPost?.totalShares} lượt chia sẻ</Typography>
                 </Box>
 
                 <Divider sx={{ my: 1 }} />
 
-                <Box sx={{ display: 'flex', justifyContent: 'space-around', mb: 2 }}>
+                <Box sx={{ display: 'flex', justifyContent: 'space-around', mb: 2, gap: 0.5 }}>
                     {/* Reaction Button - disabled if not allowed */}
                     {commentingPost && allowReactions ? (
                         <ReactionButton
                             post={commentingPost}
                             initialTotalReacts={commentingPost.totalReacts}
+                            hideLabelBelow400
                         />
                     ) : (
-                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 1, justifyContent: 'center', py: 1, opacity: 0.5 }}>
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 0, sm: 1 }, flex: 1, minWidth: 0, justifyContent: 'center', py: 1, px: { xs: 1, sm: 0 }, opacity: 0.5 }}>
                             <LockIcon sx={{ fontSize: 20, color: 'text.secondary' }} />
-                            <Typography sx={{ color: 'text.secondary', fontWeight: 600, fontSize: 15 }}>Đã tắt</Typography>
+                            <Typography sx={{ color: 'text.secondary', fontWeight: 600, fontSize: 15, '@media (max-width: 399.95px)': { display: 'none' } }}>Đã tắt</Typography>
                         </Box>
                     )}
 
@@ -147,11 +172,13 @@ export default function CommentContentModal({
                         sx={{
                             display: 'flex',
                             alignItems: 'center',
-                            gap: 1,
+                            gap: { xs: 0, sm: 1 },
                             cursor: allowComments ? 'pointer' : 'default',
                             flex: 1,
+                            minWidth: 0,
                             justifyContent: 'center',
                             py: 1,
+                            px: { xs: 1, sm: 0 },
                             borderRadius: 2,
                             opacity: allowComments ? 1 : 0.5,
                             '&:hover': { bgcolor: allowComments ? hoverBg : 'transparent' }
@@ -162,7 +189,7 @@ export default function CommentContentModal({
                         ) : (
                             <LockIcon sx={{ fontSize: 20, color: 'text.secondary' }} />
                         )}
-                        <Typography sx={{ color: 'text.secondary', fontWeight: 600, fontSize: 15 }}>
+                        <Typography sx={{ color: 'text.secondary', fontWeight: 600, fontSize: 15, '@media (max-width: 399.95px)': { display: 'none' } }}>
                             {allowComments ? 'Bình luận' : 'Đã tắt bình luận'}
                         </Typography>
                     </Box>
@@ -172,11 +199,13 @@ export default function CommentContentModal({
                         sx={{
                             display: 'flex',
                             alignItems: 'center',
-                            gap: 1,
+                            gap: { xs: 0, sm: 1 },
                             cursor: allowShares ? 'pointer' : 'default',
                             flex: 1,
+                            minWidth: 0,
                             justifyContent: 'center',
                             py: 1,
+                            px: { xs: 1, sm: 0 },
                             borderRadius: 2,
                             opacity: allowShares ? 1 : 0.5,
                             '&:hover': { bgcolor: allowShares ? hoverBg : 'transparent' }
@@ -188,7 +217,7 @@ export default function CommentContentModal({
                         ) : (
                             <LockIcon sx={{ fontSize: 20, color: 'text.secondary' }} />
                         )}
-                        <Typography sx={{ color: 'text.secondary', fontWeight: 600, fontSize: 15 }}>
+                        <Typography sx={{ color: 'text.secondary', fontWeight: 600, fontSize: 15, '@media (max-width: 399.95px)': { display: 'none' } }}>
                             {allowShares ? 'Chia sẻ' : 'Đã tắt chia sẻ'}
                         </Typography>
                     </Box>

@@ -1,14 +1,16 @@
 import { API_CONFIG } from '@/src/config/api.config';
 import { conversationService } from '@/src/services/conversationService';
+import { ChatUploadFile, chatUploadService } from '@/src/services/chatUploadService';
 import { messageService } from '@/src/services/messageService';
 import { chatSocket } from '@/src/socket/chat.socket';
-import { emitConversationDeleted } from '@/src/socket/message-emitter';
+import { emitConversationCreated, emitConversationDeleted } from '@/src/socket/message-emitter';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { appAlert } from '@/src/utils/appAlertAdapter';
 import { shouldShowBlockedGroupAlert } from '@/src/utils/blockedGroupAlertGuard';
 import { buildGroupInviteDeepLink, buildGroupInviteWebFallback } from '@/src/utils/groupInviteLink';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
+import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -20,14 +22,20 @@ import {
   Modal,
   ScrollView,
   Share,
+  Switch,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   useColorScheme,
-  View
+  View,
 } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { LinearGradient } from 'expo-linear-gradient';
+import { CHAT_THEMES, ChatTheme } from '@/src/constants/chatThemes';
+import { themeService } from '@/src/services/theme.service';
+import { uploadService } from '@/src/services/uploadService';
 
 type GroupSettingsState = {
   allowMembersToAdd: boolean;
@@ -38,21 +46,70 @@ const DEFAULT_GROUP_SETTINGS: GroupSettingsState = {
 };
 
 const QUICK_REACTION_OPTIONS = ['👍', '❤️', '😂', '😮', '😢', '😡', '🔥', '👏'];
+const THEME_EMOJI_OPTIONS = ['🎨', '🌈', '🌸', '🌊', '🔥', '💜', '🍀', '⭐', '🎵', '🦋', '🌙', '☀️', '🍊', '🎀', '💎', '🌺'];
 
-const THEME_OPTIONS = [
-  { id: 'default', name: 'Mặc định', color: '#0084ff' },
-  { id: 'sunset', name: 'Hoàng hôn', color: '#ff7a18' },
-  { id: 'forest', name: 'Rừng xanh', color: '#2e8b57' },
-  { id: 'rose', name: 'Hồng', color: '#d63384' },
-  { id: 'lavender', name: 'Lavender', color: '#7f5af0' },
-  { id: 'slate', name: 'Slate', color: '#475569' },
+const COLOR_PALETTES = [
+  { name: 'Rose', colors: ['#E11D48', '#FB7185', '#FFF1F2'] },
+  { name: 'Cyan', colors: ['#0891B2', '#22D3EE', '#ECFEFF'] },
+  { name: 'Indigo', colors: ['#4F46E5', '#818CF8', '#EEF2FF'] },
+  { name: 'Lavender', colors: ['#8B5CF6', '#C4B5FD', '#FAF5FF'] },
+  { name: 'Orange', colors: ['#F97316', '#FB923C', '#FFF7ED'] },
+  { name: 'Teal', colors: ['#0D9488', '#2DD4BF', '#F0FDFA'] },
+  { name: 'Slate', colors: ['#334155', '#64748B', '#F8FAFC'] },
 ];
+
+const GRADIENT_SAMPLES = [
+  { name: 'Sunset', colors: ['#fbc2eb', '#a6c1ee'] },
+  { name: 'Sky', colors: ['#2af598', '#009efd'] },
+  { name: 'Forest', colors: ['#0bab64', '#3bb78f'] },
+  { name: 'Midnight', colors: ['#434343', '#000000'] },
+  { name: 'Royal', colors: ['#7028e4', '#e5b2ca'] },
+  { name: 'Lush', colors: ['#a8e063', '#56ab2f'] },
+  { name: 'Mango', colors: ['#ffe259', '#ffa751'] },
+];
+
+const normalizeUploadMimeType = (asset: any) => {
+  if (asset?.mimeType) return asset.mimeType;
+  return 'image/jpeg';
+};
+
+const buildUploadFileName = (asset: any) => {
+  if (asset?.fileName && String(asset.fileName).trim()) {
+    return asset.fileName;
+  }
+
+  const mimeType = normalizeUploadMimeType(asset);
+  const extFromMime = mimeType.split('/')[1] || 'jpg';
+  return `group-avatar-${Date.now()}.${extFromMime}`;
+};
 
 function extractGroupSettings(rawConversation: any): GroupSettingsState {
   const source = rawConversation?.settings || {};
   return {
     allowMembersToAdd: source.allowMembersToAdd !== false,
   };
+}
+
+function isConversationHiddenForUser(rawConversation: any, userId: string): boolean {
+  if (!rawConversation || !userId) return false;
+
+  const participant = (rawConversation?.participants || []).find(
+    (p: any) => String(p?.user?._id || p?.user || '') === String(userId)
+  );
+
+  if (!participant?.deletedAt) return false;
+
+  const deletedAtTs = new Date(participant.deletedAt).getTime();
+  if (!Number.isFinite(deletedAtTs) || deletedAtTs <= 0) return false;
+
+  const lastMessageAtRaw = rawConversation?.lastMessageAt || rawConversation?.lastMessage?.createdAt;
+  const lastMessageAtTs = lastMessageAtRaw ? new Date(lastMessageAtRaw).getTime() : 0;
+
+  if (!Number.isFinite(lastMessageAtTs) || lastMessageAtTs <= 0) {
+    return true;
+  }
+
+  return lastMessageAtTs <= deletedAtTs;
 }
 
 export default function ChatInfoScreen() {
@@ -66,6 +123,47 @@ export default function ChatInfoScreen() {
 
   const [conversation, setConversation] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(false);
+
+  const [dbThemes, setDbThemes] = useState<ChatTheme[]>([]);
+
+  useEffect(() => {
+    themeService.getAllAvailableThemes().then(setDbThemes).catch(console.error);
+  }, []);
+
+  const allThemes = useMemo(() => {
+    return [CHAT_THEMES[0], ...dbThemes];
+  }, [dbThemes]);
+
+  const renderThemeSwatch = (theme: ChatTheme) => {
+    const bg = theme.background || '';
+    if (bg.includes('gradient')) {
+      const colorsMatches = bg.match(/(#[0-9a-fA-F]{3,8}|rgba?\([^)]+\))/g);
+      const colors = colorsMatches && colorsMatches.length >= 2 ? colorsMatches : ['#fff', '#fff'];
+      return (
+        <LinearGradient colors={colors as [string, string, ...string[]]} start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }} style={styles.themeSwatch} />
+      );
+    }
+    // Extract image URL from url('...') or url("...") or url(...) or raw http
+    const urlMatch = bg.match(/url\(['"]?([^'"\)]+)['"]?\)/);
+    const imageUriRaw = urlMatch ? urlMatch[1] : (bg.startsWith('http') ? bg : null);
+    if (imageUriRaw) {
+      const imageUri = imageUriRaw.trim();
+      // console.log('[Theme][SwatchRendering] Rendering with ExpoImage. Extracted URI:', imageUri, 'Length:', imageUri.length);
+      return (
+        <ExpoImage 
+          source={{ uri: imageUri }} 
+          style={styles.themeSwatch} 
+          contentFit="cover" 
+          transition={300}
+          onLoad={() => {}}
+          onError={(e) => console.log('[Theme][SwatchRendering] ExpoImage Failed for:', imageUri, e)}
+        />
+      );
+    }
+    return (
+      <View style={[styles.themeSwatch, { backgroundColor: bg || (isDark ? '#000' : '#fff') }]} />
+    );
+  };
   const [groupSettings, setGroupSettings] = useState<GroupSettingsState>(DEFAULT_GROUP_SETTINGS);
 
   const [isNicknameModalVisible, setNicknameModalVisible] = useState(false);
@@ -75,10 +173,33 @@ export default function ChatInfoScreen() {
   const nicknameRequestTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isQuickReactionModalVisible, setQuickReactionModalVisible] = useState(false);
   const [isThemeModalVisible, setThemeModalVisible] = useState(false);
+  const [selectedThemeId, setSelectedThemeId] = useState<string | null>(null);
   const [isUpdatingQuickReaction, setUpdatingQuickReaction] = useState(false);
   const [isUpdatingTheme, setUpdatingTheme] = useState(false);
 
+  // Custom theme creator state
+  const [isCreateThemeModalVisible, setCreateThemeModalVisible] = useState(false);
+  const [newThemeName, setNewThemeName] = useState('Theme của tôi');
+  const [newThemeIcon, setNewThemeIcon] = useState('🎨');
+  const [newThemeBgType, setNewThemeBgType] = useState<'color' | 'gradient' | 'image'>('color');
+  const [newThemeColor, setNewThemeColor] = useState('#e5e7eb');
+  const [newThemeImageUri, setNewThemeImageUri] = useState<string | null>(null);
+  const [isCreatingTheme, setIsCreatingTheme] = useState(false);
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+
+  // Gradient state
+  const [gradColor1, setGradColor1] = useState('#667eea');
+  const [gradColor2, setGradColor2] = useState('#764ba2');
+  const [gradAngle, setGradAngle] = useState(135);
+  const [gradStop, setGradStop] = useState(50);
+
+  const buildGradient = (angle: number, c1: string, c2: string, stop: number) =>
+    `linear-gradient(${angle}deg, ${c1}, ${stop}%, ${c2})`;
+
   const [isLeavingGroup, setIsLeavingGroup] = useState(false);
+  const [isDeletingHistory, setIsDeletingHistory] = useState(false);
+  const [isConversationHidden, setIsConversationHidden] = useState(false);
+  const [isTogglingConversationHidden, setIsTogglingConversationHidden] = useState(false);
   const [isGroupAvatarLoaded, setIsGroupAvatarLoaded] = useState(Boolean(routeAvatar));
 
   // Mute / Pin conversation
@@ -91,6 +212,7 @@ export default function ChatInfoScreen() {
   const [isGroupNameModalVisible, setGroupNameModalVisible] = useState(false);
   const [groupNameInput, setGroupNameInput] = useState('');
   const [isUpdatingGroupName, setUpdatingGroupName] = useState(false);
+  const [isUpdatingGroupAvatar, setUpdatingGroupAvatar] = useState(false);
 
   // Media/File/Link preview state
   const [mediaPreview, setMediaPreview] = useState<any[]>([]);
@@ -367,8 +489,16 @@ export default function ChatInfoScreen() {
   const currentParticipant = conversation?.participants?.find(
     (p: any) => String(p?.user?._id || p?.user || '') === currentUserId
   );
+
+  useEffect(() => {
+    setIsConversationHidden(isConversationHiddenForUser(conversation, currentUserId));
+  }, [conversation, currentUserId]);
+
   const isCreator = Boolean(currentUserId && creatorId && currentUserId === creatorId);
   const isDeputy = Boolean(currentParticipant?.isAdmin) && !isCreator;
+  const canEditGroupProfile = Boolean(
+    isGroupConversation && (isCreator || isDeputy || conversation?.settings?.allowMembersToChangeName !== false)
+  );
   const canManageGroupSettings = isGroupConversation && (isCreator || isDeputy);
   const canAddMembers = !isGroupConversation
     ? false
@@ -519,6 +649,7 @@ export default function ChatInfoScreen() {
       'Bạn không có quyền đổi chủ đề cuộc trò chuyện.'
     );
     if (!canProceed) return;
+    setSelectedThemeId(activeThemeId);
     setThemeModalVisible(true);
   };
 
@@ -570,6 +701,14 @@ export default function ChatInfoScreen() {
     });
   };
 
+  const handleConfirmTheme = () => {
+    if (selectedThemeId && selectedThemeId !== activeThemeId) {
+      handleChangeTheme(selectedThemeId);
+    } else {
+      setThemeModalVisible(false);
+    }
+  };
+
   const handleChangeTheme = (themeId: string) => {
     if (!conversationId || isUpdatingTheme) return;
 
@@ -597,26 +736,105 @@ export default function ChatInfoScreen() {
     });
   };
 
-  const handleDeleteConversation = () => {
+  const handleSetConversationHidden = (nextHiddenState: boolean) => {
+    if (!conversationId || isTogglingConversationHidden) return;
+
+    const doHideConversation = () => {
+      setIsTogglingConversationHidden(true);
+      chatSocket.deleteConversation(String(conversationId), (res: any) => {
+        setIsTogglingConversationHidden(false);
+
+        if (res && !res.success) {
+          appAlert('Lỗi', res.error || 'Ẩn cuộc trò chuyện thất bại.');
+          return;
+        }
+
+        setIsConversationHidden(true);
+        emitConversationDeleted({ conversationId: String(conversationId) });
+        router.replace('/(tabs)/messages');
+      });
+    };
+
+    if (nextHiddenState) {
+      appAlert(
+        'Ẩn cuộc trò chuyện',
+        'Bạn có muốn ẩn cuộc trò chuyện này khỏi danh sách của mình không?',
+        [
+          { text: 'Hủy', style: 'cancel' },
+          {
+            text: 'Ẩn',
+            style: 'destructive',
+            onPress: doHideConversation,
+          },
+        ]
+      );
+      return;
+    }
+
+    setIsTogglingConversationHidden(true);
+    chatSocket.restoreConversation(String(conversationId), (res: any) => {
+      setIsTogglingConversationHidden(false);
+
+      if (res && !res.success) {
+        appAlert('Lỗi', res.error || 'Bỏ ẩn cuộc trò chuyện thất bại.');
+        return;
+      }
+
+      const restoredConversation = res?.conversation;
+
+      setConversation((prev: any) => {
+        if (restoredConversation) {
+          return restoredConversation;
+        }
+
+        if (!prev) return prev;
+        return {
+          ...prev,
+          participants: (prev.participants || []).map((participant: any) => {
+            const participantUserId = String(participant?.user?._id || participant?.user || '');
+            if (participantUserId !== String(currentUserId)) {
+              return participant;
+            }
+
+            return {
+              ...participant,
+              deletedAt: null,
+            };
+          }),
+        };
+      });
+
+      setIsConversationHidden(false);
+      emitConversationCreated(restoredConversation || conversation);
+      router.replace('/(tabs)/messages');
+    });
+  };
+
+  const handleDeleteHistory = () => {
+    if (!conversationId || isDeletingHistory) return;
+
     appAlert(
       'Xóa lịch sử trò chuyện',
-      'Bạn có chắc chắn muốn xóa toàn bộ lịch sử trò chuyện này không? Hành động này không thể hoàn tác.',
+      'Bạn có chắc chắn muốn xóa lịch sử trò chuyện không? Bạn vẫn ở trong nhóm sau thao tác này.',
       [
         { text: 'Hủy', style: 'cancel' },
         {
-          text: 'Xóa',
+          text: 'Xóa lịch sử',
           style: 'destructive',
           onPress: () => {
-            chatSocket.deleteHistory(conversationId, (res: any) => {
+            setIsDeletingHistory(true);
+            chatSocket.deleteHistory(String(conversationId), (res: any) => {
+              setIsDeletingHistory(false);
+
               if (res && !res.success) {
                 appAlert('Lỗi', res.error || 'Xóa lịch sử trò chuyện thất bại.');
-              } else {
-                // Navigate back to messages list
-                router.back();
+                return;
               }
+
+              appAlert('Thành công', 'Đã xóa lịch sử trò chuyện. Nhóm vẫn được giữ nguyên trong danh sách.');
             });
-          }
-        }
+          },
+        },
       ]
     );
   };
@@ -700,6 +918,76 @@ export default function ChatInfoScreen() {
       setConversation((prev: any) => prev ? { ...prev, name: groupNameInput.trim() } : prev);
       setGroupNameModalVisible(false);
     });
+  };
+
+  const applyGroupAvatarViaSocket = (targetConversationId: string, avatarUrl: string) =>
+    new Promise<void>((resolve, reject) => {
+      chatSocket.changeGroupAvatar(targetConversationId, avatarUrl, (res: any) => {
+        if (res && res.success === false) {
+          reject(new Error(res.error || 'Không thể cập nhật ảnh nhóm qua socket.'));
+          return;
+        }
+
+        resolve();
+      });
+    });
+
+  const handleChangeGroupAvatar = async () => {
+    if (!conversationId || isUpdatingGroupAvatar) return;
+
+    const canProceed = guardGroupAction(
+      canEditGroupProfile,
+      'Bạn không có quyền đổi ảnh đại diện nhóm.'
+    );
+    if (!canProceed) return;
+
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        appAlert('Quyền truy cập', 'Bạn cần cấp quyền thư viện để đổi ảnh nhóm.');
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.9,
+      });
+
+      if (result.canceled || !result.assets?.length) {
+        return;
+      }
+
+      const asset = result.assets[0];
+      const file: ChatUploadFile = {
+        uri: asset.uri,
+        name: buildUploadFileName(asset),
+        type: normalizeUploadMimeType(asset),
+      };
+
+      setUpdatingGroupAvatar(true);
+      const uploadResult = await chatUploadService.uploadSingleFile(file);
+      const uploadedAvatarUrl = String(uploadResult?.url || '').trim();
+
+      if (!uploadedAvatarUrl) {
+        throw new Error('Không nhận được URL ảnh sau khi tải lên.');
+      }
+
+      try {
+        await applyGroupAvatarViaSocket(String(conversationId), uploadedAvatarUrl);
+      } catch {
+        await conversationService.updateGroupAvatar(String(conversationId), uploadedAvatarUrl);
+      }
+
+      setIsGroupAvatarLoaded(false);
+      setConversation((prev: any) => prev ? { ...prev, avatar: uploadedAvatarUrl } : prev);
+    } catch (error: any) {
+      console.log('Error changing group avatar:', error);
+      appAlert('Lỗi', error?.message || 'Không thể đổi ảnh đại diện nhóm.');
+    } finally {
+      setUpdatingGroupAvatar(false);
+    }
   };
 
   const handleCopyGroupLink = async () => {
@@ -802,6 +1090,21 @@ export default function ChatInfoScreen() {
   const textColor = isDark ? '#fff' : '#000';
   const subTextColor = isDark ? '#aaa' : '#888';
   const separatorColor = isDark ? '#333' : '#e5e5e5';
+
+  const hiddenConversationSwitch = isTogglingConversationHidden ? (
+    <ActivityIndicator size="small" color="#0084ff" />
+  ) : (
+    <Switch
+      value={isConversationHidden}
+      onValueChange={handleSetConversationHidden}
+      disabled={isTogglingConversationHidden}
+      trackColor={{
+        false: isDark ? '#3f3f46' : '#d1d5db',
+        true: '#0084ff',
+      }}
+      thumbColor="#ffffff"
+    />
+  );
 
   const renderOption = (
     icon: string,
@@ -910,11 +1213,26 @@ export default function ChatInfoScreen() {
                 </View>
               )
             )}
+
+            {canEditGroupProfile ? (
+              <TouchableOpacity
+                style={[styles.avatarActionButton, { backgroundColor: isDark ? '#2d3748' : '#fff' }]}
+                onPress={handleChangeGroupAvatar}
+                disabled={isUpdatingGroupAvatar}
+                activeOpacity={0.8}
+              >
+                {isUpdatingGroupAvatar ? (
+                  <ActivityIndicator size="small" color="#0084ff" />
+                ) : (
+                  <Ionicons name="camera" size={16} color={isDark ? '#e2e8f0' : '#334155'} />
+                )}
+              </TouchableOpacity>
+            ) : null}
           </View>
 
           <View style={styles.profileNameRow}>
             <Text style={[styles.profileName, { color: textColor }]}>{defaultName}</Text>
-            {isGroupConversation && (isCreator || isDeputy || conversation?.settings?.allowMembersToChangeName !== false) ? (
+            {canEditGroupProfile ? (
               <TouchableOpacity
                 style={[styles.nameEditButton, { backgroundColor: isDark ? '#333' : '#f0f0f0' }]}
                 onPress={() => {
@@ -1233,7 +1551,24 @@ export default function ChatInfoScreen() {
             <View style={styles.sectionSpacing} />
 
             <View style={[styles.sectionBlock, { backgroundColor: sectionBg, marginBottom: 40 }]}>
-              {renderOption('trash-outline', 'Xóa lịch sử trò chuyện', handleDeleteConversation, true)}
+              {renderOption(
+                'time-outline',
+                'Xóa lịch sử trò chuyện',
+                isDeletingHistory ? undefined : handleDeleteHistory,
+                true,
+                isDeletingHistory ? <ActivityIndicator size="small" color="#ff3b30" /> : undefined,
+                undefined,
+                !isDeletingHistory
+              )}
+              {renderOption(
+                'eye-off-outline',
+                'Ẩn cuộc trò chuyện',
+                () => handleSetConversationHidden(!isConversationHidden),
+                false,
+                hiddenConversationSwitch,
+                isConversationHidden ? 'Cuộc trò chuyện đang bị ẩn khỏi danh sách của bạn.' : undefined,
+                false
+              )}
               {renderOption(
                 'log-out-outline',
                 'Rời nhóm',
@@ -1250,7 +1585,24 @@ export default function ChatInfoScreen() {
             <View style={styles.sectionSpacing} />
 
             <View style={[styles.sectionBlock, { backgroundColor: sectionBg, marginBottom: 40 }]}>
-              {renderOption('trash-outline', 'Xóa lịch sử trò chuyện', handleDeleteConversation, true)}
+              {renderOption(
+                'time-outline',
+                'Xóa lịch sử trò chuyện',
+                isDeletingHistory ? undefined : handleDeleteHistory,
+                true,
+                isDeletingHistory ? <ActivityIndicator size="small" color="#ff3b30" /> : undefined,
+                undefined,
+                !isDeletingHistory
+              )}
+              {renderOption(
+                'eye-off-outline',
+                'Ẩn cuộc trò chuyện',
+                () => handleSetConversationHidden(!isConversationHidden),
+                false,
+                hiddenConversationSwitch,
+                isConversationHidden ? 'Cuộc trò chuyện đang bị ẩn khỏi danh sách của bạn.' : undefined,
+                false
+              )}
             </View>
           </>
         )}
@@ -1300,45 +1652,393 @@ export default function ChatInfoScreen() {
 
       <Modal visible={isThemeModalVisible} transparent animationType="fade">
         <View style={styles.modalOverlay}>
-          <View style={[styles.modalContent, { backgroundColor: sectionBg }]}>
-            <Text style={[styles.modalTitle, { color: textColor }]}>Chọn chủ đề</Text>
-            <Text style={[styles.modalSubtitle, { color: subTextColor }]}>Chủ đề sẽ áp dụng cho cuộc trò chuyện hiện tại.</Text>
+          {!isCreateThemeModalVisible ? (
+            /* === TRANG 1: CHỌN CHỦ ĐỀ === */
+            <View style={[styles.modalContent, { backgroundColor: sectionBg }]}>
+              <Text style={[styles.modalTitle, { color: textColor }]}>Chọn chủ đề</Text>
+              <Text style={[styles.modalSubtitle, { color: subTextColor }]}>Chủ đề sẽ áp dụng cho cuộc trò chuyện hiện tại.</Text>
 
-            <View style={styles.themeListWrap}>
-              {THEME_OPTIONS.map((themeItem) => {
-                const isSelected = activeThemeId === themeItem.id;
+              <ScrollView style={[styles.themeListWrap, { maxHeight: Dimensions.get('window').height * 0.5 }]} showsVerticalScrollIndicator={false}>
+                {/* Nút tạo chủ đề tùy chỉnh */}
+                <TouchableOpacity
+                  style={[
+                    styles.themeOption,
+                    {
+                      borderColor: isDark ? '#444' : '#ddd',
+                      borderStyle: 'dashed',
+                      backgroundColor: 'transparent',
+                    },
+                  ]}
+                  onPress={() => {
+                    setNewThemeName('Theme của tôi');
+                    setNewThemeIcon('🎨');
+                    setNewThemeBgType('color');
+                    setNewThemeColor('#e5e7eb');
+                    setNewThemeImageUri(null);
+                    setShowEmojiPicker(false);
+                    setGradColor1('#667eea');
+                    setGradColor2('#764ba2');
+                    setGradAngle(135);
+                    setGradStop(50);
+                    setCreateThemeModalVisible(true);
+                  }}
+                >
+                  <View style={[styles.themeSwatch, { backgroundColor: isDark ? '#333' : '#f0f0f0', alignItems: 'center', justifyContent: 'center' }]}>
+                    <Ionicons name="add" size={14} color={isDark ? '#aaa' : '#666'} />
+                  </View>
+                  <Text style={[styles.themeName, { color: '#0084ff', fontWeight: '600' }]}>Tạo chủ đề tùy chỉnh</Text>
+                </TouchableOpacity>
 
-                return (
+                {allThemes.map((themeItem) => {
+                  const isSelected = selectedThemeId === themeItem.id;
+
+                  return (
+                    <TouchableOpacity
+                      key={themeItem.id}
+                      style={[
+                        styles.themeOption,
+                        {
+                          borderColor: isSelected ? '#0084ff' : (isDark ? '#444' : '#ddd'),
+                          backgroundColor: isSelected ? (isDark ? '#1f2b38' : '#eaf4ff') : 'transparent',
+                        },
+                      ]}
+                      onPress={() => setSelectedThemeId(themeItem.id)}
+                      disabled={isUpdatingTheme}
+                    >
+                      {renderThemeSwatch(themeItem)}
+                      <Text style={[styles.themeName, { color: textColor }]}>{themeItem.name}</Text>
+                      {isSelected ? <Ionicons name="checkmark" size={18} color="#0084ff" /> : null}
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+
+              <View style={styles.modalButtons}>
+                <TouchableOpacity
+                  style={styles.modalButton}
+                  onPress={() => setThemeModalVisible(false)}
+                  disabled={isUpdatingTheme}
+                >
+                  <Text style={styles.modalButtonCancel}>Hủy</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.modalButton}
+                  onPress={handleConfirmTheme}
+                  disabled={isUpdatingTheme}
+                >
+                  <Text style={styles.modalButtonSave}>Xong</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : (
+            /* === TRANG 2: TẠO CHỦ ĐỀ TÙY CHỈNH === */
+            <View style={[styles.createThemeModal, { backgroundColor: sectionBg }]}>
+              <View style={styles.createThemeHeader}>
+                <TouchableOpacity onPress={() => setCreateThemeModalVisible(false)} style={{ flexDirection: 'row', alignItems: 'center' }}>
+                  <Ionicons name="arrow-back" size={22} color={textColor} />
+                  <Text style={[{ color: textColor, fontSize: 14, marginLeft: 6 }]}>Quay lại</Text>
+                </TouchableOpacity>
+                <Text style={[styles.modalTitle, { color: textColor, marginBottom: 0, flex: 1, textAlign: 'center' }]}>Tạo chủ đề mới</Text>
+                <TouchableOpacity onPress={() => { setCreateThemeModalVisible(false); setThemeModalVisible(false); }}>
+                  <Ionicons name="close" size={24} color={subTextColor} />
+                </TouchableOpacity>
+              </View>
+              <Text style={[styles.modalSubtitle, { color: subTextColor }]}>Tùy chỉnh chủ đề riêng cho cuộc trò chuyện của bạn.</Text>
+
+              <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: Dimensions.get('window').height * 0.55 }}>
+                {/* Tên chủ đề */}
+                <Text style={[styles.createThemeLabel, { color: textColor }]}>Tên chủ đề</Text>
+                <TextInput
+                  style={[styles.modalInput, { backgroundColor: isDark ? '#333' : '#f0f0f0', color: textColor, marginBottom: 16 }]}
+                  value={newThemeName}
+                  onChangeText={setNewThemeName}
+                  placeholder="Nhập tên chủ đề"
+                  placeholderTextColor={subTextColor}
+                />
+
+                {/* Biểu tượng */}
+                <Text style={[styles.createThemeLabel, { color: textColor }]}>Biểu tượng (Emoji)</Text>
+                <TouchableOpacity
+                  style={[styles.createThemeIconBtn, { borderColor: isDark ? '#444' : '#ddd', backgroundColor: isDark ? '#333' : '#f8f9fa' }]}
+                  onPress={() => setShowEmojiPicker(!showEmojiPicker)}
+                >
+                  <Text style={{ fontSize: 32 }}>{newThemeIcon}</Text>
+                  <Text style={[{ fontSize: 13, color: subTextColor, marginTop: 4 }]}>Nhấn để đổi</Text>
+                </TouchableOpacity>
+
+                {showEmojiPicker && (
+                  <View style={styles.emojiPickerGrid}>
+                    {THEME_EMOJI_OPTIONS.map((emoji) => (
+                      <TouchableOpacity
+                        key={emoji}
+                        style={[
+                          styles.emojiPickerItem,
+                          {
+                            borderColor: newThemeIcon === emoji ? '#0084ff' : (isDark ? '#444' : '#ddd'),
+                            backgroundColor: newThemeIcon === emoji ? (isDark ? '#1f2b38' : '#eaf4ff') : 'transparent',
+                          },
+                        ]}
+                        onPress={() => {
+                          setNewThemeIcon(emoji);
+                          setShowEmojiPicker(false);
+                        }}
+                      >
+                        <Text style={{ fontSize: 22 }}>{emoji}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                )}
+
+                {/* Chế độ nền */}
+                <Text style={[styles.createThemeLabel, { color: textColor, marginTop: 16 }]}>Nền chủ đề</Text>
+                <View style={styles.createThemeBgTypeRow}>
                   <TouchableOpacity
-                    key={themeItem.id}
-                    style={[
-                      styles.themeOption,
-                      {
-                        borderColor: isSelected ? '#0084ff' : (isDark ? '#444' : '#ddd'),
-                        backgroundColor: isSelected ? (isDark ? '#1f2b38' : '#eaf4ff') : 'transparent',
-                      },
-                    ]}
-                    onPress={() => handleChangeTheme(themeItem.id)}
-                    disabled={isUpdatingTheme}
+                    style={[styles.createThemeBgTypeBtn, { backgroundColor: newThemeBgType === 'color' ? '#0084ff' : (isDark ? '#333' : '#f0f0f0') }]}
+                    onPress={() => setNewThemeBgType('color')}
                   >
-                    <View style={[styles.themeSwatch, { backgroundColor: themeItem.color }]} />
-                    <Text style={[styles.themeName, { color: textColor }]}>{themeItem.name}</Text>
-                    {isSelected ? <Ionicons name="checkmark" size={18} color="#0084ff" /> : null}
+                    <Text style={{ color: newThemeBgType === 'color' ? '#fff' : textColor, fontWeight: '600', fontSize: 12 }}>Đơn sắc</Text>
                   </TouchableOpacity>
-                );
-              })}
-            </View>
+                  <TouchableOpacity
+                    style={[styles.createThemeBgTypeBtn, { backgroundColor: newThemeBgType === 'gradient' ? '#0084ff' : (isDark ? '#333' : '#f0f0f0') }]}
+                    onPress={() => setNewThemeBgType('gradient')}
+                  >
+                    <Text style={{ color: newThemeBgType === 'gradient' ? '#fff' : textColor, fontWeight: '600', fontSize: 12 }}>Chuyển sắc</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.createThemeBgTypeBtn, { backgroundColor: newThemeBgType === 'image' ? '#0084ff' : (isDark ? '#333' : '#f0f0f0') }]}
+                    onPress={() => setNewThemeBgType('image')}
+                  >
+                    <Text style={{ color: newThemeBgType === 'image' ? '#fff' : textColor, fontWeight: '600', fontSize: 12 }}>Hình ảnh</Text>
+                  </TouchableOpacity>
+                </View>
 
-            <View style={styles.modalButtons}>
-              <TouchableOpacity
-                style={styles.modalButton}
-                onPress={() => setThemeModalVisible(false)}
-                disabled={isUpdatingTheme}
-              >
-                <Text style={styles.modalButtonCancel}>Đóng</Text>
-              </TouchableOpacity>
+                {/* === ĐƠN SẮC === */}
+                {newThemeBgType === 'color' && (
+                  <View style={{ marginTop: 12 }}>
+                    <Text style={[styles.createThemeLabel, { color: subTextColor, fontSize: 12, marginBottom: 8 }]}>Bảng màu đề xuất</Text>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 16 }}>
+                      {COLOR_PALETTES.map((p, idx) => (
+                        <View key={idx} style={{ marginRight: 12, alignItems: 'center' }}>
+                          <View style={{ flexDirection: 'row', gap: 4 }}>
+                            {p.colors.map((c, cIdx) => (
+                              <TouchableOpacity 
+                                key={cIdx} 
+                                style={[styles.paletteCircle, { backgroundColor: c }]} 
+                                onPress={() => setNewThemeColor(c)}
+                              />
+                            ))}
+                          </View>
+                          <Text style={{ fontSize: 10, color: subTextColor, marginTop: 4 }}>{p.name}</Text>
+                        </View>
+                      ))}
+                    </ScrollView>
+
+                    <View style={styles.colorPickerGrid}>
+                      {[
+                        '#e5e7eb', '#fecaca', '#fed7aa', '#fde68a', '#bbf7d0',
+                        '#bae6fd', '#c7d2fe', '#e9d5ff', '#fbcfe8', '#fca5a5',
+                        '#fdba74', '#fcd34d', '#86efac', '#7dd3fc', '#a5b4fc',
+                        '#d8b4fe', '#f9a8d4', '#ef4444', '#f97316', '#eab308',
+                        '#22c55e', '#3b82f6', '#8b5cf6', '#ec4899', '#1a1a2e',
+                      ].map((c) => (
+                        <TouchableOpacity
+                          key={c}
+                          style={[styles.colorPickerItem, { backgroundColor: c }, newThemeColor === c && styles.colorPickerItemSelected]}
+                          onPress={() => setNewThemeColor(c)}
+                        />
+                      ))}
+                    </View>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 12, gap: 8 }}>
+                      <View style={[styles.colorPreviewBox, { backgroundColor: newThemeColor }]} />
+                      <TextInput
+                        style={[styles.colorHexInput, { backgroundColor: isDark ? '#333' : '#f0f0f0', color: textColor }]}
+                        value={newThemeColor}
+                        onChangeText={setNewThemeColor}
+                        placeholder="#HEXCODE"
+                        placeholderTextColor={subTextColor}
+                      />
+                    </View>
+                  </View>
+                )}
+
+                {/* === CHUYỂN SẮC === */}
+                {newThemeBgType === 'gradient' && (
+                  <View style={{ marginTop: 12 }}>
+                    <Text style={[styles.createThemeLabel, { color: subTextColor, fontSize: 12, marginBottom: 8 }]}>Mẫu gradient phổ biến</Text>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 16 }}>
+                      {GRADIENT_SAMPLES.map((s, idx) => (
+                        <TouchableOpacity 
+                          key={idx} 
+                          onPress={() => {
+                            setGradColor1(s.colors[0]);
+                            setGradColor2(s.colors[1]);
+                          }}
+                          style={{ marginRight: 12, alignItems: 'center' }}
+                        >
+                          <LinearGradient 
+                            colors={s.colors as [string, string]} 
+                            style={styles.gradientSampleSquare} 
+                            start={{x:0, y:0}} 
+                            end={{x:1, y:1}} 
+                          />
+                          <Text style={{ fontSize: 10, color: subTextColor, marginTop: 4 }}>{s.name}</Text>
+                        </TouchableOpacity>
+                      ))}
+                    </ScrollView>
+
+                    <Text style={[styles.createThemeLabel, { color: textColor }]}>Tùy chỉnh màu sắc</Text>
+                    <View style={{ flexDirection: 'row', gap: 12, marginBottom: 12 }}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ fontSize: 11, color: subTextColor, marginBottom: 4 }}>Màu bắt đầu</Text>
+                        <View style={styles.colorPickerGrid}>
+                          {['#667eea', '#ef4444', '#f97316', '#eab308', '#22c55e', '#3b82f6', '#8b5cf6', '#ec4899', '#06b6d4', '#14b8a6'].map((c) => (
+                            <TouchableOpacity key={`g1-${c}`} style={[styles.colorPickerItem, { backgroundColor: c, width: 26, height: 26, borderRadius: 13 }, gradColor1 === c && styles.colorPickerItemSelected]} onPress={() => setGradColor1(c)} />
+                          ))}
+                        </View>
+                        <TextInput
+                          style={[styles.modalInput, { height: 36, paddingVertical: 0, marginTop: 8, fontSize: 12, backgroundColor: isDark ? '#333' : '#f0f0f0', color: textColor }]}
+                          value={gradColor1}
+                          onChangeText={setGradColor1}
+                          placeholder="#Hex"
+                        />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ fontSize: 11, color: subTextColor, marginBottom: 4 }}>Màu kết thúc</Text>
+                        <View style={styles.colorPickerGrid}>
+                          {['#764ba2', '#fecaca', '#fed7aa', '#fde68a', '#bbf7d0', '#bae6fd', '#c7d2fe', '#e9d5ff', '#fbcfe8', '#1a1a2e'].map((c) => (
+                            <TouchableOpacity key={`g2-${c}`} style={[styles.colorPickerItem, { backgroundColor: c, width: 26, height: 26, borderRadius: 13 }, gradColor2 === c && styles.colorPickerItemSelected]} onPress={() => setGradColor2(c)} />
+                          ))}
+                        </View>
+                        <TextInput
+                          style={[styles.modalInput, { height: 36, paddingVertical: 0, marginTop: 8, fontSize: 12, backgroundColor: isDark ? '#333' : '#f0f0f0', color: textColor }]}
+                          value={gradColor2}
+                          onChangeText={setGradColor2}
+                          placeholder="#Hex"
+                        />
+                      </View>
+                    </View>
+
+                    <Text style={[styles.createThemeLabel, { color: textColor }]}>Hướng đổ màu & Tỉ lệ</Text>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
+                      {[
+                        { angle: 0, label: '↑' }, { angle: 45, label: '↗' },
+                        { angle: 90, label: '→' }, { angle: 135, label: '↘' },
+                        { angle: 180, label: '↓' }, { angle: 225, label: '↙' },
+                        { angle: 270, label: '←' }, { angle: 315, label: '↖' },
+                      ].map(({ angle, label }) => (
+                        <TouchableOpacity 
+                          key={`angle-${angle}`} 
+                          style={{ 
+                            width: 36, height: 36, borderRadius: 18, 
+                            alignItems: 'center', justifyContent: 'center', 
+                            backgroundColor: gradAngle === angle ? '#0084ff' : (isDark ? '#333' : '#f0f0f0') 
+                          }} 
+                          onPress={() => setGradAngle(angle)}
+                        >
+                          <Text style={{ fontSize: 16, color: gradAngle === angle ? '#fff' : textColor }}>{label}</Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+
+                    <View style={{ marginBottom: 12 }}>
+                      <Text style={{ fontSize: 11, color: subTextColor, marginBottom: 6 }}>Tỉ lệ: {gradStop}% — {100 - gradStop}%</Text>
+                      <View style={{ flexDirection: 'row', gap: 6 }}>
+                        {[20, 35, 50, 65, 80].map((v) => (
+                          <TouchableOpacity key={`stop-${v}`} style={[styles.createThemeBgTypeBtn, { backgroundColor: gradStop === v ? '#0084ff' : (isDark ? '#333' : '#f0f0f0'), paddingVertical: 6 }]} onPress={() => setGradStop(v)}>
+                            <Text style={{ color: gradStop === v ? '#fff' : textColor, fontSize: 11, fontWeight: '600' }}>{v}%</Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+                    </View>
+
+                    <Text style={[styles.createThemeLabel, { color: textColor }]}>Xem trước kết quả</Text>
+                    <LinearGradient
+                      colors={[gradColor1, gradColor2] as [string, string]}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: gradAngle === 90 || gradAngle === 45 || gradAngle === 135 ? 1 : 0, y: gradAngle === 180 || gradAngle === 135 || gradAngle === 225 ? 1 : 0 }}
+                      style={{ width: '100%', height: 64, borderRadius: 14, marginBottom: 4 }}
+                    />
+                    <Text style={{ fontSize: 10, color: subTextColor, fontFamily: 'monospace', textAlign: 'center' }}>
+                      {gradColor1} → {gradColor2} ({gradAngle}°)
+                    </Text>
+                  </View>
+                )}
+
+                {/* === HÌNH ẢNH === */}
+                {newThemeBgType === 'image' && (
+                  <View style={{ marginTop: 12 }}>
+                    {newThemeImageUri ? (
+                      <View>
+                        <Image source={{ uri: newThemeImageUri }} style={styles.createThemeImagePreview} />
+                        <TouchableOpacity style={styles.createThemeRemoveImage} onPress={() => setNewThemeImageUri(null)}>
+                          <Ionicons name="close-circle" size={28} color="#ff3b30" />
+                        </TouchableOpacity>
+                      </View>
+                    ) : (
+                      <TouchableOpacity
+                        style={[styles.createThemeUploadArea, { borderColor: isDark ? '#444' : '#ccc', backgroundColor: isDark ? '#1a1a1a' : '#f9fafb' }]}
+                        onPress={async () => {
+                          const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, allowsEditing: true, aspect: [9, 16], quality: 0.8 });
+                          if (!result.canceled && result.assets?.[0]) setNewThemeImageUri(result.assets[0].uri);
+                        }}
+                      >
+                        <Ionicons name="cloud-upload-outline" size={36} color={subTextColor} />
+                        <Text style={[{ fontSize: 14, fontWeight: '500', color: textColor, marginTop: 8 }]}>Nhấn để chọn ảnh nền</Text>
+                        <Text style={[{ fontSize: 12, color: subTextColor, marginTop: 4 }]}>Hỗ trợ JPG, PNG (Tối đa 10MB)</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                )}
+              </ScrollView>
+
+              <View style={[styles.modalButtons, { marginTop: 16 }]}>
+                <TouchableOpacity style={styles.modalButton} onPress={() => setCreateThemeModalVisible(false)} disabled={isCreatingTheme}>
+                  <Text style={styles.modalButtonCancel}>Quay lại</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.modalButton, { backgroundColor: '#0084ff', borderRadius: 8, paddingHorizontal: 20 }]}
+                  onPress={async () => {
+                    if (!newThemeName.trim()) { appAlert('Lỗi', 'Vui lòng nhập tên chủ đề.'); return; }
+                    setIsCreatingTheme(true);
+                    try {
+                      let finalBackground = newThemeColor;
+                      if (newThemeBgType === 'gradient') {
+                        finalBackground = buildGradient(gradAngle, gradColor1, gradColor2, gradStop);
+                      } else if (newThemeBgType === 'image' && newThemeImageUri) {
+                        const uploadResult = await uploadService.uploadSingleFile({ uri: newThemeImageUri, name: `theme_bg_${Date.now()}.jpg`, type: 'image/jpeg' }, 'background');
+                        finalBackground = `url('${uploadResult.url}')`;
+                      }
+                      const created = await themeService.createCustomTheme({ name: newThemeName.trim(), icon: newThemeIcon, background: finalBackground });
+                      if (created) {
+                        const refreshed = await themeService.getAllAvailableThemes();
+                        setDbThemes(refreshed);
+                        setSelectedThemeId(created.id);
+                        setCreateThemeModalVisible(false);
+                        appAlert('Thành công', `Chủ đề "${created.name}" đã được tạo!`);
+                      } else {
+                        appAlert('Lỗi', 'Không thể tạo chủ đề. Vui lòng thử lại.');
+                      }
+                    } catch (err: any) {
+                      console.error('[CreateTheme] Error:', err?.response?.status, err?.response?.data || err?.message || err);
+                      const errMsg = err?.response?.data?.message
+                        ? (Array.isArray(err.response.data.message) ? err.response.data.message.join(', ') : err.response.data.message)
+                        : (err?.message || 'Có lỗi xảy ra khi tạo chủ đề.');
+                      appAlert('Lỗi', errMsg);
+                    } finally {
+                      setIsCreatingTheme(false);
+                    }
+                  }}
+                  disabled={isCreatingTheme || !newThemeName.trim()}
+                >
+                  {isCreatingTheme ? (
+                    <ActivityIndicator size="small" color="#fff" />
+                  ) : (
+                    <Text style={[styles.modalButtonSave, { color: '#fff' }]}>Lưu Chủ Đề</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
             </View>
-          </View>
+          )}
         </View>
       </Modal>
 
@@ -1631,8 +2331,15 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: 15,
+    borderWidth: 1,
+    borderColor: '#d1d5db',
     alignItems: 'center',
     justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.15,
+    shadowRadius: 2,
+    elevation: 2,
   },
   profileNameRow: {
     flexDirection: 'row',
@@ -1948,5 +2655,120 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 15,
     fontWeight: '500',
+  },
+  // Custom theme creator styles
+  createThemeModal: {
+    width: '92%',
+    maxHeight: '85%',
+    borderRadius: 16,
+    padding: 20,
+  },
+  createThemeHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  createThemeLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    marginBottom: 8,
+  },
+  createThemeIconBtn: {
+    width: 72,
+    height: 72,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
+  },
+  emojiPickerGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 8,
+  },
+  emojiPickerItem: {
+    width: 44,
+    height: 44,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  createThemeBgTypeRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 4,
+  },
+  createThemeBgTypeBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  colorPickerGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  colorPickerItem: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 2,
+    borderColor: 'transparent',
+  },
+  colorPickerItemSelected: {
+    borderColor: '#0084ff',
+    borderWidth: 3,
+  },
+  colorPreviewBox: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#ddd',
+  },
+  colorHexInput: {
+    flex: 1,
+    padding: 8,
+    borderRadius: 8,
+    fontSize: 14,
+    fontFamily: 'monospace',
+  },
+  createThemeUploadArea: {
+    borderWidth: 2,
+    borderStyle: 'dashed',
+    borderRadius: 12,
+    paddingVertical: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  createThemeImagePreview: {
+    width: '100%',
+    height: 160,
+    borderRadius: 12,
+    resizeMode: 'cover',
+  },
+  createThemeRemoveImage: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+  },
+  paletteCircle: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(0,0,0,0.1)',
+  },
+  gradientSampleSquare: {
+    width: 44,
+    height: 44,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(0,0,0,0.1)',
   },
 });

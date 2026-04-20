@@ -415,31 +415,107 @@ export function ChatDialogs(props: ChatDialogsProps) {
             />
 
             {/* ─── Sidebar ─── */}
-            <NewChatInfoSidebar
-                isOpen={sidebarOpen}
-                onClose={() => setSidebarOpen(false)}
-                conversation={selectedConversation}
-                userId={userId}
-                isMuted={selectedConversation.participants?.find(p => p.user._id === userId)?.isMuted}
-                isPinned={selectedConversation.participants?.find(p => p.user._id === userId)?.isPinned ?? false}
-                onMuteToggle={handleMuteToggle}
-                onPinToggle={handlePinToggle}
-                onCreateGroup={handleCreateGroup}
-                onAddMember={handleAddMember}
-                onManageGroup={handleManageGroup}
-                onDeleteHistory={handleDeleteHistoryClick}
-                onLeaveGroup={handleLeaveGroup}
-                onReport={handleReport}
-            />
+            {sidebarOpen && (
+                <>
+                    <Box
+                        onClick={() => setSidebarOpen(false)}
+                        sx={{
+                            display: { xs: 'block', md: 'none' },
+                            position: 'fixed',
+                            inset: 0,
+                            bgcolor: 'rgba(0, 0, 0, 0.35)',
+                            zIndex: 1299,
+                        }}
+                    />
+                    <Box
+                        sx={{
+                            position: { xs: 'fixed', sm: 'fixed', md: 'static' },
+                            right: 0,
+                            top: 0,
+                            zIndex: { xs: 1300, md: 'auto' },
+                            height: { xs: '100dvh', md: 'auto' },
+                            '& > *': {
+                                width: {
+                                    xs: '100vw !important',
+                                    sm: '360px !important',
+                                    md: '360px !important',
+                                    lg: '380px !important',
+                                    xl: '380px !important',
+                                },
+                                maxWidth: '100vw !important',
+                                height: {
+                                    xs: '100dvh !important',
+                                    md: '100vh !important',
+                                },
+                            },
+                        }}
+                    >
+                        <NewChatInfoSidebar
+                            isOpen={sidebarOpen}
+                            onClose={() => setSidebarOpen(false)}
+                            conversation={selectedConversation}
+                            userId={userId}
+                            isMuted={selectedConversation.participants?.find(p => p.user._id === userId)?.isMuted}
+                            isPinned={selectedConversation.participants?.find(p => p.user._id === userId)?.isPinned ?? false}
+                            onMuteToggle={handleMuteToggle}
+                            onPinToggle={handlePinToggle}
+                            onCreateGroup={handleCreateGroup}
+                            onAddMember={handleAddMember}
+                            onManageGroup={handleManageGroup}
+                            onDeleteHistory={handleDeleteHistoryClick}
+                            onLeaveGroup={handleLeaveGroup}
+                            onReport={handleReport}
+                        />
+                    </Box>
+                </>
+            )}
 
             {/* ─── Search Messages ─── */}
-            <SearchMessages
-                isOpen={searchOpen}
-                onClose={() => setSearchOpen(false)}
-                conversationId={selectedConversation._id}
-                participants={selectedConversation.participants}
-                onMessageClick={handleSearchMessageClick}
-            />
+            {searchOpen && (
+                <>
+                    <Box
+                        onClick={() => setSearchOpen(false)}
+                        sx={{
+                            display: { xs: 'block', md: 'none' },
+                            position: 'fixed',
+                            inset: 0,
+                            bgcolor: 'rgba(0, 0, 0, 0.35)',
+                            zIndex: 1299,
+                        }}
+                    />
+                    <Box
+                        sx={{
+                            position: { xs: 'fixed', sm: 'fixed', md: 'static' },
+                            right: 0,
+                            top: 0,
+                            zIndex: { xs: 1300, md: 'auto' },
+                            height: { xs: '100dvh', md: 'auto' },
+                            '& > *': {
+                                width: {
+                                    xs: '100vw !important',
+                                    sm: '360px !important',
+                                    md: '360px !important',
+                                    lg: '380px !important',
+                                    xl: '380px !important',
+                                },
+                                maxWidth: '100vw !important',
+                                height: {
+                                    xs: '100dvh !important',
+                                    md: '100vh !important',
+                                },
+                            },
+                        }}
+                    >
+                        <SearchMessages
+                            isOpen={searchOpen}
+                            onClose={() => setSearchOpen(false)}
+                            conversationId={selectedConversation._id}
+                            participants={selectedConversation.participants}
+                            onMessageClick={handleSearchMessageClick}
+                        />
+                    </Box>
+                </>
+            )}
 
             {/* ─── Leave Group Dialog ─── */}
             <Dialog
