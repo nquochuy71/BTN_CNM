@@ -1,4 +1,6 @@
 import { API_CONFIG } from '@/src/config/api.config';
+import { callToneService } from '@/src/services/callToneService';
+import { conversationService } from '@/src/services/conversationService';
 import { userService } from '@/src/services/userService';
 import { WebRTCService } from '@/src/services/webrtcService';
 import { callSocket } from '@/src/socket/call.socket';
@@ -11,13 +13,14 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-    Image,
-    InteractionManager,
-    Platform,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    View,
+  Image,
+  InteractionManager,
+  Platform,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  Vibration,
+  View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -31,6 +34,9 @@ const getRTCViewComponent = () => {
 
 const RTCViewComponent = getRTCViewComponent();
 const MEDIA_SETUP_TIMEOUT_MS = 20000;
+const REJECTED_BURST_DURATION_MS = 3000;
+const OUTGOING_RING_VIBRATION_MS = 700;
+const OUTGOING_RING_VIBRATION_REPEAT_MS = 1200;
 
 const toSafeString = (value: string | string[] | undefined) => {
   if (!value) return '';
@@ -112,6 +118,7 @@ export default function VideoCallScreen() {
   const forceExitTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mediaSetupTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const preConnectDisconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const outgoingVibrationIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const isPeerReadyRef = useRef(false);
   const hasRemoteMediaRef = useRef(false);
   const activeSessionIdRef = useRef('');
@@ -149,6 +156,7 @@ export default function VideoCallScreen() {
   const [peerAvatar, setPeerAvatar] = useState(
     `https://api.dicebear.com/7.x/avataaars/png?seed=${encodeURIComponent(peerUserId || initialDisplayName)}`
   );
+  const [postCallStatusText, setPostCallStatusText] = useState('');
 
   const [isTransitionComplete, setIsTransitionComplete] = useState(false);
 
@@ -171,6 +179,45 @@ export default function VideoCallScreen() {
     callStatusRef.current = callStatus;
   }, [callStatus]);
 
+  const stopOutgoingVibration = useCallback(() => {
+    if (outgoingVibrationIntervalRef.current) {
+      clearInterval(outgoingVibrationIntervalRef.current);
+      outgoingVibrationIntervalRef.current = null;
+    }
+
+    Vibration.cancel();
+  }, []);
+
+  const startOutgoingVibration = useCallback(() => {
+    stopOutgoingVibration();
+    Vibration.vibrate(OUTGOING_RING_VIBRATION_MS);
+    outgoingVibrationIntervalRef.current = setInterval(() => {
+      Vibration.vibrate(OUTGOING_RING_VIBRATION_MS);
+    }, OUTGOING_RING_VIBRATION_REPEAT_MS);
+  }, [stopOutgoingVibration]);
+
+  useEffect(() => {
+    if (role !== 'caller') return;
+
+    const shouldVibrate = callStatus === 'dialing' || callStatus === 'ringing';
+    if (!shouldVibrate) {
+      stopOutgoingVibration();
+      void callToneService.stopOutgoingRingback();
+      return;
+    }
+
+    startOutgoingVibration();
+    void callToneService.playOutgoingRingback();
+    const ringbackKeepAlive = setInterval(() => {
+      void callToneService.playOutgoingRingback();
+    }, 1200);
+
+    return () => {
+      clearInterval(ringbackKeepAlive);
+      stopOutgoingVibration();
+      void callToneService.stopOutgoingRingback();
+    };
+  }, [callStatus, role, startOutgoingVibration, stopOutgoingVibration]);
   const getActiveSessionId = useCallback(() => {
     const value = activeSessionIdRef.current;
     return value ? value : undefined;
@@ -257,7 +304,13 @@ export default function VideoCallScreen() {
     }
   }, []);
 
-  const finalizeAndExit = useCallback((options?: { status?: CallLifecycle; showError?: string; force?: boolean }) => {
+  const finalizeAndExit = useCallback((options?: {
+    status?: CallLifecycle;
+    showError?: string;
+    force?: boolean;
+    autoNavigate?: boolean;
+    exitDelayMs?: number;
+  }) => {
     if (isEndingRef.current && !options?.force) return;
 
     console.log('[CallScreen] finalizeAndExit called, status:', options?.status, 'force:', options?.force);
@@ -267,6 +320,9 @@ export default function VideoCallScreen() {
     pendingOfferRef.current = null;
     clearAllTimers();
     setCallStatus(options?.status || 'ended');
+    stopOutgoingVibration();
+    void callToneService.stopOutgoingRingback();
+    void callToneService.stopRejectedBurst();
     callEngineRef.current.cleanup();
 
     if (options?.showError) {
@@ -279,11 +335,15 @@ export default function VideoCallScreen() {
       forceExitTimeoutRef.current = null;
     }
 
+    if (options?.autoNavigate === false) {
+      return;
+    }
+
     forceExitTimeoutRef.current = setTimeout(() => {
       console.log('[CallScreen] Navigating back to conversation');
       navigateBackToConversation();
-    }, 500);
-  }, [clearAllTimers, navigateBackToConversation]);
+    }, options?.exitDelayMs ?? 500);
+  }, [clearAllTimers, navigateBackToConversation, stopOutgoingVibration]);
 
   const ensureCallSocketReady = useCallback(async () => {
     if (callSocket.isConnected()) return true;
@@ -333,6 +393,7 @@ export default function VideoCallScreen() {
 
   const handleLocalEndCall = useCallback(() => {
     if (isEndingRef.current) {
+      void callToneService.stopRejectedBurst();
       navigateBackToConversation();
       return;
     }
@@ -372,11 +433,23 @@ export default function VideoCallScreen() {
 
     const fetchPeerProfile = async () => {
       try {
-        const profile = await userService.getById(peerUserId);
+        const [profile, conversation] = await Promise.all([
+          userService.getById(peerUserId),
+          conversationId ? conversationService.getById(conversationId) : Promise.resolve(null),
+        ]);
         if (!mounted) return;
 
+        const participants = Array.isArray((conversation as any)?.participants)
+          ? (conversation as any).participants
+          : [];
+        const participant = participants.find((p: any) => {
+          const participantUserId = String(p?.user?._id || p?.user || '');
+          return participantUserId === String(peerUserId);
+        });
+        const nickname = typeof participant?.nickname === 'string' ? participant.nickname.trim() : '';
+
         const fullName = `${profile?.firstName || ''} ${profile?.lastName || ''}`.trim();
-        setPeerName(fullName || profile?.fullname || profile?.username || initialDisplayName);
+        setPeerName(nickname || fullName || profile?.fullname || profile?.username || initialDisplayName);
         setPeerAvatar(profile?.avatar || `https://api.dicebear.com/7.x/avataaars/png?seed=${encodeURIComponent(peerUserId)}`);
       } catch {
         if (!mounted) return;
@@ -390,7 +463,7 @@ export default function VideoCallScreen() {
     return () => {
       mounted = false;
     };
-  }, [initialDisplayName, peerUserId]);
+  }, [conversationId, initialDisplayName, peerUserId]);
 
   useEffect(() => {
     if (callStatus !== 'connected') return;
@@ -433,6 +506,7 @@ export default function VideoCallScreen() {
     localSignalTagRef.current = createSignalTag();
     activeSignalTagRef.current = '';
     pendingOfferRef.current = null;
+    setPostCallStatusText('');
     setCallSeconds(0);
     setLocalStream(null);
     setRemoteStream(null);
@@ -783,13 +857,34 @@ export default function VideoCallScreen() {
       const messageByReason: Record<string, string> = {
         busy: 'Người nhận đang bận.',
         timeout: 'Người nhận không trả lời.',
-        declined: 'Người nhận đã từ chối cuộc gọi.',
+        declined: 'Người nhận từ chối cuộc gọi',
       };
+
+      const normalizedReason = data.reason || 'declined';
+      const rejectionText = messageByReason[normalizedReason] || 'Cuộc gọi đã bị từ chối.';
+      setPostCallStatusText(rejectionText);
+
+      const shouldPlayDeclinedBurst = normalizedReason === 'declined';
 
       finalizeAndExit({
         status: 'ended',
-        showError: messageByReason[data.reason || 'declined'] || 'Cuộc gọi đã bị từ chối.',
+        autoNavigate: !shouldPlayDeclinedBurst,
       });
+
+      if (!shouldPlayDeclinedBurst) {
+        return;
+      }
+
+      void callToneService.playRejectedBurst();
+      if (forceExitTimeoutRef.current) {
+        clearTimeout(forceExitTimeoutRef.current);
+        forceExitTimeoutRef.current = null;
+      }
+
+      forceExitTimeoutRef.current = setTimeout(() => {
+        void callToneService.stopRejectedBurst();
+        navigateBackToConversation();
+      }, REJECTED_BURST_DURATION_MS);
     };
 
     const handleCallEnded = (data: { conversationId?: string; sessionId?: string }) => {
@@ -951,6 +1046,7 @@ export default function VideoCallScreen() {
       callSocket.offCallEnded(handleCallEnded);
 
       callEngine.cleanup();
+      void callToneService.stopRejectedBurst();
     };
   }, [
     adoptSessionId,
@@ -972,6 +1068,7 @@ export default function VideoCallScreen() {
     peerUserId,
     routeSessionId,
     role,
+    stopOutgoingVibration,
   ]);
 
   const handleToggleMute = () => {
@@ -988,8 +1085,12 @@ export default function VideoCallScreen() {
     callEngineRef.current.switchCamera();
   };
 
+  const isPostCallStatus = Boolean(postCallStatusText.trim());
   const callTypeLabel = isVideoCall ? 'Cuộc gọi video' : 'Cuộc gọi thoại';
-  const displaySecondaryText = isConnected ? callTime : statusLabel;
+  const audioTopTitle = isPostCallStatus ? 'Zalo' : callTypeLabel;
+  const audioStatusText = isPostCallStatus ? postCallStatusText : statusLabel;
+  const audioTimerText = isConnected ? callTime : '';
+  const videoStatusText = isConnected ? callTime : statusLabel;
 
   const renderAvatar = (size: number) => (
     <View style={[styles.avatarWrap, { width: size, height: size, borderRadius: size / 2 }]}>
@@ -1000,7 +1101,7 @@ export default function VideoCallScreen() {
   if (!isVideoCall) {
     return (
       <SafeAreaView style={styles.container}>
-        <LinearGradient colors={['#12233d', '#0f3b75', '#0a1630']} style={styles.audioGradient}>
+        <LinearGradient colors={['#2b7af5', '#1f6feb', '#1a62dc']} style={styles.audioGradient}>
           {remoteStreamURL && RTCView ? (
             <RTCView
               key={`audio-${remoteStreamURL}-${remoteTrackCount}`}
@@ -1015,33 +1116,37 @@ export default function VideoCallScreen() {
             <TouchableOpacity style={styles.audioTopButton} onPress={navigateBackToConversation}>
               <Ionicons name="chevron-back" size={24} color="#fff" />
             </TouchableOpacity>
-            <Text style={styles.audioTopText}>{callTypeLabel}</Text>
-            <View style={styles.audioTopSpacer} />
+            <Text style={styles.audioTopText}>{audioTopTitle}</Text>
+            {isPostCallStatus ? (
+              <View style={styles.audioTopButton}>
+                <Ionicons name="videocam" size={20} color="#fff" />
+              </View>
+            ) : (
+              <View style={styles.audioTopSpacer} />
+            )}
           </View>
 
           <View style={styles.audioCenterBlock}>
-            <View style={styles.audioPulseOuter} />
-            <View style={styles.audioPulseInner} />
-            {renderAvatar(116)}
+            {renderAvatar(166)}
             <Text style={styles.audioName}>{peerName}</Text>
-            <Text style={styles.audioStatus}>{statusLabel}</Text>
-            <Text style={styles.audioTimer}>{displaySecondaryText}</Text>
+            <Text style={styles.audioStatus}>{audioStatusText}</Text>
+            {audioTimerText ? <Text style={styles.audioTimer}>{audioTimerText}</Text> : null}
           </View>
 
           <View style={styles.audioControlsRow}>
             <CallControlButton
-              icon={isMuted ? 'mic-off' : 'mic'}
-              label={isMuted ? 'Bỏ tắt mic' : 'Tắt mic'}
-              onPress={handleToggleMute}
-              active={isMuted}
-            />
-            <CallControlButton
               icon={isSpeakerOn ? 'volume-high' : 'volume-mute'}
-              label={isSpeakerOn ? 'Loa ngoài' : 'Tai nghe'}
+              label={isPostCallStatus ? 'Loa' : (isSpeakerOn ? 'Loa ngoài' : 'Tai nghe')}
               onPress={() => setIsSpeakerOn((prev) => !prev)}
               active={isSpeakerOn}
             />
             <CallControlButton icon="call" label="Kết thúc" onPress={handleLocalEndCall} danger />
+            <CallControlButton
+              icon={isMuted ? 'mic-off' : 'mic'}
+              label={isPostCallStatus ? 'Mic' : (isMuted ? 'Bỏ tắt mic' : 'Tắt mic')}
+              onPress={handleToggleMute}
+              active={isMuted}
+            />
           </View>
         </LinearGradient>
       </SafeAreaView>
@@ -1074,7 +1179,7 @@ export default function VideoCallScreen() {
           </TouchableOpacity>
 
           <View style={styles.videoStatusPill}>
-            <Text style={styles.videoStatusText}>{displaySecondaryText}</Text>
+            <Text style={styles.videoStatusText}>{videoStatusText}</Text>
           </View>
 
           <TouchableOpacity style={styles.videoTopButton} onPress={handleSwitchCamera}>
@@ -1188,20 +1293,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-  },
-  audioPulseOuter: {
-    position: 'absolute',
-    width: 290,
-    height: 290,
-    borderRadius: 145,
-    backgroundColor: 'rgba(59,130,246,0.18)',
-  },
-  audioPulseInner: {
-    position: 'absolute',
-    width: 220,
-    height: 220,
-    borderRadius: 110,
-    backgroundColor: 'rgba(56,189,248,0.17)',
   },
   audioName: {
     marginTop: 10,
