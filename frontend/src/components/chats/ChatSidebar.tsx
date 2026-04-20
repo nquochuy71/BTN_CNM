@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
     Box,
     Avatar,
@@ -73,9 +73,6 @@ export default function ChatSidebar({
 
     // Online status store - just read, don't subscribe to socket here
     const onlineUsers = useOnlineStatusStore(state => state.onlineUsers);
-    const setUserOnline = useOnlineStatusStore(state => state.setUserOnline);
-    const setUserOffline = useOnlineStatusStore(state => state.setUserOffline);
-
     // We don't manually initialize from potentially stale DB status anymore.
     // The SocketContext refreshOnlineUsers will populate the online list accurately.
 
@@ -386,10 +383,11 @@ export default function ChatSidebar({
     return (
         <Box
             sx={{
-                width: 330,
-                height: '100vh',
+                width: { xs: '100%', sm: '100%', md: 300, lg: 320, xl: 330 },
+                maxWidth: '100%',
+                height: '100dvh',
                 bgcolor: 'white',
-                borderRight: '1px solid #e4e6eb',
+                borderRight: { xs: 'none', md: '1px solid #e4e6eb' },
                 display: 'flex',
                 flexDirection: 'column',
             }}

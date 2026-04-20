@@ -19,9 +19,10 @@ export type SidebarMode = "chat" | "contacts";
 interface LeftNavigationSidebarProps {
     mode?: SidebarMode;
     onModeChange?: (mode: SidebarMode) => void;
+    hideOnSmall?: boolean;
 }
 
-export default function LeftNavigationSidebar({ mode = "chat", onModeChange }: LeftNavigationSidebarProps) {
+export default function LeftNavigationSidebar({ mode = "chat", onModeChange, hideOnSmall = false }: LeftNavigationSidebarProps) {
     const { user } = useAuthStore();
     const router = useRouter();
 
@@ -51,8 +52,8 @@ export default function LeftNavigationSidebar({ mode = "chat", onModeChange }: L
     };
 
     const navIconSx = (isActive: boolean) => ({
-        width: 48,
-        height: 48,
+        width: { xs: 42, sm: 42, md: 44, lg: 46, xl: 48 },
+        height: { xs: 42, sm: 42, md: 44, lg: 46, xl: 48 },
         borderRadius: "14px",
         color: "white",
         fontSize: 0, // reset for react-icons
@@ -65,8 +66,8 @@ export default function LeftNavigationSidebar({ mode = "chat", onModeChange }: L
     });
 
     const bottomIconSx = {
-        width: 44,
-        height: 44,
+        width: { xs: 38, sm: 38, md: 40, lg: 42, xl: 44 },
+        height: { xs: 38, sm: 38, md: 40, lg: 42, xl: 44 },
         borderRadius: "12px",
         color: "rgba(255,255,255,0.85)",
         fontSize: 0,
@@ -81,13 +82,17 @@ export default function LeftNavigationSidebar({ mode = "chat", onModeChange }: L
     return (
         <Box
             sx={{
-                width: 64,
-                height: "100vh",
+                display: {
+                    xs: hideOnSmall ? "none" : "flex",
+                    sm: hideOnSmall ? "none" : "flex",
+                    md: "flex",
+                },
+                width: { xs: 52, sm: 56, md: 56, lg: 60, xl: 64 },
+                height: "100dvh",
                 position: "fixed",
                 left: 0,
                 top: 0,
                 bgcolor: "#0068ff",
-                display: "flex",
                 flexDirection: "column",
                 alignItems: "center",
                 pt: 2,
@@ -100,9 +105,9 @@ export default function LeftNavigationSidebar({ mode = "chat", onModeChange }: L
                 <Avatar
                     src={avatarUrl || undefined}
                     sx={{
-                        width: 44,
-                        height: 44,
-                        mb: 2.5,
+                        width: { xs: 34, sm: 38, md: 40, lg: 42, xl: 44 },
+                        height: { xs: 34, sm: 38, md: 40, lg: 42, xl: 44 },
+                        mb: { xs: 1.5, sm: 1.75, md: 2, lg: 2.25, xl: 2.5 },
                         bgcolor: !avatarUrl ? avatarFallback.backgroundColor : "transparent",
                         color: "white",
                         fontWeight: 700,
@@ -123,7 +128,7 @@ export default function LeftNavigationSidebar({ mode = "chat", onModeChange }: L
                 {isChatActive && (
                     <Box sx={{
                         position: "absolute",
-                        left: -10,
+                        left: { xs: -8, sm: -8, md: -9, lg: -9, xl: -10 },
                         top: "50%",
                         transform: "translateY(-50%)",
                         width: 3,
@@ -147,7 +152,7 @@ export default function LeftNavigationSidebar({ mode = "chat", onModeChange }: L
                 {isContactActive && (
                     <Box sx={{
                         position: "absolute",
-                        left: -10,
+                        left: { xs: -8, sm: -8, md: -9, lg: -9, xl: -10 },
                         top: "50%",
                         transform: "translateY(-50%)",
                         width: 3,

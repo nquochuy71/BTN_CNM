@@ -22,9 +22,10 @@ interface ReactionButtonProps {
     post: PostType;
     initialTotalReacts?: number;
     variant?: 'default' | 'reels';
+    hideLabelBelow400?: boolean;
 }
 
-export default function ReactionButton({ post, initialTotalReacts = 0, variant = 'default' }: ReactionButtonProps) {
+export default function ReactionButton({ post, initialTotalReacts = 0, variant = 'default', hideLabelBelow400 = false }: ReactionButtonProps) {
     const [showReactions, setShowReactions] = useState(false);
     const { socketReaction } = useSocket();
     const theme = useTheme();
@@ -350,9 +351,9 @@ export default function ReactionButton({ post, initialTotalReacts = 0, variant =
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "center",
-                        gap: 1,
+                        gap: hideLabelBelow400 ? { xs: 0, sm: 1 } : 1,
                         py: 1,
-                        px: 2,
+                        px: { xs: 1, sm: 2 },
                         borderRadius: 2,
                         cursor: "pointer",
                         color: currentReactionData?.color || (isDark ? 'text.secondary' : '#65676b'),
@@ -370,6 +371,11 @@ export default function ReactionButton({ post, initialTotalReacts = 0, variant =
                             fontWeight: 600,
                             fontSize: 15,
                             color: currentReactionData?.color || (isDark ? 'text.secondary' : '#65676b'),
+                            ...(hideLabelBelow400 ? {
+                                "@media (max-width: 399.95px)": {
+                                    display: "none",
+                                },
+                            } : {}),
                         }}
                     >
                         {currentReactionData?.label || "Thích"}

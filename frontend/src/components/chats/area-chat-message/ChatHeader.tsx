@@ -8,6 +8,7 @@ import PersonAddIcon from '@mui/icons-material/PersonAdd';
 import VideocamIcon from '@mui/icons-material/Videocam';
 import SearchIcon from '@mui/icons-material/Search';
 import ViewModuleIcon from '@mui/icons-material/ViewModule';
+import ArrowBackIosNewIcon from '@mui/icons-material/ArrowBackIosNew';
 import { ConversationResponseData } from '@/types/conversation';
 import { GroupAvatarComposite } from './GroupAvatarComposite';
 import { normalizeAvatarUrl, getAvatarFallback } from '@/utils/avatarFallback';
@@ -26,6 +27,8 @@ export interface ChatHeaderProps {
     setCreateGroupDialogOpen: (open: boolean) => void;
     handleOpenDialogAddmember: () => void;
     onVideoCall: () => void;
+    showBackToListButton?: boolean;
+    onBackToList?: () => void;
     setLightboxImages: (images: { src: string }[]) => void;
     setLightboxIndex: (index: number) => void;
     setLightboxOpen: (open: boolean) => void;
@@ -45,6 +48,8 @@ export function ChatHeader({
     setCreateGroupDialogOpen,
     handleOpenDialogAddmember,
     onVideoCall,
+    showBackToListButton = false,
+    onBackToList,
     setLightboxImages,
     setLightboxIndex,
     setLightboxOpen
@@ -59,81 +64,109 @@ export function ChatHeader({
         seed: otherParticipant?.user?._id,
     });
     const groupHeaderAvatar = normalizeAvatarUrl(selectedConversation.avatar);
+    const headerAvatarSx = {
+        "@media (max-width: 575.95px)": {
+            display: "none",
+        },
+    };
     return (
         <Box
             sx={{
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "space-between",
-                px: 2,
-                py: 1.25,
+                px: { xs: 1.25, sm: 1.5, md: 2 },
+                py: { xs: 1, md: 1.25 },
                 borderBottom: "1px solid #dce0e3",
                 bgcolor: "#ffffff",
                 minHeight: 56,
             }}
         >
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-                {/* Avatar nhóm hoặc avatar cá nhân */}
-                {selectedConversation.type === 'ALONE' ? (
-                    <Avatar sx={{ width: 44, height: 44, bgcolor: '#e5efff', color: '#1d4ed8' }}>
-                        <CloudQueueIcon />
-                    </Avatar>
-                ) : selectedConversation.type === "GROUP" ? (
-                    selectedConversation.avatar ? (
-                        <Avatar
-                            src={selectedConversation.avatar}
-                            sx={{ width: 40, height: 40, cursor: 'pointer' }}
-                            onClick={() => {
-                                if (selectedConversation.avatar) {
-                                    setLightboxImages([{ src: selectedConversation.avatar }]);
-                                    setLightboxIndex(0);
-                                    setLightboxOpen(true);
-                                }
-                            }}
-                        />
-                    ) : selectedConversation.participants && selectedConversation.participants.length > 0 ? (
-                        <GroupAvatarComposite
-                            participants={selectedConversation.participants}
-                            size={40}
-                        />
-                    ) : (
-                        <Avatar sx={{ width: 40, height: 40, bgcolor: '#1d4ed8' }}>
-                            <FolderIcon />
-                        </Avatar>
-                    )
-                ) : (
-                    <Badge
-                        overlap="circular"
-                        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-                        variant="dot"
+            <Box sx={{ display: "flex", alignItems: "center", gap: { xs: 1, md: 1.5 }, minWidth: 0 }}>
+                {showBackToListButton && (
+                    <IconButton
+                        size="small"
+                        onClick={() => onBackToList?.()}
                         sx={{
-                            "& .MuiBadge-badge": {
-                                backgroundColor: otherUserStatus.isOnline ? "#00a67e" : "transparent",
-                                border: "2px solid white",
-                                display: otherUserStatus.isOnline ? "block" : "none",
-                                width: 12,
-                                borderRadius: '50%',
-                                height: 12,
-                            },
+                            display: { xs: "inline-flex", md: "none" },
+                            color: "#5b6b7a",
+                            mr: 0.25,
+                            borderRadius: 1.5,
+                            "&:hover": { bgcolor: "#eef1f4", color: "#0068ff" },
                         }}
                     >
-                        <Avatar
-                            src={displayAvatar || undefined}
+                        <ArrowBackIosNewIcon sx={{ fontSize: 16 }} />
+                    </IconButton>
+                )}
+                {/* Avatar nhóm hoặc avatar cá nhân */}
+                <Box sx={headerAvatarSx}>
+                    {selectedConversation.type === 'ALONE' ? (
+                        <Avatar sx={{ width: 44, height: 44, bgcolor: '#e5efff', color: '#1d4ed8' }}>
+                            <CloudQueueIcon />
+                        </Avatar>
+                    ) : selectedConversation.type === "GROUP" ? (
+                        selectedConversation.avatar ? (
+                            <Avatar
+                                src={selectedConversation.avatar}
+                                sx={{ width: 40, height: 40, cursor: 'pointer' }}
+                                onClick={() => {
+                                    if (selectedConversation.avatar) {
+                                        setLightboxImages([{ src: selectedConversation.avatar }]);
+                                        setLightboxIndex(0);
+                                        setLightboxOpen(true);
+                                    }
+                                }}
+                            />
+                        ) : selectedConversation.participants && selectedConversation.participants.length > 0 ? (
+                            <GroupAvatarComposite
+                                participants={selectedConversation.participants}
+                                size={40}
+                            />
+                        ) : (
+                            <Avatar sx={{ width: 40, height: 40, bgcolor: '#1d4ed8' }}>
+                                <FolderIcon />
+                            </Avatar>
+                        )
+                    ) : (
+                        <Badge
+                            overlap="circular"
+                            anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+                            variant="dot"
                             sx={{
-                                width: 44,
-                                height: 44,
-                                bgcolor: displayAvatar ? 'transparent' : directFallbackAvatar.backgroundColor,
-                                color: '#ffffff',
-                                fontWeight: 700,
+                                "& .MuiBadge-badge": {
+                                    backgroundColor: otherUserStatus.isOnline ? "#00a67e" : "transparent",
+                                    border: "2px solid white",
+                                    display: otherUserStatus.isOnline ? "block" : "none",
+                                    width: 12,
+                                    borderRadius: '50%',
+                                    height: 12,
+                                },
                             }}
                         >
-                            {!displayAvatar && directFallbackAvatar.initials}
-                        </Avatar>
-                    </Badge>
-                )}
+                            <Avatar
+                                src={displayAvatar || undefined}
+                                sx={{
+                                    width: 44,
+                                    height: 44,
+                                    bgcolor: displayAvatar ? 'transparent' : directFallbackAvatar.backgroundColor,
+                                    color: '#ffffff',
+                                    fontWeight: 700,
+                                }}
+                            >
+                                {!displayAvatar && directFallbackAvatar.initials}
+                            </Avatar>
+                        </Badge>
+                    )}
+                </Box>
                 <Box>
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                        <Typography fontWeight={700} fontSize={16} color="#081c36">
+                        <Typography
+                            fontWeight={700}
+                            fontSize={16}
+                            color="#081c36"
+                            noWrap
+                            sx={{ maxWidth: { xs: 120, sm: 180, md: 260, lg: 320 } }}
+                        >
                             {displayName}
                         </Typography>
                         {otherParticipant?.user?.username === 'ai_assistant' && (
@@ -177,7 +210,7 @@ export function ChatHeader({
                     )}
                 </Box>
             </Box>
-            <Box sx={{ display: "flex", gap: 0.5, alignItems: "center" }}>
+            <Box sx={{ display: "flex", gap: { xs: 0.25, md: 0.5 }, alignItems: "center", flexShrink: 0 }}>
                 {/* Icon Tạo nhóm - Chỉ hiển thị khi là DIRECT chat (không hiện cho ALONE/My Document) */}
                 {selectedConversation.type !== "GROUP" && selectedConversation.type !== 'ALONE' && (
                     <IconButton

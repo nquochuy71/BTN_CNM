@@ -182,10 +182,11 @@ export default function SearchMessages({
     return (
         <Box
             sx={{
-                width: 380,
-                height: "100vh",
+                width: { xs: "100vw", sm: 360, md: 360, lg: 380, xl: 380 },
+                maxWidth: "100vw",
+                height: "100dvh",
                 bgcolor: "white",
-                borderLeft: "1px solid #e4e6eb",
+                borderLeft: { xs: "none", md: "1px solid #e4e6eb" },
                 display: "flex",
                 flexDirection: "column",
             }}

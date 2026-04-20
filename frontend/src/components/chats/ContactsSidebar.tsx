@@ -212,17 +212,30 @@ export default function ContactsSidebar({
     const tabTitles = ["Danh sách bạn bè", "Danh sách nhóm và cộng đồng", "Lời mời kết bạn", "Lời mời vào nhóm và cộng đồng"];
 
     return (
-        <>
+        <Box
+            sx={{
+                display: "flex",
+                flexDirection: { xs: "column", md: "row" },
+                width: "100%",
+                height: "100dvh",
+                overflow: "hidden",
+                flex: 1,
+                minWidth: 0,
+            }}
+        >
             {/* === LEFT SIDEBAR MENU (like Zalo) === */}
             <Box
                 sx={{
-                    width: 340,
-                    height: "100vh",
+                    width: { xs: "100%", md: 300, lg: 320, xl: 340 },
+                    height: { xs: "auto", md: "100dvh" },
+                    maxHeight: { xs: 320, sm: 360, md: "none" },
                     bgcolor: "white",
-                    borderRight: "1px solid #e4e6eb",
+                    borderRight: { xs: "none", md: "1px solid #e4e6eb" },
+                    borderBottom: { xs: "1px solid #e4e6eb", md: "none" },
                     display: "flex",
                     flexDirection: "column",
                     flexShrink: 0,
+                    overflow: "auto",
                 }}
             >
                 <Box sx={{ px: 2, pt: 1.5, pb: 1, display: "flex", alignItems: "center", gap: 1 }}>
@@ -302,7 +315,8 @@ export default function ContactsSidebar({
             <Box
                 sx={{
                     flex: 1,
-                    height: "100vh",
+                    minWidth: 0,
+                    height: { xs: "auto", md: "100dvh" },
                     bgcolor: "#fff",
                     display: "flex",
                     flexDirection: "column",
@@ -315,8 +329,8 @@ export default function ContactsSidebar({
                         display: "flex",
                         alignItems: "center",
                         gap: 1,
-                        px: 3,
-                        py: 2,
+                        px: { xs: 2, sm: 2.5, md: 3 },
+                        py: { xs: 1.5, md: 2 },
                         borderBottom: "1px solid #e4e6eb",
                         minHeight: 56,
                     }}
@@ -330,14 +344,14 @@ export default function ContactsSidebar({
                 </Box>
 
                 {/* Scrollable content */}
-                <Box sx={{ flex: 1, overflow: "auto", px: 3, py: 2 }}>
+                <Box sx={{ flex: 1, overflow: "auto", px: { xs: 2, sm: 2.5, md: 3 }, py: { xs: 1.5, md: 2 } }}>
                     {/* Tab 0: Friends */}
                     {tabValue === 0 && (
                         <>
                             <Typography fontSize={14} fontWeight={600} color="#081c36" sx={{ mb: 2 }}>
                                 Bạn bè ({listFriends?.data?.length || 0})
                             </Typography>
-                            <Box sx={{ display: "flex", gap: 2, mb: 2.5, alignItems: "center" }}>
+                            <Box sx={{ display: "flex", gap: 1.25, mb: 2.5, alignItems: "center", flexWrap: { xs: "wrap", md: "nowrap" } }}>
                                 <TextField
                                     placeholder="Tìm bạn"
                                     size="small"
@@ -355,11 +369,11 @@ export default function ContactsSidebar({
                                             fontSize: 13,
                                             "& .MuiOutlinedInput-notchedOutline": { border: "none" },
                                             flex: 1,
-                                            minWidth: 200,
+                                            minWidth: { xs: 0, sm: 200 },
                                         },
                                     }}
                                     inputProps={{ sx: { py: 0.85 } }}
-                                    sx={{ flex: 1 }}
+                                    sx={{ flex: 1, minWidth: { xs: "100%", sm: 220 } }}
                                 />
                                 <Box
                                     onClick={(e) => setSortAnchor(e.currentTarget)}
@@ -376,6 +390,7 @@ export default function ContactsSidebar({
                                         "&:hover": { borderColor: "#0068ff", color: "#0068ff" },
                                         transition: "all 0.15s",
                                         flexShrink: 0,
+                                        minWidth: { xs: "calc(50% - 6px)", sm: "auto" },
                                     }}
                                 >
                                     <SwapVertIcon sx={{ fontSize: 18 }} />
@@ -397,6 +412,7 @@ export default function ContactsSidebar({
                                         "&:hover": { borderColor: "#0068ff", color: "#0068ff" },
                                         transition: "all 0.15s",
                                         flexShrink: 0,
+                                        minWidth: { xs: "calc(50% - 6px)", sm: "auto" },
                                     }}
                                 >
                                     <FilterListIcon sx={{ fontSize: 18 }} />
@@ -507,7 +523,7 @@ export default function ContactsSidebar({
                             </Typography>
 
                             {/* Search + Sort bar */}
-                            <Box sx={{ display: "flex", gap: 2, mb: 2.5, alignItems: "center" }}>
+                            <Box sx={{ display: "flex", gap: 1.25, mb: 2.5, alignItems: "center", flexWrap: { xs: "wrap", md: "nowrap" } }}>
                                 <TextField
                                     placeholder="Tìm kiếm..."
                                     size="small"
@@ -527,7 +543,7 @@ export default function ContactsSidebar({
                                         },
                                     }}
                                     inputProps={{ sx: { py: 0.85 } }}
-                                    sx={{ flex: 1 }}
+                                    sx={{ flex: 1, minWidth: { xs: "100%", sm: 220 } }}
                                 />
                                 <Box
                                     onClick={(e) => setGroupSortAnchor(e.currentTarget)}
@@ -544,6 +560,7 @@ export default function ContactsSidebar({
                                         "&:hover": { borderColor: "#0068ff", color: "#0068ff" },
                                         transition: "all 0.15s",
                                         flexShrink: 0,
+                                        minWidth: { xs: "calc(50% - 6px)", sm: "auto" },
                                     }}
                                 >
                                     <SwapVertIcon sx={{ fontSize: 18 }} />
@@ -569,6 +586,7 @@ export default function ContactsSidebar({
                                         "&:hover": { borderColor: "#0068ff", color: "#0068ff" },
                                         transition: "all 0.15s",
                                         flexShrink: 0,
+                                        minWidth: { xs: "calc(50% - 6px)", sm: "auto" },
                                     }}
                                 >
                                     <FilterListIcon sx={{ fontSize: 18 }} />
@@ -654,7 +672,7 @@ export default function ContactsSidebar({
                             <Typography fontSize={14} fontWeight={600} color="#081c36" sx={{ mb: 2 }}>
                                 Lời mời kết bạn ({receivedRequests?.data?.length || 0})
                             </Typography>
-                            <Box sx={{ display: "flex", gap: 2, mb: 2.5, alignItems: "center" }}>
+                            <Box sx={{ display: "flex", gap: 1.25, mb: 2.5, alignItems: "center", flexWrap: { xs: "wrap", md: "nowrap" } }}>
                                 <TextField
                                     placeholder="Tìm kiếm..."
                                     size="small"
@@ -674,7 +692,7 @@ export default function ContactsSidebar({
                                         },
                                     }}
                                     inputProps={{ sx: { py: 0.85 } }}
-                                    sx={{ flex: 1 }}
+                                    sx={{ flex: 1, minWidth: { xs: "100%", sm: 220 } }}
                                 />
                                 <Box
                                     onClick={(e) => setRequestSortAnchor(e.currentTarget)}
@@ -691,6 +709,7 @@ export default function ContactsSidebar({
                                         "&:hover": { borderColor: "#0068ff", color: "#0068ff" },
                                         transition: "all 0.15s",
                                         flexShrink: 0,
+                                        minWidth: { xs: "100%", sm: "auto" },
                                     }}
                                 >
                                     <SwapVertIcon sx={{ fontSize: 18 }} />
@@ -899,6 +918,6 @@ export default function ContactsSidebar({
                 open={addFriendOpen}
                 onClose={() => setAddFriendOpen(false)}
             />
-        </>
+        </Box>
     );
 }

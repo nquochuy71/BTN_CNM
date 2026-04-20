@@ -84,10 +84,12 @@ export enum CallStatus {
 
 // JoinGroupCard đã được chuyển sang MessageList.tsx
 
-export default function AreaChatMessages({ selectedConversation, userId, onVideoCall }: {
+export default function AreaChatMessages({ selectedConversation, userId, onVideoCall, showBackToListButton = false, onBackToList }: {
     selectedConversation: ConversationResponseData,
     userId: string,
     onVideoCall: () => void;
+    showBackToListButton?: boolean;
+    onBackToList?: () => void;
 }) {
     const { socketChat, isConnected } = useSocket();
 
@@ -1204,7 +1206,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         socketChat.on("message:status:updated", handleMessageStatusUpdated);
         socketChat.on("ai_stream:complete", handleAiStreamComplete);
 
-        chatService.markAsRead(selectedConversation._id).catch(() => {});
+        chatService.markAsRead(selectedConversation._id).catch(() => { });
 
         return () => {
             socketChat.off("message:new", handleNewMessage);
@@ -1244,780 +1246,783 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         handleAiStreamComplete
     ]);
 
-// Load more messages when scrolling to top (older messages)
-const handleStartReached = useCallback(() => {
-    if (hasPreviousPage && !isFetchingPreviousPage) {
-        fetchPreviousPage();
-    }
-}, [hasPreviousPage, isFetchingPreviousPage, fetchPreviousPage]);
+    // Load more messages when scrolling to top (older messages)
+    const handleStartReached = useCallback(() => {
+        if (hasPreviousPage && !isFetchingPreviousPage) {
+            fetchPreviousPage();
+        }
+    }, [hasPreviousPage, isFetchingPreviousPage, fetchPreviousPage]);
 
-// Load more messages when scrolling to bottom (newer messages - after search jump)
-const handleEndReached = useCallback(() => {
-    if (hasNextPage && !isFetchingNextPage) {
-        fetchNextPage();
-    }
-}, [hasNextPage, isFetchingNextPage, fetchNextPage]);
+    // Load more messages when scrolling to bottom (newer messages - after search jump)
+    const handleEndReached = useCallback(() => {
+        if (hasNextPage && !isFetchingNextPage) {
+            fetchNextPage();
+        }
+    }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
 
-const handleSendMessage = () => {
-    // Check if only admin can chat is enabled for groups
-    if (selectedConversation.type === "GROUP" && selectedConversation.settings?.onlyAdminCanChat) {
-        const isCreator = selectedConversation.creator === userId;
-        const myParticipant = selectedConversation.participants?.find(p => p.user._id === userId);
-        const isAdmin = isCreator || myParticipant?.isAdmin;
-        if (!isAdmin) {
-            toast.error("Chỉ quản trị viên mới được nhắn tin trong nhóm này");
+    const handleSendMessage = () => {
+        // Check if only admin can chat is enabled for groups
+        if (selectedConversation.type === "GROUP" && selectedConversation.settings?.onlyAdminCanChat) {
+            const isCreator = selectedConversation.creator === userId;
+            const myParticipant = selectedConversation.participants?.find(p => p.user._id === userId);
+            const isAdmin = isCreator || myParticipant?.isAdmin;
+            if (!isAdmin) {
+                toast.error("Chỉ quản trị viên mới được nhắn tin trong nhóm này");
+                return;
+            }
+        }
+
+        const addOptimisticMessage = (content: string, replyToMsg?: MessageResponse | null) => {
+            const tempId = `temp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+            const tempMsg: MessageResponse = {
+                _id: tempId,
+                conversationId: selectedConversation._id,
+                senderId: userId,
+                type: 'TEXT',
+                content,
+                createdAt: new Date(),
+                ...(replyToMsg ? { replyTo: replyToMsg } : {}),
+            };
+            pendingOptimisticIdsRef.current.push(tempId);
+            queryClient.setQueryData<InfiniteData<MessagesResponse>>(
+                [QUERY_KEYS.CHATS, selectedConversation._id],
+                (oldData) => {
+                    if (!oldData) {
+                        return {
+                            pages: [{ data: [tempMsg], pagination: { page: 1, limit: 15, total: 1, hasMore: false } }],
+                            pageParams: [undefined],
+                        };
+                    }
+                    const newPages = [...oldData.pages];
+                    const lastIndex = newPages.length - 1;
+                    newPages[lastIndex] = {
+                        ...newPages[lastIndex],
+                        data: [...newPages[lastIndex].data, tempMsg],
+                    };
+                    return { ...oldData, pages: newPages };
+                }
+            );
+            setTimeout(() => {
+                virtuosoRef.current?.scrollToIndex({ index: 'LAST', behavior: 'auto' });
+            }, 50);
+
+            return tempId;
+        };
+
+        // Rich text mode: strip HTML to check if there's real content, send as HTML
+        if (richTextMode) {
+            const stripped = richTextContent.replace(/<[^>]*>/g, '').trim();
+            if (stripped && socketChat) {
+                const currentReplyMsg = replyMsg;
+                const payload: SendMessagePayload = {
+                    conversationId: selectedConversation._id,
+                    senderId: userId,
+                    type: 'TEXT',
+                    content: richTextContent,
+                    replyTo: currentReplyMsg?._id,
+                };
+                const tempId = addOptimisticMessage(richTextContent, currentReplyMsg);
+                emitMessageWithAck(payload, (errorMessage) => {
+                    removeOptimisticMessageById(tempId);
+                    toast.error(errorMessage);
+                });
+                setRichTextContent("");
+                setReplyMsg(null);
+            }
             return;
         }
-    }
 
-    const addOptimisticMessage = (content: string, replyToMsg?: MessageResponse | null) => {
-        const tempId = `temp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-        const tempMsg: MessageResponse = {
-            _id: tempId,
-            conversationId: selectedConversation._id,
-            senderId: userId,
-            type: 'TEXT',
-            content,
-            createdAt: new Date(),
-            ...(replyToMsg ? { replyTo: replyToMsg } : {}),
-        };
-        pendingOptimisticIdsRef.current.push(tempId);
-        queryClient.setQueryData<InfiniteData<MessagesResponse>>(
-            [QUERY_KEYS.CHATS, selectedConversation._id],
-            (oldData) => {
-                if (!oldData) {
-                    return {
-                        pages: [{ data: [tempMsg], pagination: { page: 1, limit: 15, total: 1, hasMore: false } }],
-                        pageParams: [undefined],
-                    };
-                }
-                const newPages = [...oldData.pages];
-                const lastIndex = newPages.length - 1;
-                newPages[lastIndex] = {
-                    ...newPages[lastIndex],
-                    data: [...newPages[lastIndex].data, tempMsg],
-                };
-                return { ...oldData, pages: newPages };
-            }
-        );
-        setTimeout(() => {
-            virtuosoRef.current?.scrollToIndex({ index: 'LAST', behavior: 'auto' });
-        }, 50);
-
-        return tempId;
-    };
-
-    // Rich text mode: strip HTML to check if there's real content, send as HTML
-    if (richTextMode) {
-        const stripped = richTextContent.replace(/<[^>]*>/g, '').trim();
-        if (stripped && socketChat) {
+        const currentMessage = newMessageRef.current;
+        if ((currentMessage.trim() || activeAiMode) && socketChat) {
             const currentReplyMsg = replyMsg;
+
+            // Prepend AI prefix if activeAiMode exists
+            const fullContent = activeAiMode
+                ? `${activeAiMode.prefix}${currentMessage}`
+                : currentMessage;
+
+            if (fullContent.trim().toLowerCase().startsWith('/ai')) {
+                setThinking(selectedConversation._id, true);
+                setTimeout(() => setThinking(selectedConversation._id, false), 30000);
+            }
+
+            const encodedContent = encodeMentions(fullContent);
             const payload: SendMessagePayload = {
                 conversationId: selectedConversation._id,
                 senderId: userId,
                 type: 'TEXT',
-                content: richTextContent,
+                content: encodedContent,
                 replyTo: currentReplyMsg?._id,
             };
-            const tempId = addOptimisticMessage(richTextContent, currentReplyMsg);
+            const tempId = addOptimisticMessage(activeAiMode ? `🤖 ${activeAiMode.label}: ${currentMessage}` : encodedContent, currentReplyMsg);
             emitMessageWithAck(payload, (errorMessage) => {
                 removeOptimisticMessageById(tempId);
                 toast.error(errorMessage);
             });
-            setRichTextContent("");
+            newMessageRef.current = "";
+            setHasInput(false);
+            setShowAiHint(false);
+            setActiveAiMode(null); // Clear AI mode after sending
+            if (messageInputRef.current) messageInputRef.current.value = "";
             setReplyMsg(null);
         }
-        return;
-    }
+    };
 
-    const currentMessage = newMessageRef.current;
-    if ((currentMessage.trim() || activeAiMode) && socketChat) {
-        const currentReplyMsg = replyMsg;
+    // Menu handlers
+    const handleOpenMenu = (event: React.MouseEvent<HTMLElement>, message: MessageResponse) => {
+        setMenuAnchor({ element: event.currentTarget, message });
+        // Use new Date().getTime() to avoid React Compiler warning about Date.now()
+        setMenuOpenTime(new Date().getTime());
+    };
 
-        // Prepend AI prefix if activeAiMode exists
-        const fullContent = activeAiMode
-            ? `${activeAiMode.prefix}${currentMessage}`
-            : currentMessage;
+    const handleCloseMenu = () => {
+        setMenuAnchor({ element: null, message: null });
+        setMenuOpenTime(0);
+    };
 
-        if (fullContent.trim().toLowerCase().startsWith('/ai')) {
-            setThinking(selectedConversation._id, true);
-            setTimeout(() => setThinking(selectedConversation._id, false), 30000);
-        }
-
-        const encodedContent = encodeMentions(fullContent);
-        const payload: SendMessagePayload = {
-            conversationId: selectedConversation._id,
-            senderId: userId,
-            type: 'TEXT',
-            content: encodedContent,
-            replyTo: currentReplyMsg?._id,
-        };
-        const tempId = addOptimisticMessage(activeAiMode ? `🤖 ${activeAiMode.label}: ${currentMessage}` : encodedContent, currentReplyMsg);
-        emitMessageWithAck(payload, (errorMessage) => {
-            removeOptimisticMessageById(tempId);
-            toast.error(errorMessage);
-        });
-        newMessageRef.current = "";
-        setHasInput(false);
-        setShowAiHint(false);
-        setActiveAiMode(null); // Clear AI mode after sending
-        if (messageInputRef.current) messageInputRef.current.value = "";
-        setReplyMsg(null);
-    }
-};
-
-// Menu handlers
-const handleOpenMenu = (event: React.MouseEvent<HTMLElement>, message: MessageResponse) => {
-    setMenuAnchor({ element: event.currentTarget, message });
-    // Use new Date().getTime() to avoid React Compiler warning about Date.now()
-    setMenuOpenTime(new Date().getTime());
-};
-
-const handleCloseMenu = () => {
-    setMenuAnchor({ element: null, message: null });
-    setMenuOpenTime(0);
-};
-
-const handleOpenForwardDialog = () => {
-    if (!menuAnchor.message) return;
-    setForwardMessage(menuAnchor.message);
-    setForwardDialogOpen(true);
-    handleCloseMenu();
-};
-
-const handleCloseForwardDialog = () => {
-    setForwardDialogOpen(false);
-    setForwardMessage(null);
-};
-
-const handleReply = useCallback((message: MessageResponse) => {
-    setReplyMsg(message);
-}, []);
-
-const handleCancelReply = useCallback(() => {
-    setReplyMsg(null);
-}, []);
-
-const handleOpenRecallModal = () => {
-    if (menuAnchor.message) {
-        setRecallMessageId(menuAnchor.message._id);
-        setRecallMessageSenderId(resolveSenderId(menuAnchor.message.senderId));
-        setRecallMessageModalOpen(true);
+    const handleOpenForwardDialog = () => {
+        if (!menuAnchor.message) return;
+        setForwardMessage(menuAnchor.message);
+        setForwardDialogOpen(true);
         handleCloseMenu();
-    }
-};
+    };
 
-const handleCloseRecallModal = () => {
-    setRecallMessageModalOpen(false);
-    setRecallMessageId(null);
-    setRecallMessageSenderId(null);
-};
+    const handleCloseForwardDialog = () => {
+        setForwardDialogOpen(false);
+        setForwardMessage(null);
+    };
 
-// Check if message can be edited/deleted (within 15 minutes)
-const canEditOrDelete = useMemo(() => {
-    if (!menuAnchor.message || menuOpenTime === 0) return false;
-    const messageTime = new Date(menuAnchor.message.createdAt).getTime();
-    return (menuOpenTime - messageTime) < 15 * 60 * 1000;
-}, [menuAnchor.message, menuOpenTime]);
+    const handleReply = useCallback((message: MessageResponse) => {
+        setReplyMsg(message);
+    }, []);
 
-// Pin message handler
-const handlePinMessage = () => {
-    if (!socketChat || !menuAnchor.message) return;
-    setIsPinning(true);
-    socketChat.emit(
-        "message:pin",
-        {
-            conversationId: selectedConversation._id,
-            messageId: menuAnchor.message._id,
-        },
-        (response: { success: boolean; error?: string }) => {
-            setIsPinning(false);
-            if (!response.success) {
-                console.error("Failed to pin message:", response.error);
-            }
-        }
-    );
-    handleCloseMenu();
-};
+    const handleCancelReply = useCallback(() => {
+        setReplyMsg(null);
+    }, []);
 
-// Unpin message handler
-const handleUnpinMessage = () => {
-    if (!socketChat) return;
-    setIsPinning(true);
-    socketChat.emit(
-        "message:unpin",
-        {
-            conversationId: selectedConversation._id,
-        },
-        (response: { success: boolean; error?: string }) => {
-            setIsPinning(false);
-            if (!response.success) {
-                console.error("Failed to unpin message:", response.error);
-            }
-        }
-    );
-};
-
-const handleStartEdit = (message: MessageResponse) => {
-    if (resolveSenderId(message.senderId) !== userId) return;
-    setEditingMessageId(message._id);
-    setEditContent(message.content);
-    handleCloseMenu();
-}
-const handleCancelEdit = () => {
-    setEditingMessageId(null);
-    setEditContent("");
-}
-const handleSaveEdit = () => {
-    if (!socketChat || !editingMessageId || !editContent.trim()) return;
-
-    const payload: EditMessagePayload = {
-        messageId: editingMessageId,
-        conversationId: selectedConversation._id,
-        content: editContent.trim(),
-    }
-
-    socketChat.emit("message:edit", payload);
-    handleCancelEdit()
-}
-// Handler for mute toggle
-const handleMuteToggle = (muted: boolean) => {
-    if (!socketChat) return;
-    socketChat.emit("conversation:mute", {
-        conversationId: selectedConversation._id,
-        isMuted: muted,
-    });
-};
-
-// Handler for pin toggle
-const handlePinToggle = (currentPinStatus?: boolean) => {
-    if (!socketChat) return;
-
-    let isPinned = false;
-    if (typeof currentPinStatus === 'boolean') {
-        isPinned = currentPinStatus;
-    } else {
-        const myParticipant = selectedConversation.participants?.find(p => p.user._id === userId);
-        isPinned = myParticipant?.isPinned ?? false;
-    }
-
-    const event = isPinned ? 'conversation:unpin' : 'conversation:pin';
-    const successMessage = isPinned ? 'Đã bỏ ghim hội thoại' : 'Đã ghim hội thoại';
-
-    socketChat.emit(event, { conversationId: selectedConversation._id }, (response: { success: boolean; error?: string; conversation?: ConversationResponseData }) => {
-        if (response.success) {
-            toast.success(successMessage);
-        } else {
-            toast.error(response.error || 'Thao tác thất bại');
-        }
-    });
-};
-// Handler for leave group - open dialog instead of confirm
-const handleLeaveGroup = () => {
-    // Creator cannot leave the group
-    if (isGroupCreator) {
-        toast.error("Chủ nhóm không thể rời nhóm. Vui lòng chuyển quyền trưởng nhóm cho người khác trước.");
-        return;
-    }
-    setLeaveGroupDialogOpen(true);
-};
-
-// Confirm leave group
-const confirmLeaveGroup = () => {
-    if (!socketChat) return;
-    setIsLeavingGroup(true);
-    socketChat.emit("conversation:leave", {
-        conversationId: selectedConversation._id,
-    }, (response: { success: boolean; error?: string }) => {
-        setIsLeavingGroup(false);
-        setLeaveGroupDialogOpen(false);
-        if (response?.success) {
-            toast.success("Đã rời nhóm");
-            // Invalidate sidebar cache
-            queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.CONVERSATION_BY_USER] });
-            router.push("/chat");
-        } else {
-            toast.error(response?.error || "Không thể rời nhóm. Vui lòng thử lại.");
-        }
-    });
-};
-
-// Handler for delete history - open dialog instead of confirm
-const handleDeleteHistoryClick = () => {
-    setDeleteHistoryDialogOpen(true);
-};
-
-// Confirm delete history
-const confirmDeleteHistory = () => {
-    if (!socketChat) return;
-    setIsDeletingHistory(true);
-    socketChat.emit("conversation:deleteHistory", {
-        conversationId: selectedConversation._id,
-    }, (response: { success: boolean; error?: string }) => {
-        setIsDeletingHistory(false);
-        setDeleteHistoryDialogOpen(false);
-        if (response?.success) {
-            toast.success("Đã xóa lịch sử trò chuyện");
-            // Invalidate messages cache to refetch (will be empty)
-            queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.CONVERSATION_BY_USER] });
-        } else {
-            toast.error(response?.error || "Không thể xóa lịch sử trò chuyện. Vui lòng thử lại.");
-        }
-    });
-};
-
-// Handler for report
-const handleReport = () => {
-    // TODO: Implement report functionality
-    console.log("Report");
-};
-
-// Handler for add member
-const handleAddMember = async () => {
-    try {
-        const friendsResponse = await relationshipService.getFriends();
-        const existingMemberIds = selectedConversation.participants?.map(p => p.user._id) || [];
-        const availableFriends = (friendsResponse.data || []).filter(
-            friend => !existingMemberIds.includes(friend._id)
-        );
-        setFriendsList(availableFriends);
-        setAddMemberDialogOpen(true);
-    } catch (error) {
-        console.error("Failed to load friends:", error);
-    }
-};
-const handleOpenDialogAddmember = async () => {
-    if (selectedConversation.type !== "GROUP") return;
-    try {
-        const friendsResponse = await relationshipService.getFriends();
-        const currentMembers = selectedConversation.participants?.map(p => p.user._id) || [];
-        const availableFriends = (friendsResponse.data || []).filter(
-            friend => !currentMembers.includes(friend._id)
-        );
-        setFriendsList(availableFriends);
-        setAddMemberDialogOpen(true);
-    } catch (error) {
-        console.error("Failed to load friends:", error);
-    }
-}
-
-// Handler for manage group
-const handleManageGroup = () => {
-    setSidebarOpen(true);
-};
-
-// Handler for create group from direct chat
-const handleCreateGroup = () => {
-    setCreateGroupDialogOpen(true);
-};
-
-// Press-hold handlers for quick reaction button
-const handleQuickReactionStart = () => {
-    isHoldingQuickReactionRef.current = true;
-    setIsHoldingQuickReaction(true);
-    quickReactionStartTimeRef.current = Date.now();
-    setQuickReactionSize(MIN_EMOJI_SIZE);
-
-    // Grow emoji while holding
-    quickReactionIntervalRef.current = setInterval(() => {
-        const elapsed = Date.now() - quickReactionStartTimeRef.current;
-        // Grow from MIN to MAX over 1.5 seconds
-        const newSize = Math.min(
-            MAX_EMOJI_SIZE,
-            MIN_EMOJI_SIZE + (elapsed / 1500) * (MAX_EMOJI_SIZE - MIN_EMOJI_SIZE)
-        );
-        setQuickReactionSize(newSize);
-    }, 50);
-};
-
-const handleQuickReactionEnd = () => {
-    if (!isHoldingQuickReactionRef.current) return;
-
-    // Clear interval
-    if (quickReactionIntervalRef.current) {
-        clearInterval(quickReactionIntervalRef.current);
-        quickReactionIntervalRef.current = null;
-    }
-
-    // Calculate final size based on hold time
-    const elapsed = Date.now() - quickReactionStartTimeRef.current;
-    const finalSize = Math.round(Math.min(
-        MAX_EMOJI_SIZE,
-        MIN_EMOJI_SIZE + (elapsed / 1500) * (MAX_EMOJI_SIZE - MIN_EMOJI_SIZE)
-    ));
-
-    // Send the quick reaction as EMOJI type message
-    if (socketChat) {
-        const payload: SendMessagePayload = {
-            conversationId: selectedConversation._id,
-            senderId: userId,
-            type: 'EMOJI',
-            content: effectiveQuickReaction,
-            emojiSize: finalSize,
-        };
-
-        // Optimistic update: show emoji immediately
-        const tempId = `temp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-        const tempMsg: MessageResponse = {
-            _id: tempId,
-            conversationId: selectedConversation._id,
-            senderId: userId,
-            type: 'EMOJI',
-            content: effectiveQuickReaction,
-            emojiSize: finalSize,
-            createdAt: new Date(),
-        };
-        pendingOptimisticIdsRef.current.push(tempId);
-        queryClient.setQueryData<InfiniteData<MessagesResponse>>(
-            [QUERY_KEYS.CHATS, selectedConversation._id],
-            (oldData) => {
-                if (!oldData) {
-                    return {
-                        pages: [{ data: [tempMsg], pagination: { page: 1, limit: 15, total: 1, hasMore: false } }],
-                        pageParams: [undefined],
-                    };
-                }
-                const newPages = [...oldData.pages];
-                const lastIndex = newPages.length - 1;
-                newPages[lastIndex] = {
-                    ...newPages[lastIndex],
-                    data: [...newPages[lastIndex].data, tempMsg],
-                };
-                return { ...oldData, pages: newPages };
-            }
-        );
-        setTimeout(() => {
-            virtuosoRef.current?.scrollToIndex({ index: 'LAST', behavior: 'auto' });
-        }, 50);
-
-        emitMessageWithAck(payload, (errorMessage) => {
-            removeOptimisticMessageById(tempId);
-            toast.error(errorMessage);
-        });
-    }
-
-    // Reset state
-    isHoldingQuickReactionRef.current = false;
-    setIsHoldingQuickReaction(false);
-    setQuickReactionSize(MIN_EMOJI_SIZE);
-};
-
-// Cleanup interval on unmount
-useEffect(() => {
-    return () => {
-        if (quickReactionIntervalRef.current) {
-            clearInterval(quickReactionIntervalRef.current);
+    const handleOpenRecallModal = () => {
+        if (menuAnchor.message) {
+            setRecallMessageId(menuAnchor.message._id);
+            setRecallMessageSenderId(resolveSenderId(menuAnchor.message.senderId));
+            setRecallMessageModalOpen(true);
+            handleCloseMenu();
         }
     };
-}, []);
 
-// Header, Footer, handleReturnToLatest đã chuyển sang MessageList.tsx
-const handleReturnToLatest = useCallback(() => {
-    queryClient.resetQueries({ queryKey: [QUERY_KEYS.CHATS, selectedConversation._id] });
-}, [queryClient, selectedConversation._id]);
+    const handleCloseRecallModal = () => {
+        setRecallMessageModalOpen(false);
+        setRecallMessageId(null);
+        setRecallMessageSenderId(null);
+    };
+
+    // Check if message can be edited/deleted (within 15 minutes)
+    const canEditOrDelete = useMemo(() => {
+        if (!menuAnchor.message || menuOpenTime === 0) return false;
+        const messageTime = new Date(menuAnchor.message.createdAt).getTime();
+        return (menuOpenTime - messageTime) < 15 * 60 * 1000;
+    }, [menuAnchor.message, menuOpenTime]);
+
+    // Pin message handler
+    const handlePinMessage = () => {
+        if (!socketChat || !menuAnchor.message) return;
+        setIsPinning(true);
+        socketChat.emit(
+            "message:pin",
+            {
+                conversationId: selectedConversation._id,
+                messageId: menuAnchor.message._id,
+            },
+            (response: { success: boolean; error?: string }) => {
+                setIsPinning(false);
+                if (!response.success) {
+                    console.error("Failed to pin message:", response.error);
+                }
+            }
+        );
+        handleCloseMenu();
+    };
+
+    // Unpin message handler
+    const handleUnpinMessage = () => {
+        if (!socketChat) return;
+        setIsPinning(true);
+        socketChat.emit(
+            "message:unpin",
+            {
+                conversationId: selectedConversation._id,
+            },
+            (response: { success: boolean; error?: string }) => {
+                setIsPinning(false);
+                if (!response.success) {
+                    console.error("Failed to unpin message:", response.error);
+                }
+            }
+        );
+    };
+
+    const handleStartEdit = (message: MessageResponse) => {
+        if (resolveSenderId(message.senderId) !== userId) return;
+        setEditingMessageId(message._id);
+        setEditContent(message.content);
+        handleCloseMenu();
+    }
+    const handleCancelEdit = () => {
+        setEditingMessageId(null);
+        setEditContent("");
+    }
+    const handleSaveEdit = () => {
+        if (!socketChat || !editingMessageId || !editContent.trim()) return;
+
+        const payload: EditMessagePayload = {
+            messageId: editingMessageId,
+            conversationId: selectedConversation._id,
+            content: editContent.trim(),
+        }
+
+        socketChat.emit("message:edit", payload);
+        handleCancelEdit()
+    }
+    // Handler for mute toggle
+    const handleMuteToggle = (muted: boolean) => {
+        if (!socketChat) return;
+        socketChat.emit("conversation:mute", {
+            conversationId: selectedConversation._id,
+            isMuted: muted,
+        });
+    };
+
+    // Handler for pin toggle
+    const handlePinToggle = (currentPinStatus?: boolean) => {
+        if (!socketChat) return;
+
+        let isPinned = false;
+        if (typeof currentPinStatus === 'boolean') {
+            isPinned = currentPinStatus;
+        } else {
+            const myParticipant = selectedConversation.participants?.find(p => p.user._id === userId);
+            isPinned = myParticipant?.isPinned ?? false;
+        }
+
+        const event = isPinned ? 'conversation:unpin' : 'conversation:pin';
+        const successMessage = isPinned ? 'Đã bỏ ghim hội thoại' : 'Đã ghim hội thoại';
+
+        socketChat.emit(event, { conversationId: selectedConversation._id }, (response: { success: boolean; error?: string; conversation?: ConversationResponseData }) => {
+            if (response.success) {
+                toast.success(successMessage);
+            } else {
+                toast.error(response.error || 'Thao tác thất bại');
+            }
+        });
+    };
+    // Handler for leave group - open dialog instead of confirm
+    const handleLeaveGroup = () => {
+        // Creator cannot leave the group
+        if (isGroupCreator) {
+            toast.error("Chủ nhóm không thể rời nhóm. Vui lòng chuyển quyền trưởng nhóm cho người khác trước.");
+            return;
+        }
+        setLeaveGroupDialogOpen(true);
+    };
+
+    // Confirm leave group
+    const confirmLeaveGroup = () => {
+        if (!socketChat) return;
+        setIsLeavingGroup(true);
+        socketChat.emit("conversation:leave", {
+            conversationId: selectedConversation._id,
+        }, (response: { success: boolean; error?: string }) => {
+            setIsLeavingGroup(false);
+            setLeaveGroupDialogOpen(false);
+            if (response?.success) {
+                toast.success("Đã rời nhóm");
+                // Invalidate sidebar cache
+                queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.CONVERSATION_BY_USER] });
+                router.push("/chat");
+            } else {
+                toast.error(response?.error || "Không thể rời nhóm. Vui lòng thử lại.");
+            }
+        });
+    };
+
+    // Handler for delete history - open dialog instead of confirm
+    const handleDeleteHistoryClick = () => {
+        setDeleteHistoryDialogOpen(true);
+    };
+
+    // Confirm delete history
+    const confirmDeleteHistory = () => {
+        if (!socketChat) return;
+        setIsDeletingHistory(true);
+        socketChat.emit("conversation:deleteHistory", {
+            conversationId: selectedConversation._id,
+        }, (response: { success: boolean; error?: string }) => {
+            setIsDeletingHistory(false);
+            setDeleteHistoryDialogOpen(false);
+            if (response?.success) {
+                toast.success("Đã xóa lịch sử trò chuyện");
+                // Invalidate messages cache to refetch (will be empty)
+                queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.CONVERSATION_BY_USER] });
+            } else {
+                toast.error(response?.error || "Không thể xóa lịch sử trò chuyện. Vui lòng thử lại.");
+            }
+        });
+    };
+
+    // Handler for report
+    const handleReport = () => {
+        // TODO: Implement report functionality
+        console.log("Report");
+    };
+
+    // Handler for add member
+    const handleAddMember = async () => {
+        try {
+            const friendsResponse = await relationshipService.getFriends();
+            const existingMemberIds = selectedConversation.participants?.map(p => p.user._id) || [];
+            const availableFriends = (friendsResponse.data || []).filter(
+                friend => !existingMemberIds.includes(friend._id)
+            );
+            setFriendsList(availableFriends);
+            setAddMemberDialogOpen(true);
+        } catch (error) {
+            console.error("Failed to load friends:", error);
+        }
+    };
+    const handleOpenDialogAddmember = async () => {
+        if (selectedConversation.type !== "GROUP") return;
+        try {
+            const friendsResponse = await relationshipService.getFriends();
+            const currentMembers = selectedConversation.participants?.map(p => p.user._id) || [];
+            const availableFriends = (friendsResponse.data || []).filter(
+                friend => !currentMembers.includes(friend._id)
+            );
+            setFriendsList(availableFriends);
+            setAddMemberDialogOpen(true);
+        } catch (error) {
+            console.error("Failed to load friends:", error);
+        }
+    }
+
+    // Handler for manage group
+    const handleManageGroup = () => {
+        setSidebarOpen(true);
+    };
+
+    // Handler for create group from direct chat
+    const handleCreateGroup = () => {
+        setCreateGroupDialogOpen(true);
+    };
+
+    // Press-hold handlers for quick reaction button
+    const handleQuickReactionStart = () => {
+        isHoldingQuickReactionRef.current = true;
+        setIsHoldingQuickReaction(true);
+        quickReactionStartTimeRef.current = Date.now();
+        setQuickReactionSize(MIN_EMOJI_SIZE);
+
+        // Grow emoji while holding
+        quickReactionIntervalRef.current = setInterval(() => {
+            const elapsed = Date.now() - quickReactionStartTimeRef.current;
+            // Grow from MIN to MAX over 1.5 seconds
+            const newSize = Math.min(
+                MAX_EMOJI_SIZE,
+                MIN_EMOJI_SIZE + (elapsed / 1500) * (MAX_EMOJI_SIZE - MIN_EMOJI_SIZE)
+            );
+            setQuickReactionSize(newSize);
+        }, 50);
+    };
+
+    const handleQuickReactionEnd = () => {
+        if (!isHoldingQuickReactionRef.current) return;
+
+        // Clear interval
+        if (quickReactionIntervalRef.current) {
+            clearInterval(quickReactionIntervalRef.current);
+            quickReactionIntervalRef.current = null;
+        }
+
+        // Calculate final size based on hold time
+        const elapsed = Date.now() - quickReactionStartTimeRef.current;
+        const finalSize = Math.round(Math.min(
+            MAX_EMOJI_SIZE,
+            MIN_EMOJI_SIZE + (elapsed / 1500) * (MAX_EMOJI_SIZE - MIN_EMOJI_SIZE)
+        ));
+
+        // Send the quick reaction as EMOJI type message
+        if (socketChat) {
+            const payload: SendMessagePayload = {
+                conversationId: selectedConversation._id,
+                senderId: userId,
+                type: 'EMOJI',
+                content: effectiveQuickReaction,
+                emojiSize: finalSize,
+            };
+
+            // Optimistic update: show emoji immediately
+            const tempId = `temp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+            const tempMsg: MessageResponse = {
+                _id: tempId,
+                conversationId: selectedConversation._id,
+                senderId: userId,
+                type: 'EMOJI',
+                content: effectiveQuickReaction,
+                emojiSize: finalSize,
+                createdAt: new Date(),
+            };
+            pendingOptimisticIdsRef.current.push(tempId);
+            queryClient.setQueryData<InfiniteData<MessagesResponse>>(
+                [QUERY_KEYS.CHATS, selectedConversation._id],
+                (oldData) => {
+                    if (!oldData) {
+                        return {
+                            pages: [{ data: [tempMsg], pagination: { page: 1, limit: 15, total: 1, hasMore: false } }],
+                            pageParams: [undefined],
+                        };
+                    }
+                    const newPages = [...oldData.pages];
+                    const lastIndex = newPages.length - 1;
+                    newPages[lastIndex] = {
+                        ...newPages[lastIndex],
+                        data: [...newPages[lastIndex].data, tempMsg],
+                    };
+                    return { ...oldData, pages: newPages };
+                }
+            );
+            setTimeout(() => {
+                virtuosoRef.current?.scrollToIndex({ index: 'LAST', behavior: 'auto' });
+            }, 50);
+
+            emitMessageWithAck(payload, (errorMessage) => {
+                removeOptimisticMessageById(tempId);
+                toast.error(errorMessage);
+            });
+        }
+
+        // Reset state
+        isHoldingQuickReactionRef.current = false;
+        setIsHoldingQuickReaction(false);
+        setQuickReactionSize(MIN_EMOJI_SIZE);
+    };
+
+    // Cleanup interval on unmount
+    useEffect(() => {
+        return () => {
+            if (quickReactionIntervalRef.current) {
+                clearInterval(quickReactionIntervalRef.current);
+            }
+        };
+    }, []);
+
+    // Header, Footer, handleReturnToLatest đã chuyển sang MessageList.tsx
+    const handleReturnToLatest = useCallback(() => {
+        queryClient.resetQueries({ queryKey: [QUERY_KEYS.CHATS, selectedConversation._id] });
+    }, [queryClient, selectedConversation._id]);
 
 
-return (
-    <Box sx={{ display: "flex", height: "100vh", flex: 1 }}>
-        <Box
-            sx={{
-                flex: 1,
-                display: "flex",
-                flexDirection: "column",
-                background: chatTheme.background,
-                backgroundSize: 'cover',
-                backgroundPosition: 'center',
-                backgroundRepeat: 'no-repeat',
-                height: "100vh",
-                transition: 'background 0.3s ease', // Smooth transition when theme changes
-            }}
-        >
-            {/* Chat Header - Component con */}
-            <ChatHeader
-                selectedConversation={selectedConversation}
-                userId={userId}
-                displayName={displayName}
-                displayAvatar={displayAvatar}
-                otherUserStatus={otherUserStatus}
-                statusText={statusText}
-                searchOpen={searchOpen}
-                setSearchOpen={setSearchOpen}
-                sidebarOpen={sidebarOpen}
-                setSidebarOpen={setSidebarOpen}
-                setCreateGroupDialogOpen={setCreateGroupDialogOpen}
-                handleOpenDialogAddmember={handleOpenDialogAddmember}
-                onVideoCall={onVideoCall}
-                setLightboxImages={setLightboxImages}
-                setLightboxIndex={setLightboxIndex}
-                setLightboxOpen={setLightboxOpen}
-            />
+    return (
+        <Box sx={{ display: "flex", height: "100dvh", flex: 1, minWidth: 0 }}>
+            <Box
+                sx={{
+                    flex: 1,
+                    minWidth: 0,
+                    display: "flex",
+                    flexDirection: "column",
+                    background: chatTheme.background,
+                    backgroundSize: 'cover',
+                    backgroundPosition: 'center',
+                    backgroundRepeat: 'no-repeat',
+                    height: "100dvh",
+                    transition: 'background 0.3s ease', // Smooth transition when theme changes
+                }}
+            >
+                {/* Chat Header - Component con */}
+                <ChatHeader
+                    selectedConversation={selectedConversation}
+                    userId={userId}
+                    displayName={displayName}
+                    displayAvatar={displayAvatar}
+                    otherUserStatus={otherUserStatus}
+                    statusText={statusText}
+                    searchOpen={searchOpen}
+                    setSearchOpen={setSearchOpen}
+                    sidebarOpen={sidebarOpen}
+                    setSidebarOpen={setSidebarOpen}
+                    setCreateGroupDialogOpen={setCreateGroupDialogOpen}
+                    handleOpenDialogAddmember={handleOpenDialogAddmember}
+                    onVideoCall={onVideoCall}
+                    showBackToListButton={showBackToListButton}
+                    onBackToList={onBackToList}
+                    setLightboxImages={setLightboxImages}
+                    setLightboxIndex={setLightboxIndex}
+                    setLightboxOpen={setLightboxOpen}
+                />
 
-            {/* Pinned Message Bar */}
-            {pinnedMessage && (
-                <Box
-                    sx={{
-                        display: "flex",
-                        alignItems: "center",
-                        px: 2,
-                        py: 1,
-                        bgcolor: "#fff8e1",
-                        borderBottom: "1px solid #e0e0e0",
-                        gap: 1,
-                    }}
-                >
-                    <PushPinIcon sx={{ color: "#f59e0b", fontSize: 20, transform: "rotate(45deg)" }} />
-                    <Box sx={{ flex: 1, overflow: "hidden" }}>
-                        <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-                            <Typography
-                                variant="caption"
-                                sx={{ color: "#92400e", fontWeight: 600 }}
-                            >
-                                {(() => {
-                                    const pinnedSenderId = resolveSenderId(pinnedMessage.senderId);
-                                    // Get sender name
-                                    if (pinnedSenderId === userId) {
-                                        return "Bạn";
-                                    }
-                                    const sender = selectedConversation.participants?.find(
-                                        p => p.user._id === pinnedSenderId
-                                    );
-                                    if (sender?.user) {
-                                        return sender.user.firstName && sender.user.lastName
-                                            ? `${sender.user.firstName} ${sender.user.lastName}`
-                                            : sender.user.username || "Ai đó";
-                                    }
-                                    return displayName || "Ai đó";
-                                })()}
-                            </Typography>
-                            <Typography
-                                variant="caption"
-                                sx={{ color: "#a16207", fontSize: "0.7rem" }}
-                            >
-                                • {formatTime(pinnedMessage.createdAt)}
-                            </Typography>
-                        </Box>
-                        <Typography
-                            variant="body2"
-                            sx={{
-                                color: "#78350f",
-                                overflow: "hidden",
-                                textOverflow: "ellipsis",
-                                whiteSpace: "nowrap",
-                            }}
-                        >
-                            {pinnedMessage.isRecalled
-                                ? "Tin nhắn đã bị thu hồi"
-                                : pinnedMessage.type === "IMAGE"
-                                    ? "[Hình ảnh]"
-                                    : pinnedMessage.type === "FILE"
-                                        ? "[Tệp tin]"
-                                        : pinnedMessage.type === "VIDEO"
-                                            ? "[Video]"
-                                            : (pinnedMessage.content || '').replace(/@\[([^\]:]+):([^\]]+)\]/g, '@$2')}
-                        </Typography>
-                    </Box>
-                    <IconButton
-                        size="small"
-                        onClick={(e) => setPinMenuAnchor(e.currentTarget)}
-                        disabled={isPinning}
-                        sx={{ color: "#92400e" }}
-                    >
-                        <MoreHorizIcon fontSize="small" />
-                    </IconButton>
-                    <Menu
-                        anchorEl={pinMenuAnchor}
-                        open={Boolean(pinMenuAnchor)}
-                        onClose={() => setPinMenuAnchor(null)}
-                        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-                        transformOrigin={{ vertical: 'top', horizontal: 'right' }}
-                        PaperProps={{
-                            sx: {
-                                borderRadius: 2,
-                                boxShadow: '0 2px 12px rgba(0,0,0,0.15)',
-                                minWidth: 220,
-                            }
+                {/* Pinned Message Bar */}
+                {pinnedMessage && (
+                    <Box
+                        sx={{
+                            display: "flex",
+                            alignItems: "center",
+                            px: 2,
+                            py: 1,
+                            bgcolor: "#fff8e1",
+                            borderBottom: "1px solid #e0e0e0",
+                            gap: 1,
                         }}
                     >
-                        <MenuItem
-                            onClick={() => {
-                                handleUnpinMessage();
-                                setPinMenuAnchor(null);
-                            }}
+                        <PushPinIcon sx={{ color: "#f59e0b", fontSize: 20, transform: "rotate(45deg)" }} />
+                        <Box sx={{ flex: 1, overflow: "hidden" }}>
+                            <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                                <Typography
+                                    variant="caption"
+                                    sx={{ color: "#92400e", fontWeight: 600 }}
+                                >
+                                    {(() => {
+                                        const pinnedSenderId = resolveSenderId(pinnedMessage.senderId);
+                                        // Get sender name
+                                        if (pinnedSenderId === userId) {
+                                            return "Bạn";
+                                        }
+                                        const sender = selectedConversation.participants?.find(
+                                            p => p.user._id === pinnedSenderId
+                                        );
+                                        if (sender?.user) {
+                                            return sender.user.firstName && sender.user.lastName
+                                                ? `${sender.user.firstName} ${sender.user.lastName}`
+                                                : sender.user.username || "Ai đó";
+                                        }
+                                        return displayName || "Ai đó";
+                                    })()}
+                                </Typography>
+                                <Typography
+                                    variant="caption"
+                                    sx={{ color: "#a16207", fontSize: "0.7rem" }}
+                                >
+                                    • {formatTime(pinnedMessage.createdAt)}
+                                </Typography>
+                            </Box>
+                            <Typography
+                                variant="body2"
+                                sx={{
+                                    color: "#78350f",
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                    whiteSpace: "nowrap",
+                                }}
+                            >
+                                {pinnedMessage.isRecalled
+                                    ? "Tin nhắn đã bị thu hồi"
+                                    : pinnedMessage.type === "IMAGE"
+                                        ? "[Hình ảnh]"
+                                        : pinnedMessage.type === "FILE"
+                                            ? "[Tệp tin]"
+                                            : pinnedMessage.type === "VIDEO"
+                                                ? "[Video]"
+                                                : (pinnedMessage.content || '').replace(/@\[([^\]:]+):([^\]]+)\]/g, '@$2')}
+                            </Typography>
+                        </Box>
+                        <IconButton
+                            size="small"
+                            onClick={(e) => setPinMenuAnchor(e.currentTarget)}
                             disabled={isPinning}
+                            sx={{ color: "#92400e" }}
                         >
-                            <PushPinIcon sx={{ fontSize: 18, mr: 1.5, color: '#65676b', transform: 'rotate(45deg)' }} />
-                            Bỏ ghim
-                        </MenuItem>
-                    </Menu>
-                </Box>
-            )}
+                            <MoreHorizIcon fontSize="small" />
+                        </IconButton>
+                        <Menu
+                            anchorEl={pinMenuAnchor}
+                            open={Boolean(pinMenuAnchor)}
+                            onClose={() => setPinMenuAnchor(null)}
+                            anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+                            transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+                            PaperProps={{
+                                sx: {
+                                    borderRadius: 2,
+                                    boxShadow: '0 2px 12px rgba(0,0,0,0.15)',
+                                    minWidth: 220,
+                                }
+                            }}
+                        >
+                            <MenuItem
+                                onClick={() => {
+                                    handleUnpinMessage();
+                                    setPinMenuAnchor(null);
+                                }}
+                                disabled={isPinning}
+                            >
+                                <PushPinIcon sx={{ fontSize: 18, mr: 1.5, color: '#65676b', transform: 'rotate(45deg)' }} />
+                                Bỏ ghim
+                            </MenuItem>
+                        </Menu>
+                    </Box>
+                )}
 
-            {/* Messages Area — đã tách sang MessageList.tsx */}
-            <MessageList
+                {/* Messages Area — đã tách sang MessageList.tsx */}
+                <MessageList
+                    selectedConversation={selectedConversation}
+                    userId={userId}
+                    allMessages={allMessages}
+                    firstItemIndex={firstItemIndex}
+                    hasNextPage={!!hasNextPage}
+                    hasPreviousPage={!!hasPreviousPage}
+                    isLoading={isLoading}
+                    isFetchingPreviousPage={isFetchingPreviousPage}
+                    isFetchingNextPage={isFetchingNextPage}
+                    isActiveMember={isActiveMember}
+                    chatTheme={chatTheme}
+                    highlightedMessageId={highlightedMessageId}
+                    editingMessageId={editingMessageId}
+                    lastOwnMessageId={lastOwnMessageId}
+                    virtuosoRef={virtuosoRef}
+                    isAtBottomRef={isAtBottomRef}
+                    handleStartReached={handleStartReached}
+                    handleEndReached={handleEndReached}
+                    handleReturnToLatest={handleReturnToLatest}
+                    handleOpenMenu={handleOpenMenu}
+                    handleReply={handleReply}
+                    handleOpenReactions={handleOpenReactions}
+                    handleOpenReactionDetail={handleOpenReactionDetail}
+                    handleSearchMessageClick={handleSearchMessageClick}
+                    setLightboxImages={setLightboxImages}
+                    setLightboxIndex={setLightboxIndex}
+                    setLightboxOpen={setLightboxOpen}
+                    resolveSenderId={resolveSenderId}
+                    getSenderDisplayName={getSenderDisplayName}
+                    getForwardedLabel={getForwardedLabel}
+                    getMessageAvatarData={getMessageAvatarDataMemo}
+                    pinnedMessage={pinnedMessage}
+                    isPinning={isPinning}
+                    pinMenuAnchor={pinMenuAnchor}
+                    setPinMenuAnchor={setPinMenuAnchor}
+                    handleUnpinMessage={handleUnpinMessage}
+                    isAiThinking={isAiThinking}
+                />
+                {/* Reaction Popover, Emoji Picker, Message Action Menu, Reaction Detail — đã chuyển vào ChatDialogs */}
+
+
+
+
+                {/* Chat Input Area - Tách sang ChatInputArea.tsx */}
+                <ChatInputArea
+                    selectedConversation={selectedConversation}
+                    userId={userId}
+                    displayName={displayName}
+                    isActiveMember={isActiveMember}
+                    messageInputRef={messageInputRef}
+                    fileInputRef={fileInputRef}
+                    imageInputRef={imageInputRef}
+                    newMessageRef={newMessageRef}
+                    richTextMode={richTextMode}
+                    setRichTextMode={setRichTextMode}
+                    richTextContent={richTextContent}
+                    setRichTextContent={setRichTextContent}
+                    hasInput={hasInput}
+                    setHasInput={setHasInput}
+                    editingMessageId={editingMessageId}
+                    editContent={editContent}
+                    setEditContent={setEditContent}
+                    handleSaveEdit={handleSaveEdit}
+                    handleCancelEdit={handleCancelEdit}
+                    replyMsg={replyMsg}
+                    handleCancelReply={handleCancelReply}
+                    resolveSenderId={resolveSenderId}
+                    handleSendMessage={handleSendMessage}
+                    handleFileSelect={handleFileSelect}
+                    handleMessageInputChange={handleMessageInputChange}
+                    quickReaction={effectiveQuickReaction}
+                    isHoldingQuickReaction={isHoldingQuickReaction}
+                    quickReactionSize={quickReactionSize}
+                    MIN_EMOJI_SIZE={MIN_EMOJI_SIZE}
+                    handleQuickReactionStart={handleQuickReactionStart}
+                    handleQuickReactionEnd={handleQuickReactionEnd}
+                    emojiPickerOpen={emojiPickerOpen}
+                    emojiPickerAnchor={emojiPickerAnchor}
+                    setEmojiPickerAnchor={setEmojiPickerAnchor}
+                    emojiPickerTab={emojiPickerTab}
+                    setEmojiPickerTab={setEmojiPickerTab}
+                    mentionOpen={mentionOpen}
+                    mentionAnchorEl={mentionAnchorEl}
+                    setMentionOpen={setMentionOpen}
+                    setMentionAnchorEl={setMentionAnchorEl}
+                    filteredMentions={filteredMentions}
+                    handleMentionSelect={handleMentionSelect}
+                    showAiHint={showAiHint}
+                    setShowAiHint={setShowAiHint}
+                    setMoreMenuAnchor={setMoreMenuAnchor}
+                    activeAiMode={activeAiMode}
+                    setActiveAiMode={setActiveAiMode}
+                />
+            </Box >
+
+            {/* All Dialogs, Sidebars, Lightbox, Menus — Component con */}
+            < ChatDialogs
                 selectedConversation={selectedConversation}
                 userId={userId}
                 allMessages={allMessages}
-                firstItemIndex={firstItemIndex}
-                hasNextPage={!!hasNextPage}
-                hasPreviousPage={!!hasPreviousPage}
-                isLoading={isLoading}
-                isFetchingPreviousPage={isFetchingPreviousPage}
-                isFetchingNextPage={isFetchingNextPage}
-                isActiveMember={isActiveMember}
-                chatTheme={chatTheme}
-                highlightedMessageId={highlightedMessageId}
-                editingMessageId={editingMessageId}
-                lastOwnMessageId={lastOwnMessageId}
-                virtuosoRef={virtuosoRef}
-                isAtBottomRef={isAtBottomRef}
-                handleStartReached={handleStartReached}
-                handleEndReached={handleEndReached}
-                handleReturnToLatest={handleReturnToLatest}
-                handleOpenMenu={handleOpenMenu}
-                handleReply={handleReply}
-                handleOpenReactions={handleOpenReactions}
-                handleOpenReactionDetail={handleOpenReactionDetail}
-                handleSearchMessageClick={handleSearchMessageClick}
-                setLightboxImages={setLightboxImages}
-                setLightboxIndex={setLightboxIndex}
-                setLightboxOpen={setLightboxOpen}
-                resolveSenderId={resolveSenderId}
-                getSenderDisplayName={getSenderDisplayName}
-                getForwardedLabel={getForwardedLabel}
-                getMessageAvatarData={getMessageAvatarDataMemo}
-                pinnedMessage={pinnedMessage}
+                reactionAnchor={reactionAnchor}
+                setReactionAnchor={setReactionAnchor}
+                handleReact={handleReact}
+                reactionEmojiPickerOpen={reactionEmojiPickerOpen}
+                setReactionEmojiPickerOpen={setReactionEmojiPickerOpen}
+                reactionDetailOpen={reactionDetailOpen}
+                handleCloseReactionDetail={handleCloseReactionDetail}
+                selectedMessageReactions={selectedMessageReactions}
+                activeTab={activeTab}
+                setActiveTab={setActiveTab}
+                menuAnchor={menuAnchor}
+                handleCloseMenu={handleCloseMenu}
+                canEditOrDelete={canEditOrDelete}
+                handleStartEdit={handleStartEdit}
+                handleOpenRecallModal={handleOpenRecallModal}
+                handleOpenForwardDialog={handleOpenForwardDialog}
+                handlePinMessage={handlePinMessage}
                 isPinning={isPinning}
-                pinMenuAnchor={pinMenuAnchor}
-                setPinMenuAnchor={setPinMenuAnchor}
-                handleUnpinMessage={handleUnpinMessage}
-                isAiThinking={isAiThinking}
-            />
-            {/* Reaction Popover, Emoji Picker, Message Action Menu, Reaction Detail — đã chuyển vào ChatDialogs */}
-
-
-
-
-            {/* Chat Input Area - Tách sang ChatInputArea.tsx */}
-            <ChatInputArea
-                selectedConversation={selectedConversation}
-                userId={userId}
+                recallMessageModalOpen={recallMessageModalOpen}
+                handleCloseRecallModal={handleCloseRecallModal}
+                recallMessageId={recallMessageId}
+                recallMessageSenderId={recallMessageSenderId}
+                socketChat={socketChat}
+                forwardDialogOpen={forwardDialogOpen}
+                handleCloseForwardDialog={handleCloseForwardDialog}
+                forwardMessage={forwardMessage}
+                addMemberDialogOpen={addMemberDialogOpen}
+                setAddMemberDialogOpen={setAddMemberDialogOpen}
+                friendsList={friendsList}
+                createGroupDialogOpen={createGroupDialogOpen}
+                setCreateGroupDialogOpen={setCreateGroupDialogOpen}
+                leaveGroupDialogOpen={leaveGroupDialogOpen}
+                setLeaveGroupDialogOpen={setLeaveGroupDialogOpen}
+                isLeavingGroup={isLeavingGroup}
+                confirmLeaveGroup={confirmLeaveGroup}
+                deleteHistoryDialogOpen={deleteHistoryDialogOpen}
+                setDeleteHistoryDialogOpen={setDeleteHistoryDialogOpen}
+                isDeletingHistory={isDeletingHistory}
+                confirmDeleteHistory={confirmDeleteHistory}
                 displayName={displayName}
-                isActiveMember={isActiveMember}
-                messageInputRef={messageInputRef}
-                fileInputRef={fileInputRef}
-                imageInputRef={imageInputRef}
-                newMessageRef={newMessageRef}
-                richTextMode={richTextMode}
-                setRichTextMode={setRichTextMode}
-                richTextContent={richTextContent}
-                setRichTextContent={setRichTextContent}
-                hasInput={hasInput}
-                setHasInput={setHasInput}
-                editingMessageId={editingMessageId}
-                editContent={editContent}
-                setEditContent={setEditContent}
-                handleSaveEdit={handleSaveEdit}
-                handleCancelEdit={handleCancelEdit}
-                replyMsg={replyMsg}
-                handleCancelReply={handleCancelReply}
-                resolveSenderId={resolveSenderId}
-                handleSendMessage={handleSendMessage}
-                handleFileSelect={handleFileSelect}
-                handleMessageInputChange={handleMessageInputChange}
-                quickReaction={effectiveQuickReaction}
-                isHoldingQuickReaction={isHoldingQuickReaction}
-                quickReactionSize={quickReactionSize}
-                MIN_EMOJI_SIZE={MIN_EMOJI_SIZE}
-                handleQuickReactionStart={handleQuickReactionStart}
-                handleQuickReactionEnd={handleQuickReactionEnd}
-                emojiPickerOpen={emojiPickerOpen}
-                emojiPickerAnchor={emojiPickerAnchor}
-                setEmojiPickerAnchor={setEmojiPickerAnchor}
-                emojiPickerTab={emojiPickerTab}
-                setEmojiPickerTab={setEmojiPickerTab}
-                mentionOpen={mentionOpen}
-                mentionAnchorEl={mentionAnchorEl}
-                setMentionOpen={setMentionOpen}
-                setMentionAnchorEl={setMentionAnchorEl}
-                filteredMentions={filteredMentions}
-                handleMentionSelect={handleMentionSelect}
-                showAiHint={showAiHint}
-                setShowAiHint={setShowAiHint}
+                lightboxOpen={lightboxOpen}
+                setLightboxOpen={setLightboxOpen}
+                lightboxImages={lightboxImages}
+                lightboxIndex={lightboxIndex}
+                setLightboxIndex={setLightboxIndex}
+                moreMenuAnchor={moreMenuAnchor}
                 setMoreMenuAnchor={setMoreMenuAnchor}
-                activeAiMode={activeAiMode}
-                setActiveAiMode={setActiveAiMode}
+                createPollDialogOpen={createPollDialogOpen}
+                setCreatePollDialogOpen={setCreatePollDialogOpen}
+                virtuosoRef={virtuosoRef}
+                sidebarOpen={sidebarOpen}
+                setSidebarOpen={setSidebarOpen}
+                searchOpen={searchOpen}
+                setSearchOpen={setSearchOpen}
+                handleSearchMessageClick={handleSearchMessageClick}
+                handleMuteToggle={handleMuteToggle}
+                handlePinToggle={handlePinToggle}
+                handleCreateGroup={handleCreateGroup}
+                handleAddMember={handleAddMember}
+                handleManageGroup={handleManageGroup}
+                handleDeleteHistoryClick={handleDeleteHistoryClick}
+                handleLeaveGroup={handleLeaveGroup}
+                handleReport={handleReport}
             />
         </Box >
-
-        {/* All Dialogs, Sidebars, Lightbox, Menus — Component con */}
-        < ChatDialogs
-            selectedConversation={selectedConversation}
-            userId={userId}
-            allMessages={allMessages}
-            reactionAnchor={reactionAnchor}
-            setReactionAnchor={setReactionAnchor}
-            handleReact={handleReact}
-            reactionEmojiPickerOpen={reactionEmojiPickerOpen}
-            setReactionEmojiPickerOpen={setReactionEmojiPickerOpen}
-            reactionDetailOpen={reactionDetailOpen}
-            handleCloseReactionDetail={handleCloseReactionDetail}
-            selectedMessageReactions={selectedMessageReactions}
-            activeTab={activeTab}
-            setActiveTab={setActiveTab}
-            menuAnchor={menuAnchor}
-            handleCloseMenu={handleCloseMenu}
-            canEditOrDelete={canEditOrDelete}
-            handleStartEdit={handleStartEdit}
-            handleOpenRecallModal={handleOpenRecallModal}
-            handleOpenForwardDialog={handleOpenForwardDialog}
-            handlePinMessage={handlePinMessage}
-            isPinning={isPinning}
-            recallMessageModalOpen={recallMessageModalOpen}
-            handleCloseRecallModal={handleCloseRecallModal}
-            recallMessageId={recallMessageId}
-            recallMessageSenderId={recallMessageSenderId}
-            socketChat={socketChat}
-            forwardDialogOpen={forwardDialogOpen}
-            handleCloseForwardDialog={handleCloseForwardDialog}
-            forwardMessage={forwardMessage}
-            addMemberDialogOpen={addMemberDialogOpen}
-            setAddMemberDialogOpen={setAddMemberDialogOpen}
-            friendsList={friendsList}
-            createGroupDialogOpen={createGroupDialogOpen}
-            setCreateGroupDialogOpen={setCreateGroupDialogOpen}
-            leaveGroupDialogOpen={leaveGroupDialogOpen}
-            setLeaveGroupDialogOpen={setLeaveGroupDialogOpen}
-            isLeavingGroup={isLeavingGroup}
-            confirmLeaveGroup={confirmLeaveGroup}
-            deleteHistoryDialogOpen={deleteHistoryDialogOpen}
-            setDeleteHistoryDialogOpen={setDeleteHistoryDialogOpen}
-            isDeletingHistory={isDeletingHistory}
-            confirmDeleteHistory={confirmDeleteHistory}
-            displayName={displayName}
-            lightboxOpen={lightboxOpen}
-            setLightboxOpen={setLightboxOpen}
-            lightboxImages={lightboxImages}
-            lightboxIndex={lightboxIndex}
-            setLightboxIndex={setLightboxIndex}
-            moreMenuAnchor={moreMenuAnchor}
-            setMoreMenuAnchor={setMoreMenuAnchor}
-            createPollDialogOpen={createPollDialogOpen}
-            setCreatePollDialogOpen={setCreatePollDialogOpen}
-            virtuosoRef={virtuosoRef}
-            sidebarOpen={sidebarOpen}
-            setSidebarOpen={setSidebarOpen}
-            searchOpen={searchOpen}
-            setSearchOpen={setSearchOpen}
-            handleSearchMessageClick={handleSearchMessageClick}
-            handleMuteToggle={handleMuteToggle}
-            handlePinToggle={handlePinToggle}
-            handleCreateGroup={handleCreateGroup}
-            handleAddMember={handleAddMember}
-            handleManageGroup={handleManageGroup}
-            handleDeleteHistoryClick={handleDeleteHistoryClick}
-            handleLeaveGroup={handleLeaveGroup}
-            handleReport={handleReport}
-        />
-    </Box >
-);
+    );
 }

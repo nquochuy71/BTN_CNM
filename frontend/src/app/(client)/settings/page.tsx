@@ -16,7 +16,6 @@ import {
     RadioGroup,
     FormControlLabel,
     Divider,
-    Paper,
     Button,
     CircularProgress,
     Collapse,
@@ -50,7 +49,6 @@ import { useAuthStore } from "@/stores/useAuthStore";
 import { toast } from "sonner";
 import { QRCodeSVG } from "qrcode.react";
 
-import BlockIcon from "@mui/icons-material/Block";
 import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
 import LockClockIcon from "@mui/icons-material/LockClock";
 
@@ -329,7 +327,7 @@ export default function SettingsPage() {
                         <Typography fontSize={13} color="text.secondary" mb={2}>
                             Danh sách bạn bè được hiển thị trong danh bạ
                         </Typography>
-                        <Box sx={{ bgcolor: "background.paper", borderRadius: 2, p: 2, boxShadow: 1 }}>
+                        <Box sx={{ bgcolor: "background.paper", borderRadius: 2, p: { xs: 1.5, sm: 2 }, boxShadow: 1 }}>
                             <RadioGroup name="contactDisplay" value={contactDisplay} onChange={(e) => setContactDisplay(e.target.value as "all" | "online")}>
                                 <FormControlLabel
                                     value="all"
@@ -349,7 +347,7 @@ export default function SettingsPage() {
                         <Typography fontSize={15} fontWeight={600} color="text.primary" mb={2}>
                             Ngôn ngữ
                         </Typography>
-                        <Box sx={{ bgcolor: "background.paper", borderRadius: 2, p: 2, boxShadow: 1, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                        <Box sx={{ bgcolor: "background.paper", borderRadius: 2, p: { xs: 1.5, sm: 2 }, boxShadow: 1, display: "flex", flexDirection: { xs: "column", sm: "row" }, alignItems: { xs: "flex-start", sm: "center" }, justifyContent: "space-between", gap: { xs: 1.25, sm: 0 } }}>
                             <Typography fontSize={14}>Ngôn ngữ hiển thị</Typography>
                             <Box
                                 component="select"
@@ -364,6 +362,7 @@ export default function SettingsPage() {
                                     fontSize: 14,
                                     bgcolor: "background.default",
                                     color: "text.primary",
+                                    width: { xs: "100%", sm: "auto" },
                                     cursor: "pointer",
                                     outline: "none",
                                     "&:focus": { borderColor: "primary.main" },
@@ -390,17 +389,17 @@ export default function SettingsPage() {
                             Tương tác
                         </Typography>
                         <Box sx={{ bgcolor: "background.paper", borderRadius: 2, p: 2, boxShadow: 1, display: "flex", flexDirection: "column", gap: 2 }}>
-                            <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                            <Box sx={{ display: "flex", flexDirection: { xs: "column", sm: "row" }, alignItems: { xs: "flex-start", sm: "center" }, justifyContent: "space-between", gap: { xs: 1, sm: 0 } }}>
                                 <Typography fontSize={14}>Cho phép người lạ nhắn tin</Typography>
-                                <Switch size="small" defaultChecked />
+                                <Switch size="small" defaultChecked sx={{ alignSelf: { xs: "flex-end", sm: "auto" } }} />
                             </Box>
-                            <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                            <Box sx={{ display: "flex", flexDirection: { xs: "column", sm: "row" }, alignItems: { xs: "flex-start", sm: "center" }, justifyContent: "space-between", gap: { xs: 1, sm: 0 } }}>
                                 <Typography fontSize={14}>Hiển thị trạng thái trực tuyến</Typography>
-                                <Switch size="small" defaultChecked />
+                                <Switch size="small" defaultChecked sx={{ alignSelf: { xs: "flex-end", sm: "auto" } }} />
                             </Box>
-                            <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                            <Box sx={{ display: "flex", flexDirection: { xs: "column", sm: "row" }, alignItems: { xs: "flex-start", sm: "center" }, justifyContent: "space-between", gap: { xs: 1, sm: 0 } }}>
                                 <Typography fontSize={14}>Hiển thị trạng thái &quot;Đã xem&quot;</Typography>
-                                <Switch size="small" defaultChecked />
+                                <Switch size="small" defaultChecked sx={{ alignSelf: { xs: "flex-end", sm: "auto" } }} />
                             </Box>
                         </Box>
 
@@ -410,9 +409,9 @@ export default function SettingsPage() {
                             Bảo mật
                         </Typography>
                         <Box sx={{ bgcolor: "background.paper", borderRadius: 2, p: 2, boxShadow: 1 }}>
-                            <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                                <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
-                                    <Box sx={{ p: 1, bgcolor: "action.hover", borderRadius: 1.5 }}>
+                            <Box sx={{ display: "flex", flexDirection: { xs: "column", sm: "row" }, alignItems: { xs: "stretch", sm: "center" }, justifyContent: "space-between", gap: { xs: 1.5, sm: 0 } }}>
+                                <Box sx={{ display: "flex", flexDirection: { xs: "column", sm: "row" }, alignItems: { xs: "flex-start", sm: "center" }, gap: { xs: 1, sm: 2 } }}>
+                                    <Box sx={{ p: 1, bgcolor: "action.hover", borderRadius: 1.5, "@media (max-width: 767.95px)": { display: "none" } }}>
                                         <VpnKeyIcon sx={{ fontSize: 24, color: "text.secondary" }} />
                                     </Box>
                                     <Box>
@@ -424,7 +423,7 @@ export default function SettingsPage() {
                                     variant="outlined"
                                     size="small"
                                     onClick={() => router.push(CLIENT_PATH.CHANGE_PASSWORD)}
-                                    sx={{ textTransform: "none", borderRadius: 2 }}
+                                    sx={{ textTransform: "none", borderRadius: 2, alignSelf: { xs: "flex-end", sm: "auto" } }}
                                 >
                                     Đổi
                                 </Button>
@@ -437,9 +436,9 @@ export default function SettingsPage() {
                             Trang cá nhân
                         </Typography>
                         <Box sx={{ bgcolor: "background.paper", borderRadius: 2, p: 2, boxShadow: 1, display: "flex", flexDirection: "column", gap: 2 }}>
-                            <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                                <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
-                                    <Box sx={{ p: 1, bgcolor: accountSettings?.selfProfileBlocked ? "warning.main" : "action.hover", borderRadius: 1.5 }}>
+                            <Box sx={{ display: "flex", flexDirection: { xs: "column", sm: "row" }, alignItems: { xs: "stretch", sm: "center" }, justifyContent: "space-between", gap: { xs: 1.5, sm: 0 } }}>
+                                <Box sx={{ display: "flex", flexDirection: { xs: "column", sm: "row" }, alignItems: { xs: "flex-start", sm: "center" }, gap: { xs: 1, sm: 2 } }}>
+                                    <Box sx={{ p: 1, bgcolor: accountSettings?.selfProfileBlocked ? "warning.main" : "action.hover", borderRadius: 1.5, "@media (max-width: 767.95px)": { display: "none" } }}>
                                         <VisibilityOffIcon sx={{ fontSize: 24, color: accountSettings?.selfProfileBlocked ? "white" : "text.secondary" }} />
                                     </Box>
                                     <Box>
@@ -452,6 +451,7 @@ export default function SettingsPage() {
                                     checked={accountSettings?.selfProfileBlocked ?? false}
                                     disabled={settingsLoading || profileBlockLoading}
                                     onChange={handleToggleProfileBlock}
+                                    sx={{ alignSelf: { xs: "flex-end", sm: "auto" } }}
                                 />
                             </Box>
                         </Box>
@@ -462,9 +462,9 @@ export default function SettingsPage() {
                             Tạm khóa tài khoản
                         </Typography>
                         <Box sx={{ bgcolor: "background.paper", borderRadius: 2, p: 2, boxShadow: 1 }}>
-                            <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                                <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
-                                    <Box sx={{ p: 1, bgcolor: "#fef2f2", borderRadius: 1.5 }}>
+                            <Box sx={{ display: "flex", flexDirection: { xs: "column", sm: "row" }, alignItems: { xs: "stretch", sm: "center" }, justifyContent: "space-between", gap: { xs: 1.5, sm: 0 } }}>
+                                <Box sx={{ display: "flex", flexDirection: { xs: "column", sm: "row" }, alignItems: { xs: "flex-start", sm: "center" }, gap: { xs: 1, sm: 2 } }}>
+                                    <Box sx={{ p: 1, bgcolor: "#fef2f2", borderRadius: 1.5, "@media (max-width: 767.95px)": { display: "none" } }}>
                                         <LockClockIcon sx={{ fontSize: 24, color: "#ef4444" }} />
                                     </Box>
                                     <Box>
@@ -481,7 +481,7 @@ export default function SettingsPage() {
                                     color="error"
                                     disabled={selfBlockLoading || settingsLoading}
                                     onClick={() => setSelfBlockDialogOpen(true)}
-                                    sx={{ textTransform: "none", borderRadius: 2, minWidth: 100 }}
+                                    sx={{ textTransform: "none", borderRadius: 2, minWidth: 100, alignSelf: { xs: "flex-end", sm: "auto" } }}
                                 >
                                     {selfBlockLoading ? <CircularProgress size={18} sx={{ color: "white" }} /> : "Tạm khóa"}
                                 </Button>
@@ -531,8 +531,8 @@ export default function SettingsPage() {
                                         onClick={() => !mfaStatus?.mfaEmailVerified && setMfaExpandedMethod(mfaExpandedMethod === "email" ? null : "email")}
                                         sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", p: 2, cursor: mfaStatus?.mfaEmailVerified ? "default" : "pointer", "&:hover": { bgcolor: mfaStatus?.mfaEmailVerified ? "transparent" : "action.hover" } }}
                                     >
-                                        <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
-                                            <Box sx={{ p: 1, bgcolor: mfaStatus?.mfaEmailVerified ? "success.main" : "action.hover", borderRadius: 1.5 }}>
+                                        <Box sx={{ display: "flex", alignItems: "center", gap: { xs: 0.75, sm: 2 }, minWidth: 0 }}>
+                                            <Box sx={{ p: 1, bgcolor: mfaStatus?.mfaEmailVerified ? "success.main" : "action.hover", borderRadius: 1.5, display: { xs: "none", sm: "flex" } }}>
                                                 <EmailIcon sx={{ fontSize: 24, color: mfaStatus?.mfaEmailVerified ? "white" : "text.secondary" }} />
                                             </Box>
                                             <Box>
@@ -605,8 +605,8 @@ export default function SettingsPage() {
                                         onClick={() => !mfaStatus?.mfaTotpEnabled && setMfaExpandedMethod(mfaExpandedMethod === "totp" ? null : "totp")}
                                         sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", p: 2, cursor: mfaStatus?.mfaTotpEnabled ? "default" : "pointer", "&:hover": { bgcolor: mfaStatus?.mfaTotpEnabled ? "transparent" : "action.hover" } }}
                                     >
-                                        <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
-                                            <Box sx={{ p: 1, bgcolor: mfaStatus?.mfaTotpEnabled ? "success.main" : "action.hover", borderRadius: 1.5 }}>
+                                        <Box sx={{ display: "flex", alignItems: "center", gap: { xs: 0.75, sm: 2 }, minWidth: 0 }}>
+                                            <Box sx={{ p: 1, bgcolor: mfaStatus?.mfaTotpEnabled ? "success.main" : "action.hover", borderRadius: 1.5, display: { xs: "none", sm: "flex" } }}>
                                                 <PhonelinkLockIcon sx={{ fontSize: 24, color: mfaStatus?.mfaTotpEnabled ? "white" : "text.secondary" }} />
                                             </Box>
                                             <Box>
@@ -689,8 +689,8 @@ export default function SettingsPage() {
                                         onClick={() => !mfaStatus?.mfaRsaEnabled && setMfaExpandedMethod(mfaExpandedMethod === "rsa" ? null : "rsa")}
                                         sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", p: 2, cursor: mfaStatus?.mfaRsaEnabled ? "default" : "pointer", "&:hover": { bgcolor: mfaStatus?.mfaRsaEnabled ? "transparent" : "action.hover" } }}
                                     >
-                                        <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
-                                            <Box sx={{ p: 1, bgcolor: mfaStatus?.mfaRsaEnabled ? "success.main" : "action.hover", borderRadius: 1.5 }}>
+                                        <Box sx={{ display: "flex", alignItems: "center", gap: { xs: 0.75, sm: 2 }, minWidth: 0 }}>
+                                            <Box sx={{ p: 1, bgcolor: mfaStatus?.mfaRsaEnabled ? "success.main" : "action.hover", borderRadius: 1.5, display: { xs: "none", sm: "flex" } }}>
                                                 <KeyIcon sx={{ fontSize: 24, color: mfaStatus?.mfaRsaEnabled ? "white" : "text.secondary" }} />
                                             </Box>
                                             <Box>
@@ -843,7 +843,7 @@ export default function SettingsPage() {
                             <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", opacity: notificationEnabled ? 1 : 0.5 }}>
                                 <Box>
                                     <Typography fontSize={14}>Phát âm thanh</Typography>
-                                    <Typography fontSize={12} color="text.secondary">Kêu "ting" khi có tin nhắn mới</Typography>
+                                    <Typography fontSize={12} color="text.secondary">Kêu &quot;ting&quot; khi có tin nhắn mới</Typography>
                                 </Box>
                                 <Switch size="small" disabled={!notificationEnabled} checked={notificationSound} onChange={(e) => setNotificationSound(e.target.checked)} />
                             </Box>
@@ -917,17 +917,20 @@ export default function SettingsPage() {
                     bgcolor: "background.paper",
                     display: "flex",
                     flexDirection: "column",
+                    "@media (max-width: 767.95px)": {
+                        width: 72,
+                    },
                 }}
             >
-                <Box sx={{ p: 2, display: "flex", alignItems: "center", gap: 2, borderBottom: "1px solid", borderColor: "divider" }}>
+                <Box sx={{ p: 2, display: "flex", alignItems: "center", gap: 2, borderBottom: "1px solid", borderColor: "divider", "@media (max-width: 767.95px)": { p: 1, gap: 0, justifyContent: "center" } }}>
                     <IconButton onClick={handleBack} size="small" sx={{ bgcolor: "action.hover" }}>
                         <ArrowBackIcon />
                     </IconButton>
-                    <Typography fontSize={20} fontWeight={700} color="text.primary">
+                    <Typography fontSize={20} fontWeight={700} color="text.primary" sx={{ "@media (max-width: 767.95px)": { display: "none" } }}>
                         Cài đặt
                     </Typography>
                 </Box>
-                <List sx={{ flex: 1, px: 1.5, py: 2 }}>
+                <List sx={{ flex: 1, px: 1.5, py: 2, "@media (max-width: 767.95px)": { px: 0.5 } }}>
                     {TABS.map((tab) => (
                         <ListItemButton
                             key={tab.key}
@@ -937,6 +940,10 @@ export default function SettingsPage() {
                                 borderRadius: 2,
                                 mb: 0.5,
                                 py: 1.5,
+                                "@media (max-width: 767.95px)": {
+                                    px: 1,
+                                    justifyContent: "center",
+                                },
                                 "&.Mui-selected": {
                                     bgcolor: "primary.main",
                                     color: "white",
@@ -947,12 +954,13 @@ export default function SettingsPage() {
                                 },
                             }}
                         >
-                            <ListItemIcon sx={{ minWidth: 40, color: activeTab === tab.key ? "white" : "text.secondary" }}>
+                            <ListItemIcon sx={{ minWidth: 40, color: activeTab === tab.key ? "white" : "text.secondary", "@media (max-width: 767.95px)": { minWidth: 0 } }}>
                                 {tab.icon}
                             </ListItemIcon>
                             <ListItemText
                                 primary={tab.label}
                                 primaryTypographyProps={{ fontSize: 15 }}
+                                sx={{ "@media (max-width: 767.95px)": { display: "none" } }}
                             />
                         </ListItemButton>
                     ))}
@@ -960,7 +968,7 @@ export default function SettingsPage() {
             </Box>
 
             {/* Right Content Area */}
-            <Box sx={{ flex: 1, height: "100vh", overflowY: "auto", bgcolor: "background.default", p: 4, display: "flex", justifyContent: "center" }}>
+            <Box sx={{ flex: 1, height: "100vh", overflowY: "auto", bgcolor: "background.default", p: { xs: 1.5, sm: 2.5, md: 4 }, display: "flex", justifyContent: "center" }}>
                 <Box sx={{ width: "100%", maxWidth: 800 }}>
                     {renderContent()}
                 </Box>

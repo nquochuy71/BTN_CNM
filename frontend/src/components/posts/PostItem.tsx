@@ -338,21 +338,29 @@ const PostItem = forwardRef<HTMLDivElement, PostItemProps>(function PostItem({
                         <ReactionButton
                             post={post}
                             initialTotalReacts={post.totalReacts}
+                            hideLabelBelow400
                         />
                     ) : (
                         <Box sx={{
                             display: 'flex',
                             alignItems: 'center',
-                            gap: 1,
+                            gap: { xs: 0, sm: 1 },
                             py: 1,
-                            px: 2,
+                            px: { xs: 1, sm: 2 },
                             flex: 1,
                             justifyContent: 'center',
                             opacity: 0.5,
                             cursor: 'not-allowed'
                         }}>
                             <ThumbUpIcon sx={{ fontSize: '20px', color: 'text.secondary' }} />
-                            <Typography sx={{ fontSize: '15px', fontWeight: 600, color: 'text.secondary' }}>Thích</Typography>
+                            <Typography sx={{
+                                fontSize: '15px',
+                                fontWeight: 600,
+                                color: 'text.secondary',
+                                '@media (max-width: 399.95px)': {
+                                    display: 'none',
+                                },
+                            }}>Thích</Typography>
                         </Box>
                     )}
 
@@ -361,9 +369,9 @@ const PostItem = forwardRef<HTMLDivElement, PostItemProps>(function PostItem({
                         sx={{
                             display: 'flex',
                             alignItems: 'center',
-                            gap: 1,
+                            gap: { xs: 0, sm: 1 },
                             py: 1,
-                            px: 2,
+                            px: { xs: 1, sm: 2 },
                             cursor: post.allowComments !== false ? 'pointer' : 'not-allowed',
                             borderRadius: 2,
                             flex: 1,
@@ -373,7 +381,14 @@ const PostItem = forwardRef<HTMLDivElement, PostItemProps>(function PostItem({
                         }}
                     >
                         <CommentIcon sx={{ fontSize: '20px', color: 'text.secondary' }} />
-                        <Typography sx={{ fontSize: '15px', fontWeight: 600, color: 'text.secondary' }}>Bình luận</Typography>
+                        <Typography sx={{
+                            fontSize: '15px',
+                            fontWeight: 600,
+                            color: 'text.secondary',
+                            '@media (max-width: 399.95px)': {
+                                display: 'none',
+                            },
+                        }}>Bình luận</Typography>
                     </Box>
 
                     <Box
@@ -381,9 +396,9 @@ const PostItem = forwardRef<HTMLDivElement, PostItemProps>(function PostItem({
                         sx={{
                             display: 'flex',
                             alignItems: 'center',
-                            gap: 1,
+                            gap: { xs: 0, sm: 1 },
                             py: 1,
-                            px: 2,
+                            px: { xs: 1, sm: 2 },
                             cursor: post.allowShares !== false ? 'pointer' : 'not-allowed',
                             borderRadius: 2,
                             flex: 1,
@@ -393,7 +408,14 @@ const PostItem = forwardRef<HTMLDivElement, PostItemProps>(function PostItem({
                         }}
                     >
                         <ShareIcon sx={{ fontSize: '20px', color: 'text.secondary' }} />
-                        <Typography sx={{ fontSize: '15px', fontWeight: 600, color: 'text.secondary' }}>Chia sẻ</Typography>
+                        <Typography sx={{
+                            fontSize: '15px',
+                            fontWeight: 600,
+                            color: 'text.secondary',
+                            '@media (max-width: 399.95px)': {
+                                display: 'none',
+                            },
+                        }}>Chia sẻ</Typography>
                     </Box>
                 </Box>
             </CardContent>
