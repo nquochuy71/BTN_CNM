@@ -643,25 +643,25 @@ export default function HomeFeed() {
             {/* Create Post */}
             <Card sx={{ mb: 2, borderRadius: 2, boxShadow: isDark ? 'none' : '0 1px 2px rgba(0,0,0,0.1)' }}>
                 <CardContent sx={{ p: 2 }}>
-                    <Box sx={{ display: 'flex', gap: 2, mb: 2 }}>
-                        <Avatar sx={{ width: 40, height: 40 }} src={user?.avatar} />
-                        <Box onClick={() => setOpenCreatePost(true)} sx={{ flex: 1, bgcolor: inputBg, borderRadius: '50px', display: 'flex', alignItems: 'center', px: 2, py: 1.5, cursor: 'pointer', '&:hover': { bgcolor: hoverBg } }}>
-                            <Typography sx={{ color: 'text.secondary', fontSize: 17 }}>{user?.fullName || user?.username || 'Bạn'} ơi, bạn đang nghĩ gì thế?</Typography>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, mb: 2 }}>
+                        <Avatar sx={{ width: 40, height: 40, flexShrink: 0 }} src={user?.avatar} />
+                        <Box onClick={() => setOpenCreatePost(true)} sx={{ flex: 1, minWidth: 0, bgcolor: inputBg, borderRadius: '50px', display: 'flex', alignItems: 'center', height: 40, px: { xs: 1.5, sm: 2 }, py: 0, cursor: 'pointer', '&:hover': { bgcolor: hoverBg } }}>
+                            <Typography sx={{ color: 'text.secondary', fontSize: { xs: 15, sm: 17 }, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{user?.fullName || user?.username || 'Bạn'} ơi, bạn đang nghĩ gì thế?</Typography>
                         </Box>
                     </Box>
                     <Divider sx={{ mb: 1 }} />
-                    <Box sx={{ display: 'flex', justifyContent: 'space-around' }}>
-                        <Box onClick={() => setOpenLiveStudio(true)} sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 1, px: 2, cursor: 'pointer', borderRadius: 2, '&:hover': { bgcolor: hoverBg } }}>
+                    <Box sx={{ display: 'flex', justifyContent: 'space-around', gap: 0.5 }}>
+                        <Box onClick={() => setOpenLiveStudio(true)} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: { xs: 0, sm: 1 }, py: 1, px: { xs: 1, sm: 2 }, cursor: 'pointer', borderRadius: 2, flex: 1, minWidth: 0, '&:hover': { bgcolor: hoverBg } }}>
                             <VideoIcon sx={{ color: '#f3425f' }} />
-                            <Typography sx={{ fontSize: '15px', fontWeight: 600, color: 'text.secondary' }}>Video trực tiếp</Typography>
+                            <Typography sx={{ fontSize: '15px', fontWeight: 600, color: 'text.secondary', '@media (max-width: 399.95px)': { display: 'none' } }}>Video trực tiếp</Typography>
                         </Box>
-                        <Box onClick={() => setOpenCreatePost(true)} sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 1, px: 2, cursor: 'pointer', borderRadius: 2, '&:hover': { bgcolor: hoverBg } }}>
+                        <Box onClick={() => setOpenCreatePost(true)} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: { xs: 0, sm: 1 }, py: 1, px: { xs: 1, sm: 2 }, cursor: 'pointer', borderRadius: 2, flex: 1, minWidth: 0, '&:hover': { bgcolor: hoverBg } }}>
                             <PhotoIcon sx={{ color: '#45bd62' }} />
-                            <Typography sx={{ fontSize: '15px', fontWeight: 600, color: 'text.secondary' }}>Ảnh/video</Typography>
+                            <Typography sx={{ fontSize: '15px', fontWeight: 600, color: 'text.secondary', '@media (max-width: 399.95px)': { display: 'none' } }}>Ảnh/video</Typography>
                         </Box>
-                        <Box onClick={() => setOpenCreatePost(true)} sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 1, px: 2, cursor: 'pointer', borderRadius: 2, '&:hover': { bgcolor: hoverBg } }}>
+                        <Box onClick={() => setOpenCreatePost(true)} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: { xs: 0, sm: 1 }, py: 1, px: { xs: 1, sm: 2 }, cursor: 'pointer', borderRadius: 2, flex: 1, minWidth: 0, '&:hover': { bgcolor: hoverBg } }}>
                             <MoodIcon sx={{ color: '#f7b928' }} />
-                            <Typography sx={{ fontSize: '15px', fontWeight: 600, color: 'text.secondary' }}>Cảm xúc</Typography>
+                            <Typography sx={{ fontSize: '15px', fontWeight: 600, color: 'text.secondary', '@media (max-width: 399.95px)': { display: 'none' } }}>Cảm xúc</Typography>
                         </Box>
                     </Box>
                 </CardContent>

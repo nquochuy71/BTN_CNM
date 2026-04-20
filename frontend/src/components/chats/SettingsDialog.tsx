@@ -75,7 +75,7 @@ export default function SettingsDialog({ open, onClose }: SettingsDialogProps) {
                         <Typography fontSize={13} color="#65676b" mb={2}>
                             Danh sách bạn bè được hiển thị trong danh bạ
                         </Typography>
-                        <Box sx={{ bgcolor: "#f5f6f8", borderRadius: 2, p: 2 }}>
+                        <Box sx={{ bgcolor: "#f5f6f8", borderRadius: 2, p: { xs: 1.5, sm: 2 } }}>
                             <RadioGroup value={contactDisplay} onChange={(e) => setContactDisplay(e.target.value as "all" | "online")}>
                                 <FormControlLabel
                                     value="all"
@@ -95,7 +95,7 @@ export default function SettingsDialog({ open, onClose }: SettingsDialogProps) {
                         <Typography fontSize={16} fontWeight={600} color="#050505" mb={1}>
                             Ngôn ngữ
                         </Typography>
-                        <Box sx={{ bgcolor: "#f5f6f8", borderRadius: 2, p: 2, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                        <Box sx={{ bgcolor: "#f5f6f8", borderRadius: 2, p: { xs: 1.5, sm: 2 }, display: "flex", flexDirection: { xs: "column", sm: "row" }, alignItems: { xs: "flex-start", sm: "center" }, justifyContent: "space-between", gap: { xs: 1.25, sm: 0 } }}>
                             <Typography fontSize={14}>Thay đổi ngôn ngữ</Typography>
                             <Box
                                 component="select"
@@ -108,6 +108,7 @@ export default function SettingsDialog({ open, onClose }: SettingsDialogProps) {
                                     py: 0.75,
                                     fontSize: 14,
                                     bgcolor: "white",
+                                    width: { xs: "100%", sm: "auto" },
                                     cursor: "pointer",
                                     outline: "none",
                                     "&:focus": { borderColor: "#1877f2" },
@@ -149,7 +150,7 @@ export default function SettingsDialog({ open, onClose }: SettingsDialogProps) {
                         <Box sx={{ bgcolor: "#f5f6f8", borderRadius: 2, p: 2 }}>
                             <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                                 <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-                                    <VpnKeyIcon sx={{ fontSize: 20, color: "#65676b" }} />
+                                    <VpnKeyIcon sx={{ fontSize: 20, color: "#65676b", "@media (max-width: 767.95px)": { display: "none" } }} />
                                     <Box>
                                         <Typography fontSize={14}>Đổi mật khẩu</Typography>
                                         <Typography fontSize={12} color="#65676b">Xác thực 2 bước qua Email OTP</Typography>
@@ -157,7 +158,10 @@ export default function SettingsDialog({ open, onClose }: SettingsDialogProps) {
                                 </Box>
                                 <IconButton size="small" onClick={() => { onClose(); router.push(CLIENT_PATH.CHANGE_PASSWORD); }}
                                     sx={{ bgcolor: "#e7f3ff", "&:hover": { bgcolor: "#dbeafe" } }}>
-                                    <VpnKeyIcon sx={{ fontSize: 18, color: "#1877f2" }} />
+                                    <VpnKeyIcon sx={{ fontSize: 18, color: "#1877f2", "@media (max-width: 767.95px)": { display: "none" } }} />
+                                    <Typography sx={{ display: "none", fontSize: 13, fontWeight: 600, color: "#1877f2", "@media (max-width: 767.95px)": { display: "block" } }}>
+                                        Đổi
+                                    </Typography>
                                 </IconButton>
                             </Box>
                         </Box>
@@ -383,14 +387,17 @@ export default function SettingsDialog({ open, onClose }: SettingsDialogProps) {
                         display: "flex",
                         flexDirection: "column",
                         bgcolor: "#f5f6f8",
+                        "@media (max-width: 767.95px)": {
+                            width: 72,
+                        },
                     }}
                 >
-                    <Box sx={{ p: 2, pb: 1 }}>
-                        <Typography fontSize={18} fontWeight={700} color="#050505">
+                    <Box sx={{ p: 2, pb: 1, "@media (max-width: 767.95px)": { p: 1, pb: 1 } }}>
+                        <Typography fontSize={18} fontWeight={700} color="#050505" sx={{ "@media (max-width: 767.95px)": { display: "none" } }}>
                             Cài đặt
                         </Typography>
                     </Box>
-                    <List sx={{ flex: 1, px: 1 }}>
+                    <List sx={{ flex: 1, px: 1, "@media (max-width: 767.95px)": { px: 0.5 } }}>
                         {TABS.map((tab) => (
                             <ListItemButton
                                 key={tab.key}
@@ -400,6 +407,10 @@ export default function SettingsDialog({ open, onClose }: SettingsDialogProps) {
                                     borderRadius: 1.5,
                                     mb: 0.25,
                                     py: 1,
+                                    "@media (max-width: 767.95px)": {
+                                        px: 1,
+                                        justifyContent: "center",
+                                    },
                                     "&.Mui-selected": {
                                         bgcolor: "#e7f3ff",
                                         color: "#1877f2",
@@ -408,12 +419,13 @@ export default function SettingsDialog({ open, onClose }: SettingsDialogProps) {
                                     },
                                 }}
                             >
-                                <ListItemIcon sx={{ minWidth: 36, color: "#65676b" }}>
+                                <ListItemIcon sx={{ minWidth: 36, color: "#65676b", "@media (max-width: 767.95px)": { minWidth: 0 } }}>
                                     {tab.icon}
                                 </ListItemIcon>
                                 <ListItemText
                                     primary={tab.label}
                                     primaryTypographyProps={{ fontSize: 14, fontWeight: activeTab === tab.key ? 600 : 400 }}
+                                    sx={{ "@media (max-width: 767.95px)": { display: "none" } }}
                                 />
                             </ListItemButton>
                         ))}
@@ -430,7 +442,7 @@ export default function SettingsDialog({ open, onClose }: SettingsDialogProps) {
                     </Box>
 
                     {/* Tab content */}
-                    <Box sx={{ flex: 1, overflow: "auto", px: 3, pb: 3, pt: 1 }}>
+                    <Box sx={{ flex: 1, overflow: "auto", px: { xs: 1.5, sm: 3 }, pb: { xs: 1.5, sm: 3 }, pt: 1 }}>
                         {renderContent()}
                     </Box>
                 </Box>
