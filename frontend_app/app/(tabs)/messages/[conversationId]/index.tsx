@@ -28,22 +28,22 @@ import { StatusBar } from 'expo-status-bar';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-    ActivityIndicator,
-    Dimensions,
-    FlatList,
-    Image,
-    Keyboard,
-    KeyboardAvoidingView,
-    Linking,
-    Modal,
-    Platform,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    useColorScheme,
-    View,
+  ActivityIndicator,
+  Dimensions,
+  FlatList,
+  Image,
+  Keyboard,
+  KeyboardAvoidingView,
+  Linking,
+  Modal,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  useColorScheme,
+  View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -85,7 +85,7 @@ interface ReplyToInfo {
 
 interface MessageCallData {
   callType?: 'audio' | 'video' | string;
-  callStatus?: 'MISSED' | 'CANCELLED' | 'REJECTED' | 'ENDED' | string;
+  callStatus?: 'ONGOING' | 'MISSED' | 'CANCELLED' | 'REJECTED' | 'ENDED' | string;
   callDuration?: number;
 }
 
@@ -279,6 +279,12 @@ export default function ChatDetailScreen() {
   const messageSearchInputRef = useRef<TextInput>(null);
   const messageSearchRequestIdRef = useRef(0);
   const messageSearchLoadedMessageIdRef = useRef('');
+  const messageSearchPaginationRef = useRef<{ nextPage: number; hasMore: boolean; query: string }>({
+    nextPage: 1,
+    hasMore: false,
+    query: '',
+  });
+  const messageSearchLoadingMoreRef = useRef(false);
 
   const beginJumpLock = useCallback((durationMs: number = 1200) => {
     jumpLockRef.current = true;
@@ -976,6 +982,12 @@ export default function ChatDetailScreen() {
   useEffect(() => {
     if (!isMessageSearchMode) {
       messageSearchRequestIdRef.current += 1;
+      messageSearchLoadingMoreRef.current = false;
+      messageSearchPaginationRef.current = {
+        nextPage: 1,
+        hasMore: false,
+        query: '',
+      };
       setSearchingMessages(false);
       setMessageSearchResultIds([]);
       return;
@@ -987,6 +999,12 @@ export default function ChatDetailScreen() {
 
     if (!query || !normalizedConversationId) {
       messageSearchRequestIdRef.current += 1;
+      messageSearchLoadingMoreRef.current = false;
+      messageSearchPaginationRef.current = {
+        nextPage: 1,
+        hasMore: false,
+        query: '',
+      };
       setSearchingMessages(false);
       setMessageSearchResultIds([]);
       return;
@@ -996,68 +1014,73 @@ export default function ChatDetailScreen() {
     messageSearchRequestIdRef.current = requestId;
     let disposed = false;
 
-    const fetchSearchResults = async () => {
+    const fetchInitialSearchResults = async () => {
       setSearchingMessages(true);
       setMessageSearchResultIds([]);
+      messageSearchLoadingMoreRef.current = false;
+      messageSearchPaginationRef.current = {
+        nextPage: 1,
+        hasMore: false,
+        query,
+      };
 
-      const seen = new Set<string>();
-      const collectedIds: string[] = [];
-      let page = 1;
-      let hasMore = true;
-
-      while (hasMore && page <= MESSAGE_SEARCH_MAX_PAGES) {
-        const res = await messageService.searchMessages(
-          normalizedConversationId,
-          query,
-          page,
-          MESSAGE_SEARCH_PAGE_LIMIT,
-        );
-
-        if (disposed || requestId !== messageSearchRequestIdRef.current) {
-          return;
-        }
-
-        const incoming = Array.isArray(res?.data)
-          ? res.data
-          : Array.isArray(res)
-            ? res
-            : [];
-
-        incoming.forEach((message: any) => {
-          const messageId = String(message?._id || '').trim();
-          if (!messageId || seen.has(messageId)) {
-            return;
-          }
-
-          seen.add(messageId);
-          collectedIds.push(messageId);
-        });
-
-        const backendHasMore = Boolean(res?.pagination?.hasMore);
-        hasMore = backendHasMore || incoming.length >= MESSAGE_SEARCH_PAGE_LIMIT;
-        if (incoming.length === 0) {
-          break;
-        }
-
-        page += 1;
-      }
+      const res = await messageService.searchMessages(
+        normalizedConversationId,
+        query,
+        1,
+        MESSAGE_SEARCH_PAGE_LIMIT,
+      );
 
       if (disposed || requestId !== messageSearchRequestIdRef.current) {
         return;
       }
 
-      // Convert descending search response into chronological order to keep
-      // next/prev navigation behavior consistent with the message list.
-      setMessageSearchResultIds(collectedIds.reverse());
+      const incoming = Array.isArray(res?.data)
+        ? res.data
+        : Array.isArray(res)
+          ? res
+          : [];
+
+      const seen = new Set<string>();
+      const chronologicalIds = incoming
+        .map((message: any) => String(message?._id || '').trim())
+        .filter((messageId: string) => {
+          if (!messageId || seen.has(messageId)) {
+            return false;
+          }
+
+          seen.add(messageId);
+          return true;
+        })
+        .reverse();
+
+      const backendHasMore = Boolean(res?.pagination?.hasMore);
+      const hasMore =
+        (backendHasMore || incoming.length >= MESSAGE_SEARCH_PAGE_LIMIT) &&
+        2 <= MESSAGE_SEARCH_MAX_PAGES;
+
+      messageSearchPaginationRef.current = {
+        nextPage: 2,
+        hasMore,
+        query,
+      };
+
+      setMessageSearchResultIds(chronologicalIds);
       setSearchingMessages(false);
     };
 
-    void fetchSearchResults().catch((error) => {
+    void fetchInitialSearchResults().catch((error) => {
       console.error('Failed to search messages in conversation:', error);
       if (requestId !== messageSearchRequestIdRef.current) {
         return;
       }
 
+      messageSearchLoadingMoreRef.current = false;
+      messageSearchPaginationRef.current = {
+        nextPage: 1,
+        hasMore: false,
+        query,
+      };
       setMessageSearchResultIds([]);
       setSearchingMessages(false);
     });
@@ -1066,6 +1089,96 @@ export default function ChatDetailScreen() {
       disposed = true;
     };
   }, [conversationId, isMessageSearchMode, messageSearchQuery]);
+
+  const loadOlderSearchResultPage = useCallback(async () => {
+    const query = String(messageSearchQuery || '').trim();
+    const normalizedConversationId = String(conversationId || '').trim();
+    const activeRequestId = messageSearchRequestIdRef.current;
+    const pagination = messageSearchPaginationRef.current;
+
+    if (!query || !normalizedConversationId) {
+      return [] as string[];
+    }
+
+    if (pagination.query !== query || !pagination.hasMore || messageSearchLoadingMoreRef.current) {
+      return [] as string[];
+    }
+
+    if (pagination.nextPage > MESSAGE_SEARCH_MAX_PAGES) {
+      messageSearchPaginationRef.current = {
+        ...pagination,
+        hasMore: false,
+      };
+      return [] as string[];
+    }
+
+    messageSearchLoadingMoreRef.current = true;
+
+    try {
+      const page = pagination.nextPage;
+      const res = await messageService.searchMessages(
+        normalizedConversationId,
+        query,
+        page,
+        MESSAGE_SEARCH_PAGE_LIMIT,
+      );
+
+      if (activeRequestId !== messageSearchRequestIdRef.current) {
+        return [] as string[];
+      }
+
+      const incoming = Array.isArray(res?.data)
+        ? res.data
+        : Array.isArray(res)
+          ? res
+          : [];
+
+      const seen = new Set<string>();
+      const incomingChronologicalIds = incoming
+        .map((message: any) => String(message?._id || '').trim())
+        .filter((messageId: string) => {
+          if (!messageId || seen.has(messageId)) {
+            return false;
+          }
+
+          seen.add(messageId);
+          return true;
+        })
+        .reverse();
+
+      let addedIds: string[] = [];
+
+      setMessageSearchResultIds((prev) => {
+        const existing = new Set(prev);
+        addedIds = incomingChronologicalIds.filter((messageId) => !existing.has(messageId));
+
+        if (addedIds.length === 0) {
+          return prev;
+        }
+
+        return [...addedIds, ...prev];
+      });
+
+      const backendHasMore = Boolean(res?.pagination?.hasMore);
+      const nextPage = page + 1;
+      const hasMore =
+        (backendHasMore || incoming.length >= MESSAGE_SEARCH_PAGE_LIMIT) &&
+        nextPage <= MESSAGE_SEARCH_MAX_PAGES;
+
+      messageSearchPaginationRef.current = {
+        nextPage,
+        hasMore,
+        query,
+      };
+
+      return addedIds;
+    } catch (error) {
+      console.error('Failed to load older search results:', error);
+      return [] as string[];
+    } finally {
+      messageSearchLoadingMoreRef.current = false;
+    }
+  }, [conversationId, messageSearchQuery]);
 
   const selectedSearchMessageId =
     messageSearchActiveIndex >= 0 && messageSearchActiveIndex < messageSearchResultIds.length
@@ -1080,6 +1193,12 @@ export default function ChatDetailScreen() {
   const closeMessageSearchMode = () => {
     messageSearchRequestIdRef.current += 1;
     messageSearchLoadedMessageIdRef.current = '';
+    messageSearchLoadingMoreRef.current = false;
+    messageSearchPaginationRef.current = {
+      nextPage: 1,
+      hasMore: false,
+      query: '',
+    };
     setSearchingMessages(false);
     setMessageSearchResultIds([]);
     setMessageSearchMode(false);
@@ -1087,18 +1206,30 @@ export default function ChatDetailScreen() {
     setMessageSearchActiveIndex(-1);
   };
 
-  const gotoPreviousSearchResult = () => {
+  const gotoPreviousSearchResult = async () => {
     if (messageSearchResultIds.length === 0) return;
-    setMessageSearchActiveIndex((prev) => {
-      if (prev <= 0) return messageSearchResultIds.length - 1;
-      return prev - 1;
-    });
+
+    const currentIndex =
+      messageSearchActiveIndex < 0
+        ? messageSearchResultIds.length - 1
+        : messageSearchActiveIndex;
+
+    if (currentIndex > 0) {
+      setMessageSearchActiveIndex(currentIndex - 1);
+      return;
+    }
+
+    const addedIds = await loadOlderSearchResultPage();
+    if (addedIds.length > 0) {
+      setMessageSearchActiveIndex(addedIds.length - 1);
+    }
   };
 
   const gotoNextSearchResult = () => {
     if (messageSearchResultIds.length === 0) return;
     setMessageSearchActiveIndex((prev) => {
-      if (prev < 0 || prev >= messageSearchResultIds.length - 1) return 0;
+      if (prev < 0) return messageSearchResultIds.length - 1;
+      if (prev >= messageSearchResultIds.length - 1) return prev;
       return prev + 1;
     });
   };
@@ -1158,7 +1289,13 @@ export default function ChatDetailScreen() {
       return;
     }
 
-    setMessageSearchActiveIndex(messageSearchResultIds.length - 1);
+    setMessageSearchActiveIndex((prev) => {
+      if (prev < 0 || prev >= messageSearchResultIds.length) {
+        return messageSearchResultIds.length - 1;
+      }
+
+      return prev;
+    });
   }, [isMessageSearchMode, messageSearchQuery, messageSearchResultIds.length]);
 
   useEffect(() => {
@@ -1277,13 +1414,23 @@ export default function ChatDetailScreen() {
       return;
     }
 
-    if (conversation?.isGroup) {
-      appAlert('Chưa hỗ trợ', 'Hiện chỉ hỗ trợ cuộc gọi 1:1.');
+    const isGroupCall = Boolean(isGroupConversation);
+
+    if (!isGroupCall && !targetUserId) {
+      appAlert('Không thể gọi', 'Không tìm thấy người nhận cuộc gọi.');
       return;
     }
 
-    if (!targetUserId) {
-      appAlert('Không thể gọi', 'Không tìm thấy người nhận cuộc gọi.');
+    if (isGroupCall) {
+      const query =
+        `conversationId=${encodeURIComponent(String(conversationId))}` +
+        `&role=caller` +
+        `&callType=${encodeURIComponent(callType)}` +
+        `&displayName=${encodeURIComponent(displayName || 'Nhóm chat')}` +
+        `&initiatorId=${encodeURIComponent(String(user?._id || ''))}` +
+        `&_attempt=${Date.now()}`;
+
+      router.push(`/(tabs)/video-call/group/${conversationId}?${query}` as any);
       return;
     }
 
@@ -1296,6 +1443,59 @@ export default function ChatDetailScreen() {
       `&_attempt=${Date.now()}`;
 
     router.push(`/(tabs)/video-call/${conversationId}?${query}` as any);
+  };
+
+  const handleCallLogAction = async (callType: 'video' | 'audio') => {
+    if (!conversationId) {
+      appAlert('Không thể gọi', 'Thiếu conversationId.');
+      return;
+    }
+
+    if (!isGroupConversation) {
+      await startCall(callType);
+      return;
+    }
+
+    const isCallSocketReady = await ensureCallSocketReady();
+    if (!isCallSocketReady) {
+      appAlert('Không thể gọi', 'Kết nối cuộc gọi chưa sẵn sàng, vui lòng thử lại sau vài giây.');
+      return;
+    }
+
+    const status = await new Promise<{
+      success?: boolean;
+      active?: boolean;
+      callerId?: string;
+      callType?: 'video' | 'audio';
+      error?: string;
+    }>((resolve) => {
+      callSocket.emitGroupCallStatus(
+        { conversationId: String(conversationId) },
+        (response: any) => resolve(response || {})
+      );
+    });
+
+    if (status?.success && status.active && status.callerId) {
+      const resolvedType = status.callType === 'audio' ? 'audio' : 'video';
+      const query =
+        `conversationId=${encodeURIComponent(String(conversationId))}` +
+        `&role=callee` +
+        `&autoAnswer=1` +
+        `&callerId=${encodeURIComponent(String(status.callerId))}` +
+        `&callType=${encodeURIComponent(resolvedType)}` +
+        `&displayName=${encodeURIComponent(displayName || 'Nhóm chat')}` +
+        `&_attempt=${Date.now()}`;
+
+      router.push(`/(tabs)/video-call/group/${conversationId}?${query}` as any);
+      return;
+    }
+
+    if (status?.success === false && status?.error) {
+      appAlert('Không thể gọi', status.error);
+      return;
+    }
+
+    await startCall(callType);
   };
 
   const fetchMessages = useCallback(async (cId: string = conversationId) => {
@@ -2552,13 +2752,10 @@ export default function ChatDetailScreen() {
       return;
     }
 
-    const index = messages.findIndex((message) => String(message._id || '') === String(pinnedMessage._id || ''));
-    if (index < 0) {
-      appAlert('Không tìm thấy', 'Tin nhắn đã ghim chưa có trong danh sách hiện tại.');
-      return;
-    }
-
-    flatListRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0.5 });
+    void jumpToMessageById(String(pinnedMessage._id), {
+      notFoundAlertMessage: 'Không tìm thấy tin nhắn đã ghim trong lịch sử.',
+      fallbackErrorMessage: 'Không thể mở vị trí tin nhắn đã ghim.',
+    });
   };
 
   const jumpToMessageById = useCallback(async (
@@ -3438,6 +3635,17 @@ export default function ChatDetailScreen() {
     const durationLabel = formatCallDurationLabel(message.callData?.callDuration);
     const subtitleIcon = callType === 'audio' ? 'call-outline' as const : 'videocam-outline' as const;
 
+    if (callStatus === 'ONGOING') {
+      return {
+        callType,
+        title: 'Cuộc gọi đang diễn ra',
+        subtitle: callTypeText,
+        titleColor: '#1d4ed8',
+        subtitleIcon,
+        actionLabel: 'THAM GIA',
+      };
+    }
+
     if (callStatus === 'MISSED') {
       return {
         callType,
@@ -3445,6 +3653,7 @@ export default function ChatDetailScreen() {
         subtitle: callTypeText,
         titleColor: isMe ? '#000000' : '#e11d48',
         subtitleIcon,
+        actionLabel: 'GỌI LẠI',
       };
     }
 
@@ -3455,6 +3664,7 @@ export default function ChatDetailScreen() {
         subtitle: callTypeText,
         titleColor: '#000000',
         subtitleIcon,
+        actionLabel: 'GỌI LẠI',
       };
     }
 
@@ -3465,6 +3675,7 @@ export default function ChatDetailScreen() {
         subtitle: callTypeText,
         titleColor: isMe ? '#000000' : '#e11d48',
         subtitleIcon,
+        actionLabel: 'GỌI LẠI',
       };
     }
 
@@ -3474,6 +3685,7 @@ export default function ChatDetailScreen() {
       subtitle: durationLabel ? `${callTypeText} • ${durationLabel}` : callTypeText,
       titleColor: '#000000',
       subtitleIcon,
+      actionLabel: 'GỌI LẠI',
     };
   };
 
@@ -3755,10 +3967,10 @@ export default function ChatDetailScreen() {
                 activeOpacity={0.8}
                 onPress={() => {
                   const callType = callSummary.callType === 'audio' ? 'audio' : 'video';
-                  void startCall(callType);
+                  void handleCallLogAction(callType);
                 }}
               >
-                <Text style={[styles.callLogActionText, { color: callCardPalette.actionColor }]}>GỌI LẠI</Text>
+                <Text style={[styles.callLogActionText, { color: callCardPalette.actionColor }]}>{callSummary.actionLabel || 'GỌI LẠI'}</Text>
               </TouchableOpacity>
             </View>
 
@@ -4316,22 +4528,62 @@ export default function ChatDetailScreen() {
           )}
 
           {imageAttachments.length > 0 && (
-            <View style={styles.mediaListContainer}>
-              {imageAttachments.map((attachment, index) => (
-                <TouchableOpacity
-                  key={`${item._id}-image-${index}`}
-                  activeOpacity={0.92}
-                  onPress={() => openImageViewer(imageUrls, index)}
-                  onLongPress={() => openMessageAction(item)}
-                  delayLongPress={260}
-                >
-                  <Image
-                    source={{ uri: attachment.url }}
-                    style={styles.imageAttachment}
-                    resizeMode="contain"
-                  />
-                </TouchableOpacity>
-              ))}
+            <View
+              style={[
+                styles.mediaListContainer,
+                styles.imageGalleryWrap,
+                {
+                  backgroundColor: isMe
+                    ? 'rgba(255,255,255,0.14)'
+                    : (isDark ? 'rgba(255,255,255,0.06)' : '#f8fafc'),
+                  borderColor: isMe
+                    ? 'rgba(255,255,255,0.24)'
+                    : (isDark ? 'rgba(148,163,184,0.26)' : '#dbe4ef'),
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.imageGalleryGrid,
+                  imageAttachments.length === 1
+                    ? styles.imageGalleryGridSingle
+                    : styles.imageGalleryGridMulti,
+                ]}
+              >
+                {imageAttachments.slice(0, 4).map((attachment, index) => {
+                  const isSingleImage = imageAttachments.length === 1;
+                  const isThreeImageWideTile = imageAttachments.length === 3 && index === 2;
+                  const remainingCount = imageAttachments.length - 4;
+                  const showMoreOverlay = index === 3 && remainingCount > 0;
+
+                  return (
+                    <TouchableOpacity
+                      key={`${item._id}-image-${index}`}
+                      activeOpacity={0.9}
+                      onPress={() => openImageViewer(imageUrls, index)}
+                      onLongPress={() => openMessageAction(item)}
+                      delayLongPress={260}
+                      style={[
+                        styles.imageGalleryTile,
+                        isSingleImage ? styles.imageGalleryTileSingle : styles.imageGalleryTileMulti,
+                        isThreeImageWideTile && styles.imageGalleryTileWide,
+                      ]}
+                    >
+                      <Image
+                        source={{ uri: attachment.url }}
+                        style={styles.imageGalleryImage}
+                        resizeMode="cover"
+                      />
+
+                      {showMoreOverlay ? (
+                        <View style={styles.imageGalleryMoreOverlay}>
+                          <Text style={styles.imageGalleryMoreText}>+{remainingCount}</Text>
+                        </View>
+                      ) : null}
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
             </View>
           )}
 
@@ -4850,8 +5102,8 @@ export default function ChatDetailScreen() {
                 : isSearchingMessages
                   ? 'Đang tìm trong toàn bộ cuộc trò chuyện...'
                   : messageSearchResultIds.length === 0
-                  ? 'Không tìm thấy kết quả'
-                  : `Kết quả thứ ${messageSearchActiveIndex + 1}/${messageSearchResultIds.length}`}
+                    ? 'Không tìm thấy kết quả'
+                    : `Kết quả thứ ${messageSearchActiveIndex + 1}/${messageSearchResultIds.length}`}
             </Text>
             <View style={styles.searchResultActions}>
               <TouchableOpacity
@@ -5868,11 +6120,59 @@ const styles = StyleSheet.create({
   },
   messageTime: { fontSize: 11 },
   mediaListContainer: { marginTop: 6, gap: 6 },
-  imageAttachment: {
+  imageGalleryWrap: {
+    borderWidth: 1,
+    borderRadius: 16,
+    padding: 4,
+    alignSelf: 'flex-start',
+  },
+  imageGalleryGrid: {
+    borderRadius: 12,
+    overflow: 'hidden',
+  },
+  imageGalleryGridSingle: {
     width: CHAT_IMAGE_SIZE,
-    height: CHAT_IMAGE_SIZE,
-    borderRadius: 10,
-    backgroundColor: 'transparent',
+    height: Math.round(CHAT_IMAGE_SIZE * 0.92),
+  },
+  imageGalleryGridMulti: {
+    width: CHAT_IMAGE_SIZE,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    gap: 4,
+  },
+  imageGalleryTile: {
+    position: 'relative',
+    overflow: 'hidden',
+    borderRadius: 12,
+    backgroundColor: '#0f172a',
+  },
+  imageGalleryTileSingle: {
+    width: '100%',
+    height: '100%',
+  },
+  imageGalleryTileMulti: {
+    width: '49%',
+    aspectRatio: 1,
+  },
+  imageGalleryTileWide: {
+    width: '100%',
+    aspectRatio: 1.35,
+  },
+  imageGalleryImage: {
+    width: '100%',
+    height: '100%',
+  },
+  imageGalleryMoreOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(2, 6, 23, 0.58)',
+  },
+  imageGalleryMoreText: {
+    color: '#fff',
+    fontSize: 22,
+    fontWeight: '700',
   },
   videoAttachmentCard: {
     flexDirection: 'row',

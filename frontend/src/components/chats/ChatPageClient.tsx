@@ -41,6 +41,7 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
     const [groupCallType, setGroupCallType] = useState<"video" | "audio">("video");
     const [incomingCallData, setIncomingCallData] = useState<{
         callerId: string;
+        conversationId: string;
         callerName: string;
         callerAvatar: string;
         callType: "video" | "audio";
@@ -113,8 +114,60 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
             }
         } catch (error) {
             console.error('Failed to start call:', error);
-            alert('Không thể bật camera/mic. Vui lòng kiểm tra quyền truy cập.');
+            toast.error('Không thể bật camera/mic. Vui lòng kiểm tra quyền truy cập.');
         }
+    };
+
+    const handleCallMessageAction = (callType: "video" | "audio") => {
+        const conversation = selectedConversation;
+        if (!conversation) return;
+
+        if (conversation.type !== "GROUP" || !socketCall) {
+            void initiateCall(otherId, callType);
+            return;
+        }
+
+        socketCall.emit(
+            "group-call:status",
+            { conversationId: conversation._id },
+            async (response: {
+                success?: boolean;
+                active?: boolean;
+                callerId?: string;
+                callType?: "video" | "audio";
+                error?: string;
+            }) => {
+                if (response?.success === false) {
+                    toast.error(response.error || "Không thể kiểm tra trạng thái cuộc gọi.");
+                    return;
+                }
+
+                if (response?.active && response.callerId) {
+                    const resolvedType = response.callType === "audio" ? "audio" : "video";
+
+                    try {
+                        await startLocalStream(resolvedType === "video");
+                        setGroupCallType(resolvedType);
+                        setIsGroupCallInitiator(false);
+                        setGroupCallOpen(true);
+                        setIncomingCallOpen(false);
+                        setIncomingCallData(null);
+
+                        socketCall.emit("call:answer", {
+                            callerId: response.callerId,
+                            conversationId: conversation._id,
+                        });
+                    } catch (error) {
+                        console.error("Failed to join active group call:", error);
+                        toast.error("Không thể bật camera/mic. Vui lòng kiểm tra quyền truy cập.");
+                    }
+
+                    return;
+                }
+
+                await initiateCall(otherId, callType);
+            }
+        );
     };
 
     const handleAnswerCall = async () => {
@@ -128,18 +181,18 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
                 setGroupCallOpen(true);
                 socketCall?.emit("call:answer", {
                     callerId: incomingCallData.callerId,
-                    conversationId: selectedConversation?._id,
+                    conversationId: incomingCallData.conversationId,
                 });
             } else {
                 setCallDialogOpen(true);
                 socketCall?.emit("call:answer", {
                     callerId: incomingCallData.callerId,
-                    conversationId: selectedConversation?._id,
+                    conversationId: incomingCallData.conversationId,
                 });
             }
         } catch (error) {
             console.error('Failed to answer call:', error);
-            alert('Không thể bật camera/mic. Vui lòng kiểm tra quyền truy cập.');
+            toast.error('Không thể bật camera/mic. Vui lòng kiểm tra quyền truy cập.');
             setIncomingCallOpen(false);
         }
     };
@@ -148,7 +201,7 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
         if (!incomingCallData) return;
         socketCall?.emit("call:reject", {
             callerId: incomingCallData.callerId,
-            conversationId: selectedConversation?._id,
+            conversationId: incomingCallData.conversationId,
             reason: "declined",
         });
         setIncomingCallOpen(false);
@@ -182,6 +235,7 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
             const callerFullName = callerUser ? `${callerUser.firstName || ''} ${callerUser.lastName || ''}`.trim() || callerUser.username || "Người gọi" : "Người gọi";
             setIncomingCallData({
                 callerId: data.callerId,
+                conversationId: data.conversationId,
                 callerName: callerFullName,
                 callerAvatar: callerParticipant?.user?.avatar || "",
                 callType: data.callType,
@@ -201,7 +255,7 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
             });
             if (localStreamRef.current) addLocalStream(localStreamRef.current);
             const offer = await createOffer();
-            socketCall.emit("call:offer", { targeUserId: data.answererId, conversationId: data.conversationId, sdp: offer });
+            socketCall.emit("call:offer", { targetUserId: data.answererId, conversationId: data.conversationId, sdp: offer });
         });
         socketCall.on("call:offer", async (data) => {
             createPeerConnection((candidate) => {
@@ -213,35 +267,173 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
         });
         socketCall.on("call:answer-sdp", async (data) => { await setRemoteAnswer(data.sdp); });
         socketCall.on("call:ice-candidate", async (data) => { await addIceCandidate(data.candidate); });
-        socketCall.on("call:rejected", () => { endCall(); setCallDialogOpen(false); alert("Cuộc gọi bị từ chối"); });
+        socketCall.on("call:rejected", () => { endCall(); setCallDialogOpen(false); toast.info("Cuộc gọi bị từ chối"); });
+        socketCall.on("group-call:member-rejected", () => { toast.info("Có thành viên đã từ chối cuộc gọi nhóm"); });
         socketCall.on("call:ended", () => { endCall(); setCallDialogOpen(false); setGroupCallOpen(false); setIncomingCallOpen(false); setIncomingCallData(null); });
         socketCall.on("group-call:ended", () => { endCall(); setGroupCallOpen(false); setIncomingCallOpen(false); setIncomingCallData(null); });
         return () => {
-            socketCall.off("call:incoming"); socketCall.off("call:answered"); socketCall.off("call:offer"); socketCall.off("call:answer-sdp"); socketCall.off("call:ice-candidate"); socketCall.off("call:rejected"); socketCall.off("call:ended"); socketCall.off("group-call:ended");
+            socketCall.off("call:incoming"); socketCall.off("call:answered"); socketCall.off("call:offer"); socketCall.off("call:answer-sdp"); socketCall.off("call:ice-candidate"); socketCall.off("call:rejected"); socketCall.off("group-call:member-rejected"); socketCall.off("call:ended"); socketCall.off("group-call:ended");
         };
     }, [socketCall, listConversation, user?.id, createPeerConnection, addLocalStream, createOffer, createAnswer, setRemoteAnswer, addIceCandidate, endCall, localStreamRef]);
 
     useEffect(() => {
         if (!socketChat) return;
+
+        const removeConversationFromCache = (conversationIdToRemove: string) => {
+            if (!conversationIdToRemove) return;
+
+            queryClient.setQueryData<{ data: ConversationResponseData[] }>(
+                [QUERY_KEYS.CONVERSATION_BY_USER, user?.id],
+                (oldData) => {
+                    if (!oldData?.data) return oldData;
+                    return {
+                        ...oldData,
+                        data: oldData.data.filter((conversation) => conversation._id !== conversationIdToRemove),
+                    };
+                },
+            );
+        };
+
+        const resolveMessageSenderId = (sender: unknown): string => {
+            if (typeof sender === "string") return sender;
+            if (sender && typeof sender === "object" && "_id" in sender) {
+                return String((sender as { _id?: string })._id || "");
+            }
+            return "";
+        };
+
+        const getCurrentUserParticipant = (conversation: ConversationResponseData) => {
+            return conversation.participants?.find((participant) => participant.user._id === user?.id);
+        };
+
+        const isPinnedForCurrentUser = (conversation: ConversationResponseData) => {
+            return Boolean(getCurrentUserParticipant(conversation)?.isPinned);
+        };
+
+        const toTimestamp = (value: unknown): number => {
+            if (!value) return 0;
+            if (value instanceof Date) return value.getTime();
+
+            if (typeof value === "number") {
+                return Number.isFinite(value) ? value : 0;
+            }
+
+            const parsed = Date.parse(String(value));
+            return Number.isNaN(parsed) ? 0 : parsed;
+        };
+
+        const sortConversationsWithPinnedLock = (
+            nextConversations: ConversationResponseData[],
+            previousConversations: ConversationResponseData[] = nextConversations,
+        ) => {
+            const previousPinnedOrder = new Map<string, number>();
+            previousConversations.forEach((conversation, index) => {
+                if (isPinnedForCurrentUser(conversation)) {
+                    previousPinnedOrder.set(conversation._id, index);
+                }
+            });
+
+            return [...nextConversations].sort((a, b) => {
+                const aPinned = isPinnedForCurrentUser(a);
+                const bPinned = isPinnedForCurrentUser(b);
+
+                if (aPinned !== bPinned) {
+                    return aPinned ? -1 : 1;
+                }
+
+                if (aPinned && bPinned) {
+                    const aRef = previousPinnedOrder.get(a._id);
+                    const bRef = previousPinnedOrder.get(b._id);
+
+                    if (aRef !== undefined && bRef !== undefined) {
+                        return aRef - bRef;
+                    }
+                    if (aRef !== undefined) return -1;
+                    if (bRef !== undefined) return 1;
+
+                    const aPinnedAt = toTimestamp(getCurrentUserParticipant(a)?.pinnedAt);
+                    const bPinnedAt = toTimestamp(getCurrentUserParticipant(b)?.pinnedAt);
+                    if (bPinnedAt !== aPinnedAt) {
+                        return bPinnedAt - aPinnedAt;
+                    }
+
+                    return a._id.localeCompare(b._id);
+                }
+
+                const aActivity = Math.max(
+                    toTimestamp(a.lastMessageAt),
+                    toTimestamp(a.lastMessage?.createdAt),
+                    toTimestamp(a.createdAt),
+                );
+                const bActivity = Math.max(
+                    toTimestamp(b.lastMessageAt),
+                    toTimestamp(b.lastMessage?.createdAt),
+                    toTimestamp(b.createdAt),
+                );
+
+                if (bActivity !== aActivity) {
+                    return bActivity - aActivity;
+                }
+
+                return b._id.localeCompare(a._id);
+            });
+        };
+
         const handleNewMessage = (msg: MessageResponse) => {
-            const isFromOther = msg.senderId !== user?.id;
+            const senderId = resolveMessageSenderId(msg.senderId);
+            const messageConversationId = String((msg as any)?.conversationId || "");
+            if (!messageConversationId) return;
+
+            const isFromOther = senderId !== user?.id;
             if (isFromOther) {
-                const conversation = listConversation?.data?.find(c => c._id === msg.conversationId);
+                const conversation = listConversation?.data?.find(c => c._id === messageConversationId);
                 const myParticipant = conversation?.participants?.find(p => p.user._id === user?.id);
                 if (!(myParticipant?.isMuted ?? false)) playNotificationSound();
             }
+
             queryClient.setQueryData<{ data: ConversationResponseData[] }>([QUERY_KEYS.CONVERSATION_BY_USER, user?.id], (oldData) => {
                 if (!oldData) return oldData;
-                const updatedConversations = oldData.data.map(conv => {
-                    if (conv._id === msg.conversationId) {
-                        const isNotSelected = selectedConversation?._id !== msg.conversationId;
-                        const newUnreadCount = isFromOther && isNotSelected ? (conv.unreadCount || 0) + 1 : (conv.unreadCount || 0);
-                        return { ...conv, lastMessage: { _id: msg._id, type: msg.type, content: msg.content, createdAt: msg.createdAt, senderId: typeof msg.senderId === 'object' ? msg.senderId._id : msg.senderId }, lastMessageAt: msg.createdAt, unreadCount: newUnreadCount };
+                const previousConversations = oldData.data;
+                const updatedConversations = previousConversations.map(conv => {
+                    if (conv._id === messageConversationId) {
+                        const isNotSelected = selectedConversation?._id !== messageConversationId;
+                        const unreadFromServer = (msg as any)?._unreadCount;
+
+                        let newUnreadCount = conv.unreadCount || 0;
+                        if (typeof unreadFromServer === "object" && unreadFromServer !== null && user?.id) {
+                            const value = Number((unreadFromServer as Record<string, unknown>)[user.id]);
+                            if (Number.isFinite(value)) {
+                                newUnreadCount = Math.max(0, value);
+                            } else if (isFromOther && isNotSelected) {
+                                newUnreadCount = (conv.unreadCount || 0) + 1;
+                            }
+                        } else if (typeof unreadFromServer === "number" && Number.isFinite(unreadFromServer)) {
+                            newUnreadCount = Math.max(0, unreadFromServer);
+                        } else if (isFromOther && isNotSelected) {
+                            newUnreadCount = (conv.unreadCount || 0) + 1;
+                        }
+
+                        const messageCreatedAt = (msg as any)?.createdAt || new Date().toISOString();
+
+                        return {
+                            ...conv,
+                            lastMessage: {
+                                _id: msg._id,
+                                type: msg.type,
+                                content: msg.content || "",
+                                createdAt: new Date(messageCreatedAt),
+                                senderId,
+                                attachments: msg.attachments,
+                            },
+                            lastMessageAt: new Date(messageCreatedAt),
+                            unreadCount: newUnreadCount,
+                        };
                     }
                     return conv;
                 });
-                updatedConversations.sort((a, b) => (b.lastMessageAt ? new Date(b.lastMessageAt).getTime() : 0) - (a.lastMessageAt ? new Date(a.lastMessageAt).getTime() : 0));
-                return { ...oldData, data: updatedConversations };
+
+                const sortedConversations = sortConversationsWithPinnedLock(updatedConversations, previousConversations);
+                return { ...oldData, data: sortedConversations };
             });
         };
 
@@ -287,8 +479,47 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
         };
 
         // Handle conversation created (new group)
-        const handleConversationCreated = async () => {
-            await refetchConversations();
+        const handleConversationCreated = (data: ConversationResponseData | { conversation?: ConversationResponseData }) => {
+            const incomingConversation = ((data as any)?.conversation || data) as ConversationResponseData | undefined;
+            const incomingConversationId = String(incomingConversation?._id || "");
+
+            if (!incomingConversation || !incomingConversationId) {
+                void refetchConversations();
+                return;
+            }
+
+            queryClient.setQueryData<{ data: ConversationResponseData[] }>(
+                [QUERY_KEYS.CONVERSATION_BY_USER, user?.id],
+                (oldData) => {
+                    if (!oldData?.data) {
+                        return oldData;
+                    }
+
+                    const previousConversations = oldData.data;
+                    const existingConversation = previousConversations.find(
+                        (conversation) => conversation._id === incomingConversationId,
+                    );
+
+                    const mergedConversation = existingConversation
+                        ? {
+                            ...existingConversation,
+                            ...incomingConversation,
+                            participants: incomingConversation.participants || existingConversation.participants,
+                        }
+                        : incomingConversation;
+
+                    const withoutCurrent = previousConversations.filter(
+                        (conversation) => conversation._id !== incomingConversationId,
+                    );
+
+                    const nextConversations = sortConversationsWithPinnedLock(
+                        [mergedConversation, ...withoutCurrent],
+                        previousConversations,
+                    );
+
+                    return { ...oldData, data: nextConversations };
+                },
+            );
         };
 
         // Handle member added
@@ -304,6 +535,22 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
 
         // Handle member removed
         const handleMemberRemoved = async (data: { conversation: ConversationResponseData; removedUserId: string }) => {
+            const removedUserId = String(data?.removedUserId || "");
+            const isCurrentUserRemoved = removedUserId && removedUserId === user?.id;
+            const removedConversationId = String(data?.conversation?._id || "");
+
+            if (isCurrentUserRemoved && removedConversationId) {
+                removeConversationFromCache(removedConversationId);
+
+                if (selectedConversation?._id === removedConversationId) {
+                    toast.error("Bạn không còn là thành viên của nhóm này");
+                    setSelectConversation(null);
+                    router.push('/chat');
+                }
+
+                return;
+            }
+
             await refetchConversations();
             if (selectedConversation && data.conversation && data.conversation._id === selectedConversation._id) {
                 setSelectConversation(prev => prev ? {
@@ -315,12 +562,15 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
 
         // Handle when current user is kicked from group
         const handleKicked = async (data: { conversationId: string; kickedByUserId: string; kickedByName: string }) => {
+            removeConversationFromCache(data.conversationId);
+
             if (selectedConversation && data.conversationId === selectedConversation._id) {
                 toast.error(`Bạn đã bị ${data.kickedByName || 'quản trị viên'} xóa khỏi nhóm`);
                 setSelectConversation(null);
                 router.push('/chat');
             }
-            await refetchConversations();
+
+            void refetchConversations();
         };
 
         // Handle member left
@@ -400,7 +650,8 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
                 [QUERY_KEYS.CONVERSATION_BY_USER, currentUserId],
                 (oldData) => {
                     if (!oldData?.data) return oldData;
-                    const updatedConversations = oldData.data.map(conv => {
+                    const previousConversations = oldData.data;
+                    const updatedConversations = previousConversations.map(conv => {
                         if (conv._id === data.conversationId) {
                             return {
                                 ...conv,
@@ -411,7 +662,9 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
                         }
                         return conv;
                     });
-                    return { ...oldData, data: updatedConversations };
+
+                    const sortedConversations = sortConversationsWithPinnedLock(updatedConversations, previousConversations);
+                    return { ...oldData, data: sortedConversations };
                 }
             );
         };
@@ -577,7 +830,14 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
                         <AreaChatMessages
                             selectedConversation={selectedConversation}
                             userId={user?.id || ""}
-                            onVideoCall={() => initiateCall(otherId, 'video')}
+                            onVideoCall={() => {
+                                if (selectedConversation?.type === 'GROUP') {
+                                    handleCallMessageAction('video');
+                                    return;
+                                }
+                                void initiateCall(otherId, 'video');
+                            }}
+                            onCallMessageAction={(callType) => handleCallMessageAction(callType)}
                             showBackToListButton={sidebarMode === "chat"}
                             onBackToList={() => {
                                 setSelectConversation(null);

@@ -1637,7 +1637,7 @@ export default function ChatInfoScreen() {
               )}
               {renderOption(
                 isCreator ? 'trash-outline' : 'log-out-outline',
-                'Rời nhóm',
+                isCreator ? 'Giải tán nhóm' : 'Rời nhóm',
                 isCreator
                   ? (isDissolvingGroup ? undefined : handleDissolveGroup)
                   : (isLeavingGroup ? undefined : handleLeaveGroup),

@@ -11,12 +11,15 @@ function addAsyncStorageLocalRepo(buildGradle) {
     return buildGradle;
   }
 
-  const repositoriesBlock = '  repositories {';
-  if (!buildGradle.includes(repositoriesBlock)) {
+  const allProjectsRepositoriesBlock = 'allprojects {\n  repositories {';
+  if (!buildGradle.includes(allProjectsRepositoriesBlock)) {
     return buildGradle;
   }
 
-  return buildGradle.replace(repositoriesBlock, `${repositoriesBlock}\n${REPO_SNIPPET}`);
+  return buildGradle.replace(
+    allProjectsRepositoriesBlock,
+    `allprojects {\n  repositories {\n${REPO_SNIPPET}`,
+  );
 }
 
 const withAsyncStorageLocalRepo = (config) =>

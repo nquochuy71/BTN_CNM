@@ -76,6 +76,7 @@ export enum MessageType {
 }
 
 export enum CallStatus {
+    ONGOING = 'ONGOING',
     MISSED = 'MISSED',
     CANCELLED = 'CANCELLED',
     REJECTED = 'REJECTED',
@@ -84,10 +85,11 @@ export enum CallStatus {
 
 // JoinGroupCard đã được chuyển sang MessageList.tsx
 
-export default function AreaChatMessages({ selectedConversation, userId, onVideoCall, showBackToListButton = false, onBackToList }: {
+export default function AreaChatMessages({ selectedConversation, userId, onVideoCall, onCallMessageAction, showBackToListButton = false, onBackToList }: {
     selectedConversation: ConversationResponseData,
     userId: string,
     onVideoCall: () => void;
+    onCallMessageAction?: (callType: 'video' | 'audio', callStatus: string) => void;
     showBackToListButton?: boolean;
     onBackToList?: () => void;
 }) {
@@ -192,6 +194,8 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
     const [deleteHistoryDialogOpen, setDeleteHistoryDialogOpen] = useState(false);
     const [isLeavingGroup, setIsLeavingGroup] = useState(false);
     const [isDeletingHistory, setIsDeletingHistory] = useState(false);
+    const [dissolveGroupDialogOpen, setDissolveGroupDialogOpen] = useState(false);
+    const [isDissolvingGroup, setIsDissolvingGroup] = useState(false);
 
     // State cho lightbox
     const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -1558,19 +1562,22 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
             return;
         }
 
-        if (typeof window !== "undefined") {
-            const confirmed = window.confirm(
-                "Giải tán nhóm sẽ đóng nhóm cho toàn bộ thành viên. Bạn có chắc chắn muốn tiếp tục?"
-            );
-            if (!confirmed) {
-                return;
-            }
+        setDissolveGroupDialogOpen(true);
+    };
+
+    const confirmDissolveGroup = () => {
+        if (!socketChat || !isGroupCreator) {
+            return;
         }
+
+        setIsDissolvingGroup(true);
 
         socketChat.emit(
             "conversation:dissolve",
             { conversationId: selectedConversation._id },
             (response: { success: boolean; error?: string }) => {
+                setIsDissolvingGroup(false);
+                setDissolveGroupDialogOpen(false);
                 if (response?.success) {
                     toast.success("Đã giải tán nhóm");
                     queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.CONVERSATION_BY_USER] });
@@ -1616,7 +1623,10 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
     const handleAddMember = async () => {
         try {
             const friendsResponse = await relationshipService.getFriends();
-            const existingMemberIds = selectedConversation.participants?.map(p => p.user._id) || [];
+            const existingMemberIds =
+                selectedConversation.participants
+                    ?.filter((participant) => !participant.leftAt && !participant.kickedAt)
+                    .map((participant) => participant.user._id) || [];
             const availableFriends = (friendsResponse.data || []).filter(
                 friend => !existingMemberIds.includes(friend._id)
             );
@@ -1630,7 +1640,10 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         if (selectedConversation.type !== "GROUP") return;
         try {
             const friendsResponse = await relationshipService.getFriends();
-            const currentMembers = selectedConversation.participants?.map(p => p.user._id) || [];
+            const currentMembers =
+                selectedConversation.participants
+                    ?.filter((participant) => !participant.leftAt && !participant.kickedAt)
+                    .map((participant) => participant.user._id) || [];
             const availableFriends = (friendsResponse.data || []).filter(
                 friend => !currentMembers.includes(friend._id)
             );
@@ -1921,6 +1934,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                     handleOpenReactions={handleOpenReactions}
                     handleOpenReactionDetail={handleOpenReactionDetail}
                     handleSearchMessageClick={handleSearchMessageClick}
+                    handleCallMessageAction={onCallMessageAction}
                     setLightboxImages={setLightboxImages}
                     setLightboxIndex={setLightboxIndex}
                     setLightboxOpen={setLightboxOpen}
@@ -2032,6 +2046,10 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                 setLeaveGroupDialogOpen={setLeaveGroupDialogOpen}
                 isLeavingGroup={isLeavingGroup}
                 confirmLeaveGroup={confirmLeaveGroup}
+                dissolveGroupDialogOpen={dissolveGroupDialogOpen}
+                setDissolveGroupDialogOpen={setDissolveGroupDialogOpen}
+                isDissolvingGroup={isDissolvingGroup}
+                confirmDissolveGroup={confirmDissolveGroup}
                 deleteHistoryDialogOpen={deleteHistoryDialogOpen}
                 setDeleteHistoryDialogOpen={setDeleteHistoryDialogOpen}
                 isDeletingHistory={isDeletingHistory}

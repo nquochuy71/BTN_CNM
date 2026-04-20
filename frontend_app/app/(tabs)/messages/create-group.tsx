@@ -185,6 +185,24 @@ export default function CreateGroupScreen() {
       });
     });
 
+  const createGroupViaSocket = (memberIds: string[], groupNameValue?: string) =>
+    new Promise<any>((resolve, reject) => {
+      chatSocket.createGroup(
+        {
+          memberIds,
+          groupName: groupNameValue,
+        },
+        (res: any) => {
+          if (!res?.success) {
+            reject(new Error(res?.error || 'Không thể tạo nhóm qua socket.'));
+            return;
+          }
+
+          resolve(res?.conversation || res?.data || null);
+        },
+      );
+    });
+
   const handlePickGroupAvatar = async () => {
     if (creating || isUploadingAvatar) return;
 
@@ -227,8 +245,20 @@ export default function CreateGroupScreen() {
     try {
       setCreating(true);
       const trimmedGroupName = groupName.trim();
-      const res = await conversationService.createGroup(selectedFriends, trimmedGroupName || undefined);
-      const createdConversation = res?.data || res;
+      let createdConversation: any = null;
+
+      if (chatSocket.isConnected()) {
+        try {
+          createdConversation = await createGroupViaSocket(selectedFriends, trimmedGroupName || undefined);
+        } catch (socketCreateError) {
+          console.log('Socket create-group failed, fallback to REST', socketCreateError);
+        }
+      }
+
+      if (!createdConversation) {
+        const res = await conversationService.createGroup(selectedFriends, trimmedGroupName || undefined);
+        createdConversation = res?.data || res;
+      }
 
       if (!(createdConversation && createdConversation._id)) {
         throw new Error('Dữ liệu nhóm không hợp lệ');

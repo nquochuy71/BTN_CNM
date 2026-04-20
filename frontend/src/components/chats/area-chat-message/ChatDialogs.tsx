@@ -88,6 +88,10 @@ export interface ChatDialogsProps {
     setLeaveGroupDialogOpen: React.Dispatch<React.SetStateAction<boolean>>;
     isLeavingGroup: boolean;
     confirmLeaveGroup: () => void;
+    dissolveGroupDialogOpen: boolean;
+    setDissolveGroupDialogOpen: React.Dispatch<React.SetStateAction<boolean>>;
+    isDissolvingGroup: boolean;
+    confirmDissolveGroup: () => void;
     deleteHistoryDialogOpen: boolean;
     setDeleteHistoryDialogOpen: React.Dispatch<React.SetStateAction<boolean>>;
     isDeletingHistory: boolean;
@@ -137,6 +141,7 @@ export function ChatDialogs(props: ChatDialogsProps) {
         addMemberDialogOpen, setAddMemberDialogOpen, friendsList,
         createGroupDialogOpen, setCreateGroupDialogOpen,
         leaveGroupDialogOpen, setLeaveGroupDialogOpen, isLeavingGroup, confirmLeaveGroup,
+        dissolveGroupDialogOpen, setDissolveGroupDialogOpen, isDissolvingGroup, confirmDissolveGroup,
         deleteHistoryDialogOpen, setDeleteHistoryDialogOpen, isDeletingHistory, confirmDeleteHistory, displayName,
         lightboxOpen, setLightboxOpen, lightboxImages, lightboxIndex, setLightboxIndex,
         moreMenuAnchor, setMoreMenuAnchor, createPollDialogOpen, setCreatePollDialogOpen, virtuosoRef,
@@ -536,6 +541,28 @@ export function ChatDialogs(props: ChatDialogsProps) {
                         <Button variant="outlined" onClick={() => setLeaveGroupDialogOpen(false)} disabled={isLeavingGroup} sx={{ borderRadius: 2 }}>Hủy</Button>
                         <Button variant="contained" color="error" onClick={confirmLeaveGroup} disabled={isLeavingGroup} sx={{ borderRadius: 2 }}>
                             {isLeavingGroup ? "Đang xử lý..." : "Rời nhóm"}
+                        </Button>
+                    </Box>
+                </DialogContent>
+            </Dialog>
+
+            {/* ─── Dissolve Group Dialog ─── */}
+            <Dialog
+                open={dissolveGroupDialogOpen}
+                onClose={() => !isDissolvingGroup && setDissolveGroupDialogOpen(false)}
+                PaperProps={{ sx: { borderRadius: 3, minWidth: 200 } }}
+            >
+                <DialogTitle sx={{ pb: 1 }}>
+                    <Typography fontWeight={600} fontSize={18}>Giải tán nhóm</Typography>
+                </DialogTitle>
+                <DialogContent>
+                    <Typography variant="body2" color="text.secondary">
+                        Nhóm &quot;{selectedConversation.nickname || displayName}&quot; sẽ bị đóng cho toàn bộ thành viên và không thể khôi phục. Bạn có chắc chắn muốn tiếp tục?
+                    </Typography>
+                    <Box sx={{ display: 'flex', gap: 1.5, justifyContent: 'flex-end', mt: 3 }}>
+                        <Button variant="outlined" onClick={() => setDissolveGroupDialogOpen(false)} disabled={isDissolvingGroup} sx={{ borderRadius: 2 }}>Hủy</Button>
+                        <Button variant="contained" color="error" onClick={confirmDissolveGroup} disabled={isDissolvingGroup} sx={{ borderRadius: 2 }}>
+                            {isDissolvingGroup ? "Đang xử lý..." : "Giải tán nhóm"}
                         </Button>
                     </Box>
                 </DialogContent>

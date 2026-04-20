@@ -10,6 +10,8 @@ import {
   emitConversationCreated,
   emitConversationDeleted,
   emitConversationHistoryDeleted,
+  emitConversationKicked,
+  emitConversationMemberRemoved,
   emitConversationNicknameUpdated,
   emitNewMessage,
   emitUnreadReset,
@@ -229,6 +231,24 @@ class ChatSocket {
       (data: any) => {
         console.log("[ChatSocket] Received conversation:created from server");
         emitConversationCreated(data);
+      },
+    );
+
+    this.socket.on(
+      CHAT_SOCKET_EVENTS.listen.conversationMemberRemoved,
+      (data: any) => {
+        console.log(
+          "[ChatSocket] Received conversation:member:removed from server",
+        );
+        emitConversationMemberRemoved(data);
+      },
+    );
+
+    this.socket.on(
+      CHAT_SOCKET_EVENTS.listen.conversationKicked,
+      (data: any) => {
+        console.log("[ChatSocket] Received conversation:kicked from server");
+        emitConversationKicked(data);
       },
     );
 
@@ -601,6 +621,21 @@ class ChatSocket {
     this.emitWithAck(
       CHAT_SOCKET_EVENTS.emit.conversationMemberAdd,
       { conversationId, newUserId },
+      callback,
+    );
+  }
+
+  createGroup(
+    data: { memberIds: string[]; groupName?: string; avatar?: string },
+    callback?: SocketAckCallback,
+  ) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.conversationCreateGroup,
+      {
+        memberIds: data.memberIds,
+        groupName: data.groupName,
+        avatar: data.avatar,
+      },
       callback,
     );
   }
