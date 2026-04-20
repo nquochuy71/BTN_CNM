@@ -114,6 +114,12 @@ export const API_CONFIG = {
   CALL_RING_TIMEOUT_MS: Number(
     process.env.EXPO_PUBLIC_CALL_RING_TIMEOUT_MS || 30000,
   ),
+  CALL_INCOMING_RINGTONE_URL:
+    process.env.EXPO_PUBLIC_CALL_INCOMING_RINGTONE_URL ||
+    'https://actions.google.com/sounds/v1/alarms/phone_alerts_and_rings.ogg',
+  CALL_OUTGOING_RINGBACK_URL:
+    process.env.EXPO_PUBLIC_CALL_OUTGOING_RINGBACK_URL ||
+    'https://actions.google.com/sounds/v1/alarms/retro_phone_ringing.ogg',
 
   // Connection settings
   SOCKET_TRANSPORTS: ["websocket"],

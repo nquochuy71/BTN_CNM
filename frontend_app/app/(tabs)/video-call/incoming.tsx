@@ -1,4 +1,6 @@
 import { API_CONFIG } from '@/src/config/api.config';
+import { callToneService } from '@/src/services/callToneService';
+import { conversationService } from '@/src/services/conversationService';
 import { userService } from '@/src/services/userService';
 import { callSocket } from '@/src/socket/call.socket';
 import { appAlert } from '@/src/utils/appAlertAdapter';
@@ -6,12 +8,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-    ActivityIndicator,
     Image,
     StyleSheet,
     Text,
     TouchableOpacity,
-    useColorScheme,
+    Vibration,
     View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -21,6 +22,9 @@ const toSafeString = (value: string | string[] | undefined) => {
   return Array.isArray(value) ? value[0] || '' : value;
 };
 
+const INCOMING_RING_VIBRATION_MS = 800;
+const INCOMING_RING_VIBRATION_REPEAT_MS = 1300;
+
 export default function IncomingCallScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{
@@ -28,9 +32,10 @@ export default function IncomingCallScreen() {
     conversationId?: string | string[];
     callType?: string | string[];
     sessionId?: string | string[];
+    displayName?: string | string[];
+    avatar?: string | string[];
+    _attempt?: string | string[];
   }>();
-  const colorScheme = useColorScheme();
-  const isDark = colorScheme === 'dark';
   const ringTimeoutMs = useMemo(() => {
     const configured = Number(API_CONFIG.CALL_RING_TIMEOUT_MS);
     if (!Number.isFinite(configured) || configured <= 0) {
@@ -38,13 +43,18 @@ export default function IncomingCallScreen() {
     }
     return configured;
   }, []);
-  const [isLoadingProfile, setIsLoadingProfile] = useState(true);
-  const [callerName, setCallerName] = useState('Cuộc gọi đến');
-  const [callerAvatar, setCallerAvatar] = useState('https://api.dicebear.com/7.x/avataaars/svg?seed=caller');
+  const initialCallerDisplayName = toSafeString(params.displayName) || 'Cuộc gọi đến';
+  const initialCallerAvatar = toSafeString(params.avatar);
+  const initialCallerSeed = encodeURIComponent(toSafeString(params.callerId) || 'caller');
+  const [callerName, setCallerName] = useState(initialCallerDisplayName);
+  const [callerAvatar, setCallerAvatar] = useState(
+    initialCallerAvatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${initialCallerSeed}`
+  );
   const [remainingSeconds, setRemainingSeconds] = useState(
     Math.ceil(ringTimeoutMs / 1000)
   );
   const ringIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const vibrationIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const hasRespondedRef = useRef(false);
 
   const clearRingInterval = () => {
@@ -54,38 +64,77 @@ export default function IncomingCallScreen() {
     }
   };
 
+  const clearVibrationLoop = () => {
+    if (vibrationIntervalRef.current) {
+      clearInterval(vibrationIntervalRef.current);
+      vibrationIntervalRef.current = null;
+    }
+
+    Vibration.cancel();
+  };
+
+  const startVibrationLoop = () => {
+    clearVibrationLoop();
+    Vibration.vibrate(INCOMING_RING_VIBRATION_MS);
+    vibrationIntervalRef.current = setInterval(() => {
+      Vibration.vibrate(INCOMING_RING_VIBRATION_MS);
+    }, INCOMING_RING_VIBRATION_REPEAT_MS);
+  };
+
   const callerId = toSafeString(params.callerId);
   const conversationId = toSafeString(params.conversationId);
   const sessionId = toSafeString(params.sessionId);
+  const attemptKey = toSafeString(params._attempt);
   const callType = useMemo(() => {
     const type = toSafeString(params.callType);
     return type === 'audio' ? 'audio' : 'video';
   }, [params.callType]);
+  const incomingAttemptIdentity = useMemo(
+    () => `${conversationId}:${callerId}:${sessionId}:${callType}:${attemptKey}`,
+    [attemptKey, callType, callerId, conversationId, sessionId]
+  );
+
+  useEffect(() => {
+    const fallbackName = toSafeString(params.displayName) || 'Cuộc gọi đến';
+    const fallbackAvatar =
+      toSafeString(params.avatar) ||
+      `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(callerId || 'caller')}`;
+
+    setCallerName(fallbackName);
+    setCallerAvatar(fallbackAvatar);
+  }, [callerId, incomingAttemptIdentity, params.avatar, params.displayName]);
 
   useEffect(() => {
     let mounted = true;
 
     if (!callerId) {
-      setIsLoadingProfile(false);
       return;
     }
 
     const fetchCallerProfile = async () => {
       try {
-        const profile = await userService.getById(callerId);
+        const [profile, conversation] = await Promise.all([
+          userService.getById(callerId),
+          conversationId ? conversationService.getById(conversationId) : Promise.resolve(null),
+        ]);
         if (!mounted) return;
 
+        const participants = Array.isArray((conversation as any)?.participants)
+          ? (conversation as any).participants
+          : [];
+        const participant = participants.find((p: any) => {
+          const participantUserId = String(p?.user?._id || p?.user || '');
+          return participantUserId === String(callerId);
+        });
+        const nickname = typeof participant?.nickname === 'string' ? participant.nickname.trim() : '';
+
         const fullName = `${profile?.firstName || ''} ${profile?.lastName || ''}`.trim();
-        setCallerName(fullName || profile?.fullname || profile?.username || 'Cuộc gọi đến');
+        setCallerName(nickname || fullName || profile?.fullname || profile?.username || 'Cuộc gọi đến');
         setCallerAvatar(profile?.avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${callerId}`);
       } catch {
         if (!mounted) return;
-        setCallerName('Cuộc gọi đến');
+        setCallerName((prev) => prev || 'Cuộc gọi đến');
         setCallerAvatar(`https://api.dicebear.com/7.x/avataaars/svg?seed=${callerId}`);
-      } finally {
-        if (mounted) {
-          setIsLoadingProfile(false);
-        }
       }
     };
 
@@ -94,11 +143,13 @@ export default function IncomingCallScreen() {
     return () => {
       mounted = false;
     };
-  }, [callerId]);
+  }, [callerId, conversationId]);
 
   useEffect(() => {
     hasRespondedRef.current = false;
     setRemainingSeconds(Math.ceil(ringTimeoutMs / 1000));
+    startVibrationLoop();
+    void callToneService.playIncomingRingtone();
 
     const startedAt = Date.now();
     ringIntervalRef.current = setInterval(() => {
@@ -112,9 +163,11 @@ export default function IncomingCallScreen() {
     }, 250);
 
     return () => {
+      clearVibrationLoop();
+      void callToneService.stopIncomingRingtone();
       clearRingInterval();
     };
-  }, [ringTimeoutMs]);
+  }, [incomingAttemptIdentity, ringTimeoutMs]);
 
   useEffect(() => {
     if (remainingSeconds > 0 || hasRespondedRef.current) {
@@ -122,6 +175,8 @@ export default function IncomingCallScreen() {
     }
 
     hasRespondedRef.current = true;
+    clearVibrationLoop();
+    void callToneService.stopIncomingRingtone();
     clearRingInterval();
 
     if (callerId && conversationId) {
@@ -146,6 +201,8 @@ export default function IncomingCallScreen() {
       if (hasRespondedRef.current) return;
 
       hasRespondedRef.current = true;
+      clearVibrationLoop();
+      void callToneService.stopIncomingRingtone();
       clearRingInterval();
       router.back();
     };
@@ -159,6 +216,8 @@ export default function IncomingCallScreen() {
 
   const handleAccept = () => {
     hasRespondedRef.current = true;
+    clearVibrationLoop();
+    void callToneService.stopIncomingRingtone();
     clearRingInterval();
 
     if (!conversationId || !callerId) {
@@ -182,6 +241,8 @@ export default function IncomingCallScreen() {
 
   const handleReject = () => {
     hasRespondedRef.current = true;
+    clearVibrationLoop();
+    void callToneService.stopIncomingRingtone();
     clearRingInterval();
 
     if (conversationId && callerId) {
@@ -193,57 +254,53 @@ export default function IncomingCallScreen() {
       });
     }
 
+    if (conversationId) {
+      router.replace(`/(tabs)/messages/${conversationId}` as any);
+      return;
+    }
+
     router.back();
   };
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#000' : '#fff' }]}>
-      {/* Caller Info */}
+    <SafeAreaView style={styles.container}>
+      <View style={styles.topBar}>
+        <TouchableOpacity style={styles.topIconButton} onPress={handleReject} activeOpacity={0.8}>
+          <Ionicons name="chevron-back" size={26} color="#fff" />
+        </TouchableOpacity>
+        <Text style={styles.topTitle}>Cuộc gọi thoại</Text>
+        <View style={styles.topIconButton}>
+          <Ionicons name={callType === 'audio' ? 'call' : 'videocam'} size={20} color="#fff" />
+        </View>
+      </View>
+
       <View style={styles.callerInfoContainer}>
-        {isLoadingProfile ? (
-          <ActivityIndicator color="#0084ff" size="small" />
-        ) : (
-          <>
-            <Image source={{ uri: callerAvatar }} style={styles.callerAvatar} />
-            <Text style={[styles.callerName, { color: isDark ? '#fff' : '#000' }]}>{callerName}</Text>
-            <Text style={[styles.callTypeText, { color: isDark ? '#999' : '#666' }]}>
-              {callType === 'video' ? 'Cuộc gọi video' : 'Cuộc gọi thoại'}
-            </Text>
-          </>
-        )}
+        <Image source={{ uri: callerAvatar }} style={styles.callerAvatar} />
+        <Text style={styles.callerName}>{callerName}</Text>
+        <Text style={styles.callTypeText}>
+          {callType === 'audio' ? 'Cuộc gọi thoại đến' : 'Cuộc gọi video đến'}
+        </Text>
       </View>
 
-      {/* Call Buttons */}
       <View style={styles.buttonsContainer}>
-        <TouchableOpacity
-          style={[
-            styles.actionButton,
-            {
-              backgroundColor: isDark ? '#ff4757' : '#ff4757',
-            },
-          ]}
-          onPress={handleReject}
-        >
-          <Ionicons name="close" size={32} color="#fff" />
-        </TouchableOpacity>
+        <View style={styles.actionBlock}>
+          <TouchableOpacity style={[styles.actionButton, styles.rejectButton]} onPress={handleReject}>
+            <Ionicons name="call" size={30} color="#fff" style={{ transform: [{ rotate: '135deg' }] }} />
+          </TouchableOpacity>
+          <Text style={styles.actionLabel}>Từ chối</Text>
+        </View>
 
-        <TouchableOpacity
-          style={[
-            styles.actionButton,
-            {
-              backgroundColor: isDark ? '#0084ff' : '#0084ff',
-            },
-          ]}
-          onPress={handleAccept}
-        >
-          <Ionicons name={callType === 'audio' ? 'call' : 'videocam'} size={32} color="#fff" />
-        </TouchableOpacity>
+        <View style={styles.actionBlock}>
+          <TouchableOpacity style={[styles.actionButton, styles.acceptButton]} onPress={handleAccept}>
+            <Ionicons name="call" size={30} color="#fff" />
+          </TouchableOpacity>
+          <Text style={styles.actionLabel}>Trả lời</Text>
+        </View>
       </View>
 
-      {/* Bottom Info */}
       <View style={styles.infoContainer}>
-        <Text style={[styles.infoText, { color: isDark ? '#999' : '#666' }]}>
-          Nhấn để chấp nhận hoặc từ chối ({remainingSeconds}s)
+        <Text style={styles.infoText}>
+          Tự động từ chối sau {remainingSeconds}s
         </Text>
       </View>
     </SafeAreaView>
@@ -251,31 +308,90 @@ export default function IncomingCallScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
+  container: {
+    flex: 1,
+    backgroundColor: '#1f6feb',
+  },
+  topBar: {
+    height: 56,
+    marginTop: 2,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  topIconButton: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: 'rgba(14, 90, 202, 0.8)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  topTitle: {
+    color: '#ffffff',
+    fontSize: 18,
+    fontWeight: '600',
+  },
   callerInfoContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
   },
-  callerAvatar: { width: 120, height: 120, borderRadius: 60, marginBottom: 20 },
-  callerName: { fontSize: 24, fontWeight: '700', marginBottom: 8 },
-  callTypeText: { fontSize: 14 },
+  callerAvatar: {
+    width: 166,
+    height: 166,
+    borderRadius: 83,
+    marginBottom: 18,
+  },
+  callerName: {
+    color: '#ffffff',
+    fontSize: 46,
+    lineHeight: 52,
+    fontWeight: '700',
+    marginBottom: 10,
+  },
+  callTypeText: {
+    color: '#dbeafe',
+    fontSize: 18,
+    fontWeight: '500',
+  },
   buttonsContainer: {
     flexDirection: 'row',
-    justifyContent: 'space-around',
+    justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 32,
+    paddingHorizontal: 62,
+    paddingBottom: 20,
+  },
+  actionBlock: {
+    alignItems: 'center',
   },
   actionButton: {
-    width: 70,
-    height: 70,
-    borderRadius: 35,
+    width: 80,
+    height: 80,
+    borderRadius: 40,
     justifyContent: 'center',
     alignItems: 'center',
   },
+  rejectButton: {
+    backgroundColor: '#ef6c6c',
+  },
+  acceptButton: {
+    backgroundColor: '#10b981',
+  },
+  actionLabel: {
+    marginTop: 12,
+    color: '#ffffff',
+    fontSize: 16,
+    fontWeight: '500',
+  },
   infoContainer: {
     alignItems: 'center',
-    paddingBottom: 24,
+    paddingBottom: 28,
   },
-  infoText: { fontSize: 13 },
+  infoText: {
+    color: '#dbeafe',
+    fontSize: 14,
+    fontWeight: '500',
+  },
 });

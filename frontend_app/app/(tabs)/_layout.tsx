@@ -289,7 +289,8 @@ export default function TabsLayout() {
         `conversationId=${encodeURIComponent(data.conversationId)}` +
         `&callerId=${encodeURIComponent(data.callerId)}` +
         `&callType=${encodeURIComponent(data.callType)}` +
-        (data.sessionId ? `&sessionId=${encodeURIComponent(data.sessionId)}` : '');
+        (data.sessionId ? `&sessionId=${encodeURIComponent(data.sessionId)}` : '') +
+        `&_attempt=${encodeURIComponent(String(now))}`;
 
       const incomingRoute = `/(tabs)/video-call/incoming?${query}`;
 

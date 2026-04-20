@@ -24,6 +24,7 @@
     "dotenv": "^17.3.1",
     "eventemitter3": "^5.0.4",
     "expo": "~54.0.31",
+    "expo-av": "~16.0.8",
     "expo-camera": "~17.0.10",
     "expo-clipboard": "~8.0.8",
     "expo-constants": "~18.0.13",
