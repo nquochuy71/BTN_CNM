@@ -29,6 +29,7 @@ import { postService } from '@/src/services/postService';
 import { reactionService } from '@/src/services/reactionService';
 import { PostMoreMenu, PostMenuAction } from './PostMoreMenu';
 import { HorizontalReactionPicker, ReactionType } from '../common/HorizontalReactionPicker';
+import { SharedPostPreview } from './SharedPostPreview';
 import { API_CONFIG } from '@/src/config/api.config';
 
 const safePlayVideo = (playFn: () => unknown) => {
@@ -1091,7 +1092,7 @@ export const PostItem = React.memo(({
       </Text>
 
       {/* Media Grid */}
-      {!!post.media?.length && (
+      {!post.sharedPostId && !!post.media?.length && (
         <View style={styles.mediaContainer}>
           {renderMediaGrid()}
 
@@ -1101,6 +1102,11 @@ export const PostItem = React.memo(({
             </View>
           )}
         </View>
+      )}
+
+      {/* Shared Post Preview */}
+      {post.sharedPostId && typeof post.sharedPostId === 'object' && (
+        <SharedPostPreview post={post.sharedPostId as Post} />
       )}
 
       {/* Action Buttons */}

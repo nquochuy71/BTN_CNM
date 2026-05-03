@@ -6,11 +6,11 @@ dayjs.extend(relativeTime);
 dayjs.locale('vi');
 
 export const formatDate = (date: string | Date, format = 'DD/MM/YYYY HH:mm') =>
-  dayjs(date).format(format);
+  dayjs(date).locale('vi').format(format);
 
-export const formatRelativeTime = (date: string | Date) => dayjs(date).fromNow();
+export const formatRelativeTime = (date: string | Date) => dayjs(date).locale('vi').fromNow();
 
-export const formatDateShort = (date: string | Date) => dayjs(date).format('DD/MM/YYYY');
+export const formatDateShort = (date: string | Date) => dayjs(date).locale('vi').format('DD/MM/YYYY');
 
 export const getFullName = (user: { firstName?: string; lastName?: string; username?: string }) => {
   if (user.firstName || user.lastName) {

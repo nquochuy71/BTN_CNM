@@ -11,6 +11,13 @@ import {
 import { Server, Socket } from 'socket.io';
 import { ReactionService } from './reaction.service';
 import { ReactionType, TypeFactor } from './entities/reaction.entity';
+import { NotificationService } from '../notification/notification.service';
+import { NotificationGateway } from '../notification/notification.gateway';
+import { NotificationType } from '../notification/entities/notification.entity';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
+import { Post, PostDocument } from '../post/entities/post.entity';
+import { Comment, CommentDocument } from '../comment/entities/comment.entity';
 
 // Map để lưu userId -> Set<socketId> (support multiple connections per user)
 const userSockets = new Map<string, Set<string>>();
@@ -62,6 +69,10 @@ export class ReactionGateway implements OnGatewayConnection, OnGatewayDisconnect
 
     constructor(
         private readonly reactionService: ReactionService,
+        private readonly notificationService: NotificationService,
+        private readonly notificationGateway: NotificationGateway,
+        @InjectModel(Post.name) private readonly postModel: Model<PostDocument>,
+        @InjectModel(Comment.name) private readonly commentModel: Model<CommentDocument>,
     ) { }
 
     async handleConnection(client: Socket) {
@@ -265,6 +276,48 @@ export class ReactionGateway implements OnGatewayConnection, OnGatewayDisconnect
                     ...result,
                     topReactions,
                 });
+
+                // ── Notification khi reaction ──
+                if (result.action === 'added') {
+                    try {
+                        if (typeFactor === TypeFactor.POST) {
+                            const post = await this.postModel.findById(factorId).populate('userId', 'firstName lastName').lean();
+                            if (post && post.userId && (post.userId as any)._id?.toString() !== userId) {
+                                const notif = await this.notificationService.create({
+                                    recipientId: (post.userId as any)._id.toString(),
+                                    senderId: userId,
+                                    type: NotificationType.POST_REACTED,
+                                    title: 'Tương tác bài viết',
+                                    message: `Ai đó đã thả ${pending.type} bài viết của bạn`,
+                                    postId: factorId,
+                                    metadata: { reactionType: pending.type },
+                                });
+                                this.notificationGateway.sendNotificationToUser((post.userId as any)._id.toString(), notif);
+                                const count = await this.notificationService.getUnreadCount((post.userId as any)._id.toString());
+                                this.notificationGateway.sendUnreadCountToUser((post.userId as any)._id.toString(), count);
+                            }
+                        } else if (typeFactor === TypeFactor.COMMENT) {
+                            const comment = await this.commentModel.findById(factorId).lean();
+                            if (comment && comment.userId.toString() !== userId) {
+                                const notif = await this.notificationService.create({
+                                    recipientId: comment.userId.toString(),
+                                    senderId: userId,
+                                    type: NotificationType.COMMENT_REACTED,
+                                    title: 'Tương tác bình luận',
+                                    message: `Ai đó đã thả ${pending.type} bình luận của bạn`,
+                                    commentId: factorId,
+                                    postId: comment.postId?.toString(),
+                                    metadata: { reactionType: pending.type },
+                                });
+                                this.notificationGateway.sendNotificationToUser(comment.userId.toString(), notif);
+                                const count = await this.notificationService.getUnreadCount(comment.userId.toString());
+                                this.notificationGateway.sendUnreadCountToUser(comment.userId.toString(), count);
+                            }
+                        }
+                    } catch (notifErr) {
+                        this.logger.error('Failed to create reaction notification', notifErr);
+                    }
+                }
 
             } catch (error: any) {
                 this.logger.error('Toggle reaction error:', error);

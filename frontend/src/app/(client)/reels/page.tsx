@@ -119,6 +119,7 @@ export default function ReelsPage() {
         hasNextPage,
         isFetchingNextPage,
         isLoading,
+        isFetching,
     } = useInfiniteQuery({
         queryKey: ['reels', user?.id],
         queryFn: async ({ pageParam = 1 }) => {
@@ -262,7 +263,7 @@ export default function ReelsPage() {
         }
     };
 
-    if (isLoading) {
+    if (isLoading || (isFetching && videoPosts.length === 0)) {
         return (
             <Box sx={{ height: '100vh', display: 'flex', flexDirection: 'column', bgcolor: '#000' }}>
                 <Header />
@@ -808,6 +809,7 @@ export default function ReelsPage() {
 
             {/* Post Options Menu */}
             <Menu
+                disableEnforceFocus
                 anchorEl={menuAnchor}
                 open={Boolean(menuAnchor)}
                 onClose={() => setMenuAnchor(null)}

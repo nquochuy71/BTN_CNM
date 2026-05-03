@@ -336,7 +336,7 @@ export default function FeedScreen() {
   /**
    * Render loading state
    */
-  if ((isLoading || isBootstrapping) && posts.length === 0) {
+  if ((isLoading || isBootstrapping || isRefreshing) && posts.length === 0) {
     return (
       <View style={[styles.container, { backgroundColor: isDark ? '#000' : '#fff' }]}>
         <SearchHeader
@@ -377,7 +377,7 @@ export default function FeedScreen() {
       />
 
       {/* Posts List */}
-      {posts.length === 0 && !isLoading ? (
+      {posts.length === 0 && !isLoading && !isRefreshing ? (
         renderEmptyState()
       ) : (
         <FlatList

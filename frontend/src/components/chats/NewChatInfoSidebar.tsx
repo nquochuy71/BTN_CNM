@@ -47,6 +47,7 @@ import ShareIcon from "@mui/icons-material/Share";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import ScheduleIcon from "@mui/icons-material/Schedule";
 import PaletteIcon from "@mui/icons-material/Palette";
+import QrCodeIcon from "@mui/icons-material/QrCode";
 import ThemePickerDialog from "./ThemePickerDialog";
 import { useSocket } from "@/contexts/SocketContext";
 import { chatService } from "@/services/chat.service";
@@ -307,6 +308,7 @@ export default function NewChatInfoSidebar({
   const [manageGroupView, setManageGroupView] = useState(false);
   const [memberListView, setMemberListView] = useState(false);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
+  const [inviteDialogOpen, setInviteDialogOpen] = useState(false);
   const [localJoinRequests, setLocalJoinRequests] = useState(conversation.joinRequests || []);
 
   // Nickname (biệt danh) for DM
@@ -1231,6 +1233,7 @@ export default function NewChatInfoSidebar({
             sx={{
               display: "flex",
               gap: 2,
+              flexWrap: "wrap",
               justifyContent: "center",
               width: "100%",
               px: 2,
@@ -1330,6 +1333,24 @@ export default function NewChatInfoSidebar({
                   </IconButton>
                   <Typography fontSize={11} color="#65676b" textAlign="center">
                     Quản lý nhóm
+                  </Typography>
+                </Box>
+                <Box
+                  sx={{
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "center",
+                    gap: 0.5,
+                  }}
+                >
+                  <IconButton
+                    onClick={() => setInviteDialogOpen(true)}
+                    sx={{ width: 36, height: 36, color: "#65676b" }}
+                  >
+                    <QrCodeIcon sx={{ fontSize: 20 }} />
+                  </IconButton>
+                  <Typography fontSize={11} color="#65676b" textAlign="center">
+                    Liên kết mời
                   </Typography>
                 </Box>
               </>
@@ -2491,6 +2512,62 @@ export default function NewChatInfoSidebar({
         currentThemeId={conversation.theme || "default"}
         onSelectTheme={handleThemeChange}
       />
+
+      {/* Invite Link Dialog */}
+      <Dialog
+        open={inviteDialogOpen}
+        onClose={() => setInviteDialogOpen(false)}
+        maxWidth="xs"
+        fullWidth
+        PaperProps={{ sx: { borderRadius: 2, p: 2 } }}
+      >
+        <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 2 }}>
+          <Typography fontSize={16} fontWeight={600}>
+            Liên kết mời tham gia
+          </Typography>
+          <IconButton size="small" onClick={() => setInviteDialogOpen(false)}>
+            <CloseIcon fontSize="small" />
+          </IconButton>
+        </Box>
+        <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}>
+          <img 
+            src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(`${APP_URL}/join/${conversation._id?.slice(-8)}`)}`} 
+            alt="QR Code" 
+            style={{ width: 160, height: 160 }} 
+          />
+          <Typography fontSize={13} color="#65676b" textAlign="center">
+            Quét mã QR hoặc chia sẻ liên kết để mời mọi người tham gia nhóm
+          </Typography>
+          <Box sx={{ width: "100%", display: "flex", gap: 1, mt: 1 }}>
+            <Button
+              variant="outlined"
+              fullWidth
+              startIcon={<ContentCopyIcon />}
+              onClick={() => {
+                const link = `${APP_URL}/join/${conversation._id?.slice(-8)}`;
+                navigator.clipboard.writeText(link);
+                toast.success("Đã sao chép liên kết");
+                setInviteDialogOpen(false);
+              }}
+              sx={{ textTransform: "none", borderRadius: 2, fontWeight: 600 }}
+            >
+              Sao chép
+            </Button>
+            <Button
+              variant="contained"
+              fullWidth
+              startIcon={<ShareIcon />}
+              onClick={() => {
+                setInviteDialogOpen(false);
+                setShareDialogOpen(true);
+              }}
+              sx={{ textTransform: "none", borderRadius: 2, fontWeight: 600, bgcolor: "#0068ff" }}
+            >
+              Chia sẻ
+            </Button>
+          </Box>
+        </Box>
+      </Dialog>
     </Box>
   );
 }

@@ -13,6 +13,9 @@ import {
   TouchableOpacity,
   useColorScheme,
   View,
+  Image,
+  Linking,
+  Share,
 } from 'react-native';
 import { appAlert } from '@/src/utils/appAlertAdapter';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -465,6 +468,38 @@ export default function GroupSettingsScreen() {
                 joinRequestCount
               )}
             </View>
+
+            <View style={styles.sectionTitleWrap}>
+              <Text style={styles.sectionTitle}>Liên kết mời tham gia</Text>
+            </View>
+            <View style={[styles.sectionBlock, { backgroundColor: sectionBg, alignItems: 'center', paddingVertical: 16 }]}>
+              <Image
+                source={{ uri: `https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(`${process.env.EXPO_PUBLIC_WEB_URL || 'https://localhost:3000'}/join/${String(conversationId).slice(-8)}`)}` }}
+                style={{ width: 160, height: 160, marginBottom: 12 }}
+                resizeMode="contain"
+              />
+              <Text style={[styles.rowSubLabel, { color: subTextColor, textAlign: 'center', marginBottom: 8 }]}>
+                Quét mã QR hoặc chia sẻ liên kết để mời mọi người tham gia nhóm
+              </Text>
+              <TouchableOpacity
+                activeOpacity={0.75}
+                style={[styles.qrCopyBtn]}
+                onPress={async () => {
+                  const url = `${process.env.EXPO_PUBLIC_WEB_URL || 'https://localhost:3000'}/join/${String(conversationId).slice(-8)}`;
+                  try {
+                    await Share.share({
+                      message: `Tham gia nhóm: ${url}`,
+                      url: url,
+                    });
+                  } catch {
+                    appAlert('Lỗi', 'Không thể chia sẻ liên kết');
+                  }
+                }}
+              >
+                <Ionicons name="share-social-outline" size={16} color="#0084ff" />
+                <Text style={styles.qrCopyBtnText}>Chia sẻ liên kết</Text>
+              </TouchableOpacity>
+            </View>
           </>
         )}
       </ScrollView>
@@ -549,5 +584,20 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 11,
     fontWeight: '700',
+  },
+  qrCopyBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#0084ff',
+  },
+  qrCopyBtnText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#0084ff',
   },
 });

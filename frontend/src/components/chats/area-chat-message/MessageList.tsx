@@ -796,7 +796,19 @@ export const MessageList: React.FC<MessageListProps> = ({
                                                             const lines = content.split('\n');
                                                             const groupName = lines[0] || 'Nhóm';
                                                             const inviteText = lines[1] || 'Bấm vào đây để tham gia nhóm';
-                                                            const link = lines[2] || '';
+                                                            let link = lines[2] || '';
+                                                            if (link.startsWith('zaloapp://') || link.startsWith('socialchat://')) {
+                                                                const match = link.match(/join\/([^/]+)/);
+                                                                if (match && match[1]) {
+                                                                    const APP_URL = process.env.NEXT_PUBLIC_APP_URL || (typeof window !== "undefined" ? window.location.origin : "");
+                                                                    link = `${APP_URL}/join/${match[1]}`;
+                                                                } else {
+                                                                    link = lines[3] || link;
+                                                                }
+                                                            } else if (link && !link.startsWith('http')) {
+                                                                const APP_URL = process.env.NEXT_PUBLIC_APP_URL || (typeof window !== "undefined" ? window.location.origin : "");
+                                                                link = `${APP_URL}/join/${link.split('/').pop()}`;
+                                                            }
                                                             return (
                                                                 <Paper onClick={() => { if (link) window.open(link, '_blank', 'noopener'); }} sx={{ width: 300, borderRadius: 3, overflow: 'hidden', cursor: link ? 'pointer' : 'default', boxShadow: '0 2px 12px rgba(0,0,0,0.14)', '&:hover': link ? { boxShadow: '0 4px 20px rgba(0,0,0,0.2)' } : {}, transition: 'box-shadow 0.2s' }}>
                                                                     <Box sx={{ background: 'linear-gradient(135deg, #0068ff 0%, #00c6ff 100%)', display: 'flex', alignItems: 'center', gap: 2, px: 2.5, py: 2.5 }}>

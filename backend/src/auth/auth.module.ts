@@ -7,6 +7,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { AccountModule } from '../account/account.module';
 import { RedisModule } from '../redis/redis.module';
 import { MailModule } from '../mail/mail.module';
+import { JwtStrategy } from './jwt.strategy';
 const ms = require('ms');
 
 @Module({
@@ -29,7 +30,7 @@ const ms = require('ms');
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtService, ConfigService],
+  providers: [AuthService, JwtService, ConfigService, JwtStrategy],
   exports: [AuthService, JwtService, ConfigService],
 })
 export class AuthModule {}
