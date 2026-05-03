@@ -1,14 +1,16 @@
 
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { PassportStrategy } from '@nestjs/passport';
-import { Injectable } from '@nestjs/common';
+import { Injectable, UnauthorizedException, ForbiddenException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { AccountService } from '../account/account.service';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
 
     constructor(
         private configService: ConfigService,
+        private accountService: AccountService,
     ) {
         const secret = configService.get<string>("JWT_ACCESS_TOKEN_SECRET");
 
@@ -23,6 +25,17 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     }
 
     async validate(payload: any) {
+        // Query the user to ensure they are not blocked or deleted
+        if (payload._id) {
+            const user = await this.accountService.findOne(payload._id);
+            if (!user) {
+                throw new UnauthorizedException('Tài khoản không tồn tại');
+            }
+            if (user.status === 'DEACTIVE' || user.isDeleted) {
+                throw new ForbiddenException('Tài khoản của bạn đã bị khóa hoặc xóa');
+            }
+        }
+        
         return { ...payload };
     }
 }

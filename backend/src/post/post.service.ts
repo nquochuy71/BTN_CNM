@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { CreatePostDto } from './dto/create-post.dto';
@@ -10,6 +10,9 @@ import { CloudinaryService } from '../cloudinary/cloudinary.service';
 import { ReactionService } from '../reaction/reaction.service';
 import { RelationshipService } from '../relationship/relationship.service';
 import { Account, AccountDocument } from '../account/entities/account.entity';
+import { NotificationService } from '../notification/notification.service';
+import { NotificationGateway } from '../notification/notification.gateway';
+import { NotificationType } from '../notification/entities/notification.entity';
 
 interface ReactInfo {
   isReact: boolean;
@@ -23,6 +26,7 @@ export interface PostWithReactInfo extends Post {
 @Injectable()
 export class PostService {
   private readonly aiServerUrl: string;
+  private readonly logger = new Logger(PostService.name);
 
   constructor(
     @InjectModel(Post.name)
@@ -32,7 +36,9 @@ export class PostService {
     private hashtagService: HashtagService,
     private reactionService: ReactionService,
     private cloudinaryService: CloudinaryService,
-    private relationshipService: RelationshipService
+    private relationshipService: RelationshipService,
+    private notificationService: NotificationService,
+    private notificationGateway: NotificationGateway,
   ) {}
 
   private isAccountSelfBlocked(selfBlockedAt?: Date | null, selfBlockExpireAt?: Date | null): boolean {
@@ -121,6 +127,29 @@ export class PostService {
       path: 'sharedPostId',
       populate: { path: 'userId', select: 'firstName lastName avatar username mfaEmailVerified mfaTotpEnabled mfaRsaEnabled mfaSetupCompleted' },
     });
+
+    // ── Notification khi share bài viết ──
+    if (createPostDto.sharedPostId) {
+      try {
+        const originalPost = await this.postModel.findById(createPostDto.sharedPostId).lean();
+        if (originalPost && originalPost.userId.toString() !== createPostDto.userId) {
+          const sharerName = `${(savedPost.userId as any).firstName || ''} ${(savedPost.userId as any).lastName || ''}`.trim();
+          const notif = await this.notificationService.create({
+            recipientId: originalPost.userId.toString(),
+            senderId: createPostDto.userId,
+            type: NotificationType.POST_SHARED,
+            title: 'Chia sẻ bài viết',
+            message: `${sharerName} đã chia sẻ bài viết của bạn`,
+            postId: savedPost._id.toString(),
+          });
+          this.notificationGateway.sendNotificationToUser(originalPost.userId.toString(), notif);
+          const count = await this.notificationService.getUnreadCount(originalPost.userId.toString());
+          this.notificationGateway.sendUnreadCountToUser(originalPost.userId.toString(), count);
+        }
+      } catch (err) {
+        this.logger.error('Failed to create share notification', err);
+      }
+    }
 
     return savedPost;
   }

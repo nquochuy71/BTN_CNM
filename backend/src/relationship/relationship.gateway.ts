@@ -12,6 +12,9 @@ import { Server, Socket } from 'socket.io';
 import { CreateRelationshipDto } from '../relationship/dto/create-relationship.dto';
 import { BlockUserDto, UnblockUserDto } from '../relationship/dto/block-user.dto';
 import { RelationshipService } from '../relationship/relationship.service';
+import { NotificationService } from '../notification/notification.service';
+import { NotificationGateway as NotifGateway } from '../notification/notification.gateway';
+import { NotificationType } from '../notification/entities/notification.entity';
 
 // Map để lưu userId -> Set<socketId> (support multiple connections per user)
 const userSockets = new Map<string, Set<string>>();
@@ -28,7 +31,11 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
   server: Server;
   private logger = new Logger('RelationshipGateway');
 
-  constructor(private readonly relationshipService: RelationshipService) {}
+  constructor(
+    private readonly relationshipService: RelationshipService,
+    private readonly notificationService: NotificationService,
+    private readonly notifGateway: NotifGateway,
+  ) {}
 
   async handleConnection(client: Socket) {
     try {
@@ -130,6 +137,23 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
         message: `${latestSenderInfo ? (latestSenderInfo.firstName + ' ' + latestSenderInfo.lastName) : 'Ai đó'} đã gửi cho bạn một lời mời kết bạn`,
         sender: latestSenderInfo
       });
+
+      // ── Notification FRIEND_REQUEST ──
+      try {
+        const senderName = latestSenderInfo ? `${latestSenderInfo.firstName} ${latestSenderInfo.lastName}`.trim() : 'Ai đó';
+        const notif = await this.notificationService.create({
+          recipientId: data.friendId.toString(),
+          senderId: data.userId.toString(),
+          type: NotificationType.FRIEND_REQUEST,
+          title: 'Lời mời kết bạn',
+          message: `${senderName} đã gửi cho bạn một lời mời kết bạn`,
+        });
+        this.notifGateway.sendNotificationToUser(data.friendId.toString(), notif);
+        const count = await this.notificationService.getUnreadCount(data.friendId.toString());
+        this.notifGateway.sendUnreadCountToUser(data.friendId.toString(), count);
+      } catch (notifErr) {
+        this.logger.error('Failed to create friend request notification', notifErr);
+      }
 
       this.logger.log(`🟢 [DEBUG] Events emitted to rooms: ${data.userId} and ${data.friendId}`);
 
@@ -240,6 +264,24 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
         message: `${latestSenderInfo ? (latestSenderInfo.firstName + ' ' + latestSenderInfo.lastName) : 'Ai đó'} đã chấp nhận lời mời kết bạn của bạn`,
         sender: latestSenderInfo
       });
+
+      // ── Notification FRIEND_ACCEPTED ──
+      try {
+        const accepterName = latestSenderInfo ? `${latestSenderInfo.firstName} ${latestSenderInfo.lastName}`.trim() : 'Ai đó';
+        // Thông báo cho người gửi request ban đầu (friendId)
+        const notif = await this.notificationService.create({
+          recipientId: data.friendId.toString(),
+          senderId: data.userId.toString(),
+          type: NotificationType.FRIEND_ACCEPTED,
+          title: 'Chấp nhận kết bạn',
+          message: `${accepterName} đã chấp nhận lời mời kết bạn của bạn`,
+        });
+        this.notifGateway.sendNotificationToUser(data.friendId.toString(), notif);
+        const count = await this.notificationService.getUnreadCount(data.friendId.toString());
+        this.notifGateway.sendUnreadCountToUser(data.friendId.toString(), count);
+      } catch (notifErr) {
+        this.logger.error('Failed to create friend accepted notification', notifErr);
+      }
 
       return { success: true };
     } catch (err: any) {

@@ -10,6 +10,7 @@ import { Reaction, ReactionSchema } from '../reaction/entities/reaction.entity';
 import { ConfigModule } from '@nestjs/config';
 import { RelationshipModule } from '../relationship/relationship.module';
 import { Account, AccountSchema } from '../account/entities/account.entity';
+import { NotificationModule } from '../notification/notification.module';
 
 @Module({
   imports: [
@@ -23,6 +24,7 @@ import { Account, AccountSchema } from '../account/entities/account.entity';
     ReactionModule,
     ConfigModule,
     RelationshipModule,
+    NotificationModule,
   ],
   controllers: [PostController],
   providers: [PostService],

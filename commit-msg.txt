@@ -1,0 +1,7 @@
+fix(admin,auth): Refine admin sanction workflows, report UI cleanup, and login fixes
+
+- Standardize sanction communication across Web and Mobile platforms (403 intercepts).
+- Prevent default DEACTIVE account lock out by fixing auth.service.ts status check (use isBlocked).
+- Clean up Admin Report interface (remove Review/Escalate tabs and actions, fix ProTable type issues).
+- Validate that account sanction logs trigger notifications properly.
+- Fix duplicate toast notification issues on Login/Register pages in frontend.

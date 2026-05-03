@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
     Box, Typography, Divider, MenuItem, ListItemIcon, Switch, useTheme
 } from '@mui/material';
@@ -17,6 +18,7 @@ import {
     ThumbUp as ThumbUpIcon,
 } from '@mui/icons-material';
 import { PostType } from '@/types/post';
+import ReportPostDialog from './ReportPostDialog';
 
 interface PostOptionContentMenuProps {
     menuPost: PostType | null;
@@ -40,6 +42,7 @@ export default function PostOptionContentMenu({
     onToggleReactions,
 }: PostOptionContentMenuProps) {
     const isOwner = menuPost && user?.id === menuPost.userId?._id;
+    const [reportOpen, setReportOpen] = useState(false);
 
     return (
         <>
@@ -139,11 +142,21 @@ export default function PostOptionContentMenu({
             {menuPost && user?.id !== menuPost.userId?._id ? (
                 <>
                     <Divider />
-                    <MenuItem sx={{ py: 1.5 }}><ListItemIcon><ReportIcon /></ListItemIcon><Box><Typography sx={{ fontWeight: 600, fontSize: 15, color: 'text.primary' }}>Báo cáo bài viết</Typography></Box></MenuItem>
+                    <MenuItem sx={{ py: 1.5 }} onClick={() => setReportOpen(true)}><ListItemIcon><ReportIcon /></ListItemIcon><Box><Typography sx={{ fontWeight: 600, fontSize: 15, color: 'text.primary' }}>Báo cáo bài viết</Typography></Box></MenuItem>
                     <MenuItem sx={{ py: 1.5 }}><ListItemIcon><HideIcon /></ListItemIcon><Box><Typography sx={{ fontWeight: 600, fontSize: 15, color: 'text.primary' }}>Ẩn bài viết</Typography><Typography sx={{ fontSize: 12, color: 'text.secondary' }}>Ẩn bớt các bài viết tương tự.</Typography></Box></MenuItem>
                     <MenuItem sx={{ py: 1.5 }}><ListItemIcon><BlockIcon /></ListItemIcon><Box><Typography sx={{ fontWeight: 600, fontSize: 15, color: 'text.primary' }}>Tạm ẩn trong 30 ngày</Typography></Box></MenuItem>
                 </>
             ) : null}
+
+            {/* Report Dialog */}
+            {menuPost && (
+                <ReportPostDialog
+                    open={reportOpen}
+                    onClose={() => setReportOpen(false)}
+                    postId={menuPost._id}
+                    postOwnerId={menuPost.userId?._id}
+                />
+            )}
         </>
     );
 }

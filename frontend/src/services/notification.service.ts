@@ -7,9 +7,12 @@ import {
 } from "@/types/notification";
 
 class NotificationService {
-  async getNotifications(page = 1, limit = 20): Promise<NotificationResponse> {
+  async getNotifications(page = 1, limit = 20, status?: string, type?: string): Promise<NotificationResponse> {
+    const params = new URLSearchParams({ page: String(page), limit: String(limit) });
+    if (status) params.set('status', status);
+    if (type) params.set('type', type);
     const response = await axios.get<APIResponse<NotificationResponse>>(
-      `/notification?page=${page}&limit=${limit}`
+      `/notification?${params.toString()}`
     );
     return response.data.data;
   }

@@ -36,6 +36,7 @@ import { ConversationResponseData } from '@/types/conversation';
 import { MessageResponse } from '@/types/chat';
 import { CLIENT_PATH } from '@/constants/paths';
 import { getAvatarFallback, normalizeAvatarUrl } from '@/utils/avatarFallback';
+import { notificationService } from '@/services/notification.service';
 
 export default function Header() {
     const { user } = useAuthStore();
@@ -46,7 +47,7 @@ export default function Header() {
     const [showAvatarMenu, setShowAvatarMenu] = useState(false);
     const [chatUnreadCount, setChatUnreadCount] = useState(0);
     const [notificationUnreadCount, setNotificationUnreadCount] = useState(0);
-    const { socketChat } = useSocket();
+    const { socketChat, socketNotification } = useSocket();
     const queryClient = useQueryClient();
     const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -80,6 +81,42 @@ export default function Header() {
         }
         fetchUnreadCount();
     }, [listConversation, user?.id]);
+
+    // Fetch initial notification unread count and listen to socket updates
+    useEffect(() => {
+        if (!user?.id) return;
+
+        const fetchNotificationUnreadCount = async () => {
+            try {
+                const data = await notificationService.getUnreadCount();
+                if (data && typeof data.unreadCount === 'number') {
+                    setNotificationUnreadCount(data.unreadCount);
+                }
+            } catch (error) {
+                console.error("Failed to fetch notification unread count:", error);
+            }
+        };
+
+        fetchNotificationUnreadCount();
+
+        if (socketNotification) {
+            const handleNewNotification = () => {
+                setNotificationUnreadCount(prev => prev + 1);
+            };
+
+            const handleUnreadCountUpdate = ({ count }: { count: number }) => {
+                setNotificationUnreadCount(count);
+            };
+
+            socketNotification.on('newNotification', handleNewNotification);
+            socketNotification.on('unreadCountUpdate', handleUnreadCountUpdate);
+
+            return () => {
+                socketNotification.off('newNotification', handleNewNotification);
+                socketNotification.off('unreadCountUpdate', handleUnreadCountUpdate);
+            };
+        }
+    }, [user?.id, socketNotification]);
 
     // Real-time updates for conversations and unread count
     useEffect(() => {
@@ -694,7 +731,10 @@ export default function Header() {
                             {showNotificationPopup && (
                                 <ClickAwayListener onClickAway={() => setShowNotificationPopup(false)}>
                                     <Box>
-                                        <NotificationPopup onUnreadCountChange={setNotificationUnreadCount} />
+                                        <NotificationPopup 
+                                            onUnreadCountChange={setNotificationUnreadCount} 
+                                            onClose={() => setShowNotificationPopup(false)}
+                                        />
                                     </Box>
                                 </ClickAwayListener>
                             )}

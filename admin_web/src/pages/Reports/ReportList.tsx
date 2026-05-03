@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect } from 'react';
-import { ProTable, type ActionType, type ProColumns } from '@ant-design/pro-components';
+import { ProTable, PageContainer, type ActionType, type ProColumns } from '@ant-design/pro-components';
 import {
   Avatar, Badge, Button, Drawer, Form, Input, Modal, Select, Space,
   Tag, Tooltip, Typography, message, Tabs, Descriptions, Divider,
@@ -37,8 +37,6 @@ interface ReportRecord {
 
 const statusTabs = [
   { key: 'PENDING', label: 'Chờ xử lý', color: '#F59E0B' },
-  { key: 'REVIEWING', label: 'Đang xem xét', color: '#2563EB' },
-  { key: 'ESCALATED', label: 'Leo thang', color: '#DC2626' },
   { key: 'RESOLVED', label: 'Đã xử lý', color: '#16A34A' },
   { key: 'REJECTED', label: 'Từ chối', color: '#94A3B8' },
 ];
@@ -75,15 +73,7 @@ const ReportListPage: React.FC = () => {
     }
   };
 
-  const handleReview = async (id: string) => {
-    try {
-      await adminApi.reviewReport(id);
-      message.success('Chuyển sang trạng thái Đang xem xét');
-      actionRef.current?.reload();
-    } catch (err: any) {
-      message.error(err.message);
-    }
-  };
+
 
   const handleAction = async () => {
     if (!actionModal || !selectedReport) return;
@@ -98,9 +88,6 @@ const ReportListPage: React.FC = () => {
       } else if (actionModal.type === 'reject') {
         await adminApi.rejectReport(id, values.reason);
         message.success('Đã từ chối báo cáo');
-      } else if (actionModal.type === 'escalate') {
-        await adminApi.escalateReport(id, values.reason);
-        message.success('Đã leo thang báo cáo');
       }
 
       setActionModal(null);
@@ -182,31 +169,37 @@ const ReportListPage: React.FC = () => {
     {
       title: 'Thao tác',
       key: 'actions',
-      width: 130,
+      width: 250,
       fixed: 'right',
       render: (_, record) => (
-        <Space size={4}>
-          <Tooltip title="Xem chi tiết">
-            <Button type="text" size="small" icon={<EyeOutlined />}
-              onClick={() => openDetail(record._id)} />
-          </Tooltip>
+        <Space size={8} wrap>
+          <Button
+            type="text"
+            icon={<EyeOutlined style={{ color: '#475569' }} />}
+            onClick={() => openDetail(record._id)}
+            style={{ background: '#F1F5F9', borderRadius: 8, color: '#475569', fontWeight: 500 }}
+          >
+            Xem
+          </Button>
+          
           {record.status === 'PENDING' && (
-            <Tooltip title="Bắt đầu xem xét">
-              <Button type="text" size="small" icon={<EyeOutlined style={{ color: '#2563EB' }} />}
-                onClick={() => handleReview(record._id)} />
-            </Tooltip>
-          )}
-          {['PENDING', 'REVIEWING'].includes(record.status) && (
             <>
-              <Tooltip title="Xử lý">
-                <Button type="primary" size="small" icon={<CheckCircleOutlined />}
-                  style={{ fontSize: 11 }}
-                  onClick={() => { openDetail(record._id); setActionModal({ type: 'resolve' }); form.resetFields(); }} />
-              </Tooltip>
-              <Tooltip title="Từ chối">
-                <Button type="default" size="small" danger icon={<CloseCircleOutlined />}
-                  onClick={() => { openDetail(record._id); setActionModal({ type: 'reject' }); form.resetFields(); }} />
-              </Tooltip>
+              <Button
+                type="text"
+                icon={<CheckCircleOutlined style={{ color: '#16A34A' }} />}
+                onClick={() => { openDetail(record._id); setActionModal({ type: 'resolve' }); form.resetFields(); }}
+                style={{ background: '#F0FDF4', borderRadius: 8, color: '#16A34A', fontWeight: 500 }}
+              >
+                Xử lý
+              </Button>
+              <Button
+                type="text"
+                icon={<CloseCircleOutlined style={{ color: '#DC2626' }} />}
+                onClick={() => { openDetail(record._id); setActionModal({ type: 'reject' }); form.resetFields(); }}
+                style={{ background: '#FEF2F2', borderRadius: 8, color: '#DC2626', fontWeight: 500 }}
+              >
+                Từ chối
+              </Button>
             </>
           )}
         </Space>
@@ -219,7 +212,7 @@ const ReportListPage: React.FC = () => {
     label: (
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <span>{tab.label}</span>
-        {statusCounts[tab.key] > 0 && (
+        {(statusCounts[tab.key] || 0) > 0 && (
           <Badge count={statusCounts[tab.key]} style={{ backgroundColor: tab.color }} size="small" />
         )}
       </div>
@@ -227,26 +220,19 @@ const ReportListPage: React.FC = () => {
   }));
 
   return (
-    <>
-      <div style={{ marginBottom: 0 }}>
-        <div style={{ marginBottom: 16 }}>
-          <div style={{ fontWeight: 700, fontSize: 16, color: '#0F172A' }}>Báo cáo bài viết</div>
-          <div style={{ fontSize: 12, color: '#64748B' }}>
-            Xem xét và xử lý các báo cáo từ người dùng
-          </div>
-        </div>
-        <Tabs
-          activeKey={activeTab}
-          onChange={(key) => { setActiveTab(key as ReportStatus); actionRef.current?.reload(); }}
-          items={tabItems}
-          style={{ marginBottom: -1 }}
-        />
-      </div>
+    <PageContainer title="Quản lý Báo cáo">
+      <Tabs
+        activeKey={activeTab}
+        onChange={(key) => { setActiveTab(key as ReportStatus); actionRef.current?.reload(); }}
+        items={tabItems}
+        style={{ marginBottom: 16 }}
+      />
 
       <ProTable<ReportRecord>
         actionRef={actionRef}
         rowKey="_id"
-        headerTitle={false}
+        headerTitle="Danh sách Báo cáo"
+        params={{ status: activeTab }}
         request={async (params) => {
           const { current, pageSize, status, type, keyword } = params;
           const response: any = await adminApi.getReports({
@@ -266,10 +252,28 @@ const ReportListPage: React.FC = () => {
         }}
         columns={columns}
         scroll={{ x: 1000 }}
-        pagination={{ pageSize: 20 }}
+        pagination={{
+          pageSize: 20,
+          showSizeChanger: true,
+          style: { paddingRight: 24, paddingBottom: 24, marginTop: 16 },
+          position: ['bottomRight']
+        }}
         search={false}
-        options={{ reload: true }}
-        cardProps={{ style: { borderRadius: '0 0 12px 12px', borderTop: 'none' } }}
+        options={{
+          reload: true,
+          density: true,
+          setting: true,
+        }}
+        tableStyle={{
+          background: '#fff',
+          borderRadius: 16,
+          overflow: 'hidden',
+          padding: '12px 0'
+        }}
+        cardProps={{
+          bodyStyle: { padding: '8px 24px 24px 24px' },
+          style: { borderRadius: 16, boxShadow: '0 4px 20px rgba(0,0,0,0.05)', border: '1px solid #F1F5F9' }
+        }}
       />
 
       {/* Detail Drawer */}
@@ -278,11 +282,12 @@ const ReportListPage: React.FC = () => {
         open={detailDrawer}
         onClose={() => { setDetailDrawer(false); setActionModal(null); }}
         width={520}
-        extra={
-          selectedReport && ['PENDING', 'REVIEWING'].includes(selectedReport.status) && (
-            <Space>
+        footer={
+          selectedReport && selectedReport.status === 'PENDING' && (
+            <Space style={{ display: 'flex', justifyContent: 'flex-end', width: '100%' }}>
               <Button
                 type="primary"
+                style={{ background: '#16A34A' }}
                 icon={<CheckCircleOutlined />}
                 onClick={() => { setActionModal({ type: 'resolve' }); form.resetFields(); }}
               >Xử lý</Button>
@@ -291,13 +296,6 @@ const ReportListPage: React.FC = () => {
                 icon={<CloseCircleOutlined />}
                 onClick={() => { setActionModal({ type: 'reject' }); form.resetFields(); }}
               >Từ chối</Button>
-              {selectedReport.status === 'REVIEWING' && (
-                <Button
-                  icon={<ThunderboltOutlined />}
-                  style={{ borderColor: '#DC2626', color: '#DC2626' }}
-                  onClick={() => { setActionModal({ type: 'escalate' }); form.resetFields(); }}
-                >Leo thang</Button>
-              )}
             </Space>
           )
         }
@@ -380,7 +378,7 @@ const ReportListPage: React.FC = () => {
         open={!!actionModal && !!selectedReport}
         title={
           actionModal?.type === 'resolve' ? '✅ Xử lý báo cáo' :
-          actionModal?.type === 'reject' ? '❌ Từ chối báo cáo' : '⚡ Leo thang báo cáo'
+          '❌ Từ chối báo cáo'
         }
         onCancel={() => setActionModal(null)}
         onOk={handleAction}
@@ -405,14 +403,14 @@ const ReportListPage: React.FC = () => {
               </Form.Item>
             </>
           )}
-          {(actionModal?.type === 'reject' || actionModal?.type === 'escalate') && (
+          {actionModal?.type === 'reject' && (
             <Form.Item name="reason" label="Lý do" rules={[{ required: true }]}>
               <TextArea rows={3} placeholder="Lý do..." />
             </Form.Item>
           )}
         </Form>
       </Modal>
-    </>
+    </PageContainer>
   );
 };
 

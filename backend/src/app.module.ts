@@ -31,6 +31,7 @@ import { ReportModule } from './report/report.module';
 import { AdminLogModule } from './admin-log/admin-log.module';
 import { SetupModule } from './setup/setup.module';
 import { ThemeModule } from './theme/theme.module';
+import { NotificationModule } from './notification/notification.module';
 
 const mongooseAutoPopulate = require('mongoose-autopopulate');
 @Module({
@@ -67,6 +68,7 @@ const mongooseAutoPopulate = require('mongoose-autopopulate');
     AdminLogModule,
     SetupModule,
     ThemeModule,
+    NotificationModule,
   ],
 
   controllers: [AppController],

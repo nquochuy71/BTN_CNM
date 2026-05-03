@@ -113,8 +113,10 @@ export default function RegisterPage() {
         toast.success("Đăng ký thành công!");
         router.push(CLIENT_PATH.VERIFY_SETUP);
       }
-    } catch {
-      toast.error("Đăng ký thất bại. Vui lòng kiểm tra lại thông tin.");
+    } catch (error: any) {
+      if (!error.response) {
+        toast.error("Đăng ký thất bại. Vui lòng kiểm tra lại thông tin.");
+      }
     } finally {
       setLoading(false);
     }

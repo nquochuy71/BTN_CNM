@@ -7,6 +7,7 @@ import { Post, PostSchema } from '../post/entities/post.entity';
 import { CloudinaryModule } from '../cloudinary/cloudinary.module';
 import { HashtagModule } from '../hashtag/hashtag.module';
 import { Reaction, ReactionSchema } from '../reaction/entities/reaction.entity';
+import { NotificationModule } from '../notification/notification.module';
 
 @Module({
   imports: [
@@ -17,6 +18,7 @@ import { Reaction, ReactionSchema } from '../reaction/entities/reaction.entity';
     ]),
     CloudinaryModule,
     HashtagModule,
+    NotificationModule,
   ],
   controllers: [CommentController],
   providers: [CommentService],

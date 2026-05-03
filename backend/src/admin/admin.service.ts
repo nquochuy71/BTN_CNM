@@ -9,6 +9,9 @@ import { Account, AccountDocument } from '../account/entities/account.entity';
 import { Post, PostDocument } from '../post/entities/post.entity';
 import { Comment, CommentDocument } from '../comment/entities/comment.entity';
 import { Report, ReportDocument, ReportStatus, ReportResolutionAction } from '../report/entities/report.entity';
+import { Story, StoryDocument } from '../story/entities/story.entity';
+import { NotificationService } from '../notification/notification.service';
+import { NotificationType } from '../notification/entities/notification.entity';
 import { AdminLogService } from '../admin-log/admin-log.service';
 import { AdminAction, AdminLogTargetType } from '../admin-log/entities/admin-log.entity';
 import { ReportService } from '../report/report.service';
@@ -24,8 +27,10 @@ export class AdminService {
     @InjectModel(Account.name) private accountModel: Model<AccountDocument>,
     @InjectModel(Post.name) private postModel: Model<PostDocument>,
     @InjectModel(Comment.name) private commentModel: Model<CommentDocument>,
+    @InjectModel(Story.name) private storyModel: Model<StoryDocument>,
     private readonly adminLogService: AdminLogService,
     private readonly reportService: ReportService,
+    private readonly notificationService: NotificationService,
   ) {}
 
   // ==================== DASHBOARD ====================
@@ -554,6 +559,140 @@ export class AdminService {
 
   async resolveReport(adminId: string, reportId: string, dto: ResolveReportDto, ip?: string) {
     const result = await this.reportService.resolve(reportId, adminId, dto);
+
+    // ── Thực thi hậu quả dựa trên action ──
+    try {
+      const report = await this.reportService.findOne(reportId);
+      if (report) {
+        const targetId = report.targetId?.toString();
+        const targetOwnerId = report.targetOwnerId?.toString();
+
+        switch (dto.action) {
+          case ReportResolutionAction.HIDE_CONTENT:
+            if (report.targetType === 'POST' && targetId) {
+              await this.postModel.findByIdAndUpdate(targetId, { isActive: false });
+            } else if (report.targetType === 'COMMENT' && targetId) {
+              await this.commentModel.findByIdAndUpdate(targetId, { isActive: false });
+            } else if (report.targetType === 'STORY' && targetId) {
+              await this.storyModel.findByIdAndUpdate(targetId, { isDeleted: true });
+            }
+            if (targetOwnerId) {
+              await this.notificationService.create({
+                recipientId: targetOwnerId,
+                type: NotificationType.SYSTEM,
+                title: 'Nội dung bị ẩn',
+                message: `Một nội dung của bạn đã bị ẩn do vi phạm tiêu chuẩn cộng đồng. Lý do: ${dto.note}`,
+              });
+            }
+            break;
+
+          case ReportResolutionAction.DELETE_CONTENT:
+            if (report.targetType === 'POST' && targetId) {
+              await this.postModel.findByIdAndUpdate(targetId, {
+                isDeleted: true,
+                deletedAt: new Date(),
+                isActive: false,
+              });
+            } else if (report.targetType === 'COMMENT' && targetId) {
+              await this.commentModel.findByIdAndUpdate(targetId, { isActive: false });
+            } else if (report.targetType === 'STORY' && targetId) {
+              await this.storyModel.findByIdAndUpdate(targetId, { isDeleted: true });
+            }
+            // Tăng violation count
+            if (targetOwnerId) {
+              await this.accountModel.findByIdAndUpdate(targetOwnerId, {
+                $inc: { violationCount: 1 },
+                $push: {
+                  violationHistory: {
+                    type: 'DELETE_CONTENT',
+                    reason: `Report resolved: ${dto.note}`,
+                    adminId: new Types.ObjectId(adminId),
+                    createdAt: new Date(),
+                  },
+                },
+              });
+              await this.notificationService.create({
+                recipientId: targetOwnerId,
+                type: NotificationType.SYSTEM,
+                title: 'Nội dung bị xóa',
+                message: `Một nội dung của bạn đã bị xóa do vi phạm tiêu chuẩn cộng đồng. Lý do: ${dto.note}`,
+              });
+            }
+            break;
+
+          case ReportResolutionAction.WARN:
+            if (targetOwnerId) {
+              await this.accountModel.findByIdAndUpdate(targetOwnerId, {
+                $inc: { violationCount: 1 },
+                $push: {
+                  violationHistory: {
+                    type: 'WARN',
+                    reason: `Report resolved: ${dto.note}`,
+                    adminId: new Types.ObjectId(adminId),
+                    createdAt: new Date(),
+                  },
+                },
+              });
+              await this.notificationService.create({
+                recipientId: targetOwnerId,
+                type: NotificationType.SYSTEM,
+                title: 'Cảnh cáo vi phạm',
+                message: `Tài khoản của bạn đã nhận một cảnh cáo do vi phạm tiêu chuẩn cộng đồng. Lý do: ${dto.note}`,
+              });
+            }
+            break;
+
+          case ReportResolutionAction.BLOCK_USER:
+            if (targetOwnerId) {
+              const expireDate = new Date();
+              expireDate.setDate(expireDate.getDate() + 30); // Block 30 ngày mặc định
+              await this.accountModel.findByIdAndUpdate(targetOwnerId, {
+                isBlocked: true,
+                blockReason: `Report resolved: ${dto.note}`,
+                expireBlockAt: expireDate,
+                $inc: { violationCount: 1 },
+                status: 'DEACTIVE',
+              });
+              await this.notificationService.create({
+                recipientId: targetOwnerId,
+                type: NotificationType.SYSTEM,
+                title: 'Tài khoản bị khóa',
+                message: `Tài khoản của bạn đã bị khóa 30 ngày do vi phạm nghiêm trọng. Lý do: ${dto.note}`,
+              });
+            }
+            break;
+
+          case ReportResolutionAction.DELETE_USER:
+            if (targetOwnerId) {
+              await this.accountModel.findByIdAndUpdate(targetOwnerId, {
+                isDeleted: true,
+                deletedAt: new Date(),
+                isBlocked: true,
+                status: 'DEACTIVE',
+              });
+              // Soft delete all posts, comments and stories
+              await Promise.all([
+                this.postModel.updateMany(
+                  { userId: new Types.ObjectId(targetOwnerId), isDeleted: false },
+                  { isDeleted: true, deletedAt: new Date(), isActive: false },
+                ),
+                this.commentModel.updateMany(
+                  { userId: new Types.ObjectId(targetOwnerId), isActive: true },
+                  { isActive: false },
+                ),
+                this.storyModel.updateMany(
+                  { userId: new Types.ObjectId(targetOwnerId), isDeleted: false },
+                  { isDeleted: true },
+                ),
+              ]);
+            }
+            break;
+        }
+      }
+    } catch (err) {
+      // Log but don't fail the resolve
+      console.error('Failed to execute report consequence:', err);
+    }
 
     await this.adminLogService.log({
       adminId,

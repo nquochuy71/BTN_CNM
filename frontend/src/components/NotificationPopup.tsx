@@ -23,6 +23,8 @@ import {
     Groups as GroupsIcon,
     Comment as CommentIcon,
     ReplyOutlined as ReplyIcon,
+    Favorite as FavoriteIcon,
+    Info as InfoIcon,
 } from '@mui/icons-material';
 import { notificationService } from '@/services/notification.service';
 
@@ -37,14 +39,15 @@ import { FriendType } from '@/types/account';
 
 interface NotificationPopupProps {
     onUnreadCountChange?: (count: number) => void;
+    onClose?: () => void;
 }
 
-export default function NotificationPopup({ onUnreadCountChange }: NotificationPopupProps) {
+export default function NotificationPopup({ onUnreadCountChange, onClose }: NotificationPopupProps) {
     const router = useRouter();
     const theme = useTheme();
     const isDark = theme.palette.mode === 'dark';
     const { user, accessToken } = useAuthStore();
-    const { socketRelationship } = useSocket();
+    const { socketRelationship, socketNotification } = useSocket();
     const [notifications, setNotifications] = useState<Notification[]>([]);
     const [friendRequests, setFriendRequests] = useState<FriendType[]>([]);
     const [isLoading, setIsLoading] = useState(true);
@@ -70,45 +73,30 @@ export default function NotificationPopup({ onUnreadCountChange }: NotificationP
 
     // Connect to notification socket
     useEffect(() => {
-        if (user?.id && accessToken) {
-            if (socketRef.current) return; // đã connect rồi thì thôi
+        if (!socketNotification) return;
 
-            const backendUrl = process.env.NEXT_PUBLIC_SOCKET_URL;
-            const newSocket = io(`${backendUrl}/notifications`, {
-                query: { userId: user.id },
-                transports: ['websocket'],
-                reconnection: true,
+        const handleNewNotification = (notification: Notification) => {
+            setNotifications(prev => [notification, ...prev]);
+            setUnreadCount(prev => {
+                const newCount = prev + 1;
+                onUnreadCountChange?.(newCount);
+                return newCount;
             });
+        };
 
-            socketRef.current = newSocket;
+        const handleUnreadCountUpdate = ({ count }: { count: number }) => {
+            setUnreadCount(count);
+            onUnreadCountChange?.(count);
+        };
 
+        socketNotification.on('newNotification', handleNewNotification);
+        socketNotification.on('unreadCountUpdate', handleUnreadCountUpdate);
 
-            newSocket.on('connect', () => {
-                console.log('Connected to notification socket');
-            });
-
-            newSocket.on('newNotification', (notification: Notification) => {
-                setNotifications(prev => [notification, ...prev]);
-                setUnreadCount(prev => {
-                    const newCount = prev + 1;
-                    onUnreadCountChange?.(newCount);
-                    return newCount;
-                });
-            });
-
-            newSocket.on('unreadCountUpdate', ({ count }: { count: number }) => {
-                setUnreadCount(count);
-                onUnreadCountChange?.(count);
-            });
-
-
-            return () => {
-                newSocket.disconnect();
-                socketRef.current = null;
-
-            };
-        }
-    }, [user?.id, accessToken, onUnreadCountChange]);
+        return () => {
+            socketNotification.off('newNotification', handleNewNotification);
+            socketNotification.off('unreadCountUpdate', handleUnreadCountUpdate);
+        };
+    }, [socketNotification, onUnreadCountChange]);
 
     // Load existing friend requests from API on mount
     useEffect(() => {
@@ -154,18 +142,18 @@ export default function NotificationPopup({ onUnreadCountChange }: NotificationP
             const status = tab === 'unread' ? 'UNREAD' : undefined;
             const type = tab === 'invitations' ? 'GROUP_INVITATION' : undefined;
 
-            // const response = await notificationService.getNotifications(1, 8, status, type);
-            // setNotifications(response.notifications);
-            // setUnreadCount(response.unreadCount);
-            // setPaginationState(prev => ({
-            //     ...prev,
-            //     [tab]: {
-            //         currentPage: response.page,
-            //         totalPages: response.totalPages,
-            //         hasMore: response.page < response.totalPages,
-            //     },
-            // }));
-            // onUnreadCountChange?.(response.unreadCount);
+            const response = await notificationService.getNotifications(1, 8, status, type);
+            setNotifications((response as any).notifications || (response as any).data || []);
+            setUnreadCount((response as any).unreadCount || 0);
+            setPaginationState(prev => ({
+                ...prev,
+                [tab]: {
+                    currentPage: (response as any).page || 1,
+                    totalPages: (response as any).totalPages || 1,
+                    hasMore: ((response as any).page || 1) < ((response as any).totalPages || 1),
+                },
+            }));
+            onUnreadCountChange?.((response as any).unreadCount || 0);
         } catch (error) {
             console.error('Failed to load notifications:', error);
         } finally {
@@ -193,17 +181,17 @@ export default function NotificationPopup({ onUnreadCountChange }: NotificationP
             const status = activeTab === 'unread' ? 'UNREAD' : undefined;
             const type = activeTab === 'invitations' ? 'GROUP_INVITATION' : undefined;
 
-            // const response = await notificationService.getNotifications(nextPage, 8, status, type);
+            const response = await notificationService.getNotifications(nextPage, 8, status, type);
 
-            // setNotifications(prev => [...prev, ...response.notifications]);
-            // setPaginationState(prev => ({
-            //     ...prev,
-            //     [activeTab]: {
-            //         currentPage: response.page,
-            //         totalPages: response.totalPages,
-            //         hasMore: response.page < response.totalPages,
-            //     },
-            // }));
+            setNotifications(prev => [...prev, ...((response as any).notifications || (response as any).data || [])]);
+            setPaginationState(prev => ({
+                ...prev,
+                [activeTab]: {
+                    currentPage: (response as any).page || 1,
+                    totalPages: (response as any).totalPages || 1,
+                    hasMore: ((response as any).page || 1) < ((response as any).totalPages || 1),
+                },
+            }));
         } catch (error) {
             console.error('Failed to load more notifications:', error);
         } finally {
@@ -251,11 +239,27 @@ export default function NotificationPopup({ onUnreadCountChange }: NotificationP
         // Navigate based on notification type
         if (notification.groupId) {
             router.push(`/groups/${notification.groupId._id}`);
+        } else if (notification.postId) {
+            // Determine action based on notification type
+            let actionStr = '';
+            if (notification.type === 'POST_COMMENTED' || notification.type === 'COMMENT_REPLIED') {
+                actionStr = '&action=comment';
+            } else if (notification.type === 'POST_REACTED' || notification.type === 'COMMENT_REACTED') {
+                actionStr = '&action=react';
+            }
+            
+            // Navigate to post if postId exists
+            router.push(`/?postId=${notification.postId}${actionStr}`);
+        } else if (
+            (notification.type === "FRIEND_REQUEST" || notification.type === "FRIEND_ACCEPTED") &&
+            notification.senderId
+        ) {
+            router.push(`/profile/${notification.senderId.username || notification.senderId._id}`);
         }
-
-        // Navigate to post if postId exists
-        if (notification.postId) {
-            router.push(`/?postId=${notification.postId}`);
+        
+        // Close popup after navigating
+        if (onClose) {
+            onClose();
         }
     };
 
@@ -268,28 +272,37 @@ export default function NotificationPopup({ onUnreadCountChange }: NotificationP
         }
     };
 
-    // Get notification icon
-    // const getNotificationIcon = (type: NotificationEnum, reactionType?: string) => {
-    //     switch (type) {
-    //         case "COMMENT_REPLIED":
-    //             return <CommentIcon sx={{ color: 'white', fontSize: 14 }} />;
-    //         case "POST_COMMENTED":
-    //             return <CommentIcon sx={{ color: 'white', fontSize: 14 }} />;
-    //         case "POST_REACTED":
-    //             return reactionType;
-    //         case "COMMENT_REACTED":
-    //             return reactionType;
-    //         case "POST_SHARED":
-    //             return <ReplyIcon sx={{ color: 'white', fontSize: 14 }} />;
-
-    //         case "GROUP_INVITATION":
-    //         case "GROUP_ROLE_CHANGED":
-    //         case "GROUP_OWNERSHIP_TRANSFERRED":
-    //             return <GroupsIcon sx={{ color: 'white', fontSize: 14 }} />;
-    //         default:
-    //             return null;
-    //     }
-    // };
+    const getNotificationIcon = (type: string, reactionType?: string) => {
+        switch (type) {
+            case "COMMENT_REPLIED":
+                return <CommentIcon sx={{ color: 'white', fontSize: 14 }} />;
+            case "POST_COMMENTED":
+                return <CommentIcon sx={{ color: 'white', fontSize: 14 }} />;
+            case "POST_REACTED":
+            case "COMMENT_REACTED": {
+                if (!reactionType) return <FavoriteIcon sx={{ color: 'white', fontSize: 14 }} />;
+                const emojiMap: Record<string, string> = {
+                    LIKE: "👍",
+                    LOVE: "❤️",
+                    HAHA: "😆",
+                    WOW: "😮",
+                    SAD: "😢",
+                    ANGRY: "😡"
+                };
+                return <Typography sx={{ fontSize: 14, lineHeight: 1 }}>{emojiMap[reactionType.toUpperCase()] || "👍"}</Typography>;
+            }
+            case "POST_SHARED":
+                return <ReplyIcon sx={{ color: 'white', fontSize: 14 }} />;
+            case "GROUP_INVITATION":
+            case "GROUP_ROLE_CHANGED":
+            case "GROUP_OWNERSHIP_TRANSFERRED":
+                return <GroupsIcon sx={{ color: 'white', fontSize: 14 }} />;
+            case "SYSTEM":
+                return <InfoIcon sx={{ color: 'white', fontSize: 14 }} />;
+            default:
+                return null;
+        }
+    };
 
     // No client-side filtering needed - backend already returns filtered data
     // Just use notifications directly
@@ -358,15 +371,21 @@ export default function NotificationPopup({ onUnreadCountChange }: NotificationP
         >
             <ListItemAvatar sx={{ minWidth: 64 }}>
                 <Box sx={{ position: 'relative' }}>
-                    <Avatar
-                        src={
-                            notification.groupId?.avatar ||
-                            notification.senderId?.avatar ||
-                            ""
-                        }
-                        sx={{ width: 60, height: 60 }}
-                    />
-                    {/* {getNotificationIcon(notification.type, notification.typeReaction) && (
+                    {notification.type === 'SYSTEM' ? (
+                        <Avatar sx={{ width: 60, height: 60, bgcolor: 'primary.main' }}>
+                            <InfoIcon sx={{ fontSize: 32 }} />
+                        </Avatar>
+                    ) : (
+                        <Avatar
+                            src={
+                                notification.groupId?.avatar ||
+                                notification.senderId?.avatar ||
+                                ""
+                            }
+                            sx={{ width: 60, height: 60 }}
+                        />
+                    )}
+                    {getNotificationIcon(notification.type, notification.metadata?.reactionType) && (
                         <Box
                             sx={{
                                 position: 'absolute',
@@ -376,7 +395,8 @@ export default function NotificationPopup({ onUnreadCountChange }: NotificationP
                                     notification.type === "COMMENT_REPLIED" ? 'green' :
                                         notification.type === "POST_REACTED" ? theme.palette.background.paper :
                                             notification.type === "COMMENT_REACTED" ? theme.palette.background.paper :
-                                                notification.type === "POST_COMMENTED" ? 'green' : 'primary.main',
+                                                notification.type === "POST_COMMENTED" ? 'green' :
+                                                    notification.type === "SYSTEM" ? 'error.main' : 'primary.main',
                                 borderRadius: '50%',
                                 width: 24,
                                 height: 24,
@@ -386,12 +406,13 @@ export default function NotificationPopup({ onUnreadCountChange }: NotificationP
                                 border: `2px solid ${theme.palette.background.paper}`,
                             }}
                         >
-                            {getNotificationIcon(notification.type, notification.typeReaction)}
+                            {getNotificationIcon(notification.type, notification.metadata?.reactionType)}
                         </Box>
-                    )} */}
+                    )}
                 </Box>
             </ListItemAvatar>
             <ListItemText
+                disableTypography
                 primary={
                     <Typography
                         sx={{

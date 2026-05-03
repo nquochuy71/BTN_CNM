@@ -73,6 +73,10 @@ export class AuthService {
       throw new BadRequestException('Tài khoản không tồn tại');
     }
 
+    if (account.isBlocked || account.isDeleted) {
+      throw new BadRequestException('Tài khoản của bạn đã bị khóa do vi phạm tiêu chuẩn cộng đồng.');
+    }
+
     const sessionId = account._id.toString();
 
     // Check if account is self-blocked (locked for 30 days)
@@ -308,6 +312,10 @@ export class AuthService {
       if (!account) {
         this.logger.warn(`🔄 [REFRESH] ❌ Account not found: ${detailPayload.username}`);
         throw new BadRequestException('Tài khoản không tồn tại');
+      }
+      if (account.status === 'DEACTIVE' || account.isDeleted) {
+        this.logger.warn(`🔄 [REFRESH] ❌ Account blocked/deleted: ${detailPayload.username}`);
+        throw new BadRequestException('Tài khoản của bạn đã bị khóa hoặc xóa');
       }
 
       const payload = {

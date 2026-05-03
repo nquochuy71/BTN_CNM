@@ -80,8 +80,14 @@ export const useAuthStore = create<AuthState>((set) => ({
       if (error.message === "MFA_REQUIRED") {
         throw error; // re-throw MFA signal
       }
+      const message =
+        error?.response?.data?.message || error?.message || "Đăng nhập thất bại";
       const errorMsg =
-        error.response?.data?.message || error.message || "Đăng nhập thất bại";
+        typeof message === "string"
+          ? message
+          : Array.isArray(message)
+            ? message[0]
+            : "Đăng nhập thất bại";
       set({ error: errorMsg, isAuthenticated: false });
       throw error;
     } finally {

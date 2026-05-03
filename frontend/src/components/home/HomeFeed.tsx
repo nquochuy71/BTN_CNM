@@ -226,6 +226,12 @@ export default function HomeFeed() {
         const scrollTimer = setTimeout(() => {
             if (highlightedPostRef.current) {
                 highlightedPostRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                
+                // Open comment modal if requested
+                const action = searchParams.get('action');
+                if ((action === 'comment' || action === 'react') && postExists) {
+                    handleOpenComments(postExists);
+                }
             } else {
                 console.log('⚠️ Ref not attached to element');
             }
@@ -770,7 +776,7 @@ export default function HomeFeed() {
             />
 
             {/* Post Options Menu */}
-            <Menu anchorEl={menuAnchor} open={Boolean(menuAnchor)} onClose={handleCloseMenu} PaperProps={{ sx: { width: 320, borderRadius: 2, boxShadow: '0 2px 12px rgba(0,0,0,0.15)', mt: 1 } }}>
+            <Menu disableEnforceFocus anchorEl={menuAnchor} open={Boolean(menuAnchor)} onClose={handleCloseMenu} PaperProps={{ sx: { width: 320, borderRadius: 2, boxShadow: '0 2px 12px rgba(0,0,0,0.15)', mt: 1 } }}>
                 <PostOptionContentMenu
                     handleDeletePost={handleDeletePost}
                     handleEditPost={handleEditPost}

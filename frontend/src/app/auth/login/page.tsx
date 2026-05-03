@@ -139,7 +139,11 @@ export default function LoginPage() {
     try {
       const response = await authService.login({ phone: identifier, password });
       if (response.data) handleLoginSuccess(response.data);
-    } catch { toast.error("Đăng nhập thất bại. Vui lòng kiểm tra lại thông tin."); }
+    } catch (error: any) { 
+      if (!error.response) {
+        toast.error("Đăng nhập thất bại. Vui lòng kiểm tra lại thông tin."); 
+      }
+    }
     finally { setLoading(false); }
   };
 

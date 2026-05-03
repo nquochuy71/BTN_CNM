@@ -102,6 +102,18 @@ axiosClient.interceptors.response.use(
 
         return Promise.reject(createSessionExpiredError(refreshError));
       }
+    } else if (error.response?.status === 403) {
+      const msg = error.response?.data?.message;
+      if (msg && typeof msg === 'string' && msg.toLowerCase().includes('khóa')) {
+        await SecureStore.deleteItemAsync("access_token");
+        await SecureStore.deleteItemAsync("session_id");
+        try {
+          const { useAuthStore } = await import("@/src/store/useAuthStore");
+          await useAuthStore.getState().logout();
+        } catch (e) {
+          console.error("Failed to call logout:", e);
+        }
+      }
     }
     return Promise.reject(error);
   },

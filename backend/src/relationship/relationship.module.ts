@@ -7,6 +7,7 @@ import { Account, AccountSchema } from '../account/entities/account.entity';
 import { Conversation, ConversationSchema } from '../conversation/entities/conversation.entity';
 import { RelationshipGateway } from '../relationship/relationship.gateway';
 import { AccountModule } from '../account/account.module';
+import { NotificationModule } from '../notification/notification.module';
 
 @Module({
   imports: [
@@ -16,6 +17,7 @@ import { AccountModule } from '../account/account.module';
       { name: Conversation.name, schema: ConversationSchema },
     ]),
     AccountModule,
+    NotificationModule,
   ],
   controllers: [RelationshipController],
   providers: [RelationshipGateway, RelationshipService],

@@ -151,7 +151,16 @@ instance.interceptors.response.use(
           );
           break;
         case 403:
-          toast.error("Không có quyền truy cập (403)");
+          if (data.message && data.message.toLowerCase().includes('khóa')) {
+            toast.error(data.message);
+            useAuthStore.setState({ accessToken: null, user: null, sessionId: null });
+            fetch("/api/auth/session", { method: "DELETE" }).catch(() => { });
+            if (typeof window !== "undefined") {
+              window.location.href = CLIENT_PATH.LOGIN;
+            }
+          } else {
+            toast.error(data.message || "Không có quyền truy cập (403)");
+          }
           break;
         case 404:
           toast.info("Không tìm thấy tài nguyên (404)");
