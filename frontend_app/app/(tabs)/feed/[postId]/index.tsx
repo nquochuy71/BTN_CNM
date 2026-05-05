@@ -415,6 +415,31 @@ export default function PostDetailScreen() {
     return post.userId._id === authUser._id;
   }, [post?.userId?._id, authUser?._id]);
 
+  const syncPostTopReactions = useCallback(async () => {
+    if (!postId) return;
+
+    try {
+      const summary = await reactionService.getFactorReactionsSummary('POST', [postId]);
+      const summaryItem = summary?.[postId];
+      if (!summaryItem) return;
+
+      setPost((prev) =>
+        prev
+          ? {
+              ...prev,
+              topReactions: Array.isArray(summaryItem.topReactions) ? summaryItem.topReactions : prev.topReactions,
+              reactInfo: {
+                isReact: !!summaryItem.userReaction,
+                type: summaryItem.userReaction || null,
+              },
+            }
+          : prev
+      );
+    } catch {
+      // ignore summary sync errors
+    }
+  }, [postId]);
+
   const handlePostReactionPress = useCallback(
     async (targetPostId: string, type: ReactionType = 'LIKE', fromPicker: boolean = false) => {
       if (!post || targetPostId !== post._id || isPostReactionLoading) return;
@@ -464,7 +489,7 @@ export default function PostDetailScreen() {
       setIsPostReactionLoading(true);
 
       try {
-        const response = await reactionService.togglePostReaction(post._id, type);
+        const response = await reactionService.toggleReaction(post._id, type);
         const serverType = response?.reaction?.type || null;
         const serverAction = response?.action;
         const serverTotalReacts =
@@ -764,31 +789,6 @@ export default function PostDetailScreen() {
       setReactionDetailsLoading(false);
     }
   }, [normalizeReactionDetails, syncCommentReactionSummary]);
-
-  const syncPostTopReactions = useCallback(async () => {
-    if (!postId) return;
-
-    try {
-      const summary = await reactionService.getFactorReactionsSummary('POST', [postId]);
-      const summaryItem = summary?.[postId];
-      if (!summaryItem) return;
-
-      setPost((prev) =>
-        prev
-          ? {
-              ...prev,
-              topReactions: Array.isArray(summaryItem.topReactions) ? summaryItem.topReactions : prev.topReactions,
-              reactInfo: {
-                isReact: !!summaryItem.userReaction,
-                type: summaryItem.userReaction || null,
-              },
-            }
-          : prev
-      );
-    } catch {
-      // ignore summary sync errors
-    }
-  }, [postId]);
 
   const openPostReactionDetails = useCallback(async () => {
     if (!post?._id) return;
@@ -1954,8 +1954,11 @@ export default function PostDetailScreen() {
     );
   };
 
-  const ListHeader = () => (
-    <View style={styles.listHeaderContainer}>
+  const ListHeader = () => {
+    if (!post) return null;
+
+    return (
+      <View style={styles.listHeaderContainer}>
       <PostItem
         post={post}
         shouldAutoPlay={shouldAutoPlayInlineVideo}
@@ -1974,8 +1977,9 @@ export default function PostDetailScreen() {
       />
 
       <Text style={[styles.commentsTitle, { color: isDark ? '#fff' : '#000' }]}>Bình luận</Text>
-    </View>
-  );
+      </View>
+    );
+  };
 
   if (postLoading) {
     return (
@@ -2278,6 +2282,67 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     fontSize: 17,
     fontWeight: '700',
+  },
+  postMediaRow: {
+    flexDirection: 'row',
+    gap: 2,
+  },
+  postMediaTile: {
+    overflow: 'hidden',
+    backgroundColor: '#111827',
+  },
+  postMediaImage: {
+    width: '100%',
+    height: '100%',
+  },
+  postMediaVideoTile: {
+    overflow: 'hidden',
+    backgroundColor: '#111827',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  postMediaVideoPreview: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  postMediaVideoLabel: {
+    marginTop: 6,
+    color: '#fff',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  postMediaInlineVideo: {
+    width: '100%',
+    height: '100%',
+    backgroundColor: '#000',
+  },
+  postVideoBadge: {
+    position: 'absolute',
+    left: 10,
+    top: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 12,
+    backgroundColor: 'rgba(0,0,0,0.65)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  postVideoBadgeText: {
+    color: '#fff',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  postMoreMediaOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  postMoreMediaText: {
+    color: '#fff',
+    fontSize: 24,
+    fontWeight: '800',
   },
   commentItemContainer: {
     flexDirection: 'row',

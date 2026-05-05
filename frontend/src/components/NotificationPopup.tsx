@@ -535,11 +535,13 @@ export default function NotificationPopup({ onUnreadCountChange, onClose }: Noti
         <Paper
             elevation={8}
             sx={{
-                position: 'absolute',
-                top: 56,
-                right: 0,
-                width: 400,
-                maxHeight: '70vh',
+                position: { xs: 'fixed', sm: 'absolute' },
+                top: { xs: 64, sm: 56 },
+                right: { xs: 8, sm: 0 },
+                left: { xs: 8, sm: 'auto' },
+                width: { xs: 'auto', sm: 400 },
+                maxHeight: { xs: 'calc(100dvh - 80px)', sm: '70vh' },
+                height: { xs: 'calc(100dvh - 80px)', sm: 'auto' },
                 borderRadius: '8px',
                 display: 'flex',
                 flexDirection: 'column',
@@ -634,7 +636,7 @@ export default function NotificationPopup({ onUnreadCountChange, onClose }: Noti
                 sx={{
                     flex: 1,
                     overflowY: 'auto',
-                    maxHeight: 'calc(100vh - 250px)',
+                    maxHeight: { xs: 'none', sm: 'calc(100vh - 250px)' },
                     '&::-webkit-scrollbar': { width: 8 },
                     '&::-webkit-scrollbar-thumb': {
                         backgroundColor: 'rgba(0,0,0,0.2)',

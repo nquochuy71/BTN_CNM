@@ -10,7 +10,7 @@ export async function getServerConversations() {
   if (!token) return null;
 
   try {
-    const res = await fetch(`${API_BASE_URL}/conversations/by-user`, {
+    const res = await fetch(`${API_BASE_URL}/conversation`, {
       headers: {
         Authorization: `Bearer ${token}`,
       },

@@ -35,6 +35,8 @@ import { useOnlineStatusStore } from '@/stores/useOnlineStatusStore';
 import { useSocket } from '@/contexts/SocketContext';
 import { renderContentWithMentionsPlain } from '@/utils/hashtagParser';
 import { getAvatarFallback, normalizeAvatarUrl } from '@/utils/avatarFallback';
+import { GroupAvatarComposite } from './area-chat-message/GroupAvatarComposite';
+import { useGetAllConversations } from '@/queries/useConversationQueries';
 import { useAiStore } from "@/stores/useAiStore";
 
 interface ChatPopupProps {
@@ -43,15 +45,35 @@ interface ChatPopupProps {
     userId?: string;
 }
 
-export default function ChatPopup({ conversations, isLoading, userId }: ChatPopupProps) {
+export default function ChatPopup({ conversations: convsProp, isLoading: isLoadingProp, userId }: ChatPopupProps) {
     const router = useRouter();
     const theme = useTheme();
     const isDark = theme.palette.mode === 'dark';
     const [tabValue, setTabValue] = useState(0);
     const [searchQuery, setSearchQuery] = useState('');
+    const [debouncedSearch, setDebouncedSearch] = useState('');
     const { user } = useAuthStore();
     const { socketChat } = useSocket();
     const thinkingConversations = useAiStore(state => state.thinkingConversations);
+
+    // Debounce search input to avoid spamming API
+    useEffect(() => {
+        const t = setTimeout(() => setDebouncedSearch(searchQuery.trim()), 300);
+        return () => clearTimeout(t);
+    }, [searchQuery]);
+
+    // Backend-driven filter: tab 0=all, 1=unread, 2=group
+    const filterKey: 'all' | 'unread' | 'group' = tabValue === 1 ? 'unread' : tabValue === 2 ? 'group' : 'all';
+    const { data: filteredData, isLoading: isLoadingFiltered } = useGetAllConversations({
+        filter: filterKey,
+        search: debouncedSearch || undefined,
+    });
+
+    // Use server result when available; fall back to prop only on initial 'all' tab without search
+    const conversations = (filteredData?.data && Array.isArray(filteredData.data))
+        ? filteredData.data
+        : (filterKey === 'all' && !debouncedSearch ? convsProp : []);
+    const isLoading = isLoadingFiltered || (filterKey === 'all' && !debouncedSearch && isLoadingProp);
 
     const hoverBg = isDark ? 'rgba(255,255,255,0.1)' : '#f0f2f5';
     const inputBg = isDark ? 'rgba(255,255,255,0.1)' : '#f0f2f5';
@@ -113,27 +135,11 @@ export default function ChatPopup({ conversations, isLoading, userId }: ChatPopu
         router.push(CLIENT_PATH.CHAT_BY_ID(conversationId));
     };
 
-    // Filter conversations (sync logic with ChatSidebar)
+    // Filter conversations: backend has already filtered by tab + search.
+    // Only keep current-user-as-participant guard here.
     const filteredConversations = conversations.filter((conversation) => {
-        // Check if user is in participants
         const currentParticipant = conversation.participants.find(p => p.user?._id === user?.id);
-        if (!currentParticipant) return false;
-
-        // Filter by search query
-        if (conversation.type === 'DIRECT') {
-            const chatUser = conversation.participants.find((p) => p.user?._id !== user?.id)?.user;
-            const nickname = conversation.participants.find((p) => p.user?._id !== user?.id)?.nickname;
-            const fullName = (!nickname || nickname === "")
-                ? `${chatUser?.firstName || ''} ${chatUser?.lastName || ''}`.toLowerCase()
-                : nickname.toLowerCase();
-            return fullName.includes(searchQuery.toLowerCase());
-        } else if (conversation.type === 'GROUP') {
-            const groupName = conversation.nickname?.toLowerCase() || 'nhóm chat';
-            return groupName.includes(searchQuery.toLowerCase());
-        } else if (conversation.type === 'CHATBOT') {
-            return "BOT AI".toLowerCase().includes(searchQuery.toLowerCase());
-        }
-        return false;
+        return Boolean(currentParticipant);
     });
 
     const getUserStatus = (userId: string, originalStatus?: string, originalLastActive?: string) => {
@@ -161,11 +167,13 @@ export default function ChatPopup({ conversations, isLoading, userId }: ChatPopu
         <Paper
             elevation={8}
             sx={{
-                position: 'absolute',
-                top: 56,
-                right: 0,
-                width: 360,
-                height: 500,
+                position: { xs: 'fixed', sm: 'absolute' },
+                top: { xs: 64, sm: 56 },
+                right: { xs: 8, sm: 0 },
+                left: { xs: 8, sm: 'auto' },
+                width: { xs: 'auto', sm: 360 },
+                height: { xs: 'calc(100dvh - 80px)', sm: 500 },
+                maxHeight: { xs: 'calc(100dvh - 80px)', sm: 500 },
                 borderRadius: 2,
                 display: 'flex',
                 flexDirection: 'column',
@@ -442,19 +450,23 @@ export default function ChatPopup({ conversations, isLoading, userId }: ChatPopu
                                                 },
                                             }}
                                         >
-                                            <Avatar
-                                                src={displayAvatar || undefined}
-                                                sx={{
-                                                    width: 56,
-                                                    height: 56,
-                                                    bgcolor: displayAvatar ? 'transparent' : avatarFallback.backgroundColor,
-                                                    color: '#ffffff',
-                                                    fontWeight: 700,
-                                                    fontSize: 18,
-                                                }}
-                                            >
-                                                {!displayAvatar ? avatarFallback.initials : null}
-                                            </Avatar>
+                                            {isGroup && !displayAvatar && conversation.participants.length > 1 ? (
+                                                <GroupAvatarComposite participants={conversation.participants} size={56} />
+                                            ) : (
+                                                <Avatar
+                                                    src={displayAvatar || undefined}
+                                                    sx={{
+                                                        width: 56,
+                                                        height: 56,
+                                                        bgcolor: displayAvatar ? 'transparent' : avatarFallback.backgroundColor,
+                                                        color: '#ffffff',
+                                                        fontWeight: 700,
+                                                        fontSize: 18,
+                                                    }}
+                                                >
+                                                    {!displayAvatar ? avatarFallback.initials : null}
+                                                </Avatar>
+                                            )}
                                         </Badge>
                                     </ListItemAvatar>
                                     <ListItemText

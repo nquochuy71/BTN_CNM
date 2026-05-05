@@ -113,9 +113,27 @@ export default function ShareContentModal({ handleCloseShare, user, sharePrivacy
 
 
     return (
-        <Box sx={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', width: 550, bgcolor: 'background.paper', borderRadius: 2, boxShadow: 24, overflow: 'hidden', zIndex: 100 }}>
+        <Box sx={{
+            position: { xs: 'fixed', sm: 'absolute' },
+            top: { xs: 0, sm: '50%' },
+            left: { xs: 0, sm: '50%' },
+            right: { xs: 0, sm: 'auto' },
+            bottom: { xs: 0, sm: 'auto' },
+            transform: { xs: 'none', sm: 'translate(-50%, -50%)' },
+            width: { xs: '100%', sm: 550 },
+            maxWidth: { xs: '100%', sm: 'calc(100vw - 32px)' },
+            height: { xs: '100dvh', sm: 'auto' },
+            maxHeight: { xs: '100dvh', sm: 'calc(100vh - 32px)' },
+            bgcolor: 'background.paper',
+            borderRadius: { xs: 0, sm: 2 },
+            boxShadow: 24,
+            overflow: 'hidden',
+            display: 'flex',
+            flexDirection: 'column',
+            zIndex: 100
+        }}>
             {/* Header */}
-            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', p: 2, borderBottom: `1px solid ${theme.palette.divider}`, position: 'relative' }}>
+            <Box sx={{ flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', p: 2, borderBottom: `1px solid ${theme.palette.divider}`, position: 'relative' }}>
                 <Typography sx={{ fontSize: 20, fontWeight: 700, color: 'text.primary' }}>Chia sẻ</Typography>
                 <IconButton onClick={handleCloseShare} sx={{ position: 'absolute', right: 12, bgcolor: hoverBg, '&:hover': { bgcolor: isDark ? 'rgba(255,255,255,0.15)' : '#d8dadf' } }}>
                     <CloseIcon />
@@ -123,7 +141,7 @@ export default function ShareContentModal({ handleCloseShare, user, sharePrivacy
             </Box>
 
             {/* User Info & Caption */}
-            <Box sx={{ p: 2 }}>
+            <Box sx={{ p: 2, flex: 1, overflowY: 'auto', minHeight: 0 }}>
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, mb: 2 }}>
                     <Avatar sx={{ width: 40, height: 40 }} src={user?.avatar} />
                     <Box>
@@ -248,9 +266,9 @@ export default function ShareContentModal({ handleCloseShare, user, sharePrivacy
             </Box>
 
             {/* Send via Messenger */}
-            <Box sx={{ px: 2, pb: 2 }}>
+            <Box sx={{ flexShrink: 0, px: 2, pb: 2 }}>
                 <Typography sx={{ fontWeight: 600, fontSize: 15, color: 'text.primary', mb: 1.5 }}>Gửi bằng Messenger</Typography>
-                <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'center', position: 'relative' }}>
+                <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'center', position: 'relative', overflowX: 'auto', pb: 0.5 }}>
                     <IconButton sx={{ p: 0 }}>
                         <ArrowBackIcon sx={{ color: 'text.secondary' }} />
                     </IconButton>
@@ -286,9 +304,9 @@ export default function ShareContentModal({ handleCloseShare, user, sharePrivacy
             </Box>
 
             {/* Share Options */}
-            <Box sx={{ px: 2, pb: 2 }}>
+            <Box sx={{ flexShrink: 0, px: 2, pb: 2 }}>
                 <Typography sx={{ fontWeight: 600, fontSize: 15, color: 'text.primary', mb: 1.5 }}>Chia sẻ lên</Typography>
-                <Box sx={{ display: 'flex', gap: 2 }}>
+                <Box sx={{ display: 'flex', gap: 2, overflowX: 'auto', pb: 0.5 }}>
                     {shareOptions.map((option) => (
                         <Box
                             key={option.id}
@@ -298,7 +316,7 @@ export default function ShareContentModal({ handleCloseShare, user, sharePrivacy
                                     setOpenMessengerShare(true);
                                 } else if (option.id === 'copy') {
                                     navigator.clipboard.writeText(`${window.location.origin}/post/${sharingPost?._id}`);
-                                    alert('Đã sao chép liên kết!');
+                                    toast.success('Đã sao chép liên kết!');
                                 }
                             }}
                         >

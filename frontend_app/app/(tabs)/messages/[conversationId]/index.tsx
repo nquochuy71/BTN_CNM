@@ -120,6 +120,20 @@ interface Message {
   isForwarded?: boolean;
   originalSenderId?: string | { _id: string; firstName?: string; lastName?: string };
   originalMessageId?: string;
+  postId?: string | {
+    _id?: string;
+    content?: string;
+    media?: any[];
+    userId?: {
+      _id?: string;
+      firstName?: string;
+      lastName?: string;
+      username?: string;
+      avatar?: string;
+    };
+    totalReacts?: number;
+    totalComments?: number;
+  };
   sender?: {
     firstName: string;
     lastName: string;
@@ -1150,7 +1164,7 @@ export default function ChatDetailScreen() {
 
       setMessageSearchResultIds((prev) => {
         const existing = new Set(prev);
-        addedIds = incomingChronologicalIds.filter((messageId) => !existing.has(messageId));
+        addedIds = incomingChronologicalIds.filter((messageId: string) => !existing.has(messageId));
 
         if (addedIds.length === 0) {
           return prev;
@@ -2486,6 +2500,12 @@ export default function ChatDetailScreen() {
       originalSenderId,
       originalMessageId: forwardMessage._id,
     };
+
+    if (resolvedType === 'POST') {
+      payload.postId = typeof forwardMessage.postId === 'object'
+        ? String((forwardMessage.postId as any)?._id || '')
+        : String(forwardMessage.postId || '');
+    }
 
     chatSocket.sendMessage(payload, (res: any) => {
       if (res?.success !== false) {
@@ -4460,6 +4480,55 @@ export default function ChatDetailScreen() {
                       <Text style={styles.shareGroupLink}>Tham gia nhóm</Text>
                     </View>
                   ) : null}
+                </TouchableOpacity>
+              );
+            })()
+          ) : messageType === 'POST' ? (
+            (() => {
+              const post = typeof item.postId === 'object' ? item.postId as any : null;
+              const postId = String(post?._id || item.postId || '');
+              const author = post?.userId;
+              const authorName = `${author?.firstName || ''} ${author?.lastName || ''}`.trim() || author?.username || 'Người dùng';
+              const rawMedia = Array.isArray(post?.media) ? post.media[0] : undefined;
+              const mediaUri = typeof rawMedia === 'string' ? rawMedia : rawMedia?.url || rawMedia?.secure_url;
+              const postText = String(post?.content || item.content || 'Bài viết được chia sẻ')
+                .replace(/<[^>]*>/g, '')
+                .trim() || 'Bài viết được chia sẻ';
+
+              const openPost = () => {
+                if (!postId) return;
+                router.push({ pathname: '/(tabs)/feed/[postId]', params: { postId } } as any);
+              };
+
+              return (
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={openPost}
+                  onLongPress={() => openMessageAction(item)}
+                  delayLongPress={260}
+                  style={[styles.sharedPostCard, { backgroundColor: isDark ? '#1f1f1f' : '#fff', borderColor: isDark ? '#333' : '#e4e6eb' }]}
+                >
+                  {mediaUri ? (
+                    <Image source={{ uri: mediaUri }} style={styles.sharedPostMedia} resizeMode="cover" />
+                  ) : (
+                    <View style={[styles.sharedPostMediaPlaceholder, { backgroundColor: isDark ? '#27272a' : '#f0f2f5' }]}>
+                      <Ionicons name="newspaper-outline" size={34} color="#0084ff" />
+                    </View>
+                  )}
+                  <View style={styles.sharedPostBody}>
+                    <View style={styles.sharedPostAuthorRow}>
+                      <Image
+                        source={{ uri: author?.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(authorName)}&background=random` }}
+                        style={styles.sharedPostAvatar}
+                      />
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.sharedPostAuthor, { color: isDark ? '#fff' : '#111' }]} numberOfLines={1}>{authorName}</Text>
+                        <Text style={[styles.sharedPostMeta, { color: isDark ? '#aaa' : '#666' }]}>Bài viết được chia sẻ</Text>
+                      </View>
+                    </View>
+                    <Text style={[styles.sharedPostText, { color: isDark ? '#f5f5f5' : '#111827' }]} numberOfLines={3}>{postText}</Text>
+                    <Text style={[styles.sharedPostStats, { color: isDark ? '#aaa' : '#6b7280' }]}>{post?.totalReacts || 0} cảm xúc · {post?.totalComments || 0} bình luận</Text>
+                  </View>
                 </TouchableOpacity>
               );
             })()
@@ -6658,6 +6727,57 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
     color: '#0068ff',
+  },
+  sharedPostCard: {
+    width: 280,
+    borderWidth: 1,
+    borderRadius: 12,
+    overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 6,
+    elevation: 3,
+  },
+  sharedPostMedia: {
+    width: '100%',
+    height: 140,
+  },
+  sharedPostMediaPlaceholder: {
+    width: '100%',
+    height: 92,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sharedPostBody: {
+    padding: 12,
+  },
+  sharedPostAuthorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  sharedPostAvatar: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    marginRight: 8,
+  },
+  sharedPostAuthor: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  sharedPostMeta: {
+    fontSize: 11,
+    marginTop: 1,
+  },
+  sharedPostText: {
+    fontSize: 14,
+    lineHeight: 19,
+  },
+  sharedPostStats: {
+    marginTop: 8,
+    fontSize: 12,
   },
   pollCard: {
     minWidth: 230,

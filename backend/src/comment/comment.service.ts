@@ -294,11 +294,10 @@ export class CommentService {
       typeFactor: TypeFactor.COMMENT,
     });
 
-    // Remove hashtag mappings for deleted comments
-    await Promise.all(
-      commentIdsToDelete.map((commentId) =>
-        this.hashtagService.removeHashtagMappings(commentId, HashtagEntityType.COMMENT)
-      )
+    // Remove hashtag mappings for deleted comments (1 bulk call thay vì N call)
+    await this.hashtagService.removeHashtagMappingsBulk(
+      commentIdsToDelete,
+      HashtagEntityType.COMMENT,
     );
 
     // Soft delete all comments in cascade

@@ -18,11 +18,17 @@ class ConversationService {
     return response.data;
   }
 
-  async getAllConversations(): Promise<
-    APIResponse<ConversationResponseData[]>
-  > {
-    const response =
-      await axios.get<APIResponse<ConversationResponseData[]>>("/conversation");
+  async getAllConversations(params?: {
+    filter?: 'all' | 'unread' | 'group' | 'direct';
+    search?: string;
+  }): Promise<APIResponse<ConversationResponseData[]>> {
+    const queryParams = new URLSearchParams();
+    if (params?.filter && params.filter !== 'all') queryParams.append('filter', params.filter);
+    if (params?.search) queryParams.append('search', params.search);
+    const qs = queryParams.toString();
+    const response = await axios.get<APIResponse<ConversationResponseData[]>>(
+      `/conversation${qs ? `?${qs}` : ''}`,
+    );
     return response.data;
   }
   async createChatbotConversation(): Promise<ConversationResponseData> {

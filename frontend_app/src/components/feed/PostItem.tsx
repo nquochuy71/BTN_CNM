@@ -31,6 +31,8 @@ import { PostMoreMenu, PostMenuAction } from './PostMoreMenu';
 import { HorizontalReactionPicker, ReactionType } from '../common/HorizontalReactionPicker';
 import { SharedPostPreview } from './SharedPostPreview';
 import { API_CONFIG } from '@/src/config/api.config';
+import { conversationService } from '@/src/services/conversationService';
+import { chatSocket } from '@/src/socket/chat.socket';
 
 const safePlayVideo = (playFn: () => unknown) => {
   try {
@@ -286,6 +288,10 @@ export const PostItem = React.memo(({
   const [showReactionPicker, setShowReactionPicker] = useState(false);
   const [showReactionDetails, setShowReactionDetails] = useState(false);
   const [reactionDetailsLoading, setReactionDetailsLoading] = useState(false);
+  const [shareChatVisible, setShareChatVisible] = useState(false);
+  const [shareChatLoading, setShareChatLoading] = useState(false);
+  const [shareChatConversations, setShareChatConversations] = useState<any[]>([]);
+  const [shareChatSentIds, setShareChatSentIds] = useState<Set<string>>(new Set());
   const [reactionDetailsActors, setReactionDetailsActors] = useState<ReactionActor[]>([]);
   const [reactionFilter, setReactionFilter] = useState<ReactionFilter>('ALL');
   const [reactionDetailsCounts, setReactionDetailsCounts] = useState<Record<ReactionType, number>>({
@@ -762,6 +768,67 @@ export const PostItem = React.memo(({
     }
   };
 
+  const openShareToChat = async () => {
+    if (!isSharesAllowed) {
+      appAlert('Thông báo', 'Bài viết này đã tắt tính năng chia sẻ.');
+      return;
+    }
+
+    setShareChatVisible(true);
+    setShareChatLoading(true);
+    setShareChatSentIds(new Set());
+    try {
+      const res = await conversationService.getMyConversations();
+      const conversations = (res?.data || res || []).filter((conversation: any) =>
+        conversation?.type !== 'ALONE' && conversation?.type !== 'CHATBOT'
+      );
+      setShareChatConversations(conversations);
+    } catch {
+      setShareChatConversations([]);
+    } finally {
+      setShareChatLoading(false);
+    }
+  };
+
+  const getConversationTitle = (conversation: any) => {
+    if (conversation?.isGroup || conversation?.type === 'GROUP') {
+      return conversation?.name || conversation?.nickname || 'Nhóm chat';
+    }
+    const other = (conversation?.participants || []).find(
+      (participant: any) => String(participant?.user?._id || '') !== String(currentUser?._id || '')
+    )?.user;
+    return `${other?.firstName || ''} ${other?.lastName || ''}`.trim() || other?.username || 'Cuộc trò chuyện';
+  };
+
+  const getConversationAvatar = (conversation: any) => {
+    if (conversation?.isGroup || conversation?.type === 'GROUP') return conversation?.avatar;
+    const other = (conversation?.participants || []).find(
+      (participant: any) => String(participant?.user?._id || '') !== String(currentUser?._id || '')
+    )?.user;
+    return other?.avatar;
+  };
+
+  const handleSendPostToConversation = (conversationId: string) => {
+    if (!conversationId || shareChatSentIds.has(conversationId)) return;
+
+    chatSocket.sendMessage(
+      {
+        conversationId,
+        senderId: currentUser?._id || '',
+        type: 'POST',
+        postId: post._id,
+        content: 'Đã chia sẻ bài viết',
+      },
+      (res: any) => {
+        if (res?.success === false) {
+          appAlert('Lỗi', res?.error || 'Không thể gửi bài viết vào tin nhắn.');
+          return;
+        }
+        setShareChatSentIds((prev) => new Set(prev).add(conversationId));
+      },
+    );
+  };
+
   const handleSharePost = () => {
     if (!isSharesAllowed) {
       appAlert('Thông báo', 'Bài viết này đã tắt tính năng chia sẻ.');
@@ -775,6 +842,12 @@ export const PostItem = React.memo(({
         text: 'Đăng lại lên bảng tin',
         onPress: () => {
           void handleRepost();
+        },
+      },
+      {
+        text: 'Gửi vào tin nhắn',
+        onPress: () => {
+          void openShareToChat();
         },
       },
       {
@@ -1216,6 +1289,53 @@ export const PostItem = React.memo(({
         isDeleting={isDeleting}
       />
 
+      <Modal visible={shareChatVisible} transparent animationType="fade" onRequestClose={() => setShareChatVisible(false)}>
+        <View style={styles.modalBackdrop}>
+          <TouchableOpacity style={styles.modalDismissArea} activeOpacity={1} onPress={() => setShareChatVisible(false)} />
+          <View style={[styles.modalCard, { backgroundColor: isDark ? '#171717' : '#fff' }]}>
+            <View style={styles.modalHeader}>
+              <Text style={[styles.modalTitle, { color: isDark ? '#fff' : '#111' }]}>Gửi vào tin nhắn</Text>
+              <TouchableOpacity onPress={() => setShareChatVisible(false)} style={styles.modalCloseButton}>
+                <Ionicons name="close" size={22} color={isDark ? '#ddd' : '#333'} />
+              </TouchableOpacity>
+            </View>
+
+            {shareChatLoading ? (
+              <View style={styles.modalLoading}>
+                <ActivityIndicator size="large" color="#0084ff" />
+              </View>
+            ) : (
+              <FlatList
+                data={shareChatConversations}
+                keyExtractor={(item) => String(item?._id || Math.random())}
+                style={{ maxHeight: 360 }}
+                ListEmptyComponent={<Text style={[styles.modalEmptyText, { color: isDark ? '#aaa' : '#777' }]}>Không có cuộc trò chuyện để gửi.</Text>}
+                renderItem={({ item }) => {
+                  const id = String(item?._id || '');
+                  const sent = shareChatSentIds.has(id);
+                  const title = getConversationTitle(item);
+                  const avatarUri = getConversationAvatar(item) || `https://ui-avatars.com/api/?name=${encodeURIComponent(title)}&background=random`;
+
+                  return (
+                    <View style={styles.shareChatRow}>
+                      <Image source={{ uri: avatarUri }} style={styles.shareChatAvatar} />
+                      <Text style={[styles.shareChatTitle, { color: isDark ? '#fff' : '#111' }]} numberOfLines={1}>{title}</Text>
+                      <TouchableOpacity
+                        style={[styles.shareChatSendButton, sent && styles.shareChatSentButton]}
+                        onPress={() => handleSendPostToConversation(id)}
+                        disabled={sent}
+                      >
+                        <Text style={[styles.shareChatSendText, sent && styles.shareChatSentText]}>{sent ? 'Đã gửi' : 'Gửi'}</Text>
+                      </TouchableOpacity>
+                    </View>
+                  );
+                }}
+              />
+            )}
+          </View>
+        </View>
+      </Modal>
+
       <Modal visible={showMediaViewer} transparent={false} animationType="fade" onRequestClose={() => setShowMediaViewer(false)}>
         <View style={styles.viewerContainer}>
           <View style={styles.viewerHeader}>
@@ -1558,6 +1678,47 @@ const styles = StyleSheet.create({
   modalTitle: {
     fontSize: 16,
     fontWeight: '700',
+  },
+  modalCloseButton: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  shareChatRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+  },
+  shareChatAvatar: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    marginRight: 10,
+  },
+  shareChatTitle: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  shareChatSendButton: {
+    borderRadius: 16,
+    backgroundColor: '#0084ff',
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    marginLeft: 10,
+  },
+  shareChatSentButton: {
+    backgroundColor: '#e5e7eb',
+  },
+  shareChatSendText: {
+    color: '#fff',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  shareChatSentText: {
+    color: '#4b5563',
   },
   modalCountsRow: {
     flexDirection: 'row',

@@ -25,6 +25,8 @@ import LightboxZoom from "yet-another-react-lightbox/plugins/zoom";
 import LightboxDownload from "yet-another-react-lightbox/plugins/download";
 
 interface ConversationParticipant {
+    leftAt?: Date | string | null;
+    kickedAt?: Date | string | null;
     user: {
         _id: string;
         firstName?: string;
@@ -83,7 +85,7 @@ function groupByDate(messages: MessageResponse[]): { label: string; items: Messa
 }
 
 function extractLinks(content: string): string[] {
-    const urlRegex = /(https?:\/\/[^\s]+)/gi;
+    const urlRegex = /(https?:\/\/[^\s<>"')]+)/gi;
     return content?.match(urlRegex) || [];
 }
 
@@ -117,7 +119,18 @@ export default function MediaStorageView({
     const [senderId, setSenderId] = useState<string>("");
     const [dateFilter, setDateFilter] = useState<string>("");
     const [fileSearch, setFileSearch] = useState<string>("");
-    const searchDebounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+    const [linkSearch, setLinkSearch] = useState<string>("");
+    const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    const activeParticipants = participants.filter((participant) => {
+        return participant?.user?._id && !participant.leftAt && !participant.kickedAt;
+    });
+
+    const getParticipantName = (participant: ConversationParticipant) => {
+        return `${participant.user.firstName || ""} ${participant.user.lastName || ""}`.trim()
+            || participant.user.username
+            || participant.user._id;
+    };
 
     const fetchData = useCallback(async (p: number, reset = false) => {
         setLoading(true);
@@ -141,6 +154,7 @@ export default function MediaStorageView({
                 if (fileSearch) filters.search = fileSearch;
                 res = await chatService.getFileMessages(conversationId, p, 20, filters);
             } else {
+                if (linkSearch) filters.search = linkSearch;
                 res = await chatService.getLinkMessages(conversationId, p, 20, filters);
             }
 
@@ -153,18 +167,19 @@ export default function MediaStorageView({
         } finally {
             setLoading(false);
         }
-    }, [conversationId, activeTab, senderId, dateFilter, fileSearch]);
+    }, [conversationId, activeTab, senderId, dateFilter, fileSearch, linkSearch]);
 
     useEffect(() => {
         setData([]);
         setPage(1);
         setHasMore(true);
         fetchData(1, true);
-    }, [activeTab, senderId, dateFilter, fetchData]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeTab, senderId, dateFilter]);
 
-    // Debounce file search
+    // Debounce file/link search
     useEffect(() => {
-        if (activeTab !== 1) return;
+        if (activeTab !== 1 && activeTab !== 2) return;
         if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
         searchDebounceRef.current = setTimeout(() => {
             setData([]);
@@ -175,7 +190,7 @@ export default function MediaStorageView({
             if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [fileSearch]);
+    }, [fileSearch, linkSearch, activeTab]);
 
     const loadMore = () => {
         if (!loading && hasMore) {
@@ -209,7 +224,7 @@ export default function MediaStorageView({
                 {/* Tabs */}
                 <Tabs
                     value={activeTab}
-                    onChange={(_, v) => { setActiveTab(v); setSenderId(""); setDateFilter(""); setFileSearch(""); }}
+                    onChange={(_, v) => { setActiveTab(v); setSenderId(""); setDateFilter(""); setFileSearch(""); setLinkSearch(""); }}
                     variant="fullWidth"
                     sx={{
                         borderBottom: "1px solid #e4e6eb",
@@ -232,13 +247,13 @@ export default function MediaStorageView({
 
                 {/* Filters */}
                 <Box sx={{ px: 2, py: 1.5, display: "flex", flexWrap: "wrap", gap: 1, borderBottom: "1px solid #f0f2f5" }}>
-                    {activeTab === 1 && (
+                    {(activeTab === 1 || activeTab === 2) && (
                         <TextField
-                            placeholder="Tìm kiếm File"
+                            placeholder={activeTab === 1 ? "Tìm kiếm file" : "Tìm kiếm link"}
                             size="small"
                             fullWidth
-                            value={fileSearch}
-                            onChange={(e) => setFileSearch(e.target.value)}
+                            value={activeTab === 1 ? fileSearch : linkSearch}
+                            onChange={(e) => activeTab === 1 ? setFileSearch(e.target.value) : setLinkSearch(e.target.value)}
                             InputProps={{
                                 startAdornment: (
                                     <InputAdornment position="start">
@@ -266,11 +281,9 @@ export default function MediaStorageView({
                             sx={filterSelectSx}
                         >
                             <MenuItem value="">Người gửi</MenuItem>
-                            {participants.map((p) => (
+                            {activeParticipants.map((p) => (
                                 <MenuItem key={p.user._id} value={p.user._id}>
-                                    {p.user.firstName || p.user.lastName
-                                        ? `${p.user.lastName || ""} ${p.user.firstName || ""}`.trim()
-                                        : p.user.username || p.user._id}
+                                    {getParticipantName(p)}
                                 </MenuItem>
                             ))}
                         </Select>

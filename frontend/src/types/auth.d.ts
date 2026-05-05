@@ -6,6 +6,7 @@ export interface LoginRequest {
 export interface LoginResponseData {
   access_token: string;
   sessionId: string;
+  loginNonce?: string;
   payload: {
     fullname: string;
     gender?: string;

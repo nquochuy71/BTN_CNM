@@ -273,6 +273,15 @@ export default function ChatClient() {
             );
         };
 
+        const getUnreadCountForCurrentUser = (unreadCount: unknown): number => {
+            if (typeof unreadCount === "number" && Number.isFinite(unreadCount)) return Math.max(0, unreadCount);
+            if (unreadCount && typeof unreadCount === "object" && user?.id) {
+                const value = Number((unreadCount as Record<string, unknown>)[user.id]);
+                return Number.isFinite(value) ? Math.max(0, value) : 0;
+            }
+            return 0;
+        };
+
         const handleNewMessage = (msg: MessageResponse) => {
             const isFromOther = msg.senderId !== user?.id;
             if (isFromOther) {
@@ -295,8 +304,8 @@ export default function ChatClient() {
                         if (conv._id === msg.conversationId) {
                             const isNotSelected = selectedConversation?._id !== msg.conversationId;
                             const newUnreadCount = isFromOther && isNotSelected
-                                ? (conv.unreadCount || 0) + 1
-                                : (conv.unreadCount || 0);
+                                ? getUnreadCountForCurrentUser(conv.unreadCount) + 1
+                                : getUnreadCountForCurrentUser(conv.unreadCount);
 
                             return {
                                 ...conv,

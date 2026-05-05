@@ -16,11 +16,17 @@ class MessageService extends BaseService<any> {
 
     // Gửi tin nhắn vào cuộc trò chuyện
     // Backend: POST /chat/messages
-    async sendMessage(conversationId: string, content: string, type: string = 'TEXT') {
+    async sendMessage(
+        conversationId: string,
+        content: string,
+        type: string = 'TEXT',
+        options: Record<string, any> = {}
+    ) {
         const payload = await axiosClient.post(CHAT_REST_ENDPOINTS.chat.messages, {
             conversationId,
             content,
-            type
+            type,
+            ...options,
         });
         return payload?.data || payload;
     }

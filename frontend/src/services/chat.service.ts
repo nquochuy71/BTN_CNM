@@ -79,7 +79,7 @@ class ChatService {
     conversationId: string,
     page: number = 1,
     limit: number = 20,
-    filters?: { senderId?: string; startDate?: string; endDate?: string },
+    filters?: { senderId?: string; startDate?: string; endDate?: string; search?: string },
   ): Promise<MessagesResponse> {
     const params = new URLSearchParams();
     params.append("page", page.toString());
@@ -87,6 +87,7 @@ class ChatService {
     if (filters?.senderId) params.append("senderId", filters.senderId);
     if (filters?.startDate) params.append("startDate", filters.startDate);
     if (filters?.endDate) params.append("endDate", filters.endDate);
+    if (filters?.search) params.append("search", filters.search);
     const response = await axios.get(
       `/chat/messages/${conversationId}/links?${params.toString()}`,
     );

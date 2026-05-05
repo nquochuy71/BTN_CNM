@@ -15,8 +15,12 @@ export class ConversationController {
   }
 
   @Get()
-  findAll(@UserInfo() user: Account) {
-    return this.conversationService.findConversationByUserId(user._id.toString());
+  findAll(
+    @UserInfo() user: Account,
+    @Query('filter') filter?: string,
+    @Query('search') search?: string,
+  ) {
+    return this.conversationService.findConversationByUserId(user._id.toString(), { filter, search });
   }
 
   @Get('chatbot')

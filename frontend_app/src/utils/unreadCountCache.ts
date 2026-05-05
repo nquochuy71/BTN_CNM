@@ -129,7 +129,7 @@ class UnreadCountCache {
       try {
         const keys = await AsyncStorage.getAllKeys();
         const cacheKeys = keys.filter(k => k.startsWith(this.STORAGE_KEY_PREFIX));
-        await AsyncStorage.multiRemove(cacheKeys);
+        await Promise.all(cacheKeys.map((key) => AsyncStorage.removeItem(key)));
         console.log('[UnreadCountCache] Cleared AsyncStorage cache');
       } catch (error) {
         console.warn('[UnreadCountCache] Failed to clear AsyncStorage:', error);

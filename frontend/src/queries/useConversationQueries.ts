@@ -19,10 +19,13 @@ export function useConversationByUserId(userId: string, options?: any) {
 
 
 
-export function useGetAllConversations() {
+export function useGetAllConversations(params?: {
+  filter?: 'all' | 'unread' | 'group' | 'direct';
+  search?: string;
+}) {
   return useQuery({
-    queryKey: [QUERY_KEYS.CONVERSATION_BY_USER, "all"],
-    queryFn: () => conversationService.getAllConversations(),
+    queryKey: [QUERY_KEYS.CONVERSATION_BY_USER, "all", params?.filter || 'all', params?.search || ''],
+    queryFn: () => conversationService.getAllConversations(params),
   });
 }
 

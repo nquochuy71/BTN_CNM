@@ -101,6 +101,11 @@ export class ChatService {
         .populate('senderId', 'firstName lastName username avatar role')
         .populate('pollData.options.voters', '_id firstName lastName avatar')
         .populate('originalSenderId', '_id firstName lastName avatar')
+        .populate({
+          path: 'postId',
+          select: '_id content media userId createdAt totalReacts totalComments totalShares privacy',
+          populate: { path: 'userId', select: '_id firstName lastName username avatar' },
+        })
         .lean(),
       this.messageModel.countDocuments(query), // Also count with query filter
     ]);
@@ -143,6 +148,11 @@ export class ChatService {
       .populate('senderId', 'firstName lastName username avatar role')
       .populate('pollData.options.voters', '_id firstName lastName avatar')
       .populate('originalSenderId', '_id firstName lastName avatar')
+      .populate({
+        path: 'postId',
+        select: '_id content media userId createdAt totalReacts totalComments totalShares privacy',
+        populate: { path: 'userId', select: '_id firstName lastName username avatar' },
+      })
       .lean();
 
     // Get messages after target (including target itself)
@@ -157,6 +167,11 @@ export class ChatService {
       .populate('senderId', 'firstName lastName username avatar role')
       .populate('pollData.options.voters', '_id firstName lastName avatar')
       .populate('originalSenderId', '_id firstName lastName avatar')
+      .populate({
+        path: 'postId',
+        select: '_id content media userId createdAt totalReacts totalComments totalShares privacy',
+        populate: { path: 'userId', select: '_id firstName lastName username avatar' },
+      })
       .lean();
 
     // Combine: before (reversed to chronological) + after
@@ -486,7 +501,12 @@ export class ChatService {
     };
 
     if (filters.senderId && Types.ObjectId.isValid(filters.senderId)) {
-      query.senderId = new Types.ObjectId(filters.senderId);
+      (query.$and as Record<string, unknown>[]).push({
+        $or: [
+          { senderId: new Types.ObjectId(filters.senderId) },
+          { senderId: filters.senderId },
+        ],
+      });
     }
     if (filters.startDate || filters.endDate) {
       query.createdAt = {};
@@ -495,7 +515,13 @@ export class ChatService {
     }
 
     const [messages, total] = await Promise.all([
-      this.messageModel.find(query).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+      this.messageModel
+        .find(query)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .populate('senderId', 'firstName lastName _id avatar username')
+        .lean(),
       this.messageModel.countDocuments(query),
     ]);
 
@@ -531,7 +557,12 @@ export class ChatService {
     };
 
     if (filters.senderId && Types.ObjectId.isValid(filters.senderId)) {
-      query.senderId = new Types.ObjectId(filters.senderId);
+      (query.$and as Record<string, unknown>[]).push({
+        $or: [
+          { senderId: new Types.ObjectId(filters.senderId) },
+          { senderId: filters.senderId },
+        ],
+      });
     }
     if (filters.startDate || filters.endDate) {
       query.createdAt = {};
@@ -539,11 +570,19 @@ export class ChatService {
       if (filters.endDate) (query.createdAt as Record<string, Date>).$lte = filters.endDate;
     }
     if (filters.search && filters.search.trim()) {
-      query['attachments.fileName'] = { $regex: filters.search.trim(), $options: 'i' };
+      (query.$and as Record<string, unknown>[]).push({
+        'attachments.fileName': { $regex: filters.search.trim(), $options: 'i' },
+      });
     }
 
     const [messages, total] = await Promise.all([
-      this.messageModel.find(query).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+      this.messageModel
+        .find(query)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .populate('senderId', 'firstName lastName _id avatar username')
+        .lean(),
       this.messageModel.countDocuments(query),
     ]);
 
@@ -564,26 +603,39 @@ export class ChatService {
     conversationId: string,
     page: number = 1,
     limit: number = 20,
-    filters: { senderId?: string; startDate?: Date; endDate?: Date } = {}
+    filters: { senderId?: string; startDate?: Date; endDate?: Date; search?: string } = {}
   ) {
     const skip = (page - 1) * limit;
 
     const convId = new Types.ObjectId(conversationId);
 
     const query: Record<string, unknown> = {
-      $or: [{ conversationId: convId }, { conversationId }],
-      isDeleted: { $ne: true },
-      isRecalled: { $ne: true },
-      content: { $regex: 'https?://', $options: 'i' },
+      $and: [
+        { $or: [{ conversationId: convId }, { conversationId }] },
+        { isDeleted: { $ne: true } },
+        { isRecalled: { $ne: true } },
+        { content: { $regex: 'https?://', $options: 'i' } },
+      ],
     };
 
     if (filters.senderId && Types.ObjectId.isValid(filters.senderId)) {
-      query.senderId = new Types.ObjectId(filters.senderId);
+      (query.$and as Record<string, unknown>[]).push({
+        $or: [
+          { senderId: new Types.ObjectId(filters.senderId) },
+          { senderId: filters.senderId },
+        ],
+      });
     }
     if (filters.startDate || filters.endDate) {
-      query.createdAt = {};
-      if (filters.startDate) (query.createdAt as Record<string, Date>).$gte = filters.startDate;
-      if (filters.endDate) (query.createdAt as Record<string, Date>).$lte = filters.endDate;
+      const createdAt: Record<string, Date> = {};
+      if (filters.startDate) createdAt.$gte = filters.startDate;
+      if (filters.endDate) createdAt.$lte = filters.endDate;
+      (query.$and as Record<string, unknown>[]).push({ createdAt });
+    }
+    if (filters.search && filters.search.trim()) {
+      (query.$and as Record<string, unknown>[]).push({
+        content: { $regex: filters.search.trim(), $options: 'i' },
+      });
     }
 
     const [messages, total] = await Promise.all([

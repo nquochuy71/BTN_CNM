@@ -31,7 +31,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
             if (!user) {
                 throw new UnauthorizedException('Tài khoản không tồn tại');
             }
-            if (user.status === 'DEACTIVE' || user.isDeleted) {
+            if (user.isBlocked || user.isDeleted || user.isActive === false) {
                 throw new ForbiddenException('Tài khoản của bạn đã bị khóa hoặc xóa');
             }
         }

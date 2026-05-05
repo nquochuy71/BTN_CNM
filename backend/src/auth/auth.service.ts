@@ -313,7 +313,7 @@ export class AuthService {
         this.logger.warn(`🔄 [REFRESH] ❌ Account not found: ${detailPayload.username}`);
         throw new BadRequestException('Tài khoản không tồn tại');
       }
-      if (account.status === 'DEACTIVE' || account.isDeleted) {
+      if (account.isBlocked || account.isDeleted || account.isActive === false) {
         this.logger.warn(`🔄 [REFRESH] ❌ Account blocked/deleted: ${detailPayload.username}`);
         throw new BadRequestException('Tài khoản của bạn đã bị khóa hoặc xóa');
       }
@@ -333,7 +333,7 @@ export class AuthService {
 
       const access_token = this.createAccessToken(payload);
       this.logger.log(`🔄 [REFRESH] ✅ New access_token issued for user=${payload.username}`);
-      return { access_token, payload: { ...payload } };
+      return { access_token, loginNonce: platformSession?.loginNonce, payload: { ...payload } };
     } catch (err: any) {
       this.logger.error(
         `🔄 [REFRESH] ❌ Failed for sessionId=${sessionId}: ${err?.message || err}`

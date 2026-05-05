@@ -194,6 +194,8 @@ export default function ChatInfoScreen() {
 
   const [isLeavingGroup, setIsLeavingGroup] = useState(false);
   const [isDissolvingGroup, setIsDissolvingGroup] = useState(false);
+  const [leaveTransferModalVisible, setLeaveTransferModalVisible] = useState(false);
+  const [selectedTransferUserId, setSelectedTransferUserId] = useState<string | null>(null);
   const [isDeletingHistory, setIsDeletingHistory] = useState(false);
   const [isConversationHidden, setIsConversationHidden] = useState(false);
   const [isTogglingConversationHidden, setIsTogglingConversationHidden] = useState(false);
@@ -544,6 +546,9 @@ export default function ChatInfoScreen() {
   const activeGroupParticipants = (conversation?.participants || []).filter(
     (p: any) => !p?.leftAt && !p?.kickedAt
   );
+  const leaveTransferCandidates = activeGroupParticipants.filter(
+    (p: any) => String(p?.user?._id || p?.user || '') !== currentUserId
+  );
   const routeGroupAvatarUris = useMemo(() => {
     if (!routeGroupAvatarsRaw) return [];
 
@@ -875,14 +880,34 @@ export default function ChatInfoScreen() {
     );
   };
 
+  const executeLeaveGroup = (options?: { transferToUserId?: string; transferToRandom?: boolean }) => {
+    if (!conversationId) return;
+
+    setIsLeavingGroup(true);
+    chatSocket.leaveGroup(String(conversationId), options, (res: any) => {
+      setIsLeavingGroup(false);
+      setLeaveTransferModalVisible(false);
+
+      if (res && !res.success) {
+        appAlert('Lỗi', res.error || 'Rời nhóm thất bại.');
+        return;
+      }
+
+      emitConversationDeleted({ conversationId: String(conversationId) });
+      router.replace('/(tabs)/messages');
+    });
+  };
+
   const handleLeaveGroup = () => {
     if (!conversationId) return;
 
     if (isCreator) {
-      appAlert(
-        'Không thể rời nhóm',
-        'Bạn đang là trưởng nhóm. Vui lòng chuyển quyền trưởng nhóm cho một thành viên khác trước khi rời nhóm.'
-      );
+      if (leaveTransferCandidates.length === 0) {
+        appAlert('Không thể rời nhóm', 'Không còn thành viên khác để nhận quyền trưởng nhóm.');
+        return;
+      }
+      setSelectedTransferUserId(null);
+      setLeaveTransferModalVisible(true);
       return;
     }
 
@@ -894,20 +919,7 @@ export default function ChatInfoScreen() {
         {
           text: 'Rời nhóm',
           style: 'destructive',
-          onPress: () => {
-            setIsLeavingGroup(true);
-            chatSocket.leaveGroup(String(conversationId), (res: any) => {
-              setIsLeavingGroup(false);
-
-              if (res && !res.success) {
-                appAlert('Lỗi', res.error || 'Rời nhóm thất bại.');
-                return;
-              }
-
-              emitConversationDeleted({ conversationId: String(conversationId) });
-              router.replace('/(tabs)/messages');
-            });
-          },
+          onPress: () => executeLeaveGroup(),
         },
       ]
     );
@@ -1636,18 +1648,23 @@ export default function ChatInfoScreen() {
                 false
               )}
               {renderOption(
-                isCreator ? 'trash-outline' : 'log-out-outline',
-                isCreator ? 'Giải tán nhóm' : 'Rời nhóm',
-                isCreator
-                  ? (isDissolvingGroup ? undefined : handleDissolveGroup)
-                  : (isLeavingGroup ? undefined : handleLeaveGroup),
+                'log-out-outline',
+                'Rời nhóm',
+                isLeavingGroup ? undefined : handleLeaveGroup,
                 true,
-                isCreator
-                  ? (isDissolvingGroup ? <ActivityIndicator size="small" color="#ff3b30" /> : undefined)
-                  : (isLeavingGroup ? <ActivityIndicator size="small" color="#ff3b30" /> : undefined),
-                undefined,
-                isCreator ? !isDissolvingGroup : !isLeavingGroup
+                isLeavingGroup ? <ActivityIndicator size="small" color="#ff3b30" /> : undefined,
+                isCreator ? 'Chọn người nhận quyền trưởng nhóm trước khi rời.' : undefined,
+                !isLeavingGroup
               )}
+              {isCreator ? renderOption(
+                'trash-outline',
+                'Giải tán nhóm',
+                isDissolvingGroup ? undefined : handleDissolveGroup,
+                true,
+                isDissolvingGroup ? <ActivityIndicator size="small" color="#ff3b30" /> : undefined,
+                undefined,
+                !isDissolvingGroup
+              ) : null}
             </View>
           </>
         ) : (
@@ -1677,6 +1694,74 @@ export default function ChatInfoScreen() {
           </>
         )}
       </ScrollView>
+
+      <Modal visible={leaveTransferModalVisible} transparent animationType="fade" onRequestClose={() => !isLeavingGroup && setLeaveTransferModalVisible(false)}>
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { backgroundColor: sectionBg }]}>
+            <Text style={[styles.modalTitle, { color: textColor }]}>Rời nhóm</Text>
+            <Text style={[styles.modalSubtitle, { color: subTextColor }]}>Bạn đang là trưởng nhóm. Chọn người nhận quyền hoặc để hệ thống chọn ngẫu nhiên.</Text>
+
+            <TouchableOpacity
+              style={[styles.transferRandomButton, { backgroundColor: isDark ? '#1f2b38' : '#eaf4ff' }]}
+              onPress={() => executeLeaveGroup({ transferToRandom: true })}
+              disabled={isLeavingGroup}
+            >
+              {isLeavingGroup ? <ActivityIndicator size="small" color="#0084ff" /> : <Ionicons name="shuffle-outline" size={18} color="#0084ff" />}
+              <Text style={styles.transferRandomText}>Chọn ngẫu nhiên</Text>
+            </TouchableOpacity>
+
+            <ScrollView style={styles.transferListWrap} showsVerticalScrollIndicator={false}>
+              {leaveTransferCandidates.map((participant: any) => {
+                const targetId = String(participant?.user?._id || participant?.user || '');
+                const firstName = participant?.user?.firstName || '';
+                const lastName = participant?.user?.lastName || '';
+                const fullName = `${firstName} ${lastName}`.trim() || participant?.user?.username || 'Thành viên';
+                const avatarUri = participant?.user?.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(fullName)}&background=random`;
+                const selected = selectedTransferUserId === targetId;
+
+                return (
+                  <TouchableOpacity
+                    key={targetId}
+                    style={[
+                      styles.transferCandidateRow,
+                      {
+                        borderColor: selected ? '#0084ff' : (isDark ? '#333' : '#e5e7eb'),
+                        backgroundColor: selected ? (isDark ? '#172333' : '#eaf4ff') : 'transparent',
+                      },
+                    ]}
+                    onPress={() => setSelectedTransferUserId(targetId)}
+                    disabled={isLeavingGroup}
+                  >
+                    <Image source={{ uri: avatarUri }} style={styles.transferCandidateAvatar} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.transferCandidateName, { color: textColor }]} numberOfLines={1}>{fullName}</Text>
+                      <Text style={[styles.transferCandidateRole, { color: subTextColor }]}>{participant?.isAdmin ? 'Phó nhóm' : 'Thành viên'}</Text>
+                    </View>
+                    {selected ? <Ionicons name="checkmark-circle" size={22} color="#0084ff" /> : null}
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+
+            <View style={styles.modalButtons}>
+              <TouchableOpacity
+                style={styles.modalButton}
+                onPress={() => setLeaveTransferModalVisible(false)}
+                disabled={isLeavingGroup}
+              >
+                <Text style={styles.modalButtonCancel}>Hủy</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalButton, (!selectedTransferUserId || isLeavingGroup) && styles.modalButtonDisabled]}
+                onPress={() => selectedTransferUserId && executeLeaveGroup({ transferToUserId: selectedTransferUserId })}
+                disabled={!selectedTransferUserId || isLeavingGroup}
+              >
+                <Text style={[styles.modalButtonSave, (!selectedTransferUserId || isLeavingGroup) && styles.modalButtonDisabledText]}>Rời nhóm</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       <Modal visible={isQuickReactionModalVisible} transparent animationType="fade">
         <View style={styles.modalOverlay}>
@@ -2674,6 +2759,55 @@ const styles = StyleSheet.create({
     color: '#0084ff',
     fontSize: 16,
     fontWeight: '600',
+  },
+  modalButtonDisabled: {
+    opacity: 0.45,
+  },
+  modalButtonDisabledText: {
+    color: '#9aa0a6',
+  },
+  transferRandomButton: {
+    marginTop: 14,
+    marginBottom: 12,
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  transferRandomText: {
+    color: '#0084ff',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  transferListWrap: {
+    maxHeight: 260,
+    marginBottom: 16,
+  },
+  transferCandidateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    marginBottom: 8,
+  },
+  transferCandidateAvatar: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    marginRight: 10,
+  },
+  transferCandidateName: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  transferCandidateRole: {
+    marginTop: 2,
+    fontSize: 12,
   },
   nicknameTargetRow: {
     flexDirection: 'row',

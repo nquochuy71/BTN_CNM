@@ -66,36 +66,56 @@ export class HashtagService {
         if (extracted.length === 0) return [];
 
         const entityObjId = typeof entityId === 'string' ? new Types.ObjectId(entityId) : entityId;
-        const processedHashtags: Hashtag[] = [];
 
-        // Process each hashtag
-        for (const { normalized, display } of extracted) {
-            // Upsert hashtag (get or create)
-            const hashtag = await this.hashtagModel.findOneAndUpdate(
-                { tagTextLowercase: normalized },
-                {
+        // Bulk upsert all hashtags (1 round-trip thay vì N findOneAndUpdate)
+        const upsertOps = extracted.map(({ normalized, display }) => ({
+            updateOne: {
+                filter: { tagTextLowercase: normalized },
+                update: {
                     $setOnInsert: { tagTextLowercase: normalized, displayText: display },
                     $inc: { usageCount: 1 },
                 },
-                { upsert: true, new: true },
-            );
+                upsert: true,
+            },
+        }));
+        await this.hashtagModel.bulkWrite(upsertOps, { ordered: false });
 
-            processedHashtags.push(hashtag);
+        // Sau bulkWrite, fetch tất cả hashtag bằng 1 query
+        const normalizedList = extracted.map((e) => e.normalized);
+        const processedHashtags = await this.hashtagModel
+            .find({ tagTextLowercase: { $in: normalizedList } })
+            .exec();
 
-            // Create mapping (ignore duplicate errors)
+        // Bulk insert mappings (ordered:false để bỏ qua duplicate)
+        if (processedHashtags.length > 0) {
+            const mappingDocs = processedHashtags.map((h) => ({
+                hashtagId: h._id,
+                entityId: entityObjId,
+                entityType,
+            }));
             try {
-                await this.hashtagMappingModel.create({
-                    hashtagId: hashtag._id,
-                    entityId: entityObjId,
-                    entityType,
-                });
+                await this.hashtagMappingModel.insertMany(mappingDocs, { ordered: false });
             } catch (error: any) {
-                // Ignore duplicate key error (code 11000)
-                if (error.code !== 11000) throw error;
+                if (error?.code !== 11000 && !Array.isArray(error?.writeErrors)) throw error;
             }
+        }
 
-            // Update stats (daily)
-            await this.updateStats(hashtag._id as unknown as Types.ObjectId, userId);
+        // Bulk update stats (1 bulkWrite thay vì N findOneAndUpdate)
+        const now = new Date();
+        const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const statsOps = processedHashtags.map((h) => ({
+            updateOne: {
+                filter: {
+                    hashtagId: h._id,
+                    periodDate: startOfDay,
+                    periodType: 'DAILY',
+                },
+                update: { $inc: { usageCount: 1 } },
+                upsert: true,
+            },
+        }));
+        if (statsOps.length > 0) {
+            await this.hashtagStatsModel.bulkWrite(statsOps as any, { ordered: false });
         }
 
         return processedHashtags;
@@ -115,18 +135,74 @@ export class HashtagService {
         const mappings = await this.hashtagMappingModel.find({
             entityId: entityObjId,
             entityType,
-        });
+        }).select('hashtagId').lean();
 
-        // Decrement usage count for each hashtag
-        for (const mapping of mappings) {
-            await this.hashtagModel.findByIdAndUpdate(mapping.hashtagId, {
-                $inc: { usageCount: -1 },
-            });
+        if (mappings.length === 0) return;
+
+        // Bulk decrement: gom theo hashtagId để ra 1 bulkWrite duy nhất
+        const counts = new Map<string, number>();
+        for (const m of mappings as any[]) {
+            const key = m.hashtagId.toString();
+            counts.set(key, (counts.get(key) || 0) + 1);
+        }
+
+        const ops = Array.from(counts.entries()).map(([hashtagId, count]) => ({
+            updateOne: {
+                filter: { _id: new Types.ObjectId(hashtagId) },
+                update: { $inc: { usageCount: -count } },
+            },
+        }));
+
+        if (ops.length > 0) {
+            await this.hashtagModel.bulkWrite(ops);
         }
 
         // Delete all mappings
         await this.hashtagMappingModel.deleteMany({
             entityId: entityObjId,
+            entityType,
+        });
+    }
+
+    /**
+     * Bulk version: xóa hashtag mappings cho NHIỀU entity trong MỘT
+     * loop, tổng số query = 3 (find + bulkWrite + deleteMany), không N+1.
+     */
+    async removeHashtagMappingsBulk(
+        entityIds: (string | Types.ObjectId)[],
+        entityType: HashtagEntityType,
+    ): Promise<void> {
+        if (!entityIds.length) return;
+        const objIds = entityIds.map((id) =>
+            typeof id === 'string' ? new Types.ObjectId(id) : id,
+        );
+
+        const mappings = await this.hashtagMappingModel
+            .find({ entityId: { $in: objIds }, entityType })
+            .select('hashtagId')
+            .lean();
+
+        if (mappings.length === 0) return;
+
+        const counts = new Map<string, number>();
+        for (const m of mappings as any[]) {
+            const key = m.hashtagId.toString();
+            counts.set(key, (counts.get(key) || 0) + 1);
+        }
+
+        const ops = Array.from(counts.entries()).map(([hashtagId, count]) => ({
+            updateOne: {
+                filter: { _id: new Types.ObjectId(hashtagId) },
+                update: { $inc: { usageCount: -count } },
+            },
+        }));
+
+        if (ops.length > 0) {
+            await this.hashtagModel.bulkWrite(ops);
+        }
+
+        await this.hashtagMappingModel.deleteMany({
+            entityId: { $in: objIds },
             entityType,
         });
     }

@@ -453,6 +453,47 @@ export class RelationshipService {
     );
   }
 
+  // Bulk: lấy friendIds cho NHIỀU user trong MỘT query (tránh N+1)
+  async getFriendIdsBulk(userIds: string[]): Promise<Map<string, string[]>> {
+    const result = new Map<string, string[]>();
+    if (!userIds.length) return result;
+
+    const validIds = userIds.filter((id) => id && Types.ObjectId.isValid(id));
+    if (!validIds.length) return result;
+
+    const objectIds = validIds.map((id) => new Types.ObjectId(id));
+    const idSet = new Set(validIds.map((id) => id.toString()));
+
+    const relationships = await this.relationshipModel
+      .find({
+        status: RelationshipStatus.ACCEPTED,
+        $or: [
+          { userId: { $in: objectIds } },
+          { friendId: { $in: objectIds } },
+        ],
+      })
+      .select('userId friendId')
+      .lean()
+      .exec();
+
+    for (const id of validIds) result.set(id, []);
+
+    for (const rel of relationships as any[]) {
+      const uid = rel.userId.toString();
+      const fid = rel.friendId.toString();
+      if (idSet.has(uid)) {
+        const arr = result.get(uid)!;
+        arr.push(fid);
+      }
+      if (idSet.has(fid)) {
+        const arr = result.get(fid)!;
+        arr.push(uid);
+      }
+    }
+
+    return result;
+  }
+
   // Lấy danh sách bạn bè hiện tại của người dùng
   async getFriendsList(userId: string, options?: { sort?: string; search?: string }) {
     const relationships = await this.relationshipModel

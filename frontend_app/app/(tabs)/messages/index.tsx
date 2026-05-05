@@ -147,7 +147,7 @@ export default function MessagesScreen() {
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
   const [searchText, setSearchText] = useState('');
-  const [selectedTab, setSelectedTab] = useState<'all' | 'unread'>('all');
+  const [selectedTab, setSelectedTab] = useState<'all' | 'unread' | 'group'>('all');
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [searchedGroups, setSearchedGroups] = useState<Conversation[]>([]);
   const [isSearchingGroups, setIsSearchingGroups] = useState(false);
@@ -332,12 +332,15 @@ export default function MessagesScreen() {
     chatDB.cacheConversations([normalizedConversation]).catch(() => { });
   };
 
-  const fetchConversations = async (options?: { hydrateFromCache?: boolean }) => {
+  const fetchConversations = async (options?: { hydrateFromCache?: boolean; filter?: 'all' | 'unread' | 'group'; search?: string }) => {
     if (!currentUserId) {
       return;
     }
 
-    const shouldHydrateFromCache = options?.hydrateFromCache ?? conversations.length === 0;
+    const filter = options?.filter || 'all';
+    const search = (options?.search || '').trim();
+    const isFilteredFetch = filter !== 'all' || search.length > 0;
+    const shouldHydrateFromCache = !isFilteredFetch && (options?.hydrateFromCache ?? conversations.length === 0);
     const isManualRefresh = options?.hydrateFromCache === false;
 
     if (isManualRefresh) {
@@ -387,8 +390,8 @@ export default function MessagesScreen() {
       }
 
       // 2. FETCH FROM API (in background)
-      console.log('[MessageList] Fetching fresh data from API...');
-      const apiConversations = await conversationService.getMyConversations();
+      console.log('[MessageList] Fetching fresh data from API...', { filter, search });
+      const apiConversations = await conversationService.getMyConversations({ filter, search: search || undefined });
       const activeApiConversations = dedupeAndSortConversations(
         (Array.isArray(apiConversations) ? apiConversations : []).filter(isConversationActiveForCurrentUser)
       );
@@ -427,22 +430,24 @@ export default function MessagesScreen() {
 
       const preparedMergedConversations = dedupeAndSortConversations(mergedConversations);
 
-      // 3. CACHE MERGED DATA TO DATABASE (after applying cache logic)
-      console.log('[MessageList] Caching merged data to database...');
-      try {
-        await chatDB.cacheConversations(preparedMergedConversations);
+      // 3. CACHE MERGED DATA TO DATABASE (only when fetching the full unfiltered list)
+      if (!isFilteredFetch) {
+        console.log('[MessageList] Caching merged data to database...');
+        try {
+          await chatDB.cacheConversations(preparedMergedConversations);
 
-        const validIds = new Set(preparedMergedConversations.map((c: any) => c._id));
-        for (const cc of cachedConversations) {
-          if (!validIds.has(cc._id)) {
-            await chatDB.deleteConversation(cc._id).catch(() => { });
+          const validIds = new Set(preparedMergedConversations.map((c: any) => c._id));
+          for (const cc of cachedConversations) {
+            if (!validIds.has(cc._id)) {
+              await chatDB.deleteConversation(cc._id).catch(() => { });
+            }
           }
-        }
-      } catch (cacheError: any) {
-        if (cacheError?.message?.includes('not initialized')) {
-          console.warn('[MessageList] DB not ready for caching yet, will retry on next load');
-        } else {
-          console.error('[MessageList] Failed to cache conversations:', cacheError);
+        } catch (cacheError: any) {
+          if (cacheError?.message?.includes('not initialized')) {
+            console.warn('[MessageList] DB not ready for caching yet, will retry on next load');
+          } else {
+            console.error('[MessageList] Failed to cache conversations:', cacheError);
+          }
         }
       }
 
@@ -465,6 +470,14 @@ export default function MessagesScreen() {
     if (!currentUserId) return;
     fetchConversations({ hydrateFromCache: true });
   }, [currentUserId]);
+
+  // Refetch from backend when tab filter changes
+  useEffect(() => {
+    if (!currentUserId) return;
+    const filter = selectedTab === 'unread' ? 'unread' : selectedTab === 'group' ? 'group' : 'all';
+    fetchConversations({ hydrateFromCache: filter === 'all', filter, search: searchText.trim() });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedTab, currentUserId]);
 
   useEffect(() => {
     const keyword = searchText.trim();
@@ -948,6 +961,8 @@ export default function MessagesScreen() {
         const uc = getUnreadCount(c.unreadCount, currentUserId);
         return uc > 0;
       });
+    } else if (selectedTab === 'group') {
+      list = list.filter(c => Boolean(c.isGroup) || c.type === 'GROUP');
     }
     if (searchText.trim()) {
       const searchLower = searchText.toLowerCase();
@@ -1195,6 +1210,20 @@ export default function MessagesScreen() {
             ]}
           >
             {t('messages.tab.unread')}
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[selectedTab === 'group' && styles.tabActive]}
+          onPress={() => setSelectedTab('group')}
+        >
+          <Text
+            style={[
+              styles.tabText,
+              { color: selectedTab === 'group' ? '#0084ff' : isDark ? '#999' : '#666' },
+            ]}
+          >
+            {t('messages.tab.group', { defaultValue: 'Nhóm' })}
           </Text>
         </TouchableOpacity>
       </View>
