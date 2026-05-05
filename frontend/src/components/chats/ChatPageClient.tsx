@@ -54,6 +54,11 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
         initialData: initialConversations ? { data: initialConversations } : undefined
     });
 
+    const conversations = useMemo<ConversationResponseData[]>(() => {
+        const rawConversations = (listConversation as any)?.data ?? listConversation ?? initialConversations ?? [];
+        return Array.isArray(rawConversations) ? rawConversations : [];
+    }, [listConversation, initialConversations]);
+
 
     const {
         localStream,
@@ -229,7 +234,7 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
     useEffect(() => {
         if (!socketCall) return;
         socketCall.on("call:incoming", (data) => {
-            const conversation = listConversation?.data?.find(c => c._id === data.conversationId);
+            const conversation = conversations.find(c => c._id === data.conversationId);
             const callerParticipant = conversation?.participants?.find(p => p.user._id === data.callerId);
             const callerUser = callerParticipant?.user;
             const callerFullName = callerUser ? `${callerUser.firstName || ''} ${callerUser.lastName || ''}`.trim() || callerUser.username || "Người gọi" : "Người gọi";
@@ -274,7 +279,7 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
         return () => {
             socketCall.off("call:incoming"); socketCall.off("call:answered"); socketCall.off("call:offer"); socketCall.off("call:answer-sdp"); socketCall.off("call:ice-candidate"); socketCall.off("call:rejected"); socketCall.off("group-call:member-rejected"); socketCall.off("call:ended"); socketCall.off("group-call:ended");
         };
-    }, [socketCall, listConversation, user?.id, createPeerConnection, addLocalStream, createOffer, createAnswer, setRemoteAnswer, addIceCandidate, endCall, localStreamRef]);
+    }, [socketCall, conversations, user?.id, createPeerConnection, addLocalStream, createOffer, createAnswer, setRemoteAnswer, addIceCandidate, endCall, localStreamRef]);
 
     useEffect(() => {
         if (!socketChat) return;
@@ -379,6 +384,15 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
             });
         };
 
+        const getUnreadCountForCurrentUser = (unreadCount: unknown): number => {
+            if (typeof unreadCount === "number" && Number.isFinite(unreadCount)) return Math.max(0, unreadCount);
+            if (unreadCount && typeof unreadCount === "object" && user?.id) {
+                const value = Number((unreadCount as Record<string, unknown>)[user.id]);
+                return Number.isFinite(value) ? Math.max(0, value) : 0;
+            }
+            return 0;
+        };
+
         const handleNewMessage = (msg: MessageResponse) => {
             const senderId = resolveMessageSenderId(msg.senderId);
             const messageConversationId = String((msg as any)?.conversationId || "");
@@ -386,31 +400,33 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
 
             const isFromOther = senderId !== user?.id;
             if (isFromOther) {
-                const conversation = listConversation?.data?.find(c => c._id === messageConversationId);
+                const conversation = conversations.find(c => c._id === messageConversationId);
                 const myParticipant = conversation?.participants?.find(p => p.user._id === user?.id);
                 if (!(myParticipant?.isMuted ?? false)) playNotificationSound();
             }
 
+            let cacheHadConversation = false;
             queryClient.setQueryData<{ data: ConversationResponseData[] }>([QUERY_KEYS.CONVERSATION_BY_USER, user?.id], (oldData) => {
-                if (!oldData) return oldData;
+                if (!oldData?.data) return oldData;
                 const previousConversations = oldData.data;
+                cacheHadConversation = previousConversations.some((conv) => conv._id === messageConversationId);
                 const updatedConversations = previousConversations.map(conv => {
                     if (conv._id === messageConversationId) {
                         const isNotSelected = selectedConversation?._id !== messageConversationId;
                         const unreadFromServer = (msg as any)?._unreadCount;
 
-                        let newUnreadCount = conv.unreadCount || 0;
+                        let newUnreadCount = getUnreadCountForCurrentUser(conv.unreadCount);
                         if (typeof unreadFromServer === "object" && unreadFromServer !== null && user?.id) {
                             const value = Number((unreadFromServer as Record<string, unknown>)[user.id]);
                             if (Number.isFinite(value)) {
                                 newUnreadCount = Math.max(0, value);
                             } else if (isFromOther && isNotSelected) {
-                                newUnreadCount = (conv.unreadCount || 0) + 1;
+                                newUnreadCount += 1;
                             }
                         } else if (typeof unreadFromServer === "number" && Number.isFinite(unreadFromServer)) {
                             newUnreadCount = Math.max(0, unreadFromServer);
                         } else if (isFromOther && isNotSelected) {
-                            newUnreadCount = (conv.unreadCount || 0) + 1;
+                            newUnreadCount += 1;
                         }
 
                         const messageCreatedAt = (msg as any)?.createdAt || new Date().toISOString();
@@ -435,6 +451,10 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
                 const sortedConversations = sortConversationsWithPinnedLock(updatedConversations, previousConversations);
                 return { ...oldData, data: sortedConversations };
             });
+
+            if (!cacheHadConversation) {
+                void refetchConversations();
+            }
         };
 
         // Handle conversation marked as read
@@ -757,7 +777,7 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
             socketChat.off("conversation:historyDeleted", handleHistoryDeleted);
             socketChat.off("conversation:settings:updated", handleSettingsUpdated);
         };
-    }, [socketChat, user?.id, queryClient, selectedConversation, listConversation, refetchConversations, router]);
+    }, [socketChat, user?.id, queryClient, selectedConversation, conversations, refetchConversations, router]);
 
     return (
         <>
@@ -804,7 +824,7 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
                         }}
                     >
                         <ChatSidebar
-                            conversations={listConversation?.data || []}
+                            conversations={conversations}
                             isLoading={isLoadingConversations}
                             selectedConversationId={selectedConversation?._id}
                             onSelectConversation={(conv) => { setSelectConversation(conv); router.push(`/chat/${conv._id}`); }}
@@ -812,7 +832,7 @@ export default function ChatPageClient({ initialConversations }: ChatPageClientP
                     </Box>
                 ) : (
                     <Box sx={{ display: "flex", flex: 1, minWidth: 0 }}>
-                        <ContactsSidebar conversations={listConversation?.data || []} isLoadingConversations={isLoadingConversations} />
+                        <ContactsSidebar conversations={conversations} isLoadingConversations={isLoadingConversations} />
                     </Box>
                 )}
                 {sidebarMode === "chat" && (selectedConversation ? (

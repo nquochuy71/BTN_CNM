@@ -87,7 +87,7 @@ export interface ChatDialogsProps {
     leaveGroupDialogOpen: boolean;
     setLeaveGroupDialogOpen: React.Dispatch<React.SetStateAction<boolean>>;
     isLeavingGroup: boolean;
-    confirmLeaveGroup: () => void;
+    confirmLeaveGroup: (options?: { transferToUserId?: string; transferToRandom?: boolean }) => void;
     dissolveGroupDialogOpen: boolean;
     setDissolveGroupDialogOpen: React.Dispatch<React.SetStateAction<boolean>>;
     isDissolvingGroup: boolean;
@@ -152,6 +152,35 @@ export function ChatDialogs(props: ChatDialogsProps) {
 
     const queryClient = useQueryClient();
     const router = useRouter();
+    const isGroupCreator = selectedConversation.type === 'GROUP' && String((selectedConversation.creator as any)?._id || selectedConversation.creator || '') === String(userId);
+    const transferCandidates = (selectedConversation.participants || []).filter(
+        (participant) => participant.user._id !== userId && !participant.leftAt && !participant.kickedAt
+    );
+    const [transferToRandom, setTransferToRandom] = React.useState(true);
+    const [transferToUserId, setTransferToUserId] = React.useState('');
+
+    React.useEffect(() => {
+        if (!leaveGroupDialogOpen) {
+            setTransferToRandom(true);
+            setTransferToUserId('');
+        }
+    }, [leaveGroupDialogOpen]);
+
+    const handleConfirmLeaveGroup = () => {
+        if (!isGroupCreator) {
+            confirmLeaveGroup();
+            return;
+        }
+
+        if (transferToRandom) {
+            confirmLeaveGroup({ transferToRandom: true });
+            return;
+        }
+
+        if (transferToUserId) {
+            confirmLeaveGroup({ transferToUserId });
+        }
+    };
 
     return (
         <>
@@ -535,11 +564,75 @@ export function ChatDialogs(props: ChatDialogsProps) {
                 </DialogTitle>
                 <DialogContent>
                     <Typography variant="body2" color="text.secondary">
-                        Bạn có chắc chắn muốn rời khỏi nhóm &quot;{selectedConversation.nickname || displayName}&quot;? Bạn sẽ không thể xem tin nhắn trong nhóm nữa.
+                        {isGroupCreator
+                            ? `Bạn đang là trưởng nhóm. Chọn người nhận quyền trước khi rời khỏi "${selectedConversation.nickname || displayName}".`
+                            : `Bạn có chắc chắn muốn rời khỏi nhóm "${selectedConversation.nickname || displayName}"? Bạn sẽ không thể xem tin nhắn trong nhóm nữa.`}
                     </Typography>
+                    {isGroupCreator && (
+                        <Box sx={{ mt: 2 }}>
+                            <Button
+                                fullWidth
+                                variant={transferToRandom ? 'contained' : 'outlined'}
+                                onClick={() => {
+                                    setTransferToRandom(true);
+                                    setTransferToUserId('');
+                                }}
+                                sx={{ borderRadius: 2, textTransform: 'none', mb: 1 }}
+                            >
+                                Chọn ngẫu nhiên thành viên làm trưởng nhóm
+                            </Button>
+                            <Box sx={{ maxHeight: 220, overflow: 'auto' }}>
+                                {transferCandidates.map((participant) => {
+                                    const fullName = `${participant.user.firstName || ''} ${participant.user.lastName || ''}`.trim() || participant.user.username || 'Thành viên';
+                                    const avatarUrl = normalizeAvatarUrl(participant.user.avatar);
+                                    const fb = getAvatarFallback({
+                                        firstName: participant.user.firstName,
+                                        lastName: participant.user.lastName,
+                                        username: participant.user.username,
+                                        fullName,
+                                        seed: participant.user._id,
+                                    });
+
+                                    return (
+                                        <Box
+                                            key={participant.user._id}
+                                            onClick={() => {
+                                                setTransferToRandom(false);
+                                                setTransferToUserId(participant.user._id);
+                                            }}
+                                            sx={{
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                gap: 1.25,
+                                                p: 1,
+                                                borderRadius: 1.5,
+                                                cursor: 'pointer',
+                                                bgcolor: transferToUserId === participant.user._id ? '#e7f3ff' : 'transparent',
+                                                '&:hover': { bgcolor: '#f0f2f5' },
+                                            }}
+                                        >
+                                            <Avatar src={avatarUrl || undefined} sx={{ width: 36, height: 36, bgcolor: !avatarUrl ? fb.backgroundColor : undefined }}>
+                                                {!avatarUrl ? fb.initials : null}
+                                            </Avatar>
+                                            <Box sx={{ flex: 1, minWidth: 0 }}>
+                                                <Typography fontSize={14} fontWeight={600} noWrap>{fullName}</Typography>
+                                                <Typography fontSize={12} color="text.secondary">{participant.isAdmin ? 'Phó nhóm' : 'Thành viên'}</Typography>
+                                            </Box>
+                                        </Box>
+                                    );
+                                })}
+                            </Box>
+                        </Box>
+                    )}
                     <Box sx={{ display: 'flex', gap: 1.5, justifyContent: 'flex-end', mt: 3 }}>
                         <Button variant="outlined" onClick={() => setLeaveGroupDialogOpen(false)} disabled={isLeavingGroup} sx={{ borderRadius: 2 }}>Hủy</Button>
-                        <Button variant="contained" color="error" onClick={confirmLeaveGroup} disabled={isLeavingGroup} sx={{ borderRadius: 2 }}>
+                        <Button
+                            variant="contained"
+                            color="error"
+                            onClick={handleConfirmLeaveGroup}
+                            disabled={isLeavingGroup || (isGroupCreator && !transferToRandom && !transferToUserId)}
+                            sx={{ borderRadius: 2 }}
+                        >
                             {isLeavingGroup ? "Đang xử lý..." : "Rời nhóm"}
                         </Button>
                     </Box>

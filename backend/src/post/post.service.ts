@@ -205,14 +205,13 @@ export class PostService {
     // Resolve friend IDs server-side (no longer trusting client)
     const friendIds = await this.relationshipService.getFriendIds(currentUserId);
 
-    // Get friends-of-friends for expanded PUBLIC feed
-    const fofSets = await Promise.all(
-      friendIds.map((fId) => this.relationshipService.getFriendIds(fId))
-    );
+    // Get friends-of-friends for expanded PUBLIC feed (1 query thay vì N+1)
+    const fofMap = await this.relationshipService.getFriendIdsBulk(friendIds);
     const fofIdSet = new Set<string>();
-    for (const fofList of fofSets) {
+    const friendIdSet = new Set(friendIds);
+    for (const fofList of fofMap.values()) {
       for (const id of fofList) {
-        if (id !== currentUserId && !friendIds.includes(id)) {
+        if (id !== currentUserId && !friendIdSet.has(id)) {
           fofIdSet.add(id);
         }
       }

@@ -29,6 +29,7 @@ import VpnKeyIcon from "@mui/icons-material/VpnKey";
 import LockIcon from "@mui/icons-material/Lock";
 import GroupsIcon from "@mui/icons-material/Groups";
 import PollIcon from "@mui/icons-material/Poll";
+import ArticleIcon from "@mui/icons-material/Article";
 import { Virtuoso, VirtuosoHandle } from "react-virtuoso";
 import { MessageResponse } from "@/types/chat";
 import { EmotionType } from "@/types/chat";
@@ -822,6 +823,66 @@ export const MessageList: React.FC<MessageListProps> = ({
                                                                     </Box>
                                                                     <Box sx={{ bgcolor: '#f0f4ff', px: 2, py: 1.5, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                                                                         <Typography fontSize={14} fontWeight={600} color="#0068ff">Tham gia nhóm</Typography>
+                                                                    </Box>
+                                                                </Paper>
+                                                            );
+                                                        })()
+                                                    ) : message.type === 'POST' ? (
+                                                        (() => {
+                                                            const post = typeof message.postId === 'object' ? message.postId as any : null;
+                                                            const postId = String(post?._id || message.postId || '');
+                                                            const author = post?.userId;
+                                                            const authorName = `${author?.firstName || ''} ${author?.lastName || ''}`.trim() || author?.username || 'Người dùng';
+                                                            const rawMedia = Array.isArray(post?.media) ? post.media[0] : undefined;
+                                                            const mediaUrl = typeof rawMedia === 'string' ? rawMedia : rawMedia?.url || rawMedia?.secure_url;
+                                                            const content = String(post?.content || message.content || 'Bài viết được chia sẻ')
+                                                                .replace(/<[^>]*>/g, '')
+                                                                .trim() || 'Bài viết được chia sẻ';
+                                                            const openPost = () => {
+                                                                if (postId && typeof window !== 'undefined') {
+                                                                    window.location.href = `/?postId=${postId}`;
+                                                                }
+                                                            };
+
+                                                            return (
+                                                                <Paper
+                                                                    onClick={openPost}
+                                                                    sx={{
+                                                                        width: 320,
+                                                                        maxWidth: '100%',
+                                                                        borderRadius: 2,
+                                                                        overflow: 'hidden',
+                                                                        cursor: postId ? 'pointer' : 'default',
+                                                                        border: '1px solid #e4e6eb',
+                                                                        boxShadow: '0 1px 4px rgba(0,0,0,0.08)',
+                                                                        bgcolor: '#fff',
+                                                                        '&:hover': postId ? { boxShadow: '0 4px 16px rgba(0,0,0,0.14)' } : {},
+                                                                    }}
+                                                                >
+                                                                    {mediaUrl ? (
+                                                                        <Box component="img" src={mediaUrl} alt="Bài viết" sx={{ width: '100%', height: 150, objectFit: 'cover', display: 'block' }} />
+                                                                    ) : (
+                                                                        <Box sx={{ height: 90, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: '#f0f2f5' }}>
+                                                                            <ArticleIcon sx={{ fontSize: 36, color: '#1877f2' }} />
+                                                                        </Box>
+                                                                    )}
+                                                                    <Box sx={{ p: 1.5 }}>
+                                                                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
+                                                                            <Avatar src={author?.avatar || undefined} sx={{ width: 28, height: 28 }}>
+                                                                                {authorName.charAt(0).toUpperCase()}
+                                                                            </Avatar>
+                                                                            <Box sx={{ minWidth: 0 }}>
+                                                                                <Typography fontSize={13} fontWeight={700} noWrap>{authorName}</Typography>
+                                                                                <Typography fontSize={11} color="text.secondary">Bài viết được chia sẻ</Typography>
+                                                                            </Box>
+                                                                        </Box>
+                                                                        <Typography fontSize={14} color="#111827" sx={{ display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden', wordBreak: 'break-word' }}>
+                                                                            {content}
+                                                                        </Typography>
+                                                                        <Box sx={{ display: 'flex', gap: 1, mt: 1.25, flexWrap: 'wrap' }}>
+                                                                            <Chip size="small" label={`${post?.totalReacts || 0} cảm xúc`} />
+                                                                            <Chip size="small" label={`${post?.totalComments || 0} bình luận`} />
+                                                                        </Box>
                                                                     </Box>
                                                                 </Paper>
                                                             );

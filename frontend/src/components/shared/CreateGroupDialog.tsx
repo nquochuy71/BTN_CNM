@@ -13,6 +13,8 @@ import {
     Button,
     Checkbox,
     CircularProgress,
+    useMediaQuery,
+    useTheme,
 } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import SearchIcon from "@mui/icons-material/Search";
@@ -48,6 +50,8 @@ export default function CreateGroupDialog({
     const { socketChat } = useSocket();
     const { user } = useAuthStore();
     const queryClient = useQueryClient();
+    const theme = useTheme();
+    const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
 
     const [groupName, setGroupName] = useState("");
     const [groupAvatar, setGroupAvatar] = useState<string | null>(null);
@@ -162,12 +166,15 @@ export default function CreateGroupDialog({
             onClose={handleClose}
             maxWidth="sm"
             fullWidth
+            fullScreen={isMobile}
             PaperProps={{
                 sx: {
-                    borderRadius: 3,
-                    maxHeight: "85vh",
+                    borderRadius: { xs: 0, sm: 3 },
+                    height: { xs: "100dvh", sm: "auto" },
+                    maxHeight: { xs: "100dvh", sm: "85vh" },
                     display: "flex",
                     flexDirection: "column",
+                    overflow: "hidden",
                 },
             }}
         >

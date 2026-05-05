@@ -1,4 +1,5 @@
 import { messageService } from '@/src/services/messageService';
+import { conversationService } from '@/src/services/conversationService';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -8,6 +9,7 @@ import {
     FlatList,
     Image,
     Linking,
+    ScrollView,
     StyleSheet,
     Text,
     TextInput,
@@ -37,6 +39,18 @@ interface MediaMessage {
     senderId?: any;
 }
 
+interface StorageParticipant {
+    leftAt?: string | Date | null;
+    kickedAt?: string | Date | null;
+    user?: {
+        _id?: string;
+        firstName?: string;
+        lastName?: string;
+        username?: string;
+        avatar?: string;
+    };
+}
+
 function formatFileSize(bytes?: number): string {
     if (!bytes) return '';
     if (bytes < 1024) return `${bytes} B`;
@@ -60,8 +74,23 @@ function getFileIcon(fileName?: string): { label: string; color: string } {
 }
 
 function extractLinks(content: string): string[] {
-    const urlRegex = /(https?:\/\/[^\s]+)/gi;
+    const urlRegex = /(https?:\/\/[^\s<>"')]+)/gi;
     return content?.match(urlRegex) || [];
+}
+
+function getParticipantName(participant: StorageParticipant): string {
+    const user = participant.user || {};
+    return `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.username || 'Người dùng';
+}
+
+function buildDateRange(filter: string) {
+    if (!filter) return {};
+    const now = new Date();
+    const start = new Date(now);
+    if (filter === '7d') start.setDate(now.getDate() - 7);
+    if (filter === '30d') start.setDate(now.getDate() - 30);
+    if (filter === '90d') start.setDate(now.getDate() - 90);
+    return { startDate: start.toISOString(), endDate: now.toISOString() };
 }
 
 function groupByDate(items: MediaMessage[]): { label: string; items: MediaMessage[] }[] {
@@ -89,7 +118,11 @@ export default function MediaStorageScreen() {
     const [hasMore, setHasMore] = useState(true);
     const [page, setPage] = useState(1);
     const [fileSearch, setFileSearch] = useState('');
-    const searchTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
+    const [linkSearch, setLinkSearch] = useState('');
+    const [senderId, setSenderId] = useState('');
+    const [dateFilter, setDateFilter] = useState('');
+    const [participants, setParticipants] = useState<StorageParticipant[]>([]);
+    const searchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     const bgColor = isDark ? '#000' : '#f5f5f5';
     const cardBg = isDark ? '#1a1a1a' : '#fff';
@@ -97,18 +130,43 @@ export default function MediaStorageScreen() {
     const subTextColor = isDark ? '#aaa' : '#666';
     const borderColor = isDark ? '#333' : '#e5e5e5';
 
+    const activeParticipants = useMemo(
+        () => participants.filter((participant) => participant?.user?._id && !participant.leftAt && !participant.kickedAt),
+        [participants]
+    );
+
+    useEffect(() => {
+        if (!conversationId) return;
+        let mounted = true;
+        conversationService.getById(String(conversationId))
+            .then((conversation: any) => {
+                if (!mounted) return;
+                setParticipants(Array.isArray(conversation?.participants) ? conversation.participants : []);
+            })
+            .catch(() => {
+                if (mounted) setParticipants([]);
+            });
+        return () => {
+            mounted = false;
+        };
+    }, [conversationId]);
+
     const fetchData = useCallback(async (p: number, reset = false) => {
         if (!conversationId) return;
         setLoading(true);
         try {
             let res: any;
-            const filters: any = {};
+            const filters: any = {
+                ...(senderId ? { senderId } : {}),
+                ...buildDateRange(dateFilter),
+            };
             if (activeTab === 0) {
                 res = await messageService.getMediaMessages(conversationId, p, 30, filters);
             } else if (activeTab === 1) {
                 if (fileSearch) filters.search = fileSearch;
                 res = await messageService.getFileMessages(conversationId, p, 20, filters);
             } else {
+                if (linkSearch) filters.search = linkSearch;
                 res = await messageService.getLinkMessages(conversationId, p, 20, filters);
             }
             const items = res?.data || res || [];
@@ -120,18 +178,19 @@ export default function MediaStorageScreen() {
         } finally {
             setLoading(false);
         }
-    }, [conversationId, activeTab, fileSearch]);
+    }, [conversationId, activeTab, fileSearch, linkSearch, senderId, dateFilter]);
 
     useEffect(() => {
         setData([]);
         setPage(1);
         setHasMore(true);
         fetchData(1, true);
-    }, [activeTab, fetchData]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeTab, senderId, dateFilter]);
 
-    // Debounce file search
+    // Debounce file/link search
     useEffect(() => {
-        if (activeTab !== 1) return;
+        if (activeTab !== 1 && activeTab !== 2) return;
         if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
         searchTimeoutRef.current = setTimeout(() => {
             setData([]);
@@ -142,7 +201,7 @@ export default function MediaStorageScreen() {
             if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [fileSearch]);
+    }, [fileSearch, linkSearch, activeTab]);
 
     const loadMore = () => {
         if (!loading && hasMore) {
@@ -341,7 +400,7 @@ export default function MediaStorageScreen() {
                     <TouchableOpacity
                         key={tab}
                         style={[styles.tab, activeTab === i && styles.tabActive]}
-                        onPress={() => { setActiveTab(i); setFileSearch(''); }}
+                        onPress={() => { setActiveTab(i); setFileSearch(''); setLinkSearch(''); }}
                     >
                         <Text style={[styles.tabText, { color: activeTab === i ? '#0084ff' : subTextColor }, activeTab === i && styles.tabTextActive]}>
                             {tab}
@@ -350,19 +409,64 @@ export default function MediaStorageScreen() {
                 ))}
             </View>
 
-            {/* File search */}
-            {activeTab === 1 && (
+            {/* Search */}
+            {(activeTab === 1 || activeTab === 2) && (
                 <View style={[styles.searchBar, { backgroundColor: cardBg }]}>
                     <Ionicons name="search-outline" size={18} color={subTextColor} style={{ marginRight: 8 }} />
                     <TextInput
                         style={[styles.searchInput, { color: textColor }]}
-                        placeholder="Tìm kiếm File"
+                        placeholder={activeTab === 1 ? 'Tìm kiếm file' : 'Tìm kiếm link'}
                         placeholderTextColor={subTextColor}
-                        value={fileSearch}
-                        onChangeText={setFileSearch}
+                        value={activeTab === 1 ? fileSearch : linkSearch}
+                        onChangeText={activeTab === 1 ? setFileSearch : setLinkSearch}
                     />
                 </View>
             )}
+
+            <View style={[styles.filterWrap, { backgroundColor: cardBg, borderBottomColor: borderColor }]}>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+                    <TouchableOpacity
+                        style={[styles.filterChip, { backgroundColor: !senderId ? '#eaf4ff' : (isDark ? '#242424' : '#f0f2f5') }]}
+                        onPress={() => setSenderId('')}
+                    >
+                        <Text style={[styles.filterChipText, { color: !senderId ? '#0084ff' : subTextColor }]}>Người gửi</Text>
+                    </TouchableOpacity>
+                    {activeParticipants.map((participant) => {
+                        const participantId = String(participant.user?._id || '');
+                        const selected = senderId === participantId;
+                        return (
+                            <TouchableOpacity
+                                key={participantId}
+                                style={[styles.filterChip, { backgroundColor: selected ? '#eaf4ff' : (isDark ? '#242424' : '#f0f2f5') }]}
+                                onPress={() => setSenderId(selected ? '' : participantId)}
+                            >
+                                <Text style={[styles.filterChipText, { color: selected ? '#0084ff' : subTextColor }]} numberOfLines={1}>
+                                    {getParticipantName(participant)}
+                                </Text>
+                            </TouchableOpacity>
+                        );
+                    })}
+                </ScrollView>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+                    {[
+                        { label: 'Ngày gửi', value: '' },
+                        { label: '7 ngày', value: '7d' },
+                        { label: '30 ngày', value: '30d' },
+                        { label: '90 ngày', value: '90d' },
+                    ].map((item) => {
+                        const selected = dateFilter === item.value;
+                        return (
+                            <TouchableOpacity
+                                key={item.value || 'all'}
+                                style={[styles.filterChip, { backgroundColor: selected ? '#eaf4ff' : (isDark ? '#242424' : '#f0f2f5') }]}
+                                onPress={() => setDateFilter(item.value)}
+                            >
+                                <Text style={[styles.filterChipText, { color: selected ? '#0084ff' : subTextColor }]}>{item.label}</Text>
+                            </TouchableOpacity>
+                        );
+                    })}
+                </ScrollView>
+            </View>
 
             {/* Content */}
             <View style={styles.content}>
@@ -420,6 +524,28 @@ const styles = StyleSheet.create({
         flex: 1,
         fontSize: 14,
         padding: 0,
+    },
+    filterWrap: {
+        borderBottomWidth: 1,
+        paddingTop: 10,
+        paddingBottom: 8,
+        gap: 8,
+    },
+    filterRow: {
+        paddingHorizontal: 12,
+        gap: 8,
+    },
+    filterChip: {
+        minHeight: 34,
+        maxWidth: 180,
+        borderRadius: 17,
+        paddingHorizontal: 14,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    filterChipText: {
+        fontSize: 13,
+        fontWeight: '700',
     },
     content: {
         flex: 1,

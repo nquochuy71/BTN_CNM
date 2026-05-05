@@ -13,6 +13,8 @@ import {
     Button,
     Checkbox,
     CircularProgress,
+    useMediaQuery,
+    useTheme,
 } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import SearchIcon from "@mui/icons-material/Search";
@@ -45,6 +47,8 @@ export default function AddMemberDialog({
     onAdded,
 }: AddMemberDialogProps) {
     const { socketChat } = useSocket();
+    const theme = useTheme();
+    const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
 
     const [searchQuery, setSearchQuery] = useState("");
     const [selectedFriends, setSelectedFriends] = useState<string[]>([]);
@@ -121,12 +125,15 @@ export default function AddMemberDialog({
             onClose={handleClose}
             maxWidth="sm"
             fullWidth
+            fullScreen={isMobile}
             PaperProps={{
                 sx: {
-                    borderRadius: 3,
-                    maxHeight: "85vh",
+                    borderRadius: { xs: 0, sm: 3 },
+                    height: { xs: "100dvh", sm: "auto" },
+                    maxHeight: { xs: "100dvh", sm: "85vh" },
                     display: "flex",
                     flexDirection: "column",
+                    overflow: "hidden",
                 },
             }}
         >

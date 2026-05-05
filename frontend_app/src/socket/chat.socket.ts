@@ -209,6 +209,16 @@ class ChatSocket {
     );
 
     this.socket.on(
+      CHAT_SOCKET_EVENTS.listen.conversationUnreadUpdate,
+      (data: any) => {
+        console.log(
+          "[ChatSocket] Received conversation:unread:update from server",
+        );
+        emitUnreadReset(data);
+      },
+    );
+
+    this.socket.on(
       CHAT_SOCKET_EVENTS.listen.conversationDeleted,
       (data: any) => {
         console.log("[ChatSocket] Received conversation:deleted from server");
@@ -549,6 +559,20 @@ class ChatSocket {
     );
   }
 
+  onConversationOwnerTransferred(callback: (data: any) => void) {
+    this.socket?.on(
+      CHAT_SOCKET_EVENTS.listen.conversationOwnerTransferred,
+      callback,
+    );
+  }
+
+  offConversationOwnerTransferred(callback: (data: any) => void) {
+    this.socket?.off(
+      CHAT_SOCKET_EVENTS.listen.conversationOwnerTransferred,
+      callback,
+    );
+  }
+
   onGroupJoinRequested(callback: (data: any) => void) {
     this.socket?.on(CHAT_SOCKET_EVENTS.listen.groupJoinRequested, callback);
   }
@@ -665,6 +689,18 @@ class ChatSocket {
     );
   }
 
+  transferOwnership(
+    conversationId: string,
+    targetUserId: string,
+    callback?: SocketAckCallback,
+  ) {
+    this.emitWithAck(
+      CHAT_SOCKET_EVENTS.emit.conversationOwnerTransfer,
+      { conversationId, targetUserId },
+      callback,
+    );
+  }
+
   updateGroupSettings(
     conversationId: string,
     settings: {
@@ -673,6 +709,11 @@ class ChatSocket {
       requireApproval?: boolean;
       allowMembersToChangeName?: boolean;
       allowMembersToPin?: boolean;
+      allowMembersToSendMessages?: boolean;
+      allowMembersToCreatePolls?: boolean;
+      allowMembersToChangeAvatar?: boolean;
+      onlyAdminCanAddMembers?: boolean;
+      onlyAdminCanChangeInfo?: boolean;
     },
     callback?: SocketAckCallback,
   ) {
@@ -751,11 +792,17 @@ class ChatSocket {
     );
   }
 
-  leaveGroup(conversationId: string, callback?: SocketAckCallback) {
+  leaveGroup(
+    conversationId: string,
+    optionsOrCallback?: { transferToUserId?: string; transferToRandom?: boolean } | SocketAckCallback,
+    callback?: SocketAckCallback,
+  ) {
+    const options = typeof optionsOrCallback === "function" ? undefined : optionsOrCallback;
+    const ack = typeof optionsOrCallback === "function" ? optionsOrCallback : callback;
     this.emitWithAck(
       CHAT_SOCKET_EVENTS.emit.conversationLeave,
-      { conversationId },
-      callback,
+      { conversationId, ...(options || {}) },
+      ack,
     );
   }
 

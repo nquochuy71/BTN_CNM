@@ -1,4 +1,5 @@
 import { conversationService } from '@/src/services/conversationService';
+import { relationshipService } from '@/src/services/relationshipService';
 import { chatSocket } from '@/src/socket/chat.socket';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { Ionicons } from '@expo/vector-icons';
@@ -40,6 +41,8 @@ export default function MemberListScreen() {
   const [loading, setLoading] = useState(true);
   const [conversation, setConversation] = useState<any>(null);
   const [pendingMemberAction, setPendingMemberAction] = useState<string | null>(null);
+  const [friendIds, setFriendIds] = useState<Set<string>>(new Set());
+  const [friendsLoaded, setFriendsLoaded] = useState(false);
 
   const currentUserId = String(user?._id || '');
   const creatorId = String(conversation?.creator?._id || conversation?.creator || '');
@@ -92,6 +95,28 @@ export default function MemberListScreen() {
   }, [conversationId]);
 
   useEffect(() => {
+    let mounted = true;
+    relationshipService.getFriends()
+      .then((friends: any[]) => {
+        if (!mounted) return;
+        const ids = new Set<string>();
+        (Array.isArray(friends) ? friends : []).forEach((friend: any) => {
+          const friendId = String(friend?._id || friend?.id || friend?.user?._id || friend?.friendId?._id || '');
+          if (friendId) ids.add(friendId);
+        });
+        setFriendIds(ids);
+        setFriendsLoaded(true);
+      })
+      .catch(() => {
+        if (mounted) setFriendsLoaded(true);
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
     const applyIncomingConversation = (nextConversation: any) => {
       if (!nextConversation) return;
       const nextConversationId = String(nextConversation?._id || '');
@@ -105,12 +130,14 @@ export default function MemberListScreen() {
     const handleMemberRemoved = (payload: any) => applyIncomingConversation(payload?.conversation);
     const handleMemberLeft = (payload: any) => applyIncomingConversation(payload?.conversation);
     const handleAdminUpdated = (payload: any) => applyIncomingConversation(payload);
+    const handleOwnerTransferred = (payload: any) => applyIncomingConversation(payload?.conversation);
     const handleJoinApproved = (payload: any) => applyIncomingConversation(payload?.conversation);
 
     chatSocket.onConversationMemberAdded(handleMemberAdded);
     chatSocket.onConversationMemberRemoved(handleMemberRemoved);
     chatSocket.onConversationMemberLeft(handleMemberLeft);
     chatSocket.onConversationAdminUpdated(handleAdminUpdated);
+    chatSocket.onConversationOwnerTransferred(handleOwnerTransferred);
     chatSocket.onGroupJoinApproved(handleJoinApproved);
 
     return () => {
@@ -118,6 +145,7 @@ export default function MemberListScreen() {
       chatSocket.offConversationMemberRemoved(handleMemberRemoved);
       chatSocket.offConversationMemberLeft(handleMemberLeft);
       chatSocket.offConversationAdminUpdated(handleAdminUpdated);
+      chatSocket.offConversationOwnerTransferred(handleOwnerTransferred);
       chatSocket.offGroupJoinApproved(handleJoinApproved);
     };
   }, [conversationId]);
@@ -180,6 +208,53 @@ export default function MemberListScreen() {
     });
   };
 
+  const handleTransferOwnership = (targetUserId: string, displayName: string) => {
+    if (!conversationId || !targetUserId || !isCreator) return;
+
+    appAlert(
+      'Chuyển trưởng nhóm',
+      `Chuyển quyền trưởng nhóm cho ${displayName}?`,
+      [
+        { text: 'Hủy', style: 'cancel' },
+        {
+          text: 'Chuyển',
+          onPress: () => {
+            setPendingMemberAction(targetUserId);
+            chatSocket.transferOwnership(String(conversationId), targetUserId, (res: any) => {
+              setPendingMemberAction(null);
+              if (!res || res.success === false) {
+                appAlert('Lỗi', res?.error || 'Không thể chuyển quyền trưởng nhóm.');
+                return;
+              }
+              if (res?.conversation) {
+                setConversation(res.conversation);
+              }
+            });
+          },
+        },
+      ],
+    );
+  };
+
+  const handleAddFriend = async (targetUserId: string, displayName: string) => {
+    if (!currentUserId || !targetUserId) return;
+
+    setPendingMemberAction(targetUserId);
+    try {
+      await relationshipService.addFriend(currentUserId, targetUserId);
+      setFriendIds((prev) => {
+        const next = new Set(prev);
+        next.add(targetUserId);
+        return next;
+      });
+      appAlert('Đã gửi lời mời', `Đã gửi lời mời kết bạn đến ${displayName}.`);
+    } catch (error: any) {
+      appAlert('Lỗi', error?.response?.data?.message || 'Không thể gửi lời mời kết bạn.');
+    } finally {
+      setPendingMemberAction(null);
+    }
+  };
+
   const bgColor = isDark ? '#000' : '#fff';
   const cardBorder = isDark ? '#333' : '#e8e8e8';
   const primaryText = isDark ? '#fff' : '#111';
@@ -212,6 +287,9 @@ export default function MemberListScreen() {
     const isSelf = userId === currentUserId;
     const canRemove = canRemoveTarget(userId, Boolean(item?.isAdmin), isItemCreator);
     const canAdminToggle = canToggleAdmin(userId, isItemCreator);
+    const canTransferOwner = isCreator && !isSelf && !isItemCreator;
+    const isFriend = friendsLoaded && friendIds.has(userId);
+    const canAddFriend = !isSelf && friendsLoaded && !isFriend;
     const isPending = pendingMemberAction === userId;
 
     const roleLabel = isItemCreator ? 'Trưởng nhóm' : isItemAdmin ? 'Phó nhóm' : 'Thành viên';
@@ -244,6 +322,26 @@ export default function MemberListScreen() {
               <Text style={[styles.actionButtonText, { color: '#0084ff' }]}>
                 {item?.isAdmin ? 'Bãi nhiệm' : 'Bổ nhiệm'}
               </Text>
+            </TouchableOpacity>
+          ) : null}
+
+          {canTransferOwner && !isPending ? (
+            <TouchableOpacity
+              style={[styles.actionButton, { backgroundColor: isDark ? '#2f2f36' : '#eef2ff' }]}
+              onPress={() => handleTransferOwnership(userId, fullName)}
+            >
+              <Text style={[styles.actionButtonText, { color: isDark ? '#c7d2fe' : '#4338ca' }]}>
+                Trưởng nhóm
+              </Text>
+            </TouchableOpacity>
+          ) : null}
+
+          {canAddFriend && !isPending ? (
+            <TouchableOpacity
+              style={[styles.actionButton, { backgroundColor: isDark ? '#183326' : '#e8f7ef' }]}
+              onPress={() => handleAddFriend(userId, fullName)}
+            >
+              <Text style={[styles.actionButtonText, { color: '#16a34a' }]}>Kết bạn</Text>
             </TouchableOpacity>
           ) : null}
 

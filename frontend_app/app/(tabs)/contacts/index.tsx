@@ -326,7 +326,7 @@ export default function ContactsScreen() {
                       <Image source={{ uri: groupAvatar }} style={styles.groupAvatarMock} />
                     ) : groupAvatarUris.length > 0 ? (
                       <View style={styles.groupCompositeAvatar}>
-                        {groupAvatarUris.slice(0, 3).map((uri, index) => (
+                        {groupAvatarUris.slice(0, 3).map((uri: string, index: number) => (
                           <Image
                             key={`${uri}-${index}`}
                             source={{ uri }}

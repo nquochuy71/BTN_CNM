@@ -10,6 +10,7 @@ import {
   Chip,
   IconButton,
   Tooltip,
+  Alert,
 } from "@mui/material";
 import CheckIcon from "@mui/icons-material/Check";
 import CloseIcon from "@mui/icons-material/Close";
@@ -33,22 +34,36 @@ interface GroupInvitation {
     groupId?: string;
   };
   actionStatus?: string;
+  isRead?: boolean;
+  readAt?: string;
   createdAt?: string;
 }
 
 export default function GroupsPage() {
   const [invitations, setInvitations] = useState<GroupInvitation[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
   const [processingIds, setProcessingIds] = useState<Set<string>>(new Set());
 
   const fetchInvitations = useCallback(async () => {
     try {
       setLoading(true);
+      setError("");
       const res = await notificationService.getNotifications(1, 50, undefined, "GROUP_INVITATION");
       const items = (res as any)?.notifications || (res as any)?.data || [];
-      setInvitations(Array.isArray(items) ? items : []);
+      const nextInvitations = Array.isArray(items) ? items : [];
+      setInvitations(nextInvitations);
+
+      const unreadIds = nextInvitations
+        .filter((item: GroupInvitation) => !item.isRead && !item.readAt)
+        .map((item: GroupInvitation) => item._id)
+        .filter(Boolean);
+      if (unreadIds.length > 0) {
+        Promise.allSettled(unreadIds.map((id: string) => notificationService.markAsRead(id))).catch(() => undefined);
+      }
     } catch (err) {
       console.error("Failed to fetch group invitations:", err);
+      setError("Không tải được lời mời nhóm. Vui lòng thử lại.");
     } finally {
       setLoading(false);
     }
@@ -62,15 +77,17 @@ export default function GroupsPage() {
     setProcessingIds((prev) => new Set(prev).add(notificationId));
     try {
       await notificationService.respondToGroupInvitation(notificationId, action);
+      await notificationService.markAsRead(notificationId).catch(() => undefined);
       setInvitations((prev) =>
         prev.map((inv) =>
           inv._id === notificationId
-            ? { ...inv, actionStatus: action === "ACCEPT" ? "ACCEPTED" : "REJECTED" }
+            ? { ...inv, actionStatus: action === "ACCEPT" ? "ACCEPTED" : "REJECTED", isRead: true, readAt: new Date().toISOString() }
             : inv
         )
       );
     } catch (err) {
       console.error("Failed to respond:", err);
+      setError("Không xử lý được lời mời. Vui lòng thử lại.");
     } finally {
       setProcessingIds((prev) => {
         const copy = new Set(prev);
@@ -80,8 +97,13 @@ export default function GroupsPage() {
     }
   };
 
-  const pendingInvitations = invitations.filter((inv) => inv.actionStatus === "PENDING");
-  const resolvedInvitations = invitations.filter((inv) => inv.actionStatus !== "PENDING");
+  const getStatus = (inv: GroupInvitation) => {
+    const status = String(inv.actionStatus || "PENDING").toUpperCase();
+    return status === "ACCEPTED" || status === "REJECTED" ? status : "PENDING";
+  };
+
+  const pendingInvitations = invitations.filter((inv) => getStatus(inv) === "PENDING");
+  const resolvedInvitations = invitations.filter((inv) => getStatus(inv) !== "PENDING");
 
   const formatTime = (dateStr?: string) => {
     if (!dateStr) return "";
@@ -97,16 +119,21 @@ export default function GroupsPage() {
   const getSenderName = (inv: GroupInvitation) => {
     const s = inv.senderId;
     if (!s) return "Ai đó";
-    return `${s.lastName || ""} ${s.firstName || ""}`.trim() || "Ai đó";
+    return `${s.firstName || ""} ${s.lastName || ""}`.trim() || "Ai đó";
   };
 
   return (
-    <Box sx={{ maxWidth: 700, mx: "auto", py: 4, px: 2 }}>
-      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mb: 3 }}>
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-          <GroupsIcon sx={{ fontSize: 32, color: "#1877f2" }} />
-          <Typography variant="h5" fontWeight={700}>
-            Lời mời tham gia nhóm
+    <Box sx={{ maxWidth: 860, mx: "auto", py: { xs: 2, md: 4 }, px: { xs: 2, md: 3 } }}>
+      <Box sx={{ display: "flex", alignItems: { xs: "flex-start", sm: "center" }, justifyContent: "space-between", gap: 2, mb: 3 }}>
+        <Box>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1.25, mb: 0.75 }}>
+            <GroupsIcon sx={{ fontSize: 30, color: "#1877f2" }} />
+            <Typography variant="h5" fontWeight={700}>
+              Lời mời tham gia nhóm
+            </Typography>
+          </Box>
+          <Typography fontSize={14} color="text.secondary">
+            {pendingInvitations.length} lời mời đang chờ, {resolvedInvitations.length} lời mời đã xử lý
           </Typography>
         </Box>
         <Tooltip title="Làm mới">
@@ -114,6 +141,18 @@ export default function GroupsPage() {
             <RefreshIcon />
           </IconButton>
         </Tooltip>
+      </Box>
+
+      {error && (
+        <Alert severity="error" sx={{ mb: 2, borderRadius: 2 }} onClose={() => setError("")}>
+          {error}
+        </Alert>
+      )}
+
+      <Box sx={{ display: "flex", gap: 1, mb: 3, flexWrap: "wrap" }}>
+        <Chip label={`Đang chờ ${pendingInvitations.length}`} color="primary" variant={pendingInvitations.length ? "filled" : "outlined"} />
+        <Chip label={`Đã xử lý ${resolvedInvitations.length}`} variant="outlined" />
+        <Chip label={`Tổng ${invitations.length}`} variant="outlined" />
       </Box>
 
       {loading ? (
@@ -129,7 +168,7 @@ export default function GroupsPage() {
             alignItems: "center",
             gap: 2,
             bgcolor: "#f9fafb",
-            borderRadius: 3,
+            borderRadius: 2,
           }}
           elevation={0}
         >
@@ -143,7 +182,7 @@ export default function GroupsPage() {
           {/* Pending */}
           {pendingInvitations.length > 0 && (
             <>
-              <Typography variant="subtitle2" color="text.secondary" sx={{ mb: 1 }}>
+              <Typography variant="subtitle2" color="text.secondary" sx={{ mb: 1.25 }}>
                 Đang chờ ({pendingInvitations.length})
               </Typography>
               {pendingInvitations.map((inv) => (
@@ -151,12 +190,14 @@ export default function GroupsPage() {
                   key={inv._id}
                   sx={{
                     display: "flex",
-                    alignItems: "center",
                     gap: 2,
-                    p: 2,
+                    p: { xs: 1.5, sm: 2 },
                     mb: 1.5,
                     borderRadius: 2,
+                    borderColor: "#dbeafe",
                     "&:hover": { bgcolor: "#f5f6f7" },
+                    flexDirection: { xs: "column", sm: "row" },
+                    alignItems: { xs: "stretch", sm: "center" },
                   }}
                   elevation={0}
                   variant="outlined"
@@ -175,7 +216,7 @@ export default function GroupsPage() {
                       {getSenderName(inv)} đã mời bạn · {formatTime(inv.createdAt)}
                     </Typography>
                   </Box>
-                  <Box sx={{ display: "flex", gap: 1 }}>
+                  <Box sx={{ display: "flex", gap: 1, justifyContent: { xs: "flex-end", sm: "initial" }, flexWrap: "wrap" }}>
                     <Button
                       variant="contained"
                       size="small"
@@ -221,12 +262,13 @@ export default function GroupsPage() {
                   key={inv._id}
                   sx={{
                     display: "flex",
-                    alignItems: "center",
                     gap: 2,
-                    p: 2,
+                    p: { xs: 1.5, sm: 2 },
                     mb: 1,
                     borderRadius: 2,
                     opacity: 0.7,
+                    flexDirection: { xs: "column", sm: "row" },
+                    alignItems: { xs: "stretch", sm: "center" },
                   }}
                   elevation={0}
                   variant="outlined"
@@ -246,10 +288,11 @@ export default function GroupsPage() {
                     </Typography>
                   </Box>
                   <Chip
-                    label={inv.actionStatus === "ACCEPTED" ? "Đã chấp nhận" : "Đã từ chối"}
+                    label={getStatus(inv) === "ACCEPTED" ? "Đã chấp nhận" : "Đã từ chối"}
                     size="small"
-                    color={inv.actionStatus === "ACCEPTED" ? "success" : "default"}
+                    color={getStatus(inv) === "ACCEPTED" ? "success" : "default"}
                     variant="outlined"
+                    sx={{ alignSelf: { xs: "flex-start", sm: "center" } }}
                   />
                 </Paper>
               ))}

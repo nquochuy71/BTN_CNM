@@ -32,8 +32,10 @@ export const useAuthStore = create<AuthState>()(
       setAccessToken: (token) => {
         set({ accessToken: token });
         if (token) {
-          setCookie("access_token", token, { maxAge: 60 * 60 * 24 * 7 }); // 7 days
+          setCookie("accessToken", token, { maxAge: 60 * 60 });
+          setCookie("access_token", token, { maxAge: 60 * 60 });
         } else {
+          deleteCookie("accessToken");
           deleteCookie("access_token");
         }
       },
@@ -55,6 +57,7 @@ export const useAuthStore = create<AuthState>()(
       setLoading: (loading) => set({ isLoading: loading }),
 
       logout: () => {
+        deleteCookie("accessToken");
         deleteCookie("access_token");
         set({
           user: null,

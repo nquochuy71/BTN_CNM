@@ -42,8 +42,13 @@ class ConversationService extends BaseService<any> {
     /**
      * Lấy danh sách đoạn chat (Inbox) của User hiện tại (lấy từ token)
      */
-    async getMyConversations() {
-        const payload = await axiosClient.get(`${this.endpoint}`);
+    async getMyConversations(options?: { filter?: 'all' | 'unread' | 'group' | 'direct'; search?: string }) {
+        const params: Record<string, string> = {};
+        if (options?.filter && options.filter !== 'all') params.filter = options.filter;
+        if (options?.search) params.search = options.search;
+        const payload = await axiosClient.get(`${this.endpoint}`, {
+            params: Object.keys(params).length > 0 ? params : undefined,
+        });
         return payload?.data || payload;
     }
 

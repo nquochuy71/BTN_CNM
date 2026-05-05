@@ -22,6 +22,7 @@ import {
     Divider,
     keyframes,
     useTheme,
+    useMediaQuery,
 } from '@mui/material';
 import {
     Close as CloseIcon,
@@ -35,6 +36,7 @@ import { ConversationResponseData } from '@/types/conversation';
 import { useGetAllConversations } from '@/queries/useConversationQueries';
 import { useSocket } from '@/contexts/SocketContext';
 import { getAuthorName } from '@/utils/formatPost';
+import { getAvatarFallback, normalizeAvatarUrl } from '@/utils/avatarFallback';
 
 const slideUp = keyframes`
   from {
@@ -78,6 +80,7 @@ export default function SharePostModal({
     const [isSending, setIsSending] = useState(false);
     const [sentTo, setSentTo] = useState<string[]>([]);
     const theme = useTheme();
+    const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
     const isDark = theme.palette.mode === 'dark';
     const inputBg = isDark ? 'rgba(255,255,255,0.1)' : '#f0f2f5';
     const hoverBg = isDark ? 'rgba(255,255,255,0.15)' : '#f0f2f5';
@@ -112,12 +115,80 @@ export default function SharePostModal({
             : 'Unknown';
     };
 
-    const getConversationAvatar = (conv: ConversationResponseData) => {
-        if (conv.type === 'GROUP') return conv.avatar;
+    const renderConversationAvatar = (conv: ConversationResponseData) => {
+        if (conv.type === 'GROUP') {
+            const groupAvatar = normalizeAvatarUrl(conv.avatar);
+            if (groupAvatar) {
+                return <Avatar src={groupAvatar} sx={{ width: 40, height: 40 }} />;
+            }
+
+            const participants = (conv.participants || []).filter((participant) => participant?.user?._id).slice(0, 3);
+            if (participants.length > 1) {
+                const positions = [
+                    { top: 0, left: 0 },
+                    { top: 0, right: 0 },
+                    { bottom: 0, left: '50%', transform: 'translateX(-50%)' },
+                ];
+
+                return (
+                    <Box sx={{ position: 'relative', width: 40, height: 40, flexShrink: 0 }}>
+                        {participants.map((participant, index) => {
+                            const avatar = normalizeAvatarUrl(participant.user.avatar);
+                            const fallback = getAvatarFallback({
+                                firstName: participant.user.firstName,
+                                lastName: participant.user.lastName,
+                                username: participant.user.username,
+                                seed: participant.user._id,
+                            });
+
+                            return (
+                                <Avatar
+                                    key={participant.user._id}
+                                    src={avatar || undefined}
+                                    sx={{
+                                        position: 'absolute',
+                                        ...positions[index],
+                                        width: 20,
+                                        height: 20,
+                                        border: '2px solid #fff',
+                                        bgcolor: avatar ? 'transparent' : fallback.backgroundColor,
+                                        color: '#fff',
+                                        fontSize: 9,
+                                        fontWeight: 700,
+                                    }}
+                                >
+                                    {!avatar ? fallback.initials : null}
+                                </Avatar>
+                            );
+                        })}
+                    </Box>
+                );
+            }
+
+            const fallback = getAvatarFallback({ fullName: conv.nickname || 'Nhóm chat', seed: conv._id });
+            return (
+                <Avatar sx={{ width: 40, height: 40, bgcolor: fallback.backgroundColor, color: '#fff', fontWeight: 700 }}>
+                    {fallback.initials}
+                </Avatar>
+            );
+        }
+
         const otherParticipant = conv.participants.find(
             (p) => p.user._id !== currentUserId
         );
-        return otherParticipant?.user.avatar;
+        const avatar = normalizeAvatarUrl(otherParticipant?.user.avatar);
+        const fallback = getAvatarFallback({
+            firstName: otherParticipant?.user.firstName,
+            lastName: otherParticipant?.user.lastName,
+            username: otherParticipant?.user.username,
+            seed: otherParticipant?.user._id || conv._id,
+        });
+
+        return (
+            <Avatar src={avatar || undefined} sx={{ width: 40, height: 40, bgcolor: avatar ? undefined : fallback.backgroundColor, color: '#fff', fontWeight: 700 }}>
+                {!avatar ? fallback.initials : null}
+            </Avatar>
+        );
     };
 
     const handleToggleConversation = (conversationId: string) => {
@@ -202,10 +273,15 @@ export default function SharePostModal({
             onClose={handleClose}
             maxWidth="sm"
             fullWidth
+            fullScreen={isMobile}
             PaperProps={{
                 sx: {
-                    borderRadius: 3,
-                    maxHeight: '90vh',
+                    borderRadius: { xs: 0, sm: 3 },
+                    maxHeight: { xs: '100dvh', sm: 'min(90dvh, 760px)' },
+                    height: { xs: '100dvh', sm: 'auto' },
+                    display: 'flex',
+                    flexDirection: 'column',
+                    overflow: 'hidden',
                 },
             }}
         >
@@ -218,7 +294,7 @@ export default function SharePostModal({
                 </IconButton>
             </DialogTitle>
 
-            <DialogContent sx={{ p: 0 }}>
+            <DialogContent sx={{ p: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
                 {/* Post Preview */}
                 <Box sx={{ px: 2, py: 1.5, bgcolor: inputBg, mx: 2, borderRadius: 2, mb: 2 }}>
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
@@ -338,7 +414,7 @@ export default function SharePostModal({
                 )}
 
                 {/* Conversation List */}
-                <List sx={{ maxHeight: 300, overflow: 'auto', px: 1 }}>
+                <List sx={{ flex: 1, minHeight: 0, maxHeight: { xs: 'none', sm: 300 }, overflow: 'auto', px: 1 }}>
                     {isLoading ? (
                         <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
                             <CircularProgress size={24} />
@@ -370,7 +446,7 @@ export default function SharePostModal({
                                     }}
                                 >
                                     <ListItemAvatar>
-                                        <Avatar src={getConversationAvatar(conv)} />
+                                        {renderConversationAvatar(conv)}
                                     </ListItemAvatar>
                                     <ListItemText
                                         primary={getConversationName(conv)}

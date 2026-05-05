@@ -119,41 +119,35 @@ const getIceServers = () => {
 
 // ============ ENVIRONMENT DETECTION ============
 
+// Loại bỏ dấu '/' cuối nếu có để ghép path an toàn
+const stripTrailingSlash = (url: string): string => url.replace(/\/+$/, "");
+
+// Backend HTTP base URL (lấy từ .env, fallback theo IP runtime)
+const API_BASE_URL_RAW = stripTrailingSlash(
+  process.env.EXPO_PUBLIC_API_URL || DEV_SERVER,
+);
+
+// Socket base URL (lấy từ .env, fallback về API URL nếu không khai báo riêng)
+const SOCKET_BASE_URL_RAW = stripTrailingSlash(
+  process.env.EXPO_PUBLIC_SOCKET_URL || API_BASE_URL_RAW,
+);
+
 /**
  * Xác định base URL cho HTTP requests
  */
-export const getApiBaseUrl = (): string => {
-  if (__DEV__) {
-    // Development mode - dùng DEV_SERVER cho mọi platform (hỗ trợ test trên thiết bị thật)
-    return `${DEV_SERVER}/api/v1`;
-  } else {
-    // Production mode
-    return `${DEV_SERVER}/api/v1`; // Bạn có thể thay đổi URL production ở đây
-  }
-};
+export const getApiBaseUrl = (): string => `${API_BASE_URL_RAW}`;
 
 /**
  * Xác định base URL cho WebSocket connections
  */
-export const getSocketBaseUrl = (): string => {
-  if (__DEV__) {
-    // Development mode
-    return DEV_SERVER;
-  } else {
-    // Production mode
-    return DEV_SERVER;
-  }
-};
+export const getSocketBaseUrl = (): string => SOCKET_BASE_URL_RAW;
 
 /**
  * Lấy Socket URL cho một namespace cụ thể
  */
 export const getSocketUrl = (
   namespace: "chat" | "reaction" | "relationship" | "call",
-): string => {
-  const baseUrl = getSocketBaseUrl();
-  return `${baseUrl}/${namespace}`;
-};
+): string => `${SOCKET_BASE_URL_RAW}/${namespace}`;
 
 // ============ EXPORTED CONFIG ============
 
@@ -165,7 +159,7 @@ export const API_CONFIG = {
   WEB_APP_URL: process.env.EXPO_PUBLIC_WEB_URL || `http://${DEVICE_IP}:3000`,
 
   // WebSocket
-  SOCKET_BASE_URL: getSocketBaseUrl(),
+  SOCKET_BASE_URL: SOCKET_BASE_URL_RAW,
   SOCKET_URLs: {
     CHAT: getSocketUrl("chat"),
     REACTION: getSocketUrl("reaction"),
@@ -182,10 +176,10 @@ export const API_CONFIG = {
   ),
   CALL_INCOMING_RINGTONE_URL:
     process.env.EXPO_PUBLIC_CALL_INCOMING_RINGTONE_URL ||
-    'https://actions.google.com/sounds/v1/alarms/phone_alerts_and_rings.ogg',
+    "https://actions.google.com/sounds/v1/alarms/phone_alerts_and_rings.ogg",
   CALL_OUTGOING_RINGBACK_URL:
     process.env.EXPO_PUBLIC_CALL_OUTGOING_RINGBACK_URL ||
-    'https://actions.google.com/sounds/v1/alarms/retro_phone_ringing.ogg',
+    "https://actions.google.com/sounds/v1/alarms/retro_phone_ringing.ogg",
 
   // Connection settings
   SOCKET_TRANSPORTS: ["websocket"],

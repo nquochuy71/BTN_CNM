@@ -969,8 +969,12 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
     }, [selectedConversation._id]);
 
     const handleMemberAdded = useCallback(() => {
-        console.log('👥 Member added to conversation');
-    }, []);
+        queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.CONVERSATION_BY_USER] });
+    }, [queryClient]);
+
+    const handleConversationOwnershipChanged = useCallback(() => {
+        queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.CONVERSATION_BY_USER] });
+    }, [queryClient]);
 
     const handleMessageRecalled = useCallback((data: { messageId: string; conversationId: string; recallType: RecallType }) => {
         if (data.conversationId === selectedConversation._id) {
@@ -1211,6 +1215,10 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         socketChat.on("conversation:themeUpdated", handleThemeUpdated);
         socketChat.on("conversation:theme:updated", handleThemeUpdated);
         socketChat.on("conversation:member:added", handleMemberAdded);
+        socketChat.on("conversation:member:removed", handleMemberAdded);
+        socketChat.on("conversation:member:left", handleMemberAdded);
+        socketChat.on("conversation:admin:updated", handleMemberAdded);
+        socketChat.on("conversation:owner:transferred", handleConversationOwnershipChanged);
         socketChat.on("message:pinned", handleMessagePinned);
         socketChat.on("message:unpinned", handleMessageUnpinned);
         socketChat.on("poll:updated", handlePollUpdated);
@@ -1231,6 +1239,10 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
             socketChat.off("conversation:themeUpdated", handleThemeUpdated);
             socketChat.off("conversation:theme:updated", handleThemeUpdated);
             socketChat.off("conversation:member:added", handleMemberAdded);
+            socketChat.off("conversation:member:removed", handleMemberAdded);
+            socketChat.off("conversation:member:left", handleMemberAdded);
+            socketChat.off("conversation:admin:updated", handleMemberAdded);
+            socketChat.off("conversation:owner:transferred", handleConversationOwnershipChanged);
             socketChat.off("message:pinned", handleMessagePinned);
             socketChat.off("message:unpinned", handleMessageUnpinned);
             socketChat.off("poll:updated", handlePollUpdated);
@@ -1250,6 +1262,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         handleQuickReactionUpdated,
         handleThemeUpdated,
         handleMemberAdded,
+        handleConversationOwnershipChanged,
         handleMessagePinned,
         handleMessageUnpinned,
         handlePollUpdated,
@@ -1529,20 +1542,16 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
     };
     // Handler for leave group - open dialog instead of confirm
     const handleLeaveGroup = () => {
-        // Creator cannot leave the group
-        if (isGroupCreator) {
-            toast.error("Chủ nhóm không thể rời nhóm. Vui lòng chuyển quyền trưởng nhóm cho người khác trước.");
-            return;
-        }
         setLeaveGroupDialogOpen(true);
     };
 
     // Confirm leave group
-    const confirmLeaveGroup = () => {
+    const confirmLeaveGroup = (options?: { transferToUserId?: string; transferToRandom?: boolean }) => {
         if (!socketChat) return;
         setIsLeavingGroup(true);
         socketChat.emit("conversation:leave", {
             conversationId: selectedConversation._id,
+            ...options,
         }, (response: { success: boolean; error?: string }) => {
             setIsLeavingGroup(false);
             setLeaveGroupDialogOpen(false);

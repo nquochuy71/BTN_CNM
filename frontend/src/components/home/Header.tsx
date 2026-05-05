@@ -61,22 +61,44 @@ export default function Header() {
         seed: user?.username || user?.id,
     });
 
-    // Lazy load - only fetch conversations when popup is opened
+    // Keep conversations loaded in the header so the unread badge updates even when the popup is closed.
     const { data: listConversation, isLoading: isLoadingConversations, refetch: refetchConversations } = useConversationByUserId(
-        showChatPopup ? (user?.id || "") : ""
+        user?.id || ""
     );
 
 
 
 
+    const getUnreadCountForUser = (unreadCount: unknown, userId?: string): number => {
+        if (!userId) return 0;
+        if (typeof unreadCount === 'number' && Number.isFinite(unreadCount)) return Math.max(0, unreadCount);
+        if (unreadCount && typeof unreadCount === 'object') {
+            const value = Number((unreadCount as Record<string, unknown>)[userId]);
+            return Number.isFinite(value) ? Math.max(0, value) : 0;
+        }
+        return 0;
+    };
+
+    const isConversationMutedForUser = (conversation: ConversationResponseData, userId?: string): boolean => {
+        if (!userId) return false;
+        const participantMuted = conversation.participants?.some(
+            (participant) => participant.user?._id === userId && participant.isMuted
+        );
+        return Boolean(participantMuted || conversation.mutedBy?.includes(userId));
+    };
+
+    const getTotalUnread = (conversations: ConversationResponseData[], userId?: string): number => {
+        return conversations.reduce((acc, conv) => {
+            if (isConversationMutedForUser(conv, userId)) return acc;
+            return acc + getUnreadCountForUser(conv.unreadCount, userId);
+        }, 0);
+    };
+
     // Calculate total unread count from conversations
     useEffect(() => {
         const fetchUnreadCount = () => {
             if (listConversation?.data && user?.id) {
-                const totalUnread = listConversation.data.reduce((acc, conv) => {
-                    return acc + (conv.mutedBy?.includes(user?.id || '') ? 0 : (conv.unreadCount || 0));
-                }, 0);
-                setChatUnreadCount(totalUnread);
+                setChatUnreadCount(getTotalUnread(listConversation.data, user.id));
             }
         }
         fetchUnreadCount();
@@ -205,6 +227,7 @@ export default function Header() {
             const messageConversationId = String((msg as any)?.conversationId || '');
             if (!messageConversationId) return;
             const isFromOther = String(senderId || '') !== user.id;
+            let cacheHadConversation = false;
 
             // Update conversation data if popup is open
             queryClient.setQueryData<{ data: ConversationResponseData[] }>(
@@ -213,6 +236,7 @@ export default function Header() {
                     if (!oldData?.data) return oldData;
 
                     const previousConversations = oldData.data;
+                    cacheHadConversation = previousConversations.some((conv) => conv._id === messageConversationId);
 
                     return {
                         ...oldData,
@@ -220,19 +244,19 @@ export default function Header() {
                             if (conv._id === messageConversationId) {
                                 // Update unread count for this conversation
                                 const unreadFromServer = (msg as any)?._unreadCount;
-                                let newUnreadCount = conv.unreadCount || 0;
+                                let newUnreadCount = getUnreadCountForUser(conv.unreadCount, user.id);
 
                                 if (typeof unreadFromServer === 'object' && unreadFromServer !== null) {
                                     const value = Number((unreadFromServer as Record<string, unknown>)[user.id]);
                                     if (Number.isFinite(value)) {
                                         newUnreadCount = Math.max(0, value);
                                     } else if (isFromOther) {
-                                        newUnreadCount = (conv.unreadCount || 0) + 1;
+                                        newUnreadCount += 1;
                                     }
                                 } else if (typeof unreadFromServer === 'number' && Number.isFinite(unreadFromServer)) {
                                     newUnreadCount = Math.max(0, unreadFromServer);
                                 } else if (isFromOther) {
-                                    newUnreadCount = (conv.unreadCount || 0) + 1;
+                                    newUnreadCount += 1;
                                 }
 
                                 const messageCreatedAt = (msg as any)?.createdAt || new Date().toISOString();
@@ -263,37 +287,43 @@ export default function Header() {
             ]);
 
             if (latestData?.data) {
-                const totalUnread = latestData.data.reduce((acc, conv) => {
-                    return acc + (conv.mutedBy?.includes(user?.id || '') ? 0 : (conv.unreadCount || 0));
-                }, 0);
-                setChatUnreadCount(totalUnread);
+                setChatUnreadCount(getTotalUnread(latestData.data, user.id));
+            }
+
+            if (!cacheHadConversation) {
+                void refetchConversations();
             }
         };
 
         // Handle unread count update from server
-        const handleUnreadCountUpdate = (data: { conversationId: string; unreadCount: number }) => {
+        const handleUnreadCountUpdate = (data: { conversationId: string; unreadCount: number | Record<string, number> }) => {
+            const unreadCount = getUnreadCountForUser(data.unreadCount, user.id);
+            let cacheHadConversation = false;
             // Recalculate total unread
             queryClient.setQueryData<{ data: ConversationResponseData[] }>(
                 [QUERY_KEYS.CONVERSATION_BY_USER, user.id],
                 (oldData) => {
                     if (!oldData?.data) return oldData;
 
+                    cacheHadConversation = oldData.data.some((conv) => conv._id === data.conversationId);
+
                     const updatedData = oldData.data.map(conv => {
                         if (conv._id === data.conversationId) {
-                            return { ...conv, unreadCount: data.unreadCount };
+                            return { ...conv, unreadCount };
                         }
                         return conv;
                     });
 
                     // Recalculate total
-                    const totalUnread = updatedData.reduce((acc, conv) => {
-                        return acc + (conv.mutedBy?.includes(user?.id || "") ? 0 : (conv.unreadCount || 0));
-                    }, 0);
-                    setChatUnreadCount(totalUnread);
+                    setChatUnreadCount(getTotalUnread(updatedData, user.id));
 
                     return { ...oldData, data: updatedData };
                 }
             );
+
+            if (!cacheHadConversation) {
+                void refetchConversations();
+            }
         };
 
         // Handle message read - decrease unread count
@@ -315,10 +345,7 @@ export default function Header() {
                         });
 
                         // Recalculate total
-                        const totalUnread = updatedData.reduce((acc, conv) => {
-                            return acc + (conv.mutedBy?.includes(user?.id || "") ? 0 : (conv.unreadCount || 0));
-                        }, 0);
-                        setChatUnreadCount(totalUnread);
+                        setChatUnreadCount(getTotalUnread(updatedData, user.id));
 
                         return { ...oldData, data: updatedData };
                     }
@@ -328,10 +355,7 @@ export default function Header() {
 
         // Listen for conversation updates to refresh conversations
         const handleConversationUpdate = () => {
-            // If popup is open, we want to refetch
-            if (showChatPopup) {
-                refetchConversations();
-            }
+            void refetchConversations();
         };
 
         const handleConversationCreated = (data: ConversationResponseData | { conversation?: ConversationResponseData }) => {
@@ -339,9 +363,7 @@ export default function Header() {
             const incomingConversationId = String(incomingConversation?._id || '');
 
             if (!incomingConversationId) {
-                if (showChatPopup) {
-                    refetchConversations();
-                }
+                void refetchConversations();
                 return;
             }
 
@@ -366,18 +388,13 @@ export default function Header() {
                     const withoutCurrent = previousConversations.filter((conversation) => conversation._id !== incomingConversationId);
                     const nextConversations = sortConversationsWithPinnedLock([mergedConversation, ...withoutCurrent], previousConversations);
 
-                    const totalUnread = nextConversations.reduce((acc, conv) => {
-                        return acc + (conv.mutedBy?.includes(user?.id || '') ? 0 : (conv.unreadCount || 0));
-                    }, 0);
-                    setChatUnreadCount(totalUnread);
+                    setChatUnreadCount(getTotalUnread(nextConversations, user.id));
 
                     return { ...oldData, data: nextConversations };
                 }
             );
 
-            if (showChatPopup) {
-                refetchConversations();
-            }
+            void refetchConversations();
         };
 
         // Update notification unread count
@@ -423,10 +440,13 @@ export default function Header() {
 
         socketChat.on("message:new", handleGlobalMessageNew);
         socketChat.on("conversation:unread:update", handleUnreadCountUpdate);
+        socketChat.on("conversation:unread:reset", handleUnreadCountUpdate);
         socketChat.on("message:read", handleMessageRead);
+        socketChat.on("conversation:read", handleMessageRead);
         socketChat.on("conversation:member:added", handleConversationUpdate);
         socketChat.on("conversation:member:removed", handleConversationUpdate);
         socketChat.on("conversation:member:left", handleConversationUpdate);
+        socketChat.on("conversation:owner:transferred", handleConversationUpdate);
         socketChat.on("conversation:kicked", handleConversationUpdate);
         socketChat.on("conversation:avatar:updated", handleConversationUpdate);
         socketChat.on("conversation:name:updated", handleConversationUpdate);
@@ -438,10 +458,13 @@ export default function Header() {
         return () => {
             socketChat.off("message:new", handleGlobalMessageNew);
             socketChat.off("conversation:unread:update", handleUnreadCountUpdate);
+            socketChat.off("conversation:unread:reset", handleUnreadCountUpdate);
             socketChat.off("message:read", handleMessageRead);
+            socketChat.off("conversation:read", handleMessageRead);
             socketChat.off("conversation:member:added", handleConversationUpdate);
             socketChat.off("conversation:member:removed", handleConversationUpdate);
             socketChat.off("conversation:member:left", handleConversationUpdate);
+            socketChat.off("conversation:owner:transferred", handleConversationUpdate);
             socketChat.off("conversation:kicked", handleConversationUpdate);
             socketChat.off("conversation:avatar:updated", handleConversationUpdate);
             socketChat.off("conversation:name:updated", handleConversationUpdate);
