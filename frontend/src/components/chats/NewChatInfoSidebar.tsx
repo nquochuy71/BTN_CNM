@@ -443,6 +443,7 @@ export default function NewChatInfoSidebar({
   const [selectedMember, setSelectedMember] = useState<ConversationParticipant | null>(null);
   const [friendIds, setFriendIds] = useState<Set<string>>(new Set());
   const [friendsLoaded, setFriendsLoaded] = useState(false);
+  const [sentRequestIds, setSentRequestIds] = useState<Set<string>>(new Set());
   const [pendingFriendId, setPendingFriendId] = useState<string | null>(null);
 
   const isAlone = conversation.type === 'ALONE';
@@ -483,6 +484,21 @@ export default function NewChatInfoSidebar({
       .catch(() => {
         if (!isMounted) return;
         setFriendsLoaded(true);
+      });
+
+    // Load lời mời đã gửi để hiển thị nút "Hủy lời mời" đúng trạng thái
+    relationshipService.getSentFriendRequests()
+      .then((response) => {
+        if (!isMounted) return;
+        const ids = new Set<string>();
+        (response.data || []).forEach((req: any) => {
+          const targetId = String(req?._id || req?.id || req?.user?._id || req?.friendId?._id || req?.friendId || '');
+          if (targetId) ids.add(targetId);
+        });
+        setSentRequestIds(ids);
+      })
+      .catch(() => {
+        // ignore
       });
 
     return () => {
@@ -695,7 +711,7 @@ export default function NewChatInfoSidebar({
     setPendingFriendId(member.user._id);
     try {
       await relationshipService.addFriend(userId, member.user._id);
-      setFriendIds((prev) => {
+      setSentRequestIds((prev) => {
         const next = new Set(prev);
         next.add(member.user._id);
         return next;
@@ -707,6 +723,25 @@ export default function NewChatInfoSidebar({
       setPendingFriendId(null);
       setMemberMenuAnchor(null);
       setSelectedMember(null);
+    }
+  };
+
+  const handleCancelFriendRequest = async (member: ConversationParticipant) => {
+    if (!userId || !member.user._id || pendingFriendId) return;
+
+    setPendingFriendId(member.user._id);
+    try {
+      await relationshipService.updateStatusRelationship(userId, member.user._id, 'CANCELED');
+      setSentRequestIds((prev) => {
+        const next = new Set(prev);
+        next.delete(member.user._id);
+        return next;
+      });
+      toast.success("Đã hủy lời mời kết bạn");
+    } catch (error: any) {
+      toast.error(error?.response?.data?.message || "Không thể hủy lời mời kết bạn");
+    } finally {
+      setPendingFriendId(null);
     }
   };
 
@@ -967,7 +1002,9 @@ export default function NewChatInfoSidebar({
             const isMemberAdmin = p.isAdmin;
             const isMe = p.user._id === userId;
             const isFriend = friendsLoaded && friendIds.has(p.user._id);
-            const showAddFriendButton = !isMe && friendsLoaded && !isFriend;
+            const hasSentRequest = sentRequestIds.has(p.user._id);
+            const showAddFriendButton = !isMe && friendsLoaded && !isFriend && !hasSentRequest;
+            const showCancelRequestButton = !isMe && hasSentRequest && !isFriend;
             // Kebab menu chỉ hiển thị cho admin/trưởng nhóm với quyền quản trị thật sự
             const canManageThisMember =
               !isMe && isAdmin && !isMemberCreator && (isCreator || !isMemberAdmin);
@@ -1060,6 +1097,36 @@ export default function NewChatInfoSidebar({
                     }}
                   >
                     {pendingFriendId === p.user._id ? "Đang gửi" : "Kết bạn"}
+                  </Button>
+                )}
+                {showCancelRequestButton && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="warning"
+                    disabled={pendingFriendId === p.user._id}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleCancelFriendRequest(p);
+                    }}
+                    startIcon={
+                      pendingFriendId === p.user._id ? (
+                        <CircularProgress size={12} sx={{ color: "#d97706" }} />
+                      ) : null
+                    }
+                    sx={{
+                      textTransform: "none",
+                      fontSize: 12,
+                      fontWeight: 600,
+                      px: 1.25,
+                      py: 0.25,
+                      minWidth: 0,
+                      borderColor: "#f59e0b",
+                      color: "#b45309",
+                      "&:hover": { borderColor: "#d97706", bgcolor: "#fef3c7" },
+                    }}
+                  >
+                    {pendingFriendId === p.user._id ? "Đang hủy" : "Hủy lời mời"}
                   </Button>
                 )}
                 {canManageThisMember && (

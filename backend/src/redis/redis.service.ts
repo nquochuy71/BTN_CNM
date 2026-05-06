@@ -25,12 +25,24 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   constructor(private configService: ConfigService) {}
 
   onModuleInit() {
-    this.client = new Redis({
-      host: this.configService.get<string>('REDIS_HOST') || 'localhost',
-      port: this.configService.get<number>('REDIS_PORT') || 6379,
-      password: this.configService.get<string>('REDIS_PASSWORD') || undefined,
-      db: this.configService.get<number>('REDIS_DB') || 0,
-    });
+    const redisUrl = this.configService.get<string>('REDIS_URL');
+    const redisPassword = this.configService.get<string>('REDIS_PASSWORD') || undefined;
+    const redisDb = this.configService.get<string>('REDIS_DB');
+    const redisTlsOptions = this.configService.get<string>('REDIS_TLS') === 'true' ? { tls: {} } : {};
+
+    this.client = redisUrl
+      ? new Redis(redisUrl, {
+          ...(redisPassword ? { password: redisPassword } : {}),
+          ...(redisDb ? { db: Number(redisDb) } : {}),
+          ...redisTlsOptions,
+        })
+      : new Redis({
+          host: this.configService.get<string>('REDIS_HOST') || 'localhost',
+          port: Number(this.configService.get<string>('REDIS_PORT') || 6379),
+          password: redisPassword,
+          db: Number(redisDb || 0),
+          ...redisTlsOptions,
+        });
 
     this.client.on('connect', () => this.logger.log('Redis connected'));
     this.client.on('error', (err) => this.logger.error('Redis error', err));

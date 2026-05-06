@@ -649,6 +649,18 @@ class ChatSocket {
     );
   }
 
+  addMembers(
+    conversationId: string,
+    newUserIds: string[],
+    callback?: SocketAckCallback,
+  ) {
+    this.emitWithAck(
+      "conversation:member:addBulk",
+      { conversationId, newUserIds },
+      callback,
+    );
+  }
+
   createGroup(
     data: { memberIds: string[]; groupName?: string; avatar?: string },
     callback?: SocketAckCallback,

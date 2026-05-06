@@ -91,39 +91,34 @@ export default function AddMemberScreen() {
 
     setSubmitting(true);
 
-    let addedCount = 0;
-    let requestedCount = 0;
-    const failedUsers: string[] = [];
-
-    for (const userId of selectedIds) {
-      const res: any = await new Promise((resolve) => {
-        chatSocket.addMember(String(conversationId), userId, (result: any) => resolve(result));
-      });
-
-      if (!res || res.success === false) {
-        const failedUser = friends.find((f) => f.id === userId)?.name || 'Không rõ';
-        failedUsers.push(failedUser);
-        continue;
-      }
-
-      if (res.requireApproval) {
-        requestedCount += 1;
-      } else {
-        addedCount += 1;
-      }
-    }
+    // Bulk: 1 socket call duy nhất, server xử lý O(1) DB queries
+    const res: any = await new Promise((resolve) => {
+      chatSocket.addMembers(String(conversationId), selectedIds, (result: any) =>
+        resolve(result),
+      );
+    });
 
     setSubmitting(false);
 
-    if (failedUsers.length > 0) {
+    if (!res || res.success === false) {
       appAlert(
-        'Thêm thành viên chưa hoàn tất',
-        `Đã thêm: ${addedCount}\nĐã gửi duyệt: ${requestedCount}\nThất bại: ${failedUsers.length}`
+        'Thêm thành viên thất bại',
+        res?.error || 'Không thể thêm thành viên. Vui lòng thử lại.',
+      );
+      return;
+    }
+
+    if (res.requireApproval) {
+      appAlert(
+        'Đã gửi yêu cầu duyệt',
+        `Đã gửi ${res.requestedCount ?? selectedIds.length} yêu cầu duyệt thành viên`,
       );
     } else {
+      const addedCount =
+        (res.addedUserIds?.length ?? 0) + (res.rejoinedUserIds?.length ?? 0);
       appAlert(
         'Thành công',
-        `Đã thêm trực tiếp: ${addedCount}\nĐã gửi yêu cầu duyệt: ${requestedCount}`
+        `Đã thêm ${addedCount || selectedIds.length} thành viên vào nhóm`,
       );
     }
 

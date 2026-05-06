@@ -553,6 +553,126 @@ export class ConversationService {
       .exec();
   }
 
+  /**
+   * Bulk add members vào nhóm. Thay vì gọi addMember N lần (mỗi lần ~3-4 query),
+   * gom thành: 1 findById + 1 updateOne (re-add đã rời) + 1 updateOne (push mới) + 1 final populate.
+   * Tổng query c\u1ED1 \u0111\u1ECBnh = O(1) theo số members.
+   */
+  async addMembers(
+    conversationId: string,
+    requestUserId: string,
+    newUserIds: string[],
+    options?: {
+      skipPermissionCheck?: boolean;
+      skipRequesterMembershipCheck?: boolean;
+    },
+  ): Promise<{
+    conversation: Conversation | null;
+    addedUserIds: string[];
+    rejoinedUserIds: string[];
+    alreadyActiveUserIds: string[];
+  }> {
+    const validIds = Array.from(
+      new Set(newUserIds.filter((id) => id && Types.ObjectId.isValid(id))),
+    );
+    if (validIds.length === 0) {
+      throw new BadRequestException('Danh sách thành viên không hợp lệ');
+    }
+
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) {
+      throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+    }
+
+    if (conversation.type === 'DIRECT') {
+      conversation.type = 'GROUP';
+      conversation.nickname = conversation.nickname || 'Nhóm mới';
+      conversation.creator = new Types.ObjectId(requestUserId) as any;
+      const creatorParticipant = conversation.participants.find(
+        (p) => p.user.toString() === requestUserId,
+      );
+      if (creatorParticipant) creatorParticipant.isAdmin = true;
+      await conversation.save();
+    }
+
+    if (conversation.type !== 'GROUP') {
+      throw new BadRequestException('Chỉ có thể thêm thành viên vào nhóm chat');
+    }
+
+    const skipPermissionCheck = Boolean(options?.skipPermissionCheck);
+    const skipRequesterMembershipCheck = Boolean(options?.skipRequesterMembershipCheck);
+
+    const requesterParticipant = conversation.participants.find(
+      (p) => p.user.toString() === requestUserId && !p.kickedAt && !p.leftAt,
+    );
+    const isAdmin = !!requesterParticipant?.isAdmin || conversation.creator?.toString() === requestUserId;
+    const allowMembersToAdd = conversation.settings?.allowMembersToAdd ?? true;
+
+    if (!skipPermissionCheck && !allowMembersToAdd && !isAdmin) {
+      throw new ForbiddenException('Chỉ quản trị viên mới có thể thêm thành viên');
+    }
+
+    if (!skipRequesterMembershipCheck && !requesterParticipant) {
+      throw new ForbiddenException('Bạn không phải thành viên của nhóm này');
+    }
+
+    const alreadyActive: string[] = [];
+    const toRejoin: string[] = [];
+    const toPush: string[] = [];
+
+    for (const newId of validIds) {
+      const existing = conversation.participants.find((p) => p.user.toString() === newId);
+      if (existing && this.isParticipantActive(existing)) {
+        alreadyActive.push(newId);
+      } else if (existing && (existing.kickedAt || existing.leftAt)) {
+        toRejoin.push(newId);
+      } else {
+        toPush.push(newId);
+      }
+    }
+
+    if (toRejoin.length > 0) {
+      const rejoinObjectIds = toRejoin.map((id) => new Types.ObjectId(id));
+      await this.conversationModel.updateOne(
+        { _id: conversationId },
+        {
+          $set: {
+            'participants.$[elem].kickedAt': null,
+            'participants.$[elem].leftAt': null,
+            'participants.$[elem].joinedAt': new Date(),
+            'participants.$[elem].deletedAt': null,
+          },
+        },
+        { arrayFilters: [{ 'elem.user': { $in: rejoinObjectIds } }] },
+      );
+    }
+
+    if (toPush.length > 0) {
+      const newParticipants = toPush.map((id) => ({
+        user: new Types.ObjectId(id),
+        joinedAt: new Date(),
+        isAdmin: false,
+        nickname: '',
+      }));
+      await this.conversationModel.updateOne(
+        { _id: conversationId },
+        { $push: { participants: { $each: newParticipants } } },
+      );
+    }
+
+    const updated = await this.conversationModel
+      .findById(conversationId)
+      .populate('participants.user', 'firstName lastName username avatar')
+      .exec();
+
+    return {
+      conversation: updated,
+      addedUserIds: toPush,
+      rejoinedUserIds: toRejoin,
+      alreadyActiveUserIds: alreadyActive,
+    };
+  }
+
   // Helper method
   async isUserAdmin(conversationId: string, userId: string): Promise<boolean> {
     const conversation = await this.conversationModel.findById(conversationId);

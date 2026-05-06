@@ -15,6 +15,7 @@ import {
   onUnreadReset,
 } from '@/src/socket/message-emitter';
 import { useAuthStore } from '@/src/store/useAuthStore'; // Sửa từ AuthContext sang useAuthStore
+import { useNotificationStore } from '@/src/store/useNotificationStore';
 import { parseSystemMessage } from '@/src/utils/messageParser';
 import { unreadCountCache } from '@/src/utils/unreadCountCache';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -144,6 +145,7 @@ export default function MessagesScreen() {
   const router = useRouter();
   const { t, language } = useI18n();
   const { user } = useAuthStore(); // Lấy thông tin user hiện tại từ store
+  const notificationUnreadCount = useNotificationStore((state) => state.unreadCount);
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
   const [searchText, setSearchText] = useState('');
@@ -1173,6 +1175,20 @@ export default function MessagesScreen() {
         setSearchText={setSearchText}
         rightAction={
           <>
+            <TouchableOpacity
+              onPress={() => router.push('/(tabs)/notifications' as any)}
+              style={styles.headerActionBtn}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <Ionicons name="notifications-outline" size={22} color="#fff" />
+              {notificationUnreadCount > 0 && (
+                <View style={styles.notificationBadge}>
+                  <Text style={styles.notificationBadgeText} numberOfLines={1}>
+                    {notificationUnreadCount > 99 ? '99+' : String(notificationUnreadCount)}
+                  </Text>
+                </View>
+              )}
+            </TouchableOpacity>
             <TouchableOpacity onPress={() => router.push('/qr-scan' as any)}>
               <Ionicons name="qr-code-outline" size={22} color="#fff" />
             </TouchableOpacity>
@@ -1269,6 +1285,30 @@ export default function MessagesScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  headerActionBtn: {
+    position: 'relative',
+    paddingHorizontal: 4,
+  },
+  notificationBadge: {
+    position: 'absolute',
+    top: -4,
+    right: -6,
+    minWidth: 16,
+    height: 16,
+    paddingHorizontal: 4,
+    borderRadius: 8,
+    backgroundColor: '#ff3b30',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: '#1e7bfd',
+  },
+  notificationBadgeText: {
+    color: '#fff',
+    fontSize: 10,
+    fontWeight: '700',
+    lineHeight: 12,
+  },
   tabsContainer: { flexDirection: 'row', borderBottomWidth: 1, paddingHorizontal: 16 },
   tabActive: { borderBottomWidth: 2, borderBottomColor: '#0084ff' },
   tabText: { fontSize: 14, fontWeight: '500', paddingVertical: 12, marginRight: 24 },

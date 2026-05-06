@@ -43,6 +43,7 @@ export default function MemberListScreen() {
   const [pendingMemberAction, setPendingMemberAction] = useState<string | null>(null);
   const [friendIds, setFriendIds] = useState<Set<string>>(new Set());
   const [friendsLoaded, setFriendsLoaded] = useState(false);
+  const [sentRequestIds, setSentRequestIds] = useState<Set<string>>(new Set());
 
   const currentUserId = String(user?._id || '');
   const creatorId = String(conversation?.creator?._id || conversation?.creator || '');
@@ -109,6 +110,22 @@ export default function MemberListScreen() {
       })
       .catch(() => {
         if (mounted) setFriendsLoaded(true);
+      });
+
+    // Tải danh sách lời mời đã gửi để hiển thị nút "Hủy lời mời"
+    relationshipService.getSentRequests()
+      .then((requests: any) => {
+        if (!mounted) return;
+        const list = Array.isArray(requests) ? requests : (requests?.data || []);
+        const ids = new Set<string>();
+        list.forEach((req: any) => {
+          const targetId = String(req?._id || req?.id || req?.user?._id || req?.friendId?._id || req?.friendId || '');
+          if (targetId) ids.add(targetId);
+        });
+        setSentRequestIds(ids);
+      })
+      .catch(() => {
+        // ignore
       });
 
     return () => {
@@ -242,7 +259,7 @@ export default function MemberListScreen() {
     setPendingMemberAction(targetUserId);
     try {
       await relationshipService.addFriend(currentUserId, targetUserId);
-      setFriendIds((prev) => {
+      setSentRequestIds((prev) => {
         const next = new Set(prev);
         next.add(targetUserId);
         return next;
@@ -250,6 +267,25 @@ export default function MemberListScreen() {
       appAlert('Đã gửi lời mời', `Đã gửi lời mời kết bạn đến ${displayName}.`);
     } catch (error: any) {
       appAlert('Lỗi', error?.response?.data?.message || 'Không thể gửi lời mời kết bạn.');
+    } finally {
+      setPendingMemberAction(null);
+    }
+  };
+
+  const handleCancelFriendRequest = async (targetUserId: string, displayName: string) => {
+    if (!currentUserId || !targetUserId) return;
+
+    setPendingMemberAction(targetUserId);
+    try {
+      await relationshipService.updateStatus(currentUserId, targetUserId, 'CANCELED');
+      setSentRequestIds((prev) => {
+        const next = new Set(prev);
+        next.delete(targetUserId);
+        return next;
+      });
+      appAlert('Đã hủy lời mời', `Đã hủy lời mời kết bạn với ${displayName}.`);
+    } catch (error: any) {
+      appAlert('Lỗi', error?.response?.data?.message || 'Không thể hủy lời mời kết bạn.');
     } finally {
       setPendingMemberAction(null);
     }
@@ -289,7 +325,9 @@ export default function MemberListScreen() {
     const canAdminToggle = canToggleAdmin(userId, isItemCreator);
     const canTransferOwner = isCreator && !isSelf && !isItemCreator;
     const isFriend = friendsLoaded && friendIds.has(userId);
-    const canAddFriend = !isSelf && friendsLoaded && !isFriend;
+    const hasSentRequest = sentRequestIds.has(userId);
+    const canAddFriend = !isSelf && friendsLoaded && !isFriend && !hasSentRequest;
+    const canCancelRequest = !isSelf && hasSentRequest && !isFriend;
     const isPending = pendingMemberAction === userId;
 
     const roleLabel = isItemCreator ? 'Trưởng nhóm' : isItemAdmin ? 'Phó nhóm' : 'Thành viên';
@@ -342,6 +380,15 @@ export default function MemberListScreen() {
               onPress={() => handleAddFriend(userId, fullName)}
             >
               <Text style={[styles.actionButtonText, { color: '#16a34a' }]}>Kết bạn</Text>
+            </TouchableOpacity>
+          ) : null}
+
+          {canCancelRequest && !isPending ? (
+            <TouchableOpacity
+              style={[styles.actionButton, { backgroundColor: isDark ? '#3a2a14' : '#fef3c7' }]}
+              onPress={() => handleCancelFriendRequest(userId, fullName)}
+            >
+              <Text style={[styles.actionButtonText, { color: '#b45309' }]}>Hủy lời mời</Text>
             </TouchableOpacity>
           ) : null}
 

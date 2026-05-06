@@ -7,7 +7,7 @@ import { useAiStore } from '@/stores/useAiStore';
 import { createContext, useContext, useEffect, useState, ReactNode, useRef } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { toast } from 'sonner';
-import { Box, Typography, Avatar, Button } from '@mui/material';
+import { Box, Typography, Avatar } from '@mui/material';
 import { useRouter } from 'next/navigation';
 
 interface SocketContextType {
@@ -19,6 +19,22 @@ interface SocketContextType {
   socketCall: Socket | null;
   socketNotification: Socket | null;
 }
+
+type SocketSender = {
+  _id?: string;
+  username?: string;
+  firstName?: string;
+  lastName?: string;
+  avatar?: string;
+};
+
+type ToastNotification = {
+  type?: string;
+  message?: string;
+  postId?: string;
+  groupId?: string | { _id?: string };
+  senderId?: string | SocketSender;
+};
 
 const SocketContext = createContext<SocketContextType>({
   socket: null,
@@ -46,6 +62,7 @@ export const SocketProvider = ({ children }: { children: ReactNode }) => {
   const onlineListenerSetup = useRef(false);
 
   useEffect(() => {
+    let isMounted = true;
     const userId = user?.id;
 
     if (!userId) {
@@ -63,6 +80,8 @@ export const SocketProvider = ({ children }: { children: ReactNode }) => {
     const socketCallIo = io(process.env.NEXT_PUBLIC_SOCKET_URL + "/call", {
       query: { userId, loginNonce: loginNonce || '' },
       autoConnect: false,
+      transports: ["websocket"],
+      reconnection: true,
     });
 
     // Relationship socket
@@ -87,7 +106,10 @@ export const SocketProvider = ({ children }: { children: ReactNode }) => {
     });
     
     socketCallIo.connect();
-    setSocketCall(socketCallIo);
+    queueMicrotask(() => {
+      if (!isMounted) return;
+      setSocketCall(socketCallIo);
+    });
 
     // Event handlers
     socketIo.on("connect", () => {
@@ -127,7 +149,7 @@ export const SocketProvider = ({ children }: { children: ReactNode }) => {
       }
     });
 
-    socketIo.on("ai_stream:complete", (data: { conversationId: string; streamId: string; message: any }) => {
+    socketIo.on("ai_stream:complete", (data: { conversationId: string; streamId: string; message: unknown }) => {
       useAiStore.getState().clearStream(data.conversationId);
     });
 
@@ -172,7 +194,7 @@ export const SocketProvider = ({ children }: { children: ReactNode }) => {
       console.log("👥 Relationship socket disconnected");
     });
 
-    socketRelationshipIo.on("friend:new_request", (data: { message: string, sender: any }) => {
+    socketRelationshipIo.on("friend:new_request", (data: { message: string, sender: SocketSender }) => {
       toast.custom((t) => (
         <Box
           sx={{
@@ -206,7 +228,7 @@ export const SocketProvider = ({ children }: { children: ReactNode }) => {
       ), { duration: 4000 });
     });
 
-    socketRelationshipIo.on("friend:request_accepted", (data: { message: string, sender: any }) => {
+    socketRelationshipIo.on("friend:request_accepted", (data: { message: string, sender: SocketSender }) => {
       toast.custom((t) => (
         <Box
           sx={{
@@ -257,7 +279,7 @@ export const SocketProvider = ({ children }: { children: ReactNode }) => {
     });
 
     // Listen for new notifications to show global toast
-    socketNotificationIo.on("newNotification", (notification: any) => {
+    socketNotificationIo.on("newNotification", (notification: ToastNotification) => {
         // Show popup toast
         toast.custom((t) => (
             <Box
@@ -281,7 +303,10 @@ export const SocketProvider = ({ children }: { children: ReactNode }) => {
                 onClick={() => {
                     toast.dismiss(t);
                     if (notification.groupId) {
-                        router.push(`/groups/${notification.groupId._id || notification.groupId}`);
+                      const groupPath = typeof notification.groupId === 'string'
+                        ? notification.groupId
+                        : notification.groupId?._id || '';
+                      router.push(`/groups/${groupPath}`);
                     } else if (notification.postId) {
                         let actionStr = '';
                         if (notification.type === 'POST_COMMENTED' || notification.type === 'COMMENT_REPLIED') {
@@ -294,16 +319,23 @@ export const SocketProvider = ({ children }: { children: ReactNode }) => {
                         (notification.type === "FRIEND_REQUEST" || notification.type === "FRIEND_ACCEPTED") &&
                         notification.senderId
                     ) {
-                        router.push(`/profile/${notification.senderId.username || notification.senderId._id || notification.senderId}`);
+                        const sender = notification.senderId;
+                        const senderPath = typeof sender === 'string'
+                          ? sender
+                          : sender?.username || sender?._id || '';
+                        router.push(`/profile/${senderPath}`);
                     }
                 }}
             >
                 <Box sx={{ position: 'relative', mr: 1.5 }}>
-                    <Avatar src={notification.senderId?.avatar || ''} sx={{ width: 44, height: 44 }} />
+                    <Avatar
+                      src={typeof notification.senderId === 'object' ? notification.senderId?.avatar || '' : ''}
+                      sx={{ width: 44, height: 44 }}
+                    />
                 </Box>
                 <Box sx={{ flex: 1 }}>
                     <Typography sx={{ fontSize: '14px', lineHeight: 1.4, mb: 0.5 }}>
-                        {notification.message}
+                        {notification.message || 'Bạn có thông báo mới'}
                     </Typography>
                     <Typography sx={{ fontSize: '12px', color: 'primary.main', fontWeight: 500 }}>
                         Vừa xong
@@ -313,12 +345,16 @@ export const SocketProvider = ({ children }: { children: ReactNode }) => {
         ), { duration: 4000 });
     });
 
-    setSocket(socketIo);
-    setSocketRelationship(socketRelationshipIo);
-    setSocketReaction(socketReactionIo);
-    setSocketNotification(socketNotificationIo);
+    queueMicrotask(() => {
+      if (!isMounted) return;
+      setSocket(socketIo);
+      setSocketRelationship(socketRelationshipIo);
+      setSocketReaction(socketReactionIo);
+      setSocketNotification(socketNotificationIo);
+    });
 
     return () => {
+      isMounted = false;
       console.log("🧹 Cleanup sockets");
       onlineListenerSetup.current = false;
       socketIo.disconnect();
@@ -327,7 +363,7 @@ export const SocketProvider = ({ children }: { children: ReactNode }) => {
       socketCallIo.disconnect();
       socketNotificationIo.disconnect();
     };
-  }, [user?.id, loginNonce]);
+  }, [authLogout, router, user?.id, loginNonce]);
 
 
   return (
@@ -339,8 +375,6 @@ export const SocketProvider = ({ children }: { children: ReactNode }) => {
 
 // Centralized online status listeners - runs ONCE
 function setupOnlineStatusListeners(socket: Socket) {
-  const store = useOnlineStatusStore.getState();
-
   console.log("🟢 Setting up online status listeners (once)");
 
   // Listen for user online

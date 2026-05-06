@@ -475,6 +475,31 @@ export class ChatService {
     return saved;
   }
 
+  /**
+   * Bulk insert system messages cho 1 conversation. Dùng khi có nhiều system message
+   * sinh cùng lúc (vd: update nhiều settings 1 lần). 2 DB call cố định thay vì N×2.
+   */
+  async sendSystemMessages(conversationId: string, contents: string[]) {
+    if (!contents || contents.length === 0) return [];
+    const docs = contents.map((content) => ({
+      conversationId,
+      senderId: new Types.ObjectId(),
+      type: 'SYSTEM' as const,
+      content,
+    }));
+    const inserted = await this.messageModel.insertMany(docs, { ordered: false });
+    const last = inserted[inserted.length - 1];
+    if (last) {
+      await this.conversationModel
+        .updateOne(
+          { _id: conversationId },
+          { $set: { lastMessage: last._id, lastMessageAt: new Date() } },
+        )
+        .exec();
+    }
+    return inserted;
+  }
+
   // Get media messages (images/videos) for a conversation with pagination
   async findMediaMessages(
     conversationId: string,

@@ -34,10 +34,10 @@ export async function POST(request: NextRequest) {
     maxAge: 60 * 60 * 24 * 30, // 30 days
   });
 
-  // access token — short-lived, readable by JS for axios/server helpers
+  // access token — short-lived and httpOnly; client keeps only an in-memory copy.
   ACCESS_TOKEN_COOKIE_NAMES.forEach((cookieName) => {
     response.cookies.set(cookieName, accessToken, {
-      httpOnly: false,
+      httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: "lax",
       path: "/",

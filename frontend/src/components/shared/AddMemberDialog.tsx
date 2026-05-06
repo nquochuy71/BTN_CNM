@@ -64,19 +64,31 @@ export default function AddMemberDialog({
         if (selectedFriends.length === 0 || !socketChat) return;
         setIsAdding(true);
         try {
-            for (const friendId of selectedFriends) {
-                const result = await new Promise<{ success: boolean; error?: string }>((resolve) => {
-                    socketChat.emit(
-                        "conversation:member:add",
-                        { conversationId, newUserId: friendId },
-                        (response: { success: boolean; error?: string }) => resolve(response)
-                    );
-                });
-                if (!result.success) {
-                    throw new Error(result.error || "Không thể thêm thành viên");
-                }
+            // Bulk: 1 socket call duy nhất, server xử lý O(1) DB queries
+            const result = await new Promise<{
+                success: boolean;
+                error?: string;
+                requireApproval?: boolean;
+                addedUserIds?: string[];
+                rejoinedUserIds?: string[];
+                requestedCount?: number;
+            }>((resolve) => {
+                socketChat.emit(
+                    "conversation:member:addBulk",
+                    { conversationId, newUserIds: selectedFriends },
+                    (response: { success: boolean; error?: string; requireApproval?: boolean; addedUserIds?: string[]; rejoinedUserIds?: string[]; requestedCount?: number }) => resolve(response)
+                );
+            });
+            if (!result.success) {
+                throw new Error(result.error || "Không thể thêm thành viên");
             }
-            toast.success(`Đã thêm ${selectedFriends.length} thành viên vào nhóm`);
+            if (result.requireApproval) {
+                toast.success(`Đã gửi ${result.requestedCount ?? selectedFriends.length} yêu cầu duyệt thành viên`);
+            } else {
+                const addedCount =
+                    (result.addedUserIds?.length ?? 0) + (result.rejoinedUserIds?.length ?? 0);
+                toast.success(`Đã thêm ${addedCount || selectedFriends.length} thành viên vào nhóm`);
+            }
             onAdded?.();
             handleClose();
         } catch (error: unknown) {

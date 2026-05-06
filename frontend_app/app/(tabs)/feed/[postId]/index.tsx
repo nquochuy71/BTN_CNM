@@ -314,7 +314,12 @@ export default function PostDetailScreen() {
       return;
     }
 
-    router.back();
+    // Fallback an toàn: nếu không có history (mở deeplink/QR/notification) thì về feed
+    if (typeof (router as any).canGoBack === 'function' && (router as any).canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/(tabs)/feed');
+    }
   }, [isFromNotification, router]);
 
   const [post, setPost] = useState<Post | null>(null);
@@ -1995,7 +2000,11 @@ export default function PostDetailScreen() {
     return (
       <SafeAreaView style={[styles.container, { backgroundColor: isDark ? '#000' : '#fff' }]}> 
         <View style={styles.headerContainer}>
-          <TouchableOpacity onPress={handleBackNavigation}>
+          <TouchableOpacity
+            onPress={handleBackNavigation}
+            style={styles.headerIconButton}
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+          >
             <Ionicons name="chevron-back" size={28} color="#0084ff" />
           </TouchableOpacity>
           <Text style={[styles.headerTitle, { color: isDark ? '#fff' : '#000' }]}>Bài viết</Text>
@@ -2017,11 +2026,19 @@ export default function PostDetailScreen() {
         keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}
       >
         <View style={[styles.headerContainer, { backgroundColor: isDark ? '#121212' : '#fff', borderBottomColor: isDark ? '#252525' : '#e7e7e7' }]}>
-          <TouchableOpacity onPress={handleBackNavigation}>
+          <TouchableOpacity
+            onPress={handleBackNavigation}
+            style={styles.headerIconButton}
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+          >
             <Ionicons name="chevron-back" size={28} color="#0084ff" />
           </TouchableOpacity>
           <Text style={[styles.headerTitle, { color: isDark ? '#fff' : '#000' }]}>Bài viết</Text>
-          <TouchableOpacity onPress={openPostActions}>
+          <TouchableOpacity
+            onPress={openPostActions}
+            style={styles.headerIconButton}
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+          >
             <Ionicons name="ellipsis-horizontal" size={22} color={isDark ? '#aaa' : '#666'} />
           </TouchableOpacity>
         </View>
@@ -2260,9 +2277,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 8,
     borderBottomWidth: 1,
+    minHeight: 52,
+  },
+  headerIconButton: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 22,
   },
   headerTitle: {
     fontSize: 18,
