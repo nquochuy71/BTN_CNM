@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import {
   ConnectedSocket,
   MessageBody,
@@ -24,8 +25,10 @@ import {
 } from './dto/call.dto';
 
 type ActiveCallData = {
+  sessionId: string;
   startTime: number;
   callerId: string;
+  targetUserId?: string;
   callType: 'video' | 'audio';
   answered: boolean;
   answerTime?: number;
@@ -134,6 +137,26 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
   private async deleteGroupCallParticipants(conversationId: string): Promise<void> {
     this.groupCallParticipants.delete(conversationId);
     await this.redisService.deleteKey(this.groupCallParticipantsKey(conversationId));
+  }
+
+  private getActiveParticipantIds(conversation: Conversation): string[] {
+    return conversation.participants
+      .filter((participant) => !participant.kickedAt && !participant.leftAt)
+      .map((participant) => participant.user?.toString?.() || '')
+      .filter(Boolean);
+  }
+
+  private resolveDirectTargetUserId(conversation: Conversation, callerId: string, requestedTargetId?: string) {
+    const participantIds = this.getActiveParticipantIds(conversation);
+    if (requestedTargetId && participantIds.includes(requestedTargetId) && requestedTargetId !== callerId) {
+      return requestedTargetId;
+    }
+
+    return participantIds.find((participantId) => participantId !== callerId) || '';
+  }
+
+  private isSameSession(callData: ActiveCallData | null, sessionId?: string) {
+    return !callData?.sessionId || !sessionId || callData.sessionId === sessionId;
   }
 
   private async finalizeGroupCallIfEmpty(conversationId: string) {
@@ -260,17 +283,32 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
         success: true,
         alreadyActive: true,
         active: true,
+        sessionId: existingCall.sessionId,
         callerId: existingCall.callerId,
         callType: existingCall.callType,
       };
     }
 
+    if (existingCall && !existingCall.isGroup) {
+      return { success: false, error: 'Cuộc gọi đang diễn ra', active: true };
+    }
+
     const isGroup = conversation.type === 'GROUP';
+    const sessionId = randomUUID();
+    const targetUserId = isGroup
+      ? undefined
+      : this.resolveDirectTargetUserId(conversation, callerId, data.targetUserId);
+
+    if (!isGroup && !targetUserId) {
+      return { success: false, error: 'Không tìm thấy người nhận cuộc gọi' };
+    }
 
     // Track this call (use conversationId as key)
     await this.setActiveCall(data.conversationId, {
+      sessionId,
       startTime: Date.now(),
       callerId,
+      targetUserId,
       callType: data.callType,
       answered: false,
       isGroup,
@@ -320,6 +358,7 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
           callerId,
           conversationId: data.conversationId,
           callType: data.callType,
+          sessionId,
           isGroupCall: true,
         });
       }
@@ -327,15 +366,16 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
       this.logger.log(`Group call initiated to ${activeParticipants.length} participants`);
     } else {
       // For DIRECT calls, emit to the target user only
-      this.server.to(`user:${data.targetUserId}`).emit('call:incoming', {
+      this.server.to(`user:${targetUserId}`).emit('call:incoming', {
         callerId,
         conversationId: data.conversationId,
         callType: data.callType,
+        sessionId,
         isGroupCall: false,
       });
     }
 
-    return { success: true };
+    return { success: true, sessionId };
   }
 
   @SubscribeMessage('call:answer')
@@ -349,6 +389,10 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
     let callData = await this.getActiveCall(conversationId);
     if (!callData) {
       return { success: false, error: 'Call is no longer active' };
+    }
+
+    if (!this.isSameSession(callData, data.sessionId)) {
+      return { success: false, error: 'Stale call session' };
     }
 
     if (callData.isGroup) {
@@ -385,17 +429,19 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
         this.server.to(`user:${answererId}`).emit('group-call:existing-participants', {
           conversationId,
           participants: existingUsers,
+          sessionId: callData.sessionId,
           answerTime: callData.answerTime,
         });
 
         for (const existingUserId of existingUsers) {
           this.server.to(`user:${existingUserId}`).emit('group-call:new-peer', {
             conversationId,
+            sessionId: callData.sessionId,
             userId: answererId,
           });
         }
 
-        return { success: true, alreadyJoined: true, rejoined: true };
+        return { success: true, alreadyJoined: true, rejoined: true, sessionId: callData.sessionId };
       }
 
       const existingUsers = Array.from(participants);
@@ -404,6 +450,7 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
       this.server.to(`user:${answererId}`).emit('group-call:existing-participants', {
         conversationId,
         participants: existingUsers,
+        sessionId: callData.sessionId,
         answerTime: callData.answerTime,
       });
 
@@ -411,6 +458,7 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
       for (const existingUserId of existingUsers) {
         this.server.to(`user:${existingUserId}`).emit('group-call:new-peer', {
           conversationId,
+          sessionId: callData.sessionId,
           userId: answererId,
         });
       }
@@ -422,9 +470,10 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
       this.server.to(`user:${callerId}`).emit('call:answered', {
         answererId,
         conversationId,
+        sessionId: callData.sessionId,
       });
     }
-    return { success: true };
+    return { success: true, sessionId: callData.sessionId };
   }
 
   @SubscribeMessage('group-call:status')
@@ -457,6 +506,7 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
       success: true,
       active: true,
       conversationId: data.conversationId,
+      sessionId: callData.sessionId,
       callerId: callData.callerId,
       callType: callData.callType,
       answerTime: callData.answerTime,
@@ -472,6 +522,10 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
     // Get call data
     const callData = await this.getActiveCall(conversationId);
+
+    if (callData && !this.isSameSession(callData, data.sessionId)) {
+      return { success: false, error: 'Stale call session' };
+    }
 
     // Group call reject should not end the room call. Emit a chat message instead of hard-failing caller UI.
     if (callData?.isGroup) {
@@ -504,6 +558,7 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
       this.server.to(`user:${callerId}`).emit('group-call:member-rejected', {
         rejecterId,
         conversationId,
+        sessionId: callData.sessionId,
         reason: data.reason || 'declined',
       });
 
@@ -547,6 +602,7 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.server.to(`user:${callerId}`).emit('call:rejected', {
       rejecterId,
       conversationId,
+      sessionId: callData?.sessionId || data.sessionId,
       reason: data.reason || 'declined',
     });
     return { success: true };
@@ -559,6 +615,10 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
     // Get call data
     const callData = await this.getActiveCall(conversationId);
+
+    if (callData && !this.isSameSession(callData, data.sessionId)) {
+      return { success: false, error: 'Stale call session' };
+    }
 
     if (callData?.isGroup) {
       // Group call: only the initiator can end for everyone
@@ -627,6 +687,7 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
         this.server.to(`user:${participantId}`).emit('group-call:ended', {
           endedBy: userId,
           conversationId,
+          sessionId: callData.sessionId,
         });
       }
 
@@ -684,6 +745,7 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.server.to(`user:${targetUserId}`).emit('call:ended', {
       endedBy: userId,
       conversationId: data.conversationId,
+      sessionId: callData?.sessionId || data.sessionId,
     });
     return { success: true };
   }
@@ -758,45 +820,68 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
     return { success: true };
   }
   @SubscribeMessage('call:offer')
-  async handleOffer(@MessageBody() data: any, @ConnectedSocket() client: Socket) {
+  async handleOffer(@MessageBody() data: SdpDto, @ConnectedSocket() client: Socket) {
     const callerId = client.data.userId;
     this.logger.log(`[Signaling] Relaying OFFER from ${callerId} to ${data.targetUserId}`);
+
+    const callData = await this.getActiveCall(data.conversationId);
+    if (callData && !this.isSameSession(callData, data.sessionId)) {
+      return { success: false, error: 'Stale call session' };
+    }
+
+    const sessionId = callData?.sessionId || data.sessionId;
     this.server.to(`user:${data.targetUserId}`).emit('call:offer', {
       callerId,
       conversationId: data.conversationId,
+      sessionId,
       sdp: data.sdp,
     });
-    return { success: true };
+    return { success: true, sessionId };
   }
   @SubscribeMessage('call:answer-sdp')
-  async handleAnswerSdp(@MessageBody() data: any, @ConnectedSocket() client: Socket) {
+  async handleAnswerSdp(@MessageBody() data: SdpDto, @ConnectedSocket() client: Socket) {
     const answererId = client.data.userId;
     this.logger.log(`[Signaling] Relaying ANSWER-SDP from ${answererId} to ${data.targetUserId}`);
 
+    const callData = await this.getActiveCall(data.conversationId);
+    if (callData && !this.isSameSession(callData, data.sessionId)) {
+      return { success: false, error: 'Stale call session' };
+    }
+
+    const sessionId = callData?.sessionId || data.sessionId;
     this.server.to(`user:${data.targetUserId}`).emit('call:answer-sdp', {
       answererId,
       conversationId: data.conversationId,
+      sessionId,
       sdp: data.sdp,
     });
-    return { success: true };
+    return { success: true, sessionId };
   }
   @SubscribeMessage('call:ice-candidate')
-  async handleIceCandidate(@MessageBody() data: any, @ConnectedSocket() client: Socket) {
+  async handleIceCandidate(@MessageBody() data: IceCandidateDto, @ConnectedSocket() client: Socket) {
     const senderId = client.data.userId;
     this.logger.log(
       `[Signaling] Relaying ICE-CANDIDATE from ${senderId} to userId=${data.targetUserId}. Full payload: ${JSON.stringify(data)}`
     );
 
+    const callData = await this.getActiveCall(data.conversationId);
+    if (callData && !this.isSameSession(callData, data.sessionId)) {
+      return { success: false, error: 'Stale call session' };
+    }
+
+    const sessionId = callData?.sessionId || data.sessionId;
+
     if (data.targetUserId) {
       this.server.to(`user:${data.targetUserId}`).emit('call:ice-candidate', {
         senderId,
         conversationId: data.conversationId,
+        sessionId,
         candidate: data.candidate,
       });
     } else {
       this.logger.error(`[Signaling] Missing targetUserId for ICE candidate from ${senderId}`);
     }
-    return { success: true };
+    return { success: true, sessionId };
   }
 
   @SubscribeMessage('call:error:log')

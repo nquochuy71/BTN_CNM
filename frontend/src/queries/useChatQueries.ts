@@ -42,7 +42,9 @@ export function useChatByConversationId(conversationId: string) {
       return { before: messages[0]._id };
     },
     enabled: !!conversationId,
-    staleTime: Infinity,
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchOnReconnect: true,
     gcTime: Infinity,
   });
 }

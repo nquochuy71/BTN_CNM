@@ -72,12 +72,14 @@ export type GroupCallRelayType = "offer" | "answer" | "ice-candidate";
 
 export interface GroupCallExistingParticipantsPayload {
   conversationId: string;
+  sessionId?: string;
   participants: string[];
   answerTime?: number;
 }
 
 export interface GroupCallNewPeerPayload {
   conversationId: string;
+  sessionId?: string;
   userId: string;
 }
 
@@ -96,6 +98,7 @@ export interface GroupCallPeerLeftPayload {
 export interface GroupCallEndedPayload {
   endedBy: string;
   conversationId: string;
+  sessionId?: string;
   reason?: string;
 }
 
@@ -103,6 +106,7 @@ export interface GroupCallStatusResponse {
   success: boolean;
   active: boolean;
   conversationId?: string;
+  sessionId?: string;
   callerId?: string;
   callType?: CallType;
   answerTime?: number;

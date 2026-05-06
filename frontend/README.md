@@ -16,6 +16,19 @@ bun dev
 
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
 
+## WebRTC Config
+
+Video/audio calls use STUN by default. For production calls across different networks, configure a TURN server too:
+
+```bash
+NEXT_PUBLIC_STUN_URLS=stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302
+NEXT_PUBLIC_TURN_URLS=turn:your-turn-host:3478,turns:your-turn-host:5349
+NEXT_PUBLIC_TURN_USERNAME=demo_user
+NEXT_PUBLIC_TURN_CREDENTIAL=demo_password
+```
+
+Without TURN, signaling can succeed while media remains stuck at connecting on some NAT or firewall networks.
+
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.

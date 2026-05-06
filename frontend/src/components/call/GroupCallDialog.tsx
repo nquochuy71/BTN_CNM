@@ -9,15 +9,7 @@ import VideocamIcon from '@mui/icons-material/Videocam';
 import VideocamOffIcon from '@mui/icons-material/VideocamOff';
 import ExitToAppIcon from '@mui/icons-material/ExitToApp';
 import { Socket } from 'socket.io-client';
-
-// STUN servers for NAT traversal
-const ICE_SERVERS: RTCConfiguration = {
-  iceServers: [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun2.l.google.com:19302' },
-  ],
-};
+import { WEBRTC_ICE_CONFIG } from '@/config/webrtc';
 
 interface Participant {
   _id: string;
@@ -131,7 +123,7 @@ export default function GroupCallDialog({
       return existing;
     }
 
-    const pc = new RTCPeerConnection(ICE_SERVERS);
+    const pc = new RTCPeerConnection(WEBRTC_ICE_CONFIG);
 
     // Add local tracks
     if (localStream) {
