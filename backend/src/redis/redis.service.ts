@@ -117,6 +117,41 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     await this.client.del(`session:${sessionId}`);
   }
 
+  async setJson(key: string, value: unknown, ttlSeconds?: number): Promise<void> {
+    const payload = JSON.stringify(value);
+    if (ttlSeconds && ttlSeconds > 0) {
+      await this.client.set(key, payload, 'EX', ttlSeconds);
+      return;
+    }
+
+    await this.client.set(key, payload);
+  }
+
+  async getJson<T>(key: string): Promise<T | null> {
+    const raw = await this.client.get(key);
+    return raw ? (JSON.parse(raw) as T) : null;
+  }
+
+  async deleteKey(key: string): Promise<void> {
+    await this.client.del(key);
+  }
+
+  async addSetMembers(key: string, members: string[], ttlSeconds?: number): Promise<void> {
+    if (members.length === 0) return;
+    await this.client.sadd(key, ...members);
+    if (ttlSeconds && ttlSeconds > 0) {
+      await this.client.expire(key, ttlSeconds);
+    }
+  }
+
+  async removeSetMember(key: string, member: string): Promise<void> {
+    await this.client.srem(key, member);
+  }
+
+  async getSetMembers(key: string): Promise<string[]> {
+    return this.client.smembers(key);
+  }
+
   /** Lưu OTP theo key nghiệp vụ */
   async setOtp(key: string, otp: string, ttlSeconds: number): Promise<void> {
     await this.client.set(`otp:${key}`, otp, 'EX', ttlSeconds);

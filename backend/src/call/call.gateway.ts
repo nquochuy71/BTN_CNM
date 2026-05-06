@@ -13,6 +13,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { Message, MessageType, CallStatus } from '../chat/entities/message.entity';
 import { Conversation } from '../conversation/entities/conversation.entity';
+import { RedisService } from '../redis/redis.service';
 import {
   AnswerCallDto,
   EndCallDto,
@@ -21,6 +22,16 @@ import {
   RejectCallDto,
   SdpDto,
 } from './dto/call.dto';
+
+type ActiveCallData = {
+  startTime: number;
+  callerId: string;
+  callType: 'video' | 'audio';
+  answered: boolean;
+  answerTime?: number;
+  isGroup: boolean;
+  startMessageId?: string;
+};
 
 @WebSocketGateway({
   cors: { origin: '*', credentials: true },
@@ -33,26 +44,18 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
   private logger = new Logger('CallGateway');
 
   // Track active calls: Map<conversationId, callData>
-  private activeCalls = new Map<
-    string,
-    {
-      startTime: number;
-      callerId: string;
-      callType: 'video' | 'audio';
-      answered: boolean;
-      answerTime?: number;
-      isGroup: boolean;
-      startMessageId?: string;
-    }
-  >();
+  private activeCalls = new Map<string, ActiveCallData>();
 
   // Track group call participants: Map<conversationId, Set<userId>>
   private groupCallParticipants = new Map<string, Set<string>>();
 
   constructor(
     @InjectModel(Message.name) private readonly messageModel: Model<Message>,
-    @InjectModel(Conversation.name) private readonly conversationModel: Model<Conversation>
+    @InjectModel(Conversation.name) private readonly conversationModel: Model<Conversation>,
+    private readonly redisService: RedisService
   ) {}
+
+  private readonly activeCallTtlSeconds = 60 * 60 * 6;
 
   private isConversationActiveMember(conversation: Conversation | null, userId: string) {
     if (!conversation || !userId) return false;
@@ -62,13 +65,84 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
     );
   }
 
+  private activeCallKey(conversationId: string) {
+    return `call:active:${conversationId}`;
+  }
+
+  private groupCallParticipantsKey(conversationId: string) {
+    return `call:participants:${conversationId}`;
+  }
+
+  private async getActiveCall(conversationId: string): Promise<ActiveCallData | null> {
+    const sharedCall = await this.redisService.getJson<ActiveCallData>(
+      this.activeCallKey(conversationId)
+    );
+    return sharedCall || this.activeCalls.get(conversationId) || null;
+  }
+
+  private async setActiveCall(conversationId: string, callData: ActiveCallData): Promise<void> {
+    this.activeCalls.set(conversationId, callData);
+    await this.redisService.setJson(
+      this.activeCallKey(conversationId),
+      callData,
+      this.activeCallTtlSeconds
+    );
+  }
+
+  private async patchActiveCall(
+    conversationId: string,
+    patch: Partial<ActiveCallData>
+  ): Promise<ActiveCallData | null> {
+    const current = await this.getActiveCall(conversationId);
+    if (!current) return null;
+
+    const next = { ...current, ...patch };
+    await this.setActiveCall(conversationId, next);
+    return next;
+  }
+
+  private async deleteActiveCall(conversationId: string): Promise<void> {
+    this.activeCalls.delete(conversationId);
+    await this.redisService.deleteKey(this.activeCallKey(conversationId));
+  }
+
+  private async getGroupCallParticipants(conversationId: string): Promise<Set<string>> {
+    const sharedMembers = await this.redisService.getSetMembers(
+      this.groupCallParticipantsKey(conversationId)
+    );
+    if (sharedMembers.length > 0) return new Set(sharedMembers);
+    return this.groupCallParticipants.get(conversationId) || new Set<string>();
+  }
+
+  private async addGroupCallParticipant(conversationId: string, userId: string): Promise<void> {
+    if (!this.groupCallParticipants.has(conversationId)) {
+      this.groupCallParticipants.set(conversationId, new Set());
+    }
+    this.groupCallParticipants.get(conversationId)!.add(userId);
+    await this.redisService.addSetMembers(
+      this.groupCallParticipantsKey(conversationId),
+      [userId],
+      this.activeCallTtlSeconds
+    );
+  }
+
+  private async removeGroupCallParticipant(conversationId: string, userId: string): Promise<void> {
+    this.groupCallParticipants.get(conversationId)?.delete(userId);
+    await this.redisService.removeSetMember(this.groupCallParticipantsKey(conversationId), userId);
+  }
+
+  private async deleteGroupCallParticipants(conversationId: string): Promise<void> {
+    this.groupCallParticipants.delete(conversationId);
+    await this.redisService.deleteKey(this.groupCallParticipantsKey(conversationId));
+  }
+
   private async finalizeGroupCallIfEmpty(conversationId: string) {
-    const participants = this.groupCallParticipants.get(conversationId);
+    const participants = await this.getGroupCallParticipants(conversationId);
     if (participants && participants.size > 0) {
       return;
     }
 
-    const callData = this.activeCalls.get(conversationId);
+    const callData = await this.getActiveCall(conversationId);
     if (callData?.isGroup) {
       try {
         const callDuration = callData.answerTime
@@ -103,8 +177,8 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
       }
     }
 
-    this.activeCalls.delete(conversationId);
-    this.groupCallParticipants.delete(conversationId);
+    await this.deleteActiveCall(conversationId);
+    await this.deleteGroupCallParticipants(conversationId);
   }
 
   private async handleDisconnectFromGroupCalls(userId: string) {
@@ -115,9 +189,10 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
         continue;
       }
 
-      participants.delete(userId);
+      await this.removeGroupCallParticipant(conversationId, userId);
+      const remainingParticipants = await this.getGroupCallParticipants(conversationId);
 
-      for (const participantId of participants) {
+      for (const participantId of remainingParticipants) {
         this.server.to(`user:${participantId}`).emit('group-call:peer-left', {
           userId,
           conversationId,
@@ -125,7 +200,7 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
       }
 
       this.logger.log(
-        `User ${userId} disconnected from group call ${conversationId}. Remaining: ${participants.size}`
+        `User ${userId} disconnected from group call ${conversationId}. Remaining: ${remainingParticipants.size}`
       );
 
       await this.finalizeGroupCallIfEmpty(conversationId);
@@ -179,7 +254,7 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
       return { success: false, error: 'You are not an active member of this conversation' };
     }
 
-    const existingCall = this.activeCalls.get(data.conversationId);
+    const existingCall = await this.getActiveCall(data.conversationId);
     if (existingCall?.isGroup) {
       return {
         success: true,
@@ -193,7 +268,7 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const isGroup = conversation.type === 'GROUP';
 
     // Track this call (use conversationId as key)
-    this.activeCalls.set(data.conversationId, {
+    await this.setActiveCall(data.conversationId, {
       startTime: Date.now(),
       callerId,
       callType: data.callType,
@@ -203,7 +278,7 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
     if (isGroup) {
       // Initialize group call participants with the caller
-      this.groupCallParticipants.set(data.conversationId, new Set([callerId]));
+      await this.addGroupCallParticipant(data.conversationId, callerId);
 
       // Create an ONGOING call log so members can tap and join while call is active.
       try {
@@ -228,10 +303,9 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
           .to(`room:${data.conversationId}`)
           .emit('message:new', startMessage);
 
-        const activeCall = this.activeCalls.get(data.conversationId);
-        if (activeCall) {
-          activeCall.startMessageId = startMessage._id.toString();
-        }
+        await this.patchActiveCall(data.conversationId, {
+          startMessageId: startMessage._id.toString(),
+        });
       } catch (error) {
         this.logger.error('Error creating ongoing group call message:', error);
       }
@@ -272,7 +346,7 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.logger.log(`User ${answererId} answered call from ${callerId}`);
 
     // Mark call as answered and update start time for duration tracking
-    const callData = this.activeCalls.get(conversationId);
+    let callData = await this.getActiveCall(conversationId);
     if (!callData) {
       return { success: false, error: 'Call is no longer active' };
     }
@@ -285,16 +359,21 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
 
     if (!callData.answered) {
-      callData.answered = true;
-      callData.answerTime = Date.now();
+      callData = await this.patchActiveCall(conversationId, {
+        answered: true,
+        answerTime: Date.now(),
+      });
+      if (!callData) {
+        return { success: false, error: 'Call is no longer active' };
+      }
     }
 
     if (callData.isGroup) {
       // Group call: notify existing participants about new joiner
-      let participants = this.groupCallParticipants.get(conversationId);
-      if (!participants) {
-        participants = new Set([callData.callerId]);
-        this.groupCallParticipants.set(conversationId, participants);
+      const participants = await this.getGroupCallParticipants(conversationId);
+      if (participants.size === 0) {
+        participants.add(callData.callerId);
+        await this.addGroupCallParticipant(conversationId, callData.callerId);
       }
 
       // Idempotent behavior for repeated join calls.
@@ -337,7 +416,7 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
       }
 
       // Add the new participant
-      participants.add(answererId);
+      await this.addGroupCallParticipant(conversationId, answererId);
     } else {
       // 1-1 call: notify caller
       this.server.to(`user:${callerId}`).emit('call:answered', {
@@ -369,7 +448,7 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
       return { success: false, error: 'You are not in this conversation', active: false };
     }
 
-    const callData = this.activeCalls.get(data.conversationId);
+    const callData = await this.getActiveCall(data.conversationId);
     if (!callData || !callData.isGroup) {
       return { success: true, active: false };
     }
@@ -392,7 +471,7 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const conversationId = data.conversationId;
 
     // Get call data
-    const callData = this.activeCalls.get(conversationId);
+    const callData = await this.getActiveCall(conversationId);
 
     // Group call reject should not end the room call. Emit a chat message instead of hard-failing caller UI.
     if (callData?.isGroup) {
@@ -462,7 +541,7 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
         this.logger.error('Error creating call message:', error);
       }
 
-      this.activeCalls.delete(conversationId);
+      await this.deleteActiveCall(conversationId);
     }
 
     this.server.to(`user:${callerId}`).emit('call:rejected', {
@@ -479,7 +558,7 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const conversationId = data.conversationId;
 
     // Get call data
-    const callData = this.activeCalls.get(conversationId);
+    const callData = await this.getActiveCall(conversationId);
 
     if (callData?.isGroup) {
       // Group call: only the initiator can end for everyone
@@ -527,12 +606,10 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
       // Notify all active participants (including users who have not answered yet)
       const notifyUserIds = new Set<string>();
 
-      const joinedParticipants = this.groupCallParticipants.get(conversationId);
-      if (joinedParticipants) {
-        for (const participantId of joinedParticipants) {
-          if (participantId && participantId !== userId) {
-            notifyUserIds.add(participantId);
-          }
+      const joinedParticipants = await this.getGroupCallParticipants(conversationId);
+      for (const participantId of joinedParticipants) {
+        if (participantId && participantId !== userId) {
+          notifyUserIds.add(participantId);
         }
       }
 
@@ -553,8 +630,8 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
         });
       }
 
-      this.groupCallParticipants.delete(conversationId);
-      this.activeCalls.delete(conversationId);
+      await this.deleteGroupCallParticipants(conversationId);
+      await this.deleteActiveCall(conversationId);
       return { success: true };
     }
 
@@ -601,7 +678,7 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
         this.logger.error('Error creating call message:', error);
       }
 
-      this.activeCalls.delete(conversationId);
+      await this.deleteActiveCall(conversationId);
     }
 
     this.server.to(`user:${targetUserId}`).emit('call:ended', {
@@ -626,13 +703,13 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
   ) {
     const fromUserId = client.data.userId;
 
-    const callData = this.activeCalls.get(data.conversationId);
+    const callData = await this.getActiveCall(data.conversationId);
     if (!callData?.isGroup) {
       return { success: false, error: 'Group call is no longer active' };
     }
 
-    const participants = this.groupCallParticipants.get(data.conversationId);
-    if (!participants?.has(fromUserId)) {
+    const participants = await this.getGroupCallParticipants(data.conversationId);
+    if (!participants.has(fromUserId)) {
       return { success: false, error: 'Sender is not in this group call' };
     }
 
@@ -655,13 +732,14 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @ConnectedSocket() client: Socket
   ) {
     const userId = client.data.userId;
-    const participants = this.groupCallParticipants.get(data.conversationId);
+    const participants = await this.getGroupCallParticipants(data.conversationId);
 
-    if (participants && participants.has(userId)) {
-      participants.delete(userId);
+    if (participants.has(userId)) {
+      await this.removeGroupCallParticipant(data.conversationId, userId);
+      const remainingParticipants = await this.getGroupCallParticipants(data.conversationId);
 
       // Notify remaining participants
-      for (const participantId of participants) {
+      for (const participantId of remainingParticipants) {
         this.server.to(`user:${participantId}`).emit('group-call:peer-left', {
           userId,
           conversationId: data.conversationId,
@@ -669,7 +747,7 @@ export class CallGateway implements OnGatewayConnection, OnGatewayDisconnect {
       }
 
       this.logger.log(
-        `User ${userId} left group call ${data.conversationId}. Remaining: ${participants.size}`
+        `User ${userId} left group call ${data.conversationId}. Remaining: ${remainingParticipants.size}`
       );
 
       // Keep group call active while at least one participant is still inside.
