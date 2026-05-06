@@ -31,6 +31,10 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
   server: Server;
   private logger = new Logger('RelationshipGateway');
 
+  private userRoom(userId: string) {
+    return this.server.to(`user:${userId}`);
+  }
+
   constructor(
     private readonly relationshipService: RelationshipService,
     private readonly notificationService: NotificationService,
@@ -41,14 +45,14 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
     try {
       const userId = client.handshake.query.userId as string;
 
-      //  Lúc vô là join room theo userId để gửi request dễ hơn.
-      client.join(userId);
-
       if (!userId) {
         this.logger.warn(`Client ${client.id} connected without userId`);
         client.disconnect();
         return;
       }
+
+      // Join user room for Redis-backed cross-instance delivery.
+      client.join(`user:${userId}`);
 
       // Store userId in client data for later use
       client.data.userId = userId;
@@ -125,15 +129,15 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
       this.logger.log(`🟢 [DEBUG] receivedForFriendId: ${receivedForFriendId?.length || 0} items`);
 
       // Gửi cho người A (userId)
-      this.server.to(data.userId.toString()).emit('friend:sent', sentForUserId);
-      this.server.to(data.userId.toString()).emit('friend:received', receivedForUserId);
+      this.userRoom(data.userId.toString()).emit('friend:sent', sentForUserId);
+      this.userRoom(data.userId.toString()).emit('friend:received', receivedForUserId);
 
       // Gửi cho người B (friendId)
-      this.server.to(data.friendId.toString()).emit('friend:sent', sentForFriendId);
-      this.server.to(data.friendId.toString()).emit('friend:received', receivedForFriendId);
+      this.userRoom(data.friendId.toString()).emit('friend:sent', sentForFriendId);
+      this.userRoom(data.friendId.toString()).emit('friend:received', receivedForFriendId);
 
       const latestSenderInfo = receivedForFriendId.find((u: any) => u._id.toString() === data.userId.toString()) || null;
-      this.server.to(data.friendId.toString()).emit('friend:new_request', {
+      this.userRoom(data.friendId.toString()).emit('friend:new_request', {
         message: `${latestSenderInfo ? (latestSenderInfo.firstName + ' ' + latestSenderInfo.lastName) : 'Ai đó'} đã gửi cho bạn một lời mời kết bạn`,
         sender: latestSenderInfo
       });
@@ -201,14 +205,14 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
       ]);
 
       // Gửi cho người A (userId)
-      this.server.to(data.userId.toString()).emit('friend:sent', sentForUserId);
-      this.server.to(data.userId.toString()).emit('friend:received', receivedForUserId);
-      this.server.to(data.userId.toString()).emit('friend:friends', friendsForUserId);
+      this.userRoom(data.userId.toString()).emit('friend:sent', sentForUserId);
+      this.userRoom(data.userId.toString()).emit('friend:received', receivedForUserId);
+      this.userRoom(data.userId.toString()).emit('friend:friends', friendsForUserId);
 
       // Gửi cho người B (friendId)
-      this.server.to(data.friendId.toString()).emit('friend:sent', sentForFriendId);
-      this.server.to(data.friendId.toString()).emit('friend:received', receivedForFriendId);
-      this.server.to(data.friendId.toString()).emit('friend:friends', friendsForFriendId);
+      this.userRoom(data.friendId.toString()).emit('friend:sent', sentForFriendId);
+      this.userRoom(data.friendId.toString()).emit('friend:received', receivedForFriendId);
+      this.userRoom(data.friendId.toString()).emit('friend:friends', friendsForFriendId);
 
       return { success: true };
     } catch (err: any) {
@@ -250,17 +254,17 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
       ]);
 
       // Gửi cho người A (userId)
-      this.server.to(data.userId.toString()).emit('friend:sent', sentForUserId);
-      this.server.to(data.userId.toString()).emit('friend:received', receivedForUserId);
-      this.server.to(data.userId.toString()).emit('friend:friends', friendsForUserId);
+      this.userRoom(data.userId.toString()).emit('friend:sent', sentForUserId);
+      this.userRoom(data.userId.toString()).emit('friend:received', receivedForUserId);
+      this.userRoom(data.userId.toString()).emit('friend:friends', friendsForUserId);
 
       // Gửi cho người B (friendId)
-      this.server.to(data.friendId.toString()).emit('friend:sent', sentForFriendId);
-      this.server.to(data.friendId.toString()).emit('friend:received', receivedForFriendId);
-      this.server.to(data.friendId.toString()).emit('friend:friends', friendsForFriendId);
+      this.userRoom(data.friendId.toString()).emit('friend:sent', sentForFriendId);
+      this.userRoom(data.friendId.toString()).emit('friend:received', receivedForFriendId);
+      this.userRoom(data.friendId.toString()).emit('friend:friends', friendsForFriendId);
 
       const latestSenderInfo = friendsForFriendId.find((u: any) => u._id.toString() === data.userId.toString()) || null;
-      this.server.to(data.friendId.toString()).emit('friend:request_accepted', {
+      this.userRoom(data.friendId.toString()).emit('friend:request_accepted', {
         message: `${latestSenderInfo ? (latestSenderInfo.firstName + ' ' + latestSenderInfo.lastName) : 'Ai đó'} đã chấp nhận lời mời kết bạn của bạn`,
         sender: latestSenderInfo
       });
@@ -311,10 +315,10 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
 
       // Notify người block - cập nhật danh sách blocked users
       const blockedUsers = await this.relationshipService.getBlockedUsers(data.userId);
-      this.server.to(data.userId).emit('user:blocked-list', blockedUsers);
+      this.userRoom(data.userId).emit('user:blocked-list', blockedUsers);
 
       // Notify người bị block
-      this.server.to(data.blockedUserId).emit('user:you-are-blocked', {
+      this.userRoom(data.blockedUserId).emit('user:you-are-blocked', {
         blockedBy: data.userId,
         blockType: blockType,
       });
@@ -326,8 +330,8 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
           this.relationshipService.getFriendsList(data.blockedUserId),
         ]);
 
-        this.server.to(data.userId).emit('friend:friends', friendsUserId);
-        this.server.to(data.blockedUserId).emit('friend:friends', friendsBlockedUser);
+        this.userRoom(data.userId).emit('friend:friends', friendsUserId);
+        this.userRoom(data.blockedUserId).emit('friend:friends', friendsBlockedUser);
       }
 
       return { success: true, blockType };
@@ -351,10 +355,10 @@ export class RelationshipGateway implements OnGatewayConnection, OnGatewayDiscon
 
       // Notify người unblock - cập nhật danh sách blocked users
       const blockedUsers = await this.relationshipService.getBlockedUsers(data.userId);
-      this.server.to(data.userId).emit('user:blocked-list', blockedUsers);
+      this.userRoom(data.userId).emit('user:blocked-list', blockedUsers);
 
       // Notify người được unblock
-      this.server.to(data.unblockedUserId).emit('user:you-are-unblocked', {
+      this.userRoom(data.unblockedUserId).emit('user:you-are-unblocked', {
         unblockedBy: data.userId,
       });
 
