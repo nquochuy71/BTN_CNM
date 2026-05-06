@@ -50,7 +50,7 @@ export async function POST(request: NextRequest) {
 
     ACCESS_TOKEN_COOKIE_NAMES.forEach((cookieName) => {
       response.cookies.set(cookieName, data.access_token, {
-        httpOnly: false,
+        httpOnly: true,
         secure: process.env.NODE_ENV === "production",
         sameSite: "lax",
         path: "/",

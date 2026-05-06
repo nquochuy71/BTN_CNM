@@ -180,29 +180,13 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       // Check if this is the first connection for this user
       const isFirstConnection = !userSockets.has(userId) || userSockets.get(userId)!.size === 0;
 
-      // REAL-TIME SESSION KICK:
-      // Only kick sockets from a different loginNonce. Reloads/new tabs from the same
-      // session can overlap briefly while the old socket is still connected.
-      if (loginNonce && !isFirstConnection) {
-        const existingSocketIds = userSockets.get(userId)!;
-        let kickedSocketCount = 0;
-
-        for (const socketId of existingSocketIds) {
-          const existingLoginNonce = socketLoginNonces.get(socketId);
-          if (existingLoginNonce === loginNonce) continue;
-
-          kickedSocketCount += 1;
-          this.server.to(socketId).emit('session:force-logout', {
-            reason: 'Tài khoản đã được đăng nhập trên thiết bị khác.',
-            newNonce: loginNonce,
-          });
-        }
-
-        if (kickedSocketCount > 0) {
-          this.logger.warn(
-            `🚨 [SESSION_KICK] Kicked ${kickedSocketCount} socket(s) for user:${userId} (newNonce=${loginNonce})`
-          );
-        }
+      // REAL-TIME SESSION KICK across all backend instances.
+      // The Redis Socket.IO adapter delivers this to sockets connected to other EC2 nodes too.
+      if (loginNonce) {
+        this.server.to(`user:${userId}`).emit('session:force-logout', {
+          reason: 'Tài khoản đã được đăng nhập trên thiết bị khác.',
+          newNonce: loginNonce,
+        });
       }
 
       // Lưu mapping userId -> Set<socketId> (support multiple devices)
@@ -1211,6 +1195,145 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       return { success: false, error: err.message };
     }
   }
+
+  /**
+   * Bulk add members - O(1) DB queries thay vì O(N).
+   * Frontend chỉ cần emit 1 event với memberIds[] thay vì loop emit từng người.
+   */
+  @SubscribeMessage('conversation:member:addBulk')
+  async handleAddMembersBulk(
+    @MessageBody() data: { conversationId: string; newUserIds: string[] },
+    @ConnectedSocket() client: Socket,
+  ) {
+    const userId = client.data.userId;
+    if (!userId) return { success: false, error: 'User not authenticated' };
+
+    if (!data?.newUserIds || !Array.isArray(data.newUserIds) || data.newUserIds.length === 0) {
+      return { success: false, error: 'Danh sách thành viên trống' };
+    }
+
+    try {
+      const conversation = await this.conversationService.findById(data.conversationId);
+      if (!conversation) {
+        return { success: false, error: 'Không tìm thấy nhóm' };
+      }
+
+      // requireApproval: nếu bật và người gọi không phải admin/creator -> tạo join requests
+      const isCreator = conversation.creator?.toString() === userId;
+      const isAdmin =
+        isCreator ||
+        conversation.participants.some(
+          (p: any) =>
+            this.getParticipantUserId(p) === userId && p.isAdmin && !p.kickedAt && !p.leftAt,
+        );
+
+      if (conversation.settings?.requireApproval && !isAdmin) {
+        // Tạo join requests song song (mỗi yêu cầu là 1 doc/op độc lập, không có cách nào gộp DB)
+        await Promise.all(
+          data.newUserIds.map((newId) =>
+            this.conversationService
+              .requestJoinGroup(data.conversationId, newId, `Được ${userId} giới thiệu`)
+              .catch(() => null),
+          ),
+        );
+
+        // Lấy account info 1 query duy nhất
+        const accounts = await this.accountModel
+          .find({ _id: { $in: data.newUserIds.map((id) => new Types.ObjectId(id)) } })
+          .select('firstName lastName username avatar')
+          .lean();
+
+        for (const acc of accounts as any[]) {
+          this.server.to(`room:${data.conversationId}`).emit('group:joinRequested', {
+            conversationId: data.conversationId,
+            user: {
+              _id: acc._id.toString(),
+              firstName: acc.firstName,
+              lastName: acc.lastName,
+              username: acc.username,
+              avatar: acc.avatar,
+            },
+            description: 'Được giới thiệu bởi thành viên',
+            requestedAt: new Date(),
+          });
+        }
+
+        return {
+          success: true,
+          requireApproval: true,
+          requestedCount: data.newUserIds.length,
+        };
+      }
+
+      const result = await this.conversationService.addMembers(
+        data.conversationId,
+        userId,
+        data.newUserIds,
+      );
+
+      // Bulk fetch user names cho system message (1 query duy nhất)
+      const involvedIds = [
+        userId,
+        ...result.addedUserIds,
+        ...result.rejoinedUserIds,
+      ].filter((id) => Types.ObjectId.isValid(id));
+      const accounts = await this.accountModel
+        .find({ _id: { $in: involvedIds.map((id) => new Types.ObjectId(id)) } })
+        .select('firstName lastName username')
+        .lean();
+      const nameMap = new Map<string, string>();
+      for (const acc of accounts as any[]) {
+        const id = acc._id.toString();
+        nameMap.set(id, `${acc.firstName || ''} ${acc.lastName || ''}`.trim() || acc.username || 'Ai đó');
+      }
+      const adderName = nameMap.get(userId) || 'Ai đó';
+      const newlyAddedIds = [...result.addedUserIds, ...result.rejoinedUserIds];
+      const addedNames = newlyAddedIds.map((id) => nameMap.get(id) || 'Ai đó');
+
+      // 1 system message duy nhất cho cả batch (thay vì N message)
+      if (addedNames.length > 0) {
+        const summary =
+          addedNames.length === 1
+            ? `${adderName} đã thêm ${addedNames[0]} vào nhóm`
+            : `${adderName} đã thêm ${addedNames.slice(0, -1).join(', ')} và ${addedNames.slice(-1)[0]} vào nhóm`;
+        const systemMsg = await this.chatService.sendSystemMessage(data.conversationId, summary);
+        this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+      }
+
+      // 1 emit broadcast duy nhất chứa toàn bộ danh sách
+      this.server.to(`room:${data.conversationId}`).emit('conversation:member:added', {
+        conversation: result.conversation,
+        newUserIds: newlyAddedIds,
+      });
+
+      // Notify mỗi member mới được add (chỉ socket emit, không có DB)
+      for (const newId of newlyAddedIds) {
+        this.server.to(`user:${newId}`).emit('conversation:created', result.conversation);
+        this.server.to(`user:${newId}`).emit('conversation:member:added', {
+          conversation: result.conversation,
+          newUserIds: newlyAddedIds,
+        });
+        const newUserSocketIds = userSockets.get(newId);
+        if (newUserSocketIds && newUserSocketIds.size > 0) {
+          newUserSocketIds.forEach((socketId) => {
+            const socket = this.server.sockets.sockets?.get(socketId);
+            if (socket) socket.join(`room:${data.conversationId}`);
+          });
+        }
+      }
+
+      return {
+        success: true,
+        conversation: result.conversation,
+        addedUserIds: result.addedUserIds,
+        rejoinedUserIds: result.rejoinedUserIds,
+        alreadyActiveUserIds: result.alreadyActiveUserIds,
+      };
+    } catch (err: any) {
+      return { success: false, error: err.message };
+    }
+  }
+
   @SubscribeMessage('conversation:member:remove')
   async handleRemoveMember(
     @MessageBody() data: { conversationId: string; targetUserId: string },
@@ -1236,16 +1359,23 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         };
       }
 
-      const kicker = await this.accountModel.findById(userId);
-      const kicked = await this.accountModel.findById(data.targetUserId);
-      const kickerName = kicker ? `${kicker.firstName} ${kicker.lastName}` : 'Ai đó';
-      const kickedName = kicked ? `${kicked.firstName} ${kicked.lastName}` : 'Ai đó';
-
       const updated = await this.conversationService.removeMember(
         data.conversationId,
         userId,
         data.targetUserId
       );
+
+      // Bulk fetch kicker + kicked trong 1 query (thay vì 2 findById)
+      const accs = await this.accountModel
+        .find({
+          _id: { $in: [new Types.ObjectId(userId), new Types.ObjectId(data.targetUserId)] },
+        })
+        .select('firstName lastName')
+        .lean();
+      const kicker: any = accs.find((a: any) => a._id.toString() === userId);
+      const kicked: any = accs.find((a: any) => a._id.toString() === data.targetUserId);
+      const kickerName = kicker ? `${kicker.firstName} ${kicker.lastName}` : 'Ai đó';
+      const kickedName = kicked ? `${kicked.firstName} ${kicked.lastName}` : 'Ai đó';
 
       const systemMsg = await this.chatService.sendSystemMessage(
         data.conversationId,
@@ -1575,13 +1705,22 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
             `${userName} đã ${v ? 'cho phép' : 'không cho phép'} thành viên mới đọc tin nhắn gần nhất`,
         };
 
+        const pendingMessages: string[] = [];
+
         for (const [key, messageFn] of Object.entries(settingMessages)) {
           if (changedSettings[key] !== undefined) {
-            const systemMsg = await this.chatService.sendSystemMessage(
-              data.conversationId,
-              messageFn(changedSettings[key])
-            );
-            this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+            pendingMessages.push(messageFn(changedSettings[key]));
+          }
+        }
+
+        if (pendingMessages.length > 0) {
+          // 1 insertMany + 1 lastMessage update thay vì N×2 calls
+          const inserted = await this.chatService.sendSystemMessages(
+            data.conversationId,
+            pendingMessages,
+          );
+          for (const msg of inserted) {
+            this.server.to(`room:${data.conversationId}`).emit('message:new', msg);
           }
         }
       }

@@ -9,7 +9,7 @@ import {
 } from 'react-native';
 import { appAlert } from '@/src/utils/appAlertAdapter';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useColorScheme } from 'react-native';
 import { Swipeable } from 'react-native-gesture-handler';
@@ -41,6 +41,16 @@ export default function NotificationsScreen() {
   const removeNotification = useNotificationStore((state) => state.removeNotification);
   const markAsRead = useNotificationStore((state) => state.markAsRead);
   const markAllAsRead = useNotificationStore((state) => state.markAllAsRead);
+
+  // Tự động đánh dấu tất cả thông báo là đã đọc khi vào màn hình
+  useFocusEffect(
+    React.useCallback(() => {
+      const timer = setTimeout(() => {
+        markAllAsRead();
+      }, 800);
+      return () => clearTimeout(timer);
+    }, [markAllAsRead])
+  );
 
   const getReactionIcon = (reactionType: PostReactionNotification['reactionType']) => {
     if (reactionType === 'LOVE') return '❤️';
