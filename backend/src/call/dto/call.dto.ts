@@ -28,11 +28,13 @@ export class EndCallDto {
 export class IceCandidateDto {
   targetUserId: string;
   conversationId: string;
+  sessionId?: string;
   candidate: RTCIceCandidateInit; // Type có sẵn trong TypeScript
 }
 // SDP - mô tả khả năng media (codec, resolution...)
 export class SdpDto {
   targetUserId: string;
   conversationId: string;
+  sessionId?: string;
   sdp: RTCSessionDescriptionInit; // Type có sẵn trong TypeScript
 }
