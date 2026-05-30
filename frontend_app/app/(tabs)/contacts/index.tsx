@@ -20,6 +20,7 @@ import {
 
 import { ContactItem } from '@/src/components/contact/ContacItem';
 import { Colors } from '@/src/constants/colors';
+import { chatSocket } from '@/src/socket/chat.socket';
 import { Contact } from '@/src/types/contact';
 import { normalizeAvatarUrl } from '@/src/utils/avatarFallback';
 
@@ -29,6 +30,8 @@ type ContactWithMeta = Contact & {
   originalName: string;
   nickname?: string;
 };
+
+type FriendFilter = 'all' | 'recent';
 
 export default function ContactsScreen() {
   const router = useRouter();
@@ -41,6 +44,7 @@ export default function ContactsScreen() {
   const [loadingFriends, setLoadingFriends] = useState(true);
   const [loadingGroups, setLoadingGroups] = useState(false);
   const [activeTab, setActiveTab] = useState<'friends' | 'groups'>('friends');
+  const [friendFilter, setFriendFilter] = useState<FriendFilter>('all');
   const [groupSort, setGroupSort] = useState<GroupSortOption>('recent');
   const [debouncedGroupSearch, setDebouncedGroupSearch] = useState('');
 
@@ -73,7 +77,8 @@ export default function ContactsScreen() {
             originalName,
             nickname: activeNickname || '',
             avatar: friend.avatar || `https://ui-avatars.com/api/?name=${friend.username}&background=random`,
-            isOnline: friend.isActive || false,
+            status: friend.status,
+            isOnline: friend.status === 'ACTIVE',
           };
         });
         setContacts(formattedContacts);
@@ -112,6 +117,40 @@ export default function ContactsScreen() {
 
   useEffect(() => {
     fetchFriends();
+  }, []);
+
+  useEffect(() => {
+    const updateContactStatus = (userId: string, status: 'ACTIVE' | 'OFFLINE') => {
+      if (!userId) return;
+
+      setContacts((prev) =>
+        prev.map((contact) =>
+          String(contact.id) === userId
+            ? {
+              ...contact,
+              status,
+              isOnline: status === 'ACTIVE',
+            }
+            : contact
+        )
+      );
+    };
+
+    const handleUserOnline = (data: any) => {
+      updateContactStatus(String(data?.userId || data?._id || ''), 'ACTIVE');
+    };
+
+    const handleUserOffline = (data: any) => {
+      updateContactStatus(String(data?.userId || data?._id || ''), 'OFFLINE');
+    };
+
+    chatSocket.onUserOnline(handleUserOnline);
+    chatSocket.onUserOffline(handleUserOffline);
+
+    return () => {
+      chatSocket.offUserOnline(handleUserOnline);
+      chatSocket.offUserOffline(handleUserOffline);
+    };
   }, []);
 
   useEffect(() => {
@@ -160,9 +199,23 @@ export default function ContactsScreen() {
   }, []);
 
   // Logic tìm kiếm thực tế
+  const onlineContactsCount = useMemo(() => contacts.filter(c => c.isOnline).length, [contacts]);
+
   const filteredContacts = useMemo(() => {
-    return contacts.filter(c => c.name.toLowerCase().includes(searchText.toLowerCase()));
-  }, [searchText, contacts]);
+    const keyword = searchText.trim().toLowerCase();
+
+    return contacts.filter((contact) => {
+      if (friendFilter === 'recent' && !contact.isOnline) {
+        return false;
+      }
+
+      if (!keyword) {
+        return true;
+      }
+
+      return contact.name.toLowerCase().includes(keyword);
+    });
+  }, [searchText, contacts, friendFilter]);
 
   const groupSortLabelMap: Record<GroupSortOption, string> = {
     recent: 'Mới nhất',
@@ -218,6 +271,7 @@ export default function ContactsScreen() {
           conversationId: item.id, // This will trigger findOrCreateAlone in message screen or fallback logic
           name: item.name,
           avatar: item.avatar,
+          status: item.status || (item.isOnline ? 'ACTIVE' : 'OFFLINE'),
           isNewFromContact: 'true'
         }
       } as any)}
@@ -246,12 +300,24 @@ export default function ContactsScreen() {
       {/* Filter Chips - Movied to Header */}
       {!searchText && contacts.length > 0 && (
         <View style={styles.filterContainer}>
-          <View style={styles.filterChip}>
-            <Text style={styles.filterText}>Tất cả {contacts.length}</Text>
-          </View>
-          <View style={[styles.filterChip, styles.filterChipInactive]}>
-            <Text style={styles.filterTextInactive}>Mới truy cập {contacts.filter(c => c.isOnline).length}</Text>
-          </View>
+          <TouchableOpacity
+            style={[styles.filterChip, friendFilter !== 'all' && styles.filterChipInactive]}
+            onPress={() => setFriendFilter('all')}
+            activeOpacity={0.75}
+          >
+            <Text style={friendFilter === 'all' ? styles.filterText : styles.filterTextInactive}>
+              Tất cả {contacts.length}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.filterChip, friendFilter !== 'recent' && styles.filterChipInactive]}
+            onPress={() => setFriendFilter('recent')}
+            activeOpacity={0.75}
+          >
+            <Text style={friendFilter === 'recent' ? styles.filterText : styles.filterTextInactive}>
+              Mới truy cập {onlineContactsCount}
+            </Text>
+          </TouchableOpacity>
         </View>
       )}
     </View>
@@ -388,7 +454,11 @@ export default function ContactsScreen() {
             ListHeaderComponent={renderListHeader}
             ListEmptyComponent={
               <Text style={{ textAlign: 'center', marginTop: 20, color: '#666' }}>
-                {searchText ? 'Không tìm thấy kết quả' : 'Chưa có bạn bè'}
+                {searchText
+                  ? 'Không tìm thấy kết quả'
+                  : friendFilter === 'recent'
+                    ? 'Chưa có bạn bè đang hoạt động'
+                    : 'Chưa có bạn bè'}
               </Text>
             }
           />

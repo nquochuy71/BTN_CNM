@@ -3,4 +3,5 @@ export interface Contact {
     name: string;
     avatar: string;
     isOnline: boolean;
+    status?: string;
 }
