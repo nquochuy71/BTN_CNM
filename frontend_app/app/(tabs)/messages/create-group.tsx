@@ -4,6 +4,7 @@ import { relationshipService } from '@/src/services/relationshipService';
 import { chatSocket } from '@/src/socket/chat.socket';
 import { emitConversationCreated } from '@/src/socket/message-emitter';
 import { appAlert } from '@/src/utils/appAlertAdapter';
+import { buildFallbackUploadFileName, normalizePickerMimeType } from '@/src/utils/uploadMime';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -63,18 +64,13 @@ const formatRelativeTime = (value?: string) => {
 };
 
 const normalizeUploadMimeType = (asset: any) => {
-  if (asset?.mimeType) return asset.mimeType;
-  return 'image/jpeg';
+  return normalizePickerMimeType(asset);
 };
 
 const buildUploadFileName = (asset: any) => {
-  if (asset?.fileName && String(asset.fileName).trim()) {
-    return asset.fileName;
-  }
-
-  const mimeType = normalizeUploadMimeType(asset);
-  const extFromMime = mimeType.split('/')[1] || 'jpg';
-  return `group-avatar-${Date.now()}.${extFromMime}`;
+  return buildFallbackUploadFileName('group-avatar', asset, {
+    fallbackExtension: 'jpg',
+  });
 };
 
 export default function CreateGroupScreen() {
@@ -87,7 +83,7 @@ export default function CreateGroupScreen() {
     const rawValue = Array.isArray(preselectUserId) ? preselectUserId[0] : preselectUserId;
     return rawValue ? String(rawValue) : '';
   }, [preselectUserId]);
-  
+
   const [selectedFriends, setSelectedFriends] = useState<string[]>([]);
   const [friends, setFriends] = useState<Friend[]>([]);
   const [loading, setLoading] = useState(true);
@@ -189,6 +185,24 @@ export default function CreateGroupScreen() {
       });
     });
 
+  const createGroupViaSocket = (memberIds: string[], groupNameValue?: string) =>
+    new Promise<any>((resolve, reject) => {
+      chatSocket.createGroup(
+        {
+          memberIds,
+          groupName: groupNameValue,
+        },
+        (res: any) => {
+          if (!res?.success) {
+            reject(new Error(res?.error || 'Không thể tạo nhóm qua socket.'));
+            return;
+          }
+
+          resolve(res?.conversation || res?.data || null);
+        },
+      );
+    });
+
   const handlePickGroupAvatar = async () => {
     if (creating || isUploadingAvatar) return;
 
@@ -231,8 +245,20 @@ export default function CreateGroupScreen() {
     try {
       setCreating(true);
       const trimmedGroupName = groupName.trim();
-      const res = await conversationService.createGroup(selectedFriends, trimmedGroupName || undefined);
-      const createdConversation = res?.data || res;
+      let createdConversation: any = null;
+
+      if (chatSocket.isConnected()) {
+        try {
+          createdConversation = await createGroupViaSocket(selectedFriends, trimmedGroupName || undefined);
+        } catch (socketCreateError) {
+          console.log('Socket create-group failed, fallback to REST', socketCreateError);
+        }
+      }
+
+      if (!createdConversation) {
+        const res = await conversationService.createGroup(selectedFriends, trimmedGroupName || undefined);
+        createdConversation = res?.data || res;
+      }
 
       if (!(createdConversation && createdConversation._id)) {
         throw new Error('Dữ liệu nhóm không hợp lệ');
@@ -340,7 +366,7 @@ export default function CreateGroupScreen() {
         </View>
       </View>
 
-      <View style={[styles.groupMetaSection, { backgroundColor: sectionBgColor, borderBottomColor: borderColor }]}> 
+      <View style={[styles.groupMetaSection, { backgroundColor: sectionBgColor, borderBottomColor: borderColor }]}>
         <TouchableOpacity
           style={[styles.cameraIconContainer, { backgroundColor: searchBgColor }]}
           onPress={handlePickGroupAvatar}
@@ -361,8 +387,8 @@ export default function CreateGroupScreen() {
         />
       </View>
 
-      <View style={[styles.searchSection, { backgroundColor: sectionBgColor }]}> 
-        <View style={[styles.searchBoxInput, { backgroundColor: searchBgColor }]}> 
+      <View style={[styles.searchSection, { backgroundColor: sectionBgColor }]}>
+        <View style={[styles.searchBoxInput, { backgroundColor: searchBgColor }]}>
           <Ionicons name="search" size={18} color="#999" />
           <TextInput
             style={[styles.searchInput, { color: textColor }]}
@@ -371,13 +397,13 @@ export default function CreateGroupScreen() {
             value={searchQuery}
             onChangeText={setSearchQuery}
           />
-          <View style={[styles.searchSuffix, { borderColor: '#b6bcc4' }]}> 
+          <View style={[styles.searchSuffix, { borderColor: '#b6bcc4' }]}>
             <Text style={styles.searchSuffixText}>123</Text>
           </View>
         </View>
       </View>
 
-      <View style={[styles.tabsSection, { backgroundColor: sectionBgColor, borderBottomColor: borderColor }]}> 
+      <View style={[styles.tabsSection, { backgroundColor: sectionBgColor, borderBottomColor: borderColor }]}>
         <TouchableOpacity
           style={[styles.tabButton, activeTab === 'recent' && styles.tabButtonActive, { borderBottomColor: textColor }]}
           onPress={() => setActiveTab('recent')}
@@ -393,7 +419,7 @@ export default function CreateGroupScreen() {
       </View>
 
       {loading ? (
-        <View style={[styles.centerContainer, { backgroundColor: sectionBgColor }]}> 
+        <View style={[styles.centerContainer, { backgroundColor: sectionBgColor }]}>
           <ActivityIndicator size="large" color="#0084ff" />
         </View>
       ) : (

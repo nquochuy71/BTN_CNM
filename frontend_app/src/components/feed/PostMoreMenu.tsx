@@ -1,4 +1,5 @@
 import React from 'react';
+import ReportPostModal from './ReportPostModal';
 import {
   Alert,
   Modal,
@@ -10,7 +11,7 @@ import {
 } from 'react-native';
 import { appAlert } from '@/src/utils/appAlertAdapter';
 
-export type PostMenuAction = 'view-detail' | 'edit' | 'delete' | 'copy-link' | 'hide-post';
+export type PostMenuAction = 'view-detail' | 'edit' | 'delete' | 'copy-link' | 'hide-post' | 'report';
 
 interface PostMoreMenuProps {
   postId: string;
@@ -20,13 +21,16 @@ interface PostMoreMenuProps {
   onEdit?: (postId: string) => void;
   onCopyLink?: (postId: string) => void;
   onHidePost?: (postId: string) => void;
+  postOwnerId?: string;
   isDeleting?: boolean;
 }
 
-export const PostMoreMenu = React.forwardRef<
-  { show: () => void; hide: () => void },
-  PostMoreMenuProps
->(
+export interface PostMoreMenuRef {
+  show: () => void;
+  hide: () => void;
+}
+
+export const PostMoreMenu = React.forwardRef(
   (
     {
       postId,
@@ -36,11 +40,13 @@ export const PostMoreMenu = React.forwardRef<
       onEdit,
       onCopyLink,
       onHidePost,
+      postOwnerId,
       isDeleting = false,
-    },
-    ref
+    }: PostMoreMenuProps,
+    ref: React.ForwardedRef<PostMoreMenuRef>
   ) => {
     const [visible, setVisible] = React.useState(false);
+    const [reportVisible, setReportVisible] = React.useState(false);
 
     const closeMenu = () => setVisible(false);
 
@@ -111,6 +117,11 @@ export const PostMoreMenu = React.forwardRef<
       if (action === 'view-detail') {
         onAction?.('view-detail');
       }
+
+      if (action === 'report') {
+        setReportVisible(true);
+        onAction?.('report');
+      }
     };
 
     const actionItems: Array<{ key: PostMenuAction; label: string; destructive?: boolean }> = [
@@ -123,42 +134,51 @@ export const PostMoreMenu = React.forwardRef<
           ]
         : [
             { key: 'hide-post' as const, label: 'Ẩn bài viết' },
+            { key: 'report' as const, label: 'Báo cáo bài viết', destructive: true },
           ]),
     ];
 
     return (
-      <Modal
-        visible={visible}
-        transparent
-        animationType="fade"
-        onRequestClose={closeMenu}
-      >
-        <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={closeMenu}>
-          <TouchableOpacity
-            activeOpacity={1}
-            onPress={(event) => event.stopPropagation()}
-            style={styles.sheetContainer}
-          >
-            <Text style={styles.sheetTitle}>Tuỳ chọn bài viết</Text>
-            {actionItems.map((item) => (
-              <TouchableOpacity
-                key={item.key}
-                style={styles.optionButton}
-                onPress={() => handleAction(item.key)}
-                disabled={isDeleting && item.key === 'delete'}
-              >
-                <Text style={[styles.optionText, item.destructive ? styles.optionTextDestructive : null]}>
-                  {item.label}
-                </Text>
-              </TouchableOpacity>
-            ))}
+      <>
+        <Modal
+          visible={visible}
+          transparent
+          animationType="fade"
+          onRequestClose={closeMenu}
+        >
+          <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={closeMenu}>
+            <TouchableOpacity
+              activeOpacity={1}
+              onPress={(event) => event.stopPropagation()}
+              style={styles.sheetContainer}
+            >
+              <Text style={styles.sheetTitle}>Tuỳ chọn bài viết</Text>
+              {actionItems.map((item) => (
+                <TouchableOpacity
+                  key={item.key}
+                  style={styles.optionButton}
+                  onPress={() => handleAction(item.key)}
+                  disabled={isDeleting && item.key === 'delete'}
+                >
+                  <Text style={[styles.optionText, item.destructive ? styles.optionTextDestructive : null]}>
+                    {item.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
 
-            <TouchableOpacity style={[styles.optionButton, styles.cancelButton]} onPress={closeMenu}>
-              <Text style={styles.cancelText}>Huỷ</Text>
+              <TouchableOpacity style={[styles.optionButton, styles.cancelButton]} onPress={closeMenu}>
+                <Text style={styles.cancelText}>Huỷ</Text>
+              </TouchableOpacity>
             </TouchableOpacity>
           </TouchableOpacity>
-        </TouchableOpacity>
-      </Modal>
+        </Modal>
+        <ReportPostModal
+          visible={reportVisible}
+          onClose={() => setReportVisible(false)}
+          postId={postId}
+          postOwnerId={postOwnerId}
+        />
+      </>
     );
   }
 );

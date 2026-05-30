@@ -91,6 +91,11 @@ export class ChatController {
       : null;
 
     if (this.chatGateway.server) {
+      const unreadCount =
+        conversationUpdated?.unreadCount instanceof Map
+          ? Object.fromEntries(conversationUpdated.unreadCount.entries())
+          : conversationUpdated?.unreadCount ?? {};
+
       this.chatGateway.server.to(`room:${conversationId}`).emit('message:read:updated', {
         conversationId: conversationId,
         readBy: readerUser,
@@ -102,7 +107,12 @@ export class ChatController {
 
       this.chatGateway.server.to(`room:${conversationId}`).emit('conversation:unread:reset', {
         conversationId: conversationId,
-        unreadCount: conversationUpdated?.unreadCount ?? {},
+        unreadCount,
+      });
+
+      this.chatGateway.server.to(`user:${userId}`).emit('conversation:unread:update', {
+        conversationId: conversationId,
+        unreadCount: 0,
       });
     }
 
@@ -192,7 +202,8 @@ export class ChatController {
     @Query('limit') limit?: string,
     @Query('senderId') senderId?: string,
     @Query('startDate') startDate?: string,
-    @Query('endDate') endDate?: string
+    @Query('endDate') endDate?: string,
+    @Query('search') search?: string
   ) {
     return this.chatService.findLinkMessages(
       conversationId,
@@ -202,6 +213,7 @@ export class ChatController {
         senderId,
         startDate: startDate ? new Date(startDate) : undefined,
         endDate: endDate ? new Date(endDate) : undefined,
+        search,
       }
     );
   }

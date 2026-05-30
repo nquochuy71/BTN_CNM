@@ -1,3 +1,4 @@
+import Constants from "expo-constants";
 import { Platform } from "react-native";
 
 /**
@@ -8,7 +9,80 @@ import { Platform } from "react-native";
 // ============ CONFIGURATION ============
 // Đọc IP và Port từ biến môi trường (.env), mặc định fallback
 
-const DEVICE_IP = process.env.EXPO_PUBLIC_DEVICE_IP || " 172.28.32.176";
+const DEFAULT_DEVICE_IP =
+  process.env.EXPO_PUBLIC_API_FALLBACK_HOST ||
+  (Platform.OS === "android" ? "10.0.2.2" : "localhost");
+
+const parseCsv = (value?: string): string[] => {
+  if (!value) return [];
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+};
+
+const extractHost = (value?: string | null): string | null => {
+  if (!value) return null;
+
+  const trimmed = String(value).trim();
+  if (!trimmed) return null;
+
+  const parseCandidates = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)
+    ? [trimmed]
+    : [trimmed, `http://${trimmed}`, `https://${trimmed}`, `exp://${trimmed}`];
+
+  for (const candidate of parseCandidates) {
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.hostname) {
+        return parsed.hostname;
+      }
+    } catch {
+      // Continue with next candidate.
+    }
+  }
+
+  const withoutScheme = trimmed.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "");
+  const hostWithPort = withoutScheme.split("/")[0];
+  const host = hostWithPort.split(":")[0];
+  return host || null;
+};
+
+const normalizeLocalhostForPlatform = (host: string): string => {
+  if (
+    Platform.OS === "android" &&
+    (host === "localhost" || host === "127.0.0.1")
+  ) {
+    return "10.0.2.2";
+  }
+
+  return host;
+};
+
+const resolveRuntimeHost = (): string | null => {
+  const runtimeHostSources = [
+    process.env.EXPO_PUBLIC_DEVICE_IP,
+    process.env.EXPO_PUBLIC_API_HOST,
+    (Constants as any)?.expoConfig?.hostUri,
+    (Constants as any)?.manifest2?.extra?.expoClient?.hostUri,
+    (Constants as any)?.manifest?.debuggerHost,
+    (Constants as any)?.manifest?.hostUri,
+    (Constants as any)?.expoGoConfig?.debuggerHost,
+    (Constants as any)?.linkingUri,
+    ...parseCsv(process.env.EXPO_PUBLIC_API_CANDIDATE_HOSTS),
+  ];
+
+  for (const source of runtimeHostSources) {
+    const host = extractHost(source);
+    if (host) {
+      return normalizeLocalhostForPlatform(host);
+    }
+  }
+
+  return null;
+};
+
+const DEVICE_IP = resolveRuntimeHost() || DEFAULT_DEVICE_IP;
 
 const API_PORT = process.env.EXPO_PUBLIC_API_PORT || 8080;
 const DEV_SERVER =
@@ -18,14 +92,6 @@ const DEFAULT_STUN_SERVERS = [
   "stun:stun.l.google.com:19302",
   "stun:stun1.l.google.com:19302",
 ];
-
-const parseCsv = (value?: string): string[] => {
-  if (!value) return [];
-  return value
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
-};
 
 const getIceServers = () => {
   const stunFromEnv = parseCsv(process.env.EXPO_PUBLIC_STUN_URLS);
@@ -53,41 +119,35 @@ const getIceServers = () => {
 
 // ============ ENVIRONMENT DETECTION ============
 
+// Loại bỏ dấu '/' cuối nếu có để ghép path an toàn
+const stripTrailingSlash = (url: string): string => url.replace(/\/+$/, "");
+
+// Backend HTTP base URL (lấy từ .env, fallback theo IP runtime)
+const API_BASE_URL_RAW = stripTrailingSlash(
+  process.env.EXPO_PUBLIC_API_URL || DEV_SERVER,
+);
+
+// Socket base URL (lấy từ .env, fallback về API URL nếu không khai báo riêng)
+const SOCKET_BASE_URL_RAW = stripTrailingSlash(
+  process.env.EXPO_PUBLIC_SOCKET_URL || API_BASE_URL_RAW,
+);
+
 /**
  * Xác định base URL cho HTTP requests
  */
-export const getApiBaseUrl = (): string => {
-  if (__DEV__) {
-    // Development mode - dùng DEV_SERVER cho mọi platform (hỗ trợ test trên thiết bị thật)
-    return `${DEV_SERVER}/api/v1`;
-  } else {
-    // Production mode
-    return `${DEV_SERVER}/api/v1`; // Bạn có thể thay đổi URL production ở đây
-  }
-};
+export const getApiBaseUrl = (): string => `${API_BASE_URL_RAW}`;
 
 /**
  * Xác định base URL cho WebSocket connections
  */
-export const getSocketBaseUrl = (): string => {
-  if (__DEV__) {
-    // Development mode
-    return DEV_SERVER;
-  } else {
-    // Production mode
-    return DEV_SERVER;
-  }
-};
+export const getSocketBaseUrl = (): string => SOCKET_BASE_URL_RAW;
 
 /**
  * Lấy Socket URL cho một namespace cụ thể
  */
 export const getSocketUrl = (
   namespace: "chat" | "reaction" | "relationship" | "call",
-): string => {
-  const baseUrl = getSocketBaseUrl();
-  return `${baseUrl}/${namespace}`;
-};
+): string => `${SOCKET_BASE_URL_RAW}/${namespace}`;
 
 // ============ EXPORTED CONFIG ============
 
@@ -99,7 +159,7 @@ export const API_CONFIG = {
   WEB_APP_URL: process.env.EXPO_PUBLIC_WEB_URL || `http://${DEVICE_IP}:3000`,
 
   // WebSocket
-  SOCKET_BASE_URL: getSocketBaseUrl(),
+  SOCKET_BASE_URL: SOCKET_BASE_URL_RAW,
   SOCKET_URLs: {
     CHAT: getSocketUrl("chat"),
     REACTION: getSocketUrl("reaction"),
@@ -116,10 +176,10 @@ export const API_CONFIG = {
   ),
   CALL_INCOMING_RINGTONE_URL:
     process.env.EXPO_PUBLIC_CALL_INCOMING_RINGTONE_URL ||
-    'https://actions.google.com/sounds/v1/alarms/phone_alerts_and_rings.ogg',
+    "https://actions.google.com/sounds/v1/alarms/phone_alerts_and_rings.ogg",
   CALL_OUTGOING_RINGBACK_URL:
     process.env.EXPO_PUBLIC_CALL_OUTGOING_RINGBACK_URL ||
-    'https://actions.google.com/sounds/v1/alarms/retro_phone_ringing.ogg',
+    "https://actions.google.com/sounds/v1/alarms/retro_phone_ringing.ogg",
 
   // Connection settings
   SOCKET_TRANSPORTS: ["websocket"],

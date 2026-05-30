@@ -76,6 +76,7 @@ export enum MessageType {
 }
 
 export enum CallStatus {
+    ONGOING = 'ONGOING',
     MISSED = 'MISSED',
     CANCELLED = 'CANCELLED',
     REJECTED = 'REJECTED',
@@ -84,10 +85,11 @@ export enum CallStatus {
 
 // JoinGroupCard đã được chuyển sang MessageList.tsx
 
-export default function AreaChatMessages({ selectedConversation, userId, onVideoCall, showBackToListButton = false, onBackToList }: {
+export default function AreaChatMessages({ selectedConversation, userId, onVideoCall, onCallMessageAction, showBackToListButton = false, onBackToList }: {
     selectedConversation: ConversationResponseData,
     userId: string,
     onVideoCall: () => void;
+    onCallMessageAction?: (callType: 'video' | 'audio', callStatus: string) => void;
     showBackToListButton?: boolean;
     onBackToList?: () => void;
 }) {
@@ -192,6 +194,8 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
     const [deleteHistoryDialogOpen, setDeleteHistoryDialogOpen] = useState(false);
     const [isLeavingGroup, setIsLeavingGroup] = useState(false);
     const [isDeletingHistory, setIsDeletingHistory] = useState(false);
+    const [dissolveGroupDialogOpen, setDissolveGroupDialogOpen] = useState(false);
+    const [isDissolvingGroup, setIsDissolvingGroup] = useState(false);
 
     // State cho lightbox
     const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -494,10 +498,19 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         return !myParticipant.leftAt && !myParticipant.kickedAt;
     }, [selectedConversation.type, selectedConversation.participants, userId]);
 
+    const creatorId = useMemo(() => {
+        const creator = selectedConversation.creator;
+        if (creator && typeof creator === 'object') {
+            return String((creator as { _id?: string })._id || '');
+        }
+
+        return String(creator || '');
+    }, [selectedConversation.creator]);
+
     // Check if user is the group creator
     const isGroupCreator = useMemo(() => {
-        return selectedConversation.type === 'GROUP' && selectedConversation.creator === userId;
-    }, [selectedConversation.type, selectedConversation.creator, userId]);
+        return selectedConversation.type === 'GROUP' && creatorId === String(userId);
+    }, [selectedConversation.type, creatorId, userId]);
 
     // Flatten all pages into single array of messages
     const pages = chatData?.pages;
@@ -956,8 +969,12 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
     }, [selectedConversation._id]);
 
     const handleMemberAdded = useCallback(() => {
-        console.log('👥 Member added to conversation');
-    }, []);
+        queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.CONVERSATION_BY_USER] });
+    }, [queryClient]);
+
+    const handleConversationOwnershipChanged = useCallback(() => {
+        queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.CONVERSATION_BY_USER] });
+    }, [queryClient]);
 
     const handleMessageRecalled = useCallback((data: { messageId: string; conversationId: string; recallType: RecallType }) => {
         if (data.conversationId === selectedConversation._id) {
@@ -1198,6 +1215,10 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         socketChat.on("conversation:themeUpdated", handleThemeUpdated);
         socketChat.on("conversation:theme:updated", handleThemeUpdated);
         socketChat.on("conversation:member:added", handleMemberAdded);
+        socketChat.on("conversation:member:removed", handleMemberAdded);
+        socketChat.on("conversation:member:left", handleMemberAdded);
+        socketChat.on("conversation:admin:updated", handleMemberAdded);
+        socketChat.on("conversation:owner:transferred", handleConversationOwnershipChanged);
         socketChat.on("message:pinned", handleMessagePinned);
         socketChat.on("message:unpinned", handleMessageUnpinned);
         socketChat.on("poll:updated", handlePollUpdated);
@@ -1218,6 +1239,10 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
             socketChat.off("conversation:themeUpdated", handleThemeUpdated);
             socketChat.off("conversation:theme:updated", handleThemeUpdated);
             socketChat.off("conversation:member:added", handleMemberAdded);
+            socketChat.off("conversation:member:removed", handleMemberAdded);
+            socketChat.off("conversation:member:left", handleMemberAdded);
+            socketChat.off("conversation:admin:updated", handleMemberAdded);
+            socketChat.off("conversation:owner:transferred", handleConversationOwnershipChanged);
             socketChat.off("message:pinned", handleMessagePinned);
             socketChat.off("message:unpinned", handleMessageUnpinned);
             socketChat.off("poll:updated", handlePollUpdated);
@@ -1237,6 +1262,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         handleQuickReactionUpdated,
         handleThemeUpdated,
         handleMemberAdded,
+        handleConversationOwnershipChanged,
         handleMessagePinned,
         handleMessageUnpinned,
         handlePollUpdated,
@@ -1263,7 +1289,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
     const handleSendMessage = () => {
         // Check if only admin can chat is enabled for groups
         if (selectedConversation.type === "GROUP" && selectedConversation.settings?.onlyAdminCanChat) {
-            const isCreator = selectedConversation.creator === userId;
+            const isCreator = creatorId === String(userId);
             const myParticipant = selectedConversation.participants?.find(p => p.user._id === userId);
             const isAdmin = isCreator || myParticipant?.isAdmin;
             if (!isAdmin) {
@@ -1516,20 +1542,16 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
     };
     // Handler for leave group - open dialog instead of confirm
     const handleLeaveGroup = () => {
-        // Creator cannot leave the group
-        if (isGroupCreator) {
-            toast.error("Chủ nhóm không thể rời nhóm. Vui lòng chuyển quyền trưởng nhóm cho người khác trước.");
-            return;
-        }
         setLeaveGroupDialogOpen(true);
     };
 
     // Confirm leave group
-    const confirmLeaveGroup = () => {
+    const confirmLeaveGroup = (options?: { transferToUserId?: string; transferToRandom?: boolean }) => {
         if (!socketChat) return;
         setIsLeavingGroup(true);
         socketChat.emit("conversation:leave", {
             conversationId: selectedConversation._id,
+            ...options,
         }, (response: { success: boolean; error?: string }) => {
             setIsLeavingGroup(false);
             setLeaveGroupDialogOpen(false);
@@ -1542,6 +1564,38 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                 toast.error(response?.error || "Không thể rời nhóm. Vui lòng thử lại.");
             }
         });
+    };
+
+    const handleDissolveGroup = () => {
+        if (!socketChat || !isGroupCreator) {
+            return;
+        }
+
+        setDissolveGroupDialogOpen(true);
+    };
+
+    const confirmDissolveGroup = () => {
+        if (!socketChat || !isGroupCreator) {
+            return;
+        }
+
+        setIsDissolvingGroup(true);
+
+        socketChat.emit(
+            "conversation:dissolve",
+            { conversationId: selectedConversation._id },
+            (response: { success: boolean; error?: string }) => {
+                setIsDissolvingGroup(false);
+                setDissolveGroupDialogOpen(false);
+                if (response?.success) {
+                    toast.success("Đã giải tán nhóm");
+                    queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.CONVERSATION_BY_USER] });
+                    router.push("/chat");
+                } else {
+                    toast.error(response?.error || "Không thể giải tán nhóm. Vui lòng thử lại.");
+                }
+            }
+        );
     };
 
     // Handler for delete history - open dialog instead of confirm
@@ -1578,7 +1632,10 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
     const handleAddMember = async () => {
         try {
             const friendsResponse = await relationshipService.getFriends();
-            const existingMemberIds = selectedConversation.participants?.map(p => p.user._id) || [];
+            const existingMemberIds =
+                selectedConversation.participants
+                    ?.filter((participant) => !participant.leftAt && !participant.kickedAt)
+                    .map((participant) => participant.user._id) || [];
             const availableFriends = (friendsResponse.data || []).filter(
                 friend => !existingMemberIds.includes(friend._id)
             );
@@ -1592,7 +1649,10 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
         if (selectedConversation.type !== "GROUP") return;
         try {
             const friendsResponse = await relationshipService.getFriends();
-            const currentMembers = selectedConversation.participants?.map(p => p.user._id) || [];
+            const currentMembers =
+                selectedConversation.participants
+                    ?.filter((participant) => !participant.leftAt && !participant.kickedAt)
+                    .map((participant) => participant.user._id) || [];
             const availableFriends = (friendsResponse.data || []).filter(
                 friend => !currentMembers.includes(friend._id)
             );
@@ -1883,6 +1943,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                     handleOpenReactions={handleOpenReactions}
                     handleOpenReactionDetail={handleOpenReactionDetail}
                     handleSearchMessageClick={handleSearchMessageClick}
+                    handleCallMessageAction={onCallMessageAction}
                     setLightboxImages={setLightboxImages}
                     setLightboxIndex={setLightboxIndex}
                     setLightboxOpen={setLightboxOpen}
@@ -1994,6 +2055,10 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                 setLeaveGroupDialogOpen={setLeaveGroupDialogOpen}
                 isLeavingGroup={isLeavingGroup}
                 confirmLeaveGroup={confirmLeaveGroup}
+                dissolveGroupDialogOpen={dissolveGroupDialogOpen}
+                setDissolveGroupDialogOpen={setDissolveGroupDialogOpen}
+                isDissolvingGroup={isDissolvingGroup}
+                confirmDissolveGroup={confirmDissolveGroup}
                 deleteHistoryDialogOpen={deleteHistoryDialogOpen}
                 setDeleteHistoryDialogOpen={setDeleteHistoryDialogOpen}
                 isDeletingHistory={isDeletingHistory}
@@ -2021,6 +2086,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                 handleManageGroup={handleManageGroup}
                 handleDeleteHistoryClick={handleDeleteHistoryClick}
                 handleLeaveGroup={handleLeaveGroup}
+                handleDissolveGroup={handleDissolveGroup}
                 handleReport={handleReport}
             />
         </Box >

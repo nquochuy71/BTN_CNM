@@ -3,22 +3,33 @@ import { chatDB } from '@/src/db/database';
 import { useI18n } from '@/src/i18n/useI18n';
 import { conversationService } from '@/src/services/conversationService';
 import { chatSocket } from '@/src/socket/chat.socket';
-import { onConversationCreated, onConversationDeleted, onConversationHistoryDeleted, onConversationNicknameUpdated, onLocalConversationRead, onNewMessage, onUnreadReset } from '@/src/socket/message-emitter';
+import {
+  onConversationCreated,
+  onConversationDeleted,
+  onConversationHistoryDeleted,
+  onConversationKicked,
+  onConversationMemberRemoved,
+  onConversationNicknameUpdated,
+  onLocalConversationRead,
+  onNewMessage,
+  onUnreadReset,
+} from '@/src/socket/message-emitter';
 import { useAuthStore } from '@/src/store/useAuthStore'; // Sửa từ AuthContext sang useAuthStore
+import { useNotificationStore } from '@/src/store/useNotificationStore';
 import { parseSystemMessage } from '@/src/utils/messageParser';
 import { unreadCountCache } from '@/src/utils/unreadCountCache';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-    ActivityIndicator,
-    FlatList,
-    Image,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    useColorScheme,
-    View,
+  ActivityIndicator,
+  FlatList,
+  Image,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  useColorScheme,
+  View,
 } from 'react-native';
 
 interface Participant {
@@ -134,10 +145,11 @@ export default function MessagesScreen() {
   const router = useRouter();
   const { t, language } = useI18n();
   const { user } = useAuthStore(); // Lấy thông tin user hiện tại từ store
+  const notificationUnreadCount = useNotificationStore((state) => state.unreadCount);
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
   const [searchText, setSearchText] = useState('');
-  const [selectedTab, setSelectedTab] = useState<'all' | 'unread'>('all');
+  const [selectedTab, setSelectedTab] = useState<'all' | 'unread' | 'group'>('all');
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [searchedGroups, setSearchedGroups] = useState<Conversation[]>([]);
   const [isSearchingGroups, setIsSearchingGroups] = useState(false);
@@ -205,7 +217,7 @@ export default function MessagesScreen() {
     );
   };
 
-  const dedupeAndSortConversations = (list: any[]): any[] => {
+  const dedupeAndSortConversations = (list: any[], previousList?: any[]): any[] => {
     const byId = new Map<string, any>();
 
     for (const conversation of list) {
@@ -226,17 +238,66 @@ export default function MessagesScreen() {
       }
     }
 
+    const pinnedReferenceOrder = new Map<string, number>();
+    (previousList || []).forEach((conversation, index) => {
+      const id = String(conversation?._id || '');
+      if (!id) return;
+
+      const participant = conversation?.participants?.find(
+        (p: any) => String(p?.user?._id || p?.user || '') === currentUserId
+      );
+
+      if (participant?.isPinned) {
+        pinnedReferenceOrder.set(id, index);
+      }
+    });
+
+    const resolvePinnedAt = (conversation: any) => {
+      const participant = conversation?.participants?.find(
+        (p: any) => String(p?.user?._id || p?.user || '') === currentUserId
+      );
+      return toTimestamp(participant?.pinnedAt);
+    };
+
     return Array.from(byId.values()).sort((a, b) => {
-      // Pinned conversations go first
-      const aParticipant = a?.participants?.find((p: any) => String(p?.user?._id || p?.user || '') === String(user?._id || ''));
-      const bParticipant = b?.participants?.find((p: any) => String(p?.user?._id || p?.user || '') === String(user?._id || ''));
-      const aPinned = aParticipant?.isPinned ? 1 : 0;
-      const bPinned = bParticipant?.isPinned ? 1 : 0;
-      if (bPinned !== aPinned) return bPinned - aPinned;
+      const aId = String(a?._id || '');
+      const bId = String(b?._id || '');
+
+      const aParticipant = a?.participants?.find(
+        (p: any) => String(p?.user?._id || p?.user || '') === currentUserId
+      );
+      const bParticipant = b?.participants?.find(
+        (p: any) => String(p?.user?._id || p?.user || '') === currentUserId
+      );
+
+      const aPinned = Boolean(aParticipant?.isPinned);
+      const bPinned = Boolean(bParticipant?.isPinned);
+
+      // Pinned conversations stay at the top as a fixed block.
+      if (aPinned !== bPinned) {
+        return aPinned ? -1 : 1;
+      }
+
+      if (aPinned && bPinned) {
+        const aRef = pinnedReferenceOrder.get(aId);
+        const bRef = pinnedReferenceOrder.get(bId);
+
+        if (aRef !== undefined && bRef !== undefined) {
+          return aRef - bRef;
+        }
+        if (aRef !== undefined) return -1;
+        if (bRef !== undefined) return 1;
+
+        const pinnedAtDiff = resolvePinnedAt(b) - resolvePinnedAt(a);
+        if (pinnedAtDiff !== 0) return pinnedAtDiff;
+
+        return aId.localeCompare(bId);
+      }
 
       const timeDiff = getConversationActivityTimestamp(b) - getConversationActivityTimestamp(a);
       if (timeDiff !== 0) return timeDiff;
-      return String(b?._id || '').localeCompare(String(a?._id || ''));
+
+      return bId.localeCompare(aId);
     });
   };
 
@@ -267,18 +328,21 @@ export default function MessagesScreen() {
 
     setConversations((prev) => {
       const withoutCurrent = prev.filter((item) => item._id !== conversationId);
-      return dedupeAndSortConversations([normalizedConversation, ...withoutCurrent]);
+      return dedupeAndSortConversations([normalizedConversation, ...withoutCurrent], prev);
     });
 
     chatDB.cacheConversations([normalizedConversation]).catch(() => { });
   };
 
-  const fetchConversations = async (options?: { hydrateFromCache?: boolean }) => {
+  const fetchConversations = async (options?: { hydrateFromCache?: boolean; filter?: 'all' | 'unread' | 'group'; search?: string }) => {
     if (!currentUserId) {
       return;
     }
 
-    const shouldHydrateFromCache = options?.hydrateFromCache ?? conversations.length === 0;
+    const filter = options?.filter || 'all';
+    const search = (options?.search || '').trim();
+    const isFilteredFetch = filter !== 'all' || search.length > 0;
+    const shouldHydrateFromCache = !isFilteredFetch && (options?.hydrateFromCache ?? conversations.length === 0);
     const isManualRefresh = options?.hydrateFromCache === false;
 
     if (isManualRefresh) {
@@ -328,8 +392,8 @@ export default function MessagesScreen() {
       }
 
       // 2. FETCH FROM API (in background)
-      console.log('[MessageList] Fetching fresh data from API...');
-      const apiConversations = await conversationService.getMyConversations();
+      console.log('[MessageList] Fetching fresh data from API...', { filter, search });
+      const apiConversations = await conversationService.getMyConversations({ filter, search: search || undefined });
       const activeApiConversations = dedupeAndSortConversations(
         (Array.isArray(apiConversations) ? apiConversations : []).filter(isConversationActiveForCurrentUser)
       );
@@ -368,22 +432,24 @@ export default function MessagesScreen() {
 
       const preparedMergedConversations = dedupeAndSortConversations(mergedConversations);
 
-      // 3. CACHE MERGED DATA TO DATABASE (after applying cache logic)
-      console.log('[MessageList] Caching merged data to database...');
-      try {
-        await chatDB.cacheConversations(preparedMergedConversations);
+      // 3. CACHE MERGED DATA TO DATABASE (only when fetching the full unfiltered list)
+      if (!isFilteredFetch) {
+        console.log('[MessageList] Caching merged data to database...');
+        try {
+          await chatDB.cacheConversations(preparedMergedConversations);
 
-        const validIds = new Set(preparedMergedConversations.map((c: any) => c._id));
-        for (const cc of cachedConversations) {
-          if (!validIds.has(cc._id)) {
-            await chatDB.deleteConversation(cc._id).catch(() => { });
+          const validIds = new Set(preparedMergedConversations.map((c: any) => c._id));
+          for (const cc of cachedConversations) {
+            if (!validIds.has(cc._id)) {
+              await chatDB.deleteConversation(cc._id).catch(() => { });
+            }
           }
-        }
-      } catch (cacheError: any) {
-        if (cacheError?.message?.includes('not initialized')) {
-          console.warn('[MessageList] DB not ready for caching yet, will retry on next load');
-        } else {
-          console.error('[MessageList] Failed to cache conversations:', cacheError);
+        } catch (cacheError: any) {
+          if (cacheError?.message?.includes('not initialized')) {
+            console.warn('[MessageList] DB not ready for caching yet, will retry on next load');
+          } else {
+            console.error('[MessageList] Failed to cache conversations:', cacheError);
+          }
         }
       }
 
@@ -406,6 +472,14 @@ export default function MessagesScreen() {
     if (!currentUserId) return;
     fetchConversations({ hydrateFromCache: true });
   }, [currentUserId]);
+
+  // Refetch from backend when tab filter changes
+  useEffect(() => {
+    if (!currentUserId) return;
+    const filter = selectedTab === 'unread' ? 'unread' : selectedTab === 'group' ? 'group' : 'all';
+    fetchConversations({ hydrateFromCache: filter === 'all', filter, search: searchText.trim() });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedTab, currentUserId]);
 
   useEffect(() => {
     const keyword = searchText.trim();
@@ -473,21 +547,6 @@ export default function MessagesScreen() {
       }
     };
 
-    const handleMemberRemoved = (data: any) => {
-      const removedUserId = String(data?.removedUserId || '');
-      const conversationId = String(data?.conversation?._id || '');
-
-      if (removedUserId && removedUserId === String(user?._id || '') && conversationId) {
-        setConversations((prev) => prev.filter((item) => item._id !== conversationId));
-        chatDB.deleteConversation(conversationId).catch(() => { });
-        return;
-      }
-
-      if (data?.conversation) {
-        applyRealtimeConversationUpdate(data.conversation);
-      }
-    };
-
     const handleMemberLeft = (data: any) => {
       const leftUserId = String(data?.leftUserId || '');
       const conversationId = String(data?.conversation?._id || '');
@@ -515,18 +574,32 @@ export default function MessagesScreen() {
       }
     };
 
+    const handleNameUpdated = (data: any) => {
+      if (data?.conversation) {
+        applyRealtimeConversationUpdate(data.conversation);
+      }
+    };
+
+    const handleAvatarUpdated = (data: any) => {
+      if (data?.conversation) {
+        applyRealtimeConversationUpdate(data.conversation);
+      }
+    };
+
     chatSocket.onConversationMemberAdded(handleMemberAdded);
-    chatSocket.onConversationMemberRemoved(handleMemberRemoved);
     chatSocket.onConversationMemberLeft(handleMemberLeft);
     chatSocket.onConversationAdminUpdated(handleAdminUpdated);
     chatSocket.onGroupJoinApproved(handleJoinApproved);
+    chatSocket.onConversationNameUpdated(handleNameUpdated);
+    chatSocket.onConversationAvatarUpdated(handleAvatarUpdated);
 
     return () => {
       chatSocket.offConversationMemberAdded(handleMemberAdded);
-      chatSocket.offConversationMemberRemoved(handleMemberRemoved);
       chatSocket.offConversationMemberLeft(handleMemberLeft);
       chatSocket.offConversationAdminUpdated(handleAdminUpdated);
       chatSocket.offGroupJoinApproved(handleJoinApproved);
+      chatSocket.offConversationNameUpdated(handleNameUpdated);
+      chatSocket.offConversationAvatarUpdated(handleAvatarUpdated);
     };
   }, [currentUserId]);
 
@@ -599,9 +672,12 @@ export default function MessagesScreen() {
             isForwarded: Boolean(msg.isForwarded),
           };
 
-          // Use backend's _unreadCount if available (most accurate)
-          if (msg._unreadCount && typeof msg._unreadCount === 'object') {
-            conversation.unreadCount = msg._unreadCount[currentUserId] || 0;
+          // Use backend's _unreadCount if available (most accurate across devices).
+          const unreadFromServer = msg?._unreadCount;
+          if (typeof unreadFromServer === 'object' && unreadFromServer !== null) {
+            conversation.unreadCount = getUnreadCount(unreadFromServer, currentUserId);
+          } else if (typeof unreadFromServer === 'number' && Number.isFinite(unreadFromServer)) {
+            conversation.unreadCount = Math.max(0, unreadFromServer);
           } else if (isFromSelf) {
             // Sender's own message — keep unreadCount as-is (0)
             const currentUnread = getUnreadCount(conversation.unreadCount, currentUserId);
@@ -613,7 +689,7 @@ export default function MessagesScreen() {
           }
 
           const remaining = prev.filter(c => c._id !== msg.conversationId);
-          return [conversation, ...remaining];
+          return dedupeAndSortConversations([conversation, ...remaining], prev);
         }
 
         // NẾU INDEX === -1 (ĐOẠN CHAT MỚI HOẶC VỪA NHẮN LẠI SAU KHI XÓA)
@@ -624,10 +700,16 @@ export default function MessagesScreen() {
             if (newConv && isConversationActiveForCurrentUser(newConv)) {
               newConv.isGroup = newConv.type === 'GROUP';
               newConv.name = newConv.name || newConv.nickname || '';
+
+              if (!isFromSelf) {
+                const unreadForUser = getUnreadCount(newConv.unreadCount, currentUserId);
+                newConv.unreadCount = Math.max(1, unreadForUser);
+              }
+
               setConversations(curr => {
                 // Kiểm tra lại lần nữa để phòng duplicate
                 if (curr.some(c => c._id === newConv._id)) return curr;
-                return dedupeAndSortConversations([newConv, ...curr]);
+                return dedupeAndSortConversations([newConv, ...curr], curr);
               });
             } else if (newConv?._id) {
               chatDB.deleteConversation(newConv._id).catch(() => { });
@@ -719,24 +801,68 @@ export default function MessagesScreen() {
 
     const handleConversationCreated = (data: any) => {
       console.log('[MessageList] Received conversation:created event', data);
-      if (!data?._id) return;
 
-      // Check if already exists
-      setConversations(prev => {
-        if (prev.some(c => c._id === data._id)) return prev;
+      const incomingConversation = data?.conversation || data;
+      const incomingId = String(incomingConversation?._id || '');
+      if (!incomingId) return;
 
-        const normalized = {
-          ...data,
-          isGroup: data.type === 'GROUP',
-          name: data.name || data.nickname || '',
-        };
+      const normalized = {
+        ...incomingConversation,
+        _id: incomingId,
+        isGroup: incomingConversation?.type === 'GROUP',
+        name: incomingConversation?.name || incomingConversation?.nickname || '',
+      };
 
-        return dedupeAndSortConversations([normalized, ...prev]);
+      setConversations((prev) => {
+        const existing = prev.find((conversation) => String(conversation._id) === incomingId);
+        const merged = existing
+          ? {
+            ...existing,
+            ...normalized,
+            participants: normalized.participants || existing.participants,
+          }
+          : normalized;
+
+        const withoutCurrent = prev.filter((conversation) => String(conversation._id) !== incomingId);
+        return dedupeAndSortConversations([merged, ...withoutCurrent], prev);
       });
 
       // Cache to SQLite
-      const normalized = { ...data, isGroup: data.type === 'GROUP', name: data.name || data.nickname || '' };
       chatDB.cacheConversations([normalized]).catch(() => { });
+    };
+
+    const handleConversationMemberRemoved = (data: any) => {
+      const removedUserId = String(data?.removedUserId || '');
+      const conversationId = String(data?.conversation?._id || data?.conversationId || '');
+      if (!conversationId) return;
+
+      if (removedUserId && removedUserId === currentUserId) {
+        setConversations((prev) => prev.filter((conversation) => String(conversation._id) !== conversationId));
+        chatDB.deleteConversation(conversationId).catch(() => { });
+        return;
+      }
+
+      const participants = Array.isArray(data?.conversation?.participants)
+        ? data.conversation.participants
+        : null;
+
+      if (!participants) return;
+
+      setConversations((prev) =>
+        prev.map((conversation) =>
+          String(conversation._id) === conversationId
+            ? { ...conversation, participants }
+            : conversation,
+        ),
+      );
+    };
+
+    const handleConversationKicked = (data: any) => {
+      const conversationId = String(data?.conversationId || '');
+      if (!conversationId) return;
+
+      setConversations((prev) => prev.filter((conversation) => String(conversation._id) !== conversationId));
+      chatDB.deleteConversation(conversationId).catch(() => { });
     };
 
     const handleConversationNicknameUpdated = (data: any) => {
@@ -807,6 +933,8 @@ export default function MessagesScreen() {
     const unsubscribeConversationDeleted = onConversationDeleted(handleConversationDeleted);
     const unsubscribeConversationHistoryDeleted = onConversationHistoryDeleted(handleConversationHistoryDeleted);
     const unsubscribeConversationCreated = onConversationCreated(handleConversationCreated);
+    const unsubscribeConversationMemberRemoved = onConversationMemberRemoved(handleConversationMemberRemoved);
+    const unsubscribeConversationKicked = onConversationKicked(handleConversationKicked);
     const unsubscribeConversationNicknameUpdated = onConversationNicknameUpdated(handleConversationNicknameUpdated);
 
     return () => {
@@ -817,6 +945,8 @@ export default function MessagesScreen() {
       unsubscribeConversationDeleted();
       unsubscribeConversationHistoryDeleted();
       unsubscribeConversationCreated();
+      unsubscribeConversationMemberRemoved();
+      unsubscribeConversationKicked();
       unsubscribeConversationNicknameUpdated();
     };
   }, [currentUserId]);
@@ -833,6 +963,8 @@ export default function MessagesScreen() {
         const uc = getUnreadCount(c.unreadCount, currentUserId);
         return uc > 0;
       });
+    } else if (selectedTab === 'group') {
+      list = list.filter(c => Boolean(c.isGroup) || c.type === 'GROUP');
     }
     if (searchText.trim()) {
       const searchLower = searchText.toLowerCase();
@@ -1043,6 +1175,20 @@ export default function MessagesScreen() {
         setSearchText={setSearchText}
         rightAction={
           <>
+            <TouchableOpacity
+              onPress={() => router.push('/(tabs)/notifications' as any)}
+              style={styles.headerActionBtn}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <Ionicons name="notifications-outline" size={22} color="#fff" />
+              {notificationUnreadCount > 0 && (
+                <View style={styles.notificationBadge}>
+                  <Text style={styles.notificationBadgeText} numberOfLines={1}>
+                    {notificationUnreadCount > 99 ? '99+' : String(notificationUnreadCount)}
+                  </Text>
+                </View>
+              )}
+            </TouchableOpacity>
             <TouchableOpacity onPress={() => router.push('/qr-scan' as any)}>
               <Ionicons name="qr-code-outline" size={22} color="#fff" />
             </TouchableOpacity>
@@ -1080,6 +1226,20 @@ export default function MessagesScreen() {
             ]}
           >
             {t('messages.tab.unread')}
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[selectedTab === 'group' && styles.tabActive]}
+          onPress={() => setSelectedTab('group')}
+        >
+          <Text
+            style={[
+              styles.tabText,
+              { color: selectedTab === 'group' ? '#0084ff' : isDark ? '#999' : '#666' },
+            ]}
+          >
+            {t('messages.tab.group', { defaultValue: 'Nhóm' })}
           </Text>
         </TouchableOpacity>
       </View>
@@ -1125,6 +1285,30 @@ export default function MessagesScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  headerActionBtn: {
+    position: 'relative',
+    paddingHorizontal: 4,
+  },
+  notificationBadge: {
+    position: 'absolute',
+    top: -4,
+    right: -6,
+    minWidth: 16,
+    height: 16,
+    paddingHorizontal: 4,
+    borderRadius: 8,
+    backgroundColor: '#ff3b30',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: '#1e7bfd',
+  },
+  notificationBadgeText: {
+    color: '#fff',
+    fontSize: 10,
+    fontWeight: '700',
+    lineHeight: 12,
+  },
   tabsContainer: { flexDirection: 'row', borderBottomWidth: 1, paddingHorizontal: 16 },
   tabActive: { borderBottomWidth: 2, borderBottomColor: '#0084ff' },
   tabText: { fontSize: 14, fontWeight: '500', paddingVertical: 12, marginRight: 24 },

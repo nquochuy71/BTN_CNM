@@ -1,7 +1,7 @@
 import { UserLoginType } from "@/types/account";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { setCookie, deleteCookie } from "cookies-next";
+import { deleteCookie } from "cookies-next";
 
 interface AuthState {
   user: UserLoginType | null;
@@ -29,14 +29,7 @@ export const useAuthStore = create<AuthState>()(
       sessionId: null,
       loginNonce: null,
 
-      setAccessToken: (token) => {
-        set({ accessToken: token });
-        if (token) {
-          setCookie("access_token", token, { maxAge: 60 * 60 * 24 * 7 }); // 7 days
-        } else {
-          deleteCookie("access_token");
-        }
-      },
+      setAccessToken: (token) => set({ accessToken: token }),
       setSessionId: (sessionId) => set({ sessionId }),
       setLoginNonce: (loginNonce) => set({ loginNonce }),
 
@@ -55,6 +48,7 @@ export const useAuthStore = create<AuthState>()(
       setLoading: (loading) => set({ isLoading: loading }),
 
       logout: () => {
+        deleteCookie("accessToken");
         deleteCookie("access_token");
         set({
           user: null,
@@ -68,9 +62,18 @@ export const useAuthStore = create<AuthState>()(
     }),
     {
       name: "auth-storage",
+      version: 2,
+      migrate: (persistedState) => {
+        const state = persistedState as Partial<AuthState>;
+        return {
+          user: state.user ?? null,
+          sessionId: state.sessionId ?? null,
+          loginNonce: state.loginNonce ?? null,
+          isAuthenticated: Boolean(state.isAuthenticated && state.user),
+        };
+      },
       partialize: (state) => ({
         user: state.user,
-        accessToken: state.accessToken,
         sessionId: state.sessionId,
         loginNonce: state.loginNonce,
         isAuthenticated: state.isAuthenticated,

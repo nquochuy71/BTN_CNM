@@ -12,6 +12,11 @@ export interface PostAuthor {
   lastName: string;
   avatar?: string;
   username?: string;
+  isVerified?: boolean;
+  mfaSetupCompleted?: boolean;
+  mfaEmailVerified?: boolean;
+  mfaTotpEnabled?: boolean;
+  mfaRsaEnabled?: boolean;
 }
 
 /**

@@ -404,6 +404,11 @@ const ThemeListPage: React.FC = () => {
         headerTitle="Danh sách Theme Mặc định"
         rowKey="_id"
         search={false}
+        options={{
+          reload: { tooltip: 'Làm mới' },
+          density: { tooltip: 'Mật độ hiển thị' },
+          setting: { tooltip: 'Cài đặt cột' },
+        }}
         loading={loading}
         dataSource={data}
         columns={columns}

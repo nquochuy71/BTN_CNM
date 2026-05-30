@@ -16,6 +16,8 @@ export const MESSAGE_EVENTS = {
   CONVERSATION_DELETED: "conversation:deleted",
   CONVERSATION_HISTORY_DELETED: "conversation:historyDeleted",
   CONVERSATION_CREATED: "conversation:created",
+  CONVERSATION_MEMBER_REMOVED: "conversation:member:removed",
+  CONVERSATION_KICKED: "conversation:kicked",
   CONVERSATION_NICKNAME_UPDATED: "conversation:nickname:updated",
   JUMP_TO_MESSAGE: "conversation:jump-to-message",
   AI_TASK_START: "ai_task:start",
@@ -89,6 +91,25 @@ export const onConversationCreated = (callback: (data: any) => void) => {
 
 export const emitConversationCreated = (data: any) => {
   messageEmitter.emit(MESSAGE_EVENTS.CONVERSATION_CREATED, data);
+};
+
+export const onConversationMemberRemoved = (callback: (data: any) => void) => {
+  messageEmitter.on(MESSAGE_EVENTS.CONVERSATION_MEMBER_REMOVED, callback);
+  return () =>
+    messageEmitter.off(MESSAGE_EVENTS.CONVERSATION_MEMBER_REMOVED, callback);
+};
+
+export const emitConversationMemberRemoved = (data: any) => {
+  messageEmitter.emit(MESSAGE_EVENTS.CONVERSATION_MEMBER_REMOVED, data);
+};
+
+export const onConversationKicked = (callback: (data: any) => void) => {
+  messageEmitter.on(MESSAGE_EVENTS.CONVERSATION_KICKED, callback);
+  return () => messageEmitter.off(MESSAGE_EVENTS.CONVERSATION_KICKED, callback);
+};
+
+export const emitConversationKicked = (data: any) => {
+  messageEmitter.emit(MESSAGE_EVENTS.CONVERSATION_KICKED, data);
 };
 
 export const onConversationNicknameUpdated = (

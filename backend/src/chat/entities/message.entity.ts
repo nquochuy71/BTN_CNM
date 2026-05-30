@@ -19,6 +19,7 @@ export enum MessageType {
 }
 
 export enum CallStatus {
+  ONGOING = 'ONGOING', // Cuộc gọi đang diễn ra
   MISSED = 'MISSED', // Cuộc gọi nhỡ (không ai nhấc máy)
   CANCELLED = 'CANCELLED', // Người gọi hủy trước khi có người nhấc
   REJECTED = 'REJECTED', // Người nhận từ chối cuộc gọi
@@ -125,13 +126,13 @@ export class Message {
   @Prop({
     type: {
       callType: { type: String, enum: ['video', 'audio'] },
-      callStatus: { type: String, enum: ['MISSED', 'CANCELLED', 'REJECTED', 'ENDED'] },
+      callStatus: { type: String, enum: ['ONGOING', 'MISSED', 'CANCELLED', 'REJECTED', 'ENDED'] },
       callDuration: Number, // Thời lượng cuộc gọi (giây), chỉ có khi callStatus=ENDED
     },
   })
   callData?: {
     callType: 'video' | 'audio';
-    callStatus: 'MISSED' | 'CANCELLED' | 'REJECTED' | 'ENDED';
+    callStatus: 'ONGOING' | 'MISSED' | 'CANCELLED' | 'REJECTED' | 'ENDED';
     callDuration?: number;
   };
 

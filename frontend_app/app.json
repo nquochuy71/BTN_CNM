@@ -16,6 +16,7 @@
       "bitcode": false
     },
     "android": {
+      "newArchEnabled": false,
       "usesCleartextTraffic": true,
       "softwareKeyboardLayoutMode": "adjustResize",
       "intentFilters": [
@@ -72,6 +73,7 @@
       "favicon": "./assets/images/favicon.png"
     },
     "plugins": [
+      "./plugins/withAsyncStorageLocalRepo",
       "expo-router",
       "@config-plugins/react-native-webrtc",
       [

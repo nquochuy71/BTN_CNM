@@ -6,21 +6,22 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-    ActivityIndicator,
-    Dimensions,
-    FlatList,
+  ActivityIndicator,
+  Dimensions,
+  FlatList,
   Image,
-    StatusBar,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    useColorScheme,
-    View
+  StatusBar,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  useColorScheme,
+  View
 } from 'react-native';
 
 import { ContactItem } from '@/src/components/contact/ContacItem';
 import { Colors } from '@/src/constants/colors';
 import { Contact } from '@/src/types/contact';
+import { normalizeAvatarUrl } from '@/src/utils/avatarFallback';
 
 const { width } = Dimensions.get('window');
 
@@ -48,7 +49,7 @@ export default function ContactsScreen() {
       setLoadingFriends(true);
       const [data, apiConvs] = await Promise.all([
         relationshipService.getFriends(),
-        conversationService.getMyConversations().catch(() => []) 
+        conversationService.getMyConversations().catch(() => [])
       ]);
 
       if (Array.isArray(data)) {
@@ -65,10 +66,10 @@ export default function ContactsScreen() {
           }
 
           const originalName = `${friend.lastName || ''} ${friend.firstName || ''}`.trim() || friend.username || 'Unknown';
-          
+
           return {
             id: friend._id,
-            name: activeNickname || originalName, 
+            name: activeNickname || originalName,
             originalName,
             nickname: activeNickname || '',
             avatar: friend.avatar || `https://ui-avatars.com/api/?name=${friend.username}&background=random`,
@@ -76,7 +77,7 @@ export default function ContactsScreen() {
           };
         });
         setContacts(formattedContacts);
-        
+
         if (apiConvs && Array.isArray(apiConvs)) {
           setGroups(apiConvs.filter((c: any) => c.isGroup === true));
         }
@@ -178,6 +179,25 @@ export default function ContactsScreen() {
   };
 
   const getGroupDisplayName = (group: any) => String(group?.name || group?.nickname || 'Nhóm').trim() || 'Nhóm';
+  const getGroupAvatarUris = (group: any) => {
+    const participants = Array.isArray(group?.participants) ? group.participants : [];
+    const activeParticipants = participants.filter((participant: any) => !participant?.leftAt && !participant?.kickedAt);
+
+    return activeParticipants
+      .map((participant: any, index: number) => {
+        const normalizedAvatar = normalizeAvatarUrl(String(participant?.user?.avatar || ''));
+        if (normalizedAvatar) {
+          return normalizedAvatar;
+        }
+
+        const firstName = String(participant?.user?.firstName || `U${index + 1}`);
+        return `https://ui-avatars.com/api/?name=${encodeURIComponent(firstName)}&background=random`;
+      })
+      .filter(Boolean);
+  };
+
+  const getGroupAvatar = (group: any) => normalizeAvatarUrl(String(group?.avatar || ''));
+
   const getGroupMemberCount = (group: any) => {
     const participants = Array.isArray(group?.participants) ? group.participants : [];
     if (participants.length > 0) {
@@ -241,7 +261,7 @@ export default function ContactsScreen() {
     if (activeTab === 'groups') {
       return (
         <View style={{ flex: 1, backgroundColor: isDark ? '#000' : '#f5f5f5' }}>
-          <TouchableOpacity 
+          <TouchableOpacity
             style={[styles.createGroupBtn, { backgroundColor: isDark ? '#1a1a1a' : '#fff' }]}
             onPress={() => router.push('/(tabs)/messages/create-group' as any)}
             activeOpacity={0.7}
@@ -281,39 +301,62 @@ export default function ContactsScreen() {
             contentContainerStyle={{ paddingBottom: 20 }}
             refreshing={loadingGroups}
             onRefresh={fetchGroups}
-            renderItem={({ item }) => (
-              <TouchableOpacity 
-                style={[styles.groupItem, { backgroundColor: isDark ? '#1a1a1a' : '#fff' }]}
-                onPress={() => router.push({
-                  pathname: `/(tabs)/messages/${item._id}`,
-                  params: {
-                    name: getGroupDisplayName(item),
-                    avatar: item.avatar || 'https://ui-avatars.com/api/?name=Group&background=random'
-                  }
-                } as any)}
-              >
-                <View style={styles.groupAvatarContainer}>
-                  {item?.avatar ? (
-                    <Image source={{ uri: item.avatar }} style={styles.groupAvatarMock} />
-                  ) : (
-                    <View style={styles.groupAvatarMock}>
-                      <Ionicons name="people" size={24} color="#666" />
+            renderItem={({ item }) => {
+              const groupDisplayName = getGroupDisplayName(item);
+              const groupAvatar = getGroupAvatar(item);
+              const groupAvatarUris = getGroupAvatarUris(item);
+              const groupMemberCount = getGroupMemberCount(item);
+
+              return (
+                <TouchableOpacity
+                  style={[styles.groupItem, { backgroundColor: isDark ? '#1a1a1a' : '#fff' }]}
+                  onPress={() => router.push({
+                    pathname: `/(tabs)/messages/${item._id}`,
+                    params: {
+                      name: groupDisplayName,
+                      avatar: groupAvatar || groupAvatarUris[0] || 'https://ui-avatars.com/api/?name=Group&background=random',
+                      isGroup: 'true',
+                      memberCount: String(groupMemberCount),
+                      groupAvatars: JSON.stringify(groupAvatarUris.slice(0, 3)),
+                    }
+                  } as any)}
+                >
+                  <View style={styles.groupAvatarContainer}>
+                    {groupAvatar ? (
+                      <Image source={{ uri: groupAvatar }} style={styles.groupAvatarMock} />
+                    ) : groupAvatarUris.length > 0 ? (
+                      <View style={styles.groupCompositeAvatar}>
+                        {groupAvatarUris.slice(0, 3).map((uri: string, index: number) => (
+                          <Image
+                            key={`${uri}-${index}`}
+                            source={{ uri }}
+                            style={[
+                              styles.groupCompositeAvatarItem,
+                              index === 0 ? { left: 12, top: 0 } : index === 1 ? { left: 0, top: 20 } : { left: 24, top: 20 },
+                            ]}
+                          />
+                        ))}
+                      </View>
+                    ) : (
+                      <View style={styles.groupAvatarMock}>
+                        <Ionicons name="people" size={24} color="#666" />
+                      </View>
+                    )}
+                    <View style={styles.groupBadge}>
+                      <Text style={styles.groupBadgeText}>{groupMemberCount}</Text>
                     </View>
-                  )}
-                  <View style={styles.groupBadge}>
-                    <Text style={styles.groupBadgeText}>{getGroupMemberCount(item)}</Text>
                   </View>
-                </View>
-                <View style={styles.groupInfo}>
-                  <Text style={[styles.groupName, { color: isDark ? '#fff' : '#000' }]} numberOfLines={1}>
-                    {getGroupDisplayName(item)}
-                  </Text>
-                  <Text style={{ color: isDark ? '#999' : '#666', fontSize: 13, marginTop: 2 }} numberOfLines={1}>
-                    {getGroupMemberCount(item)} thành viên
-                  </Text>
-                </View>
-              </TouchableOpacity>
-            )}
+                  <View style={styles.groupInfo}>
+                    <Text style={[styles.groupName, { color: isDark ? '#fff' : '#000' }]} numberOfLines={1}>
+                      {groupDisplayName}
+                    </Text>
+                    <Text style={{ color: isDark ? '#999' : '#666', fontSize: 13, marginTop: 2 }} numberOfLines={1}>
+                      {groupMemberCount} thành viên
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              );
+            }}
             ListEmptyComponent={
               loadingGroups ? (
                 <ActivityIndicator style={{ marginTop: 20 }} color={Colors.primary} />
@@ -497,90 +540,106 @@ const styles = StyleSheet.create({
   filterTextInactive: {
     fontSize: 16,
     color: '#666'
-    },
-    // Styles for Groups tab
-    createGroupBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      paddingVertical: 14,
-      paddingHorizontal: 16,
-      marginBottom: 8,
-    },
-    createGroupIconContainer: {
-      width: 44,
-      height: 44,
-      borderRadius: 22,
-      backgroundColor: '#e6f2ff',
-      justifyContent: 'center',
-      alignItems: 'center',
-      marginRight: 16,
-      position: 'relative'
-    },
-    createGroupPlus: {
-      position: 'absolute',
-      bottom: -2,
-      right: -2,
-      backgroundColor: '#0084ff',
-      borderRadius: 10,
-      width: 16,
-      height: 16,
-      justifyContent: 'center',
-      alignItems: 'center',
-      borderWidth: 2,
-      borderColor: '#fff'
-    },
-    createGroupText: {
-      fontSize: 16,
-      fontWeight: '500',
-    },
-    groupsHeader: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      paddingHorizontal: 16,
-      paddingVertical: 12,
-    },
-    groupItem: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      paddingVertical: 12,
-      paddingHorizontal: 16,
-      borderBottomWidth: 1,
-      borderBottomColor: '#f0f0f0'
-    },
-    groupAvatarContainer: {
-      position: 'relative',
-      marginRight: 16,
-    },
-    groupAvatarMock: {
-      width: 48,
-      height: 48,
-      borderRadius: 24,
-      backgroundColor: '#f0f0f0',
-      justifyContent: 'center',
-      alignItems: 'center',
-    },
-    groupBadge: {
-      position: 'absolute',
-      bottom: -2,
-      right: -4,
-      backgroundColor: '#eee',
-      paddingHorizontal: 4,
-      paddingVertical: 2,
-      borderRadius: 10,
-      borderWidth: 1,
-      borderColor: '#fff'
-    },
-    groupBadgeText: {
-      fontSize: 10,
-      color: '#666',
-      fontWeight: '600'
-    },
-    groupInfo: {
-      flex: 1,
-    },
-    groupName: {
-      fontSize: 16,
-      fontWeight: '500',
-    }
+  },
+  // Styles for Groups tab
+  createGroupBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    marginBottom: 8,
+  },
+  createGroupIconContainer: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#e6f2ff',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 16,
+    position: 'relative'
+  },
+  createGroupPlus: {
+    position: 'absolute',
+    bottom: -2,
+    right: -2,
+    backgroundColor: '#0084ff',
+    borderRadius: 10,
+    width: 16,
+    height: 16,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 2,
+    borderColor: '#fff'
+  },
+  createGroupText: {
+    fontSize: 16,
+    fontWeight: '500',
+  },
+  groupsHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  groupItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f0f0f0'
+  },
+  groupAvatarContainer: {
+    position: 'relative',
+    marginRight: 16,
+  },
+  groupAvatarMock: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: '#f0f0f0',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  groupCompositeAvatar: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    position: 'relative',
+    backgroundColor: 'transparent',
+  },
+  groupCompositeAvatarItem: {
+    position: 'absolute',
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: '#fff',
+    backgroundColor: '#e5efff',
+  },
+  groupBadge: {
+    position: 'absolute',
+    bottom: -2,
+    right: -4,
+    backgroundColor: '#eee',
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#fff'
+  },
+  groupBadgeText: {
+    fontSize: 10,
+    color: '#666',
+    fontWeight: '600'
+  },
+  groupInfo: {
+    flex: 1,
+  },
+  groupName: {
+    fontSize: 16,
+    fontWeight: '500',
+  }
 });

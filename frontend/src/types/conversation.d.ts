@@ -62,7 +62,7 @@ export interface ConversationResponseData {
   avatar?: string; // Avatar nhóm
   deletedAt?: Date; // Thời điểm giải tán
   quickReaction: string;
-  unreadCount?: number; // Unread count for current user
+  unreadCount?: number | Record<string, number>; // Unread count for current user or server map
   settings?: ConversationSettings; // Group settings
   joinRequests?: JoinRequest[]; // Danh sách yêu cầu tham gia nhóm
   mutedBy?: string[]; // Array of userIds who muted this conversation

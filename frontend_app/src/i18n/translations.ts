@@ -173,6 +173,7 @@ export const translations: Record<AppLanguage, TranslationDictionary> = {
 
     'messages.tab.all': 'Tất cả',
     'messages.tab.unread': 'Chưa đọc',
+    'messages.tab.group': 'Nhóm',
     'messages.empty': 'Không có tin nhắn',
     'messages.defaultGroupName': 'Nhóm mới',
     'messages.defaultStartConversation': 'Bắt đầu cuộc trò chuyện',
@@ -346,6 +347,7 @@ export const translations: Record<AppLanguage, TranslationDictionary> = {
 
     'messages.tab.all': 'All',
     'messages.tab.unread': 'Unread',
+    'messages.tab.group': 'Groups',
     'messages.empty': 'No messages',
     'messages.defaultGroupName': 'New group',
     'messages.defaultStartConversation': 'Start the conversation',

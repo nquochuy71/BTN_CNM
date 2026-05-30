@@ -1,5 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 
+const ACCESS_TOKEN_COOKIE_NAMES = ["accessToken", "access_token"];
+
+/** GET /api/auth/session - check whether the browser still has a session cookie */
+export async function GET(request: NextRequest) {
+  const sessionId = request.cookies.get("sessionId")?.value;
+  return NextResponse.json({ hasSession: Boolean(sessionId) });
+}
+
 /** POST /api/auth/session — save sessionId + accessToken as cookies */
 export async function POST(request: NextRequest) {
   const body = await request.json();
@@ -26,13 +34,15 @@ export async function POST(request: NextRequest) {
     maxAge: 60 * 60 * 24 * 30, // 30 days
   });
 
-  // accessToken — short-lived, readable by JS for axios
-  response.cookies.set("accessToken", accessToken, {
-    httpOnly: false, // Readable by JS (axios interceptor)
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/",
-    maxAge: 60 * 60, // 1 hour (match JWT_ACCESS_EXPIRE)
+  // access token — short-lived and httpOnly; client keeps only an in-memory copy.
+  ACCESS_TOKEN_COOKIE_NAMES.forEach((cookieName) => {
+    response.cookies.set(cookieName, accessToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/",
+      maxAge: 60 * 60, // 1 hour (match JWT_ACCESS_EXPIRE)
+    });
   });
 
   return response;
@@ -42,6 +52,6 @@ export async function POST(request: NextRequest) {
 export async function DELETE() {
   const response = NextResponse.json({ success: true });
   response.cookies.delete("sessionId");
-  response.cookies.delete("accessToken");
+  ACCESS_TOKEN_COOKIE_NAMES.forEach((cookieName) => response.cookies.delete(cookieName));
   return response;
 }

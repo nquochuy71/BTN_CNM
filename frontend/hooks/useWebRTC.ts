@@ -1,23 +1,7 @@
 // ===== useWebRTC.ts =====
 import { useRef, useState, useCallback } from "react";
-// STUN + TURN servers - TURN cần thiết cho NAT traversal (one-way audio fix)
-const ICE_SERVERS = {
-    iceServers: [
-        // STUN servers của Google
-        { urls: "stun:stun.l.google.com:19302" },
-        { urls: "stun:stun1.l.google.com:19302" },
-        { urls: "stun:stun2.l.google.com:19302" },
-        { urls: "stun:stun.l.google.com:5349" },
-        { urls: "stun:stun1.l.google.com:3478" },
-        { urls: "stun:stun1.l.google.com:5349" },
-        { urls: "stun:stun2.l.google.com:19302" },
-        { urls: "stun:stun2.l.google.com:5349" },
-        { urls: "stun:stun3.l.google.com:3478" },
-        { urls: "stun:stun3.l.google.com:5349" },
-        { urls: "stun:stun4.l.google.com:19302" },
-        { urls: "stun:stun4.l.google.com:5349" },
-    ],
-};
+import { WEBRTC_ICE_CONFIG } from '@/config/webrtc';
+
 export function useWebRTC() {
     // === STATE ===
     const [localStream, setLocalStream] = useState<MediaStream | null>(null);
@@ -94,8 +78,8 @@ export function useWebRTC() {
     // === 2. Tạo RTCPeerConnection ===
     const createPeerConnection = useCallback(
         (onIceCandidate: (candidate: RTCIceCandidate) => void) => {
-            // Tạo connection với STUN servers
-            const pc = new RTCPeerConnection(ICE_SERVERS);
+            // Tạo connection với ICE servers
+            const pc = new RTCPeerConnection(WEBRTC_ICE_CONFIG);
             // Event: Khi tìm được ICE candidate mới
             pc.onicecandidate = (event) => {
                 if (event.candidate) {

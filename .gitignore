@@ -1,6 +1,9 @@
 node_modules/
 **/node_modules/
 .npm/
+*.md
+*.pem
+docs/
 
 # Build directories
 dist/
@@ -35,3 +38,5 @@ Thumbs.db
 .agent/
 .gemini/
 fix_index_syntax.py
+
+deploy.zip

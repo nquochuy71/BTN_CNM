@@ -29,9 +29,11 @@ import {
 } from '../conversation/dto/update-conversation.dto';
 import { ClientProxy } from '@nestjs/microservices';
 import { Inject, forwardRef } from '@nestjs/common';
+import { RedisService } from '../redis/redis.service';
 
 // Map để lưu userId -> Set<socketId> (support multiple connections per user)
 const userSockets = new Map<string, Set<string>>();
+const socketLoginNonces = new Map<string, string>();
 
 // ============ VIDEO CALL INTERFACES ============
 interface CallPayload {
@@ -52,14 +54,10 @@ interface IceCandidatePayload {
   conversationId: string;
 }
 
-// Store pending calls for persistence on reload
-const pendingCalls = new Map<
-  string,
-  { fromUserId: string; offer: any; conversationId: string; timestamp: number }
->();
+type PendingCallData = { fromUserId: string; offer: any; conversationId: string; timestamp: number };
 
-// Map conversationId -> Set<userId> for active group calls
-const activeGroupCalls = new Map<string, Set<string>>();
+// Store pending calls for persistence on reload
+const pendingCalls = new Map<string, PendingCallData>();
 
 @WebSocketGateway({
   cors: {
@@ -83,8 +81,12 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     private readonly chatService: ChatService,
     @InjectModel(Account.name) private accountModel: Model<AccountDocument>,
     @InjectModel(Message.name) private messageModel: Model<MessageDocument>,
-    @Inject('AI_SERVICE') private readonly aiClient: ClientProxy
+    @Inject('AI_SERVICE') private readonly aiClient: ClientProxy,
+    private readonly redisService: RedisService
   ) {}
+
+  private readonly pendingCallTtlSeconds = 45;
+  private readonly livestreamTtlSeconds = 60 * 60 * 6;
 
   // Helper: Get user profile (name + avatar) for call notifications
   private async getSenderProfile(userId: string): Promise<{ name: string; avatar: string }> {
@@ -142,6 +144,136 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     return participant?.user?._id?.toString?.() || participant?.user?.toString?.() || '';
   }
 
+  private serializeUnreadCount(unreadCount: any): Record<string, number> {
+    if (!unreadCount) return {};
+    if (typeof unreadCount.toObject === 'function') {
+      return unreadCount.toObject();
+    }
+    if (unreadCount instanceof Map) {
+      return Object.fromEntries(unreadCount.entries());
+    }
+    if (typeof unreadCount === 'object') {
+      return { ...unreadCount };
+    }
+    return {};
+  }
+
+  private emitToUser(userId: string, event: string, payload: any) {
+    this.server.to(`user:${userId}`).emit(event, payload);
+  }
+
+  private pendingCallKey(userId: string) {
+    return `chat:pending-call:${userId}`;
+  }
+
+  private livestreamBroadcasterKey(postId: string) {
+    return `chat:livestream:broadcaster:${postId}`;
+  }
+
+  private livestreamViewersKey(postId: string) {
+    return `chat:livestream:viewers:${postId}`;
+  }
+
+  private async setPendingCall(userId: string, pendingCall: PendingCallData): Promise<void> {
+    pendingCalls.set(userId, pendingCall);
+    await this.redisService.setJson(
+      this.pendingCallKey(userId),
+      pendingCall,
+      this.pendingCallTtlSeconds
+    );
+  }
+
+  private async getPendingCall(userId: string): Promise<PendingCallData | null> {
+    const sharedCall = await this.redisService.getJson<PendingCallData>(this.pendingCallKey(userId));
+    return sharedCall || pendingCalls.get(userId) || null;
+  }
+
+  private async deletePendingCall(userId: string): Promise<void> {
+    pendingCalls.delete(userId);
+    await this.redisService.deleteKey(this.pendingCallKey(userId));
+  }
+
+  private async setLivestreamBroadcaster(postId: string, userId: string): Promise<void> {
+    this.livestreamBroadcasters.set(postId, userId);
+    await this.redisService.setJson(
+      this.livestreamBroadcasterKey(postId),
+      userId,
+      this.livestreamTtlSeconds
+    );
+  }
+
+  private async getLivestreamBroadcaster(postId: string): Promise<string | null> {
+    const sharedBroadcaster = await this.redisService.getJson<string>(
+      this.livestreamBroadcasterKey(postId)
+    );
+    return sharedBroadcaster || this.livestreamBroadcasters.get(postId) || null;
+  }
+
+  private async deleteLivestreamBroadcaster(postId: string): Promise<void> {
+    this.livestreamBroadcasters.delete(postId);
+    await this.redisService.deleteKey(this.livestreamBroadcasterKey(postId));
+  }
+
+  private async addLivestreamViewer(postId: string, userId: string): Promise<void> {
+    if (!this.livestreamViewers.has(postId)) {
+      this.livestreamViewers.set(postId, new Set());
+    }
+    this.livestreamViewers.get(postId)!.add(userId);
+    await this.redisService.addSetMembers(
+      this.livestreamViewersKey(postId),
+      [userId],
+      this.livestreamTtlSeconds
+    );
+  }
+
+  private async removeLivestreamViewer(postId: string, userId: string): Promise<void> {
+    this.livestreamViewers.get(postId)?.delete(userId);
+    await this.redisService.removeSetMember(this.livestreamViewersKey(postId), userId);
+  }
+
+  private async getLivestreamViewerCount(postId: string): Promise<number> {
+    const sharedViewers = await this.redisService.getSetMembers(this.livestreamViewersKey(postId));
+    if (sharedViewers.length > 0) return sharedViewers.length;
+    return this.livestreamViewers.get(postId)?.size || 0;
+  }
+
+  private async deleteLivestreamViewers(postId: string): Promise<void> {
+    this.livestreamViewers.delete(postId);
+    await this.redisService.deleteKey(this.livestreamViewersKey(postId));
+  }
+
+  private joinUserSocketsToConversationRoom(userId: string, conversationId: string) {
+    this.server.in(`user:${userId}`).socketsJoin(`room:${conversationId}`);
+  }
+
+  private getGroupCallRoom(conversationId: string) {
+    return `group-call:${conversationId}`;
+  }
+
+  private async getGroupCallParticipantIds(conversationId: string): Promise<string[]> {
+    const sockets = await this.server.in(this.getGroupCallRoom(conversationId)).fetchSockets();
+    return Array.from(
+      new Set(
+        sockets
+          .map((socket) => socket.data?.userId || socket.handshake.query?.userId)
+          .filter(Boolean)
+          .map((id) => String(id))
+      )
+    );
+  }
+
+  private async hasUserSocket(userId: string): Promise<boolean> {
+    const localSockets = userSockets.get(userId);
+    if (localSockets && localSockets.size > 0) return true;
+
+    try {
+      const sockets = await this.server.in(`user:${userId}`).fetchSockets();
+      return sockets.length > 0;
+    } catch {
+      return false;
+    }
+  }
+
   async handleConnection(client: Socket) {
     try {
       const userId = client.handshake.query.userId as string;
@@ -160,18 +292,14 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       // Store userId and loginNonce in client data for later use
       client.data.userId = userId;
       client.data.loginNonce = loginNonce;
+      socketLoginNonces.set(client.id, loginNonce || '');
 
-      // Check if this is the first connection for this user
-      const isFirstConnection = !userSockets.has(userId) || userSockets.get(userId)!.size === 0;
+      // Check across all backend instances before registering this socket locally.
+      const isFirstConnection = !(await this.hasUserSocket(userId));
 
-      // REAL-TIME SESSION KICK:
-      // Emit force-logout to user room BEFORE new socket joins.
-      // Only existing (old) sockets are in the room → only they receive it.
-      // Frontend checks loginNonce to ignore reconnect from same session.
-      if (loginNonce && !isFirstConnection) {
-        this.logger.warn(
-          `🚨 [SESSION_KICK] Emitting force-logout to user:${userId} room (newNonce=${loginNonce})`
-        );
+      // REAL-TIME SESSION KICK across all backend instances.
+      // The Redis Socket.IO adapter delivers this to sockets connected to other EC2 nodes too.
+      if (loginNonce) {
         this.server.to(`user:${userId}`).emit('session:force-logout', {
           reason: 'Tài khoản đã được đăng nhập trên thiết bị khác.',
           newNonce: loginNonce,
@@ -219,7 +347,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       }
 
       // CHECK PENDING CALLS (Persistence)
-      const pendingCall = pendingCalls.get(userId);
+      const pendingCall = await this.getPendingCall(userId);
       if (pendingCall) {
         // Check expiry (e.g. 45 seconds)
         if (Date.now() - pendingCall.timestamp < 45000) {
@@ -233,7 +361,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
           });
           this.logger.log(`Re-emitted pending call to ${userId}`);
         } else {
-          pendingCalls.delete(userId);
+          await this.deletePendingCall(userId);
         }
       }
     } catch (error) {
@@ -244,14 +372,19 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   async handleDisconnect(client: Socket) {
     try {
       const userId = client.data.userId || (client.handshake.query.userId as string);
+      socketLoginNonces.delete(client.id);
 
       if (userId && userSockets.has(userId)) {
         const sockets = userSockets.get(userId)!;
         sockets.delete(client.id);
 
-        // Only update status to offline if no more connections for this user
+        // Only update status to offline if no more connections for this user across all EC2 nodes
         if (sockets.size === 0) {
           userSockets.delete(userId);
+
+          if (await this.hasUserSocket(userId)) {
+            return;
+          }
 
           // Update status to DEACTIVE and lastActive
           const lastActive = new Date();
@@ -280,6 +413,20 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @MessageBody() data: { conversationId: string },
     @ConnectedSocket() client: Socket
   ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    const canJoinConversation = await this.conversationService.isUserInConversation(
+      data.conversationId,
+      userId
+    );
+    if (!canJoinConversation) {
+      client.leave(`room:${data.conversationId}`);
+      return { success: false, error: 'User is not allowed in this conversation' };
+    }
+
     client.join(`room:${data.conversationId}`);
     return { success: true };
   }
@@ -296,7 +443,12 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
 
     try {
-      const conversation = await this.conversationService.findById(data.conversationId.toString());
+      const conversationId = data.conversationId?.toString?.() || String(data.conversationId || '');
+      if (!Types.ObjectId.isValid(conversationId)) {
+        return { success: false, error: 'Conversation ID không hợp lệ' };
+      }
+
+      const conversation = await this.conversationService.findById(conversationId);
 
       if (!conversation) {
         return { success: false, error: 'Conversation not found' };
@@ -308,7 +460,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       );
 
       if (!senderParticipant || senderParticipant.kickedAt || senderParticipant.leftAt) {
-        client.leave(`room:${data.conversationId.toString()}`);
+        client.leave(`room:${conversationId}`);
         return {
           success: false,
           error: 'You are not allowed to send messages in this conversation',
@@ -335,11 +487,38 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         }
       }
 
-      const savedMessage = await this.chatService.sendMessage(data);
+      const messagePayload: CreateMessageDto = {
+        ...data,
+        conversationId: new Types.ObjectId(conversationId) as any,
+        senderId: new Types.ObjectId(userId) as any,
+        content: data.content || (data.type === MessageType.POST ? 'Đã chia sẻ bài viết' : ''),
+      };
+
+      if (data.type === MessageType.POST) {
+        const postId = data.postId?.toString?.() || String(data.postId || '');
+        if (!Types.ObjectId.isValid(postId)) {
+          return { success: false, error: 'Bài viết chia sẻ không hợp lệ' };
+        }
+        messagePayload.postId = new Types.ObjectId(postId) as any;
+      }
+
+      const savedMessage = await this.chatService.sendMessage(messagePayload);
+
+      const populatedSavedMessage = await this.messageModel
+        .findById(savedMessage._id)
+        .populate('replyTo', 'content type senderId attachments createdAt')
+        .populate('senderId', 'firstName lastName username avatar role')
+        .populate('originalSenderId', '_id firstName lastName avatar')
+        .populate({
+          path: 'postId',
+          select: '_id content media userId createdAt totalReacts totalComments totalShares privacy',
+          populate: { path: 'userId', select: '_id firstName lastName username avatar' },
+        })
+        .lean();
 
       // Increment unread count BEFORE emitting
       const updatedUnreadCount = await this.conversationService.incrementUnreadCount(
-        data.conversationId.toString(),
+        conversationId,
         userId
       );
 
@@ -381,9 +560,9 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       }
 
       const messageToEmit = {
-        ...savedMessage.toObject(),
-        conversationId: data.conversationId.toString(),
-        _unreadCount: updatedUnreadCount?.unreadCount,
+        ...(populatedSavedMessage || savedMessage.toObject()),
+        conversationId,
+        _unreadCount: this.serializeUnreadCount(updatedUnreadCount?.unreadCount),
         ...(populatedReplyTo ? { replyTo: populatedReplyTo } : {}),
         ...(populatedOriginalSender ? { originalSenderId: populatedOriginalSender } : {}),
       };
@@ -395,7 +574,6 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
       activeParticipants.forEach((participant: any) => {
         const participantId = participant.user._id.toString();
-        const participantSockets = userSockets.get(participantId);
         const isMuted = conversation.mutedBy?.some((id: any) => id.toString() === participantId);
 
         const messageWithMuted = {
@@ -403,32 +581,28 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
           isMuted: isMuted ? true : false,
         };
 
-        if (participantSockets && participantSockets.size > 0) {
-          participantSockets.forEach((socketId) => {
-            this.server.to(socketId).emit('message:new', messageWithMuted);
-          });
-        }
+        this.emitToUser(participantId, 'message:new', messageWithMuted);
       });
 
       // Auto-mark message as DELIVERED if any non-sender participant is online
-      const senderId = data.senderId?.toString() || '';
-      const hasOnlineRecipient = activeParticipants.some((p: any) => {
-        const pid = p.user._id.toString();
-        return pid !== senderId && userSockets.has(pid) && (userSockets.get(pid)?.size ?? 0) > 0;
-      });
+      const senderId = userId;
+      const hasOnlineRecipient = await Promise.any(
+        activeParticipants
+          .map((p: any) => p.user._id.toString())
+          .filter((pid: string) => pid !== senderId)
+          .map(async (pid: string) => {
+            if (await this.hasUserSocket(pid)) return true;
+            throw new Error('offline');
+          })
+      ).catch(() => false);
       if (hasOnlineRecipient && savedMessage._id) {
         await this.chatService.updateMessageStatus(savedMessage._id.toString(), 'DELIVERED');
         // Notify sender about delivery
-        const senderSockets = userSockets.get(senderId);
-        if (senderSockets && senderSockets.size > 0) {
-          senderSockets.forEach((socketId) => {
-            this.server.to(socketId).emit('message:status:updated', {
-              messageId: savedMessage._id.toString(),
-              conversationId: data.conversationId,
-              status: 'DELIVERED',
-            });
-          });
-        }
+        this.emitToUser(senderId, 'message:status:updated', {
+          messageId: savedMessage._id.toString(),
+          conversationId,
+          status: 'DELIVERED',
+        });
       }
 
       // Parse mentions from message content and emit mention notifications
@@ -455,26 +629,21 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         const convName = conversation.nickname || senderProfile.name;
 
         mentionedUserIds.forEach((mentionedId) => {
-          const mentionedSockets = userSockets.get(mentionedId);
-          if (mentionedSockets && mentionedSockets.size > 0) {
-            mentionedSockets.forEach((socketId) => {
-              this.server.to(socketId).emit('mention:new', {
-                conversationId: data.conversationId.toString(),
-                messageId: savedMessage._id.toString(),
-                senderId: userId,
-                senderName: senderProfile.name,
-                senderAvatar: senderProfile.avatar,
-                conversationName: convName,
-                content: content,
-                isGroup: conversation.type === 'GROUP',
-              });
-            });
-          }
+          this.emitToUser(mentionedId, 'mention:new', {
+            conversationId: data.conversationId.toString(),
+            messageId: savedMessage._id.toString(),
+            senderId: userId,
+            senderName: senderProfile.name,
+            senderAvatar: senderProfile.avatar,
+            conversationName: convName,
+            content: content,
+            isGroup: conversation.type === 'GROUP',
+          });
         });
       }
 
       await this.conversationService.updateLastMessage(
-        data.conversationId.toString(),
+        conversationId,
         savedMessage._id.toString()
       );
 
@@ -491,7 +660,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       if (isAiCommand || isDirectChatWithAi) {
         const prompt = isAiCommand ? data.content.replace('/ai ', '').trim() : data.content;
         this.aiClient.emit('process_ai_chat', {
-          conversationId: data.conversationId,
+          conversationId,
           prompt: prompt,
           senderId: userId,
         });
@@ -530,7 +699,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       };
     }
 
-    const isOnline = userSockets.has(data.userId) && userSockets.get(data.userId)!.size > 0;
+    const isOnline = await this.hasUserSocket(data.userId);
 
     return {
       userId: data.userId,
@@ -543,7 +712,15 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   // Get list of online users (excludes users who hide activity status)
   @SubscribeMessage('users:online')
   async handleGetOnlineUsers(@ConnectedSocket() client: Socket) {
-    const onlineUserIds = Array.from(userSockets.keys());
+    const sockets = await this.server.fetchSockets();
+    const onlineUserIds = Array.from(
+      new Set(
+        sockets
+          .map((socket) => socket.data?.userId || socket.handshake.query?.userId)
+          .filter(Boolean)
+          .map((id) => String(id))
+      )
+    );
 
     const users = await this.accountModel
       .find({
@@ -704,10 +881,26 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     try {
       await this.conversationService.markAsRead(data.conversationId, userId);
 
+      const conversationUpdated = await this.conversationService.resetUnreadCount(
+        data.conversationId,
+        userId
+      );
+
+      const unreadPayload = {
+        conversationId: data.conversationId,
+        unreadCount: this.serializeUnreadCount(conversationUpdated?.unreadCount),
+      };
+
       // Notify all clients in the room that user has read
       this.server.to(`room:${data.conversationId}`).emit('conversation:read', {
         conversationId: data.conversationId,
         userId: userId,
+      });
+
+      this.server.to(`room:${data.conversationId}`).emit('conversation:unread:reset', unreadPayload);
+      this.server.to(`user:${userId}`).emit('conversation:unread:update', {
+        conversationId: data.conversationId,
+        unreadCount: 0,
       });
 
       return { success: true };
@@ -792,9 +985,15 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         readStatus: result.readStatus,
       });
 
-      this.server.to(`room:${data.conversationId}`).emit('conversation:unread:reset', {
+      const unreadPayload = {
         conversationId: data.conversationId,
-        unreadCount: conversationUpdated?.unreadCount ?? {},
+        unreadCount: this.serializeUnreadCount(conversationUpdated?.unreadCount),
+      };
+
+      this.server.to(`room:${data.conversationId}`).emit('conversation:unread:reset', unreadPayload);
+      this.server.to(`user:${userId}`).emit('conversation:unread:update', {
+        conversationId: data.conversationId,
+        unreadCount: 0,
       });
 
       return { success: true, ...result };
@@ -1093,22 +1292,152 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         newUserId: data.newUserId,
       });
 
-      // Join new member to room
-      const newUserSockets = userSockets.get(data.newUserId);
-      if (newUserSockets && newUserSockets.size > 0) {
-        newUserSockets.forEach((socketId) => {
-          const socket = this.server.sockets.sockets?.get(socketId);
-          if (socket) {
-            socket.join(`room:${data.conversationId}`);
-          }
-        });
-      }
+      this.server.to(`user:${data.newUserId}`).emit('conversation:created', updated);
+      this.server.to(`user:${data.newUserId}`).emit('conversation:member:added', {
+        conversation: updated,
+        newUserId: data.newUserId,
+      });
+
+      this.joinUserSocketsToConversationRoom(data.newUserId, data.conversationId);
 
       return { success: true, conversation: updated };
     } catch (err: any) {
       return { success: false, error: err.message };
     }
   }
+
+  /**
+   * Bulk add members - O(1) DB queries thay vì O(N).
+   * Frontend chỉ cần emit 1 event với memberIds[] thay vì loop emit từng người.
+   */
+  @SubscribeMessage('conversation:member:addBulk')
+  async handleAddMembersBulk(
+    @MessageBody() data: { conversationId: string; newUserIds: string[] },
+    @ConnectedSocket() client: Socket,
+  ) {
+    const userId = client.data.userId;
+    if (!userId) return { success: false, error: 'User not authenticated' };
+
+    if (!data?.newUserIds || !Array.isArray(data.newUserIds) || data.newUserIds.length === 0) {
+      return { success: false, error: 'Danh sách thành viên trống' };
+    }
+
+    try {
+      const conversation = await this.conversationService.findById(data.conversationId);
+      if (!conversation) {
+        return { success: false, error: 'Không tìm thấy nhóm' };
+      }
+
+      // requireApproval: nếu bật và người gọi không phải admin/creator -> tạo join requests
+      const isCreator = conversation.creator?.toString() === userId;
+      const isAdmin =
+        isCreator ||
+        conversation.participants.some(
+          (p: any) =>
+            this.getParticipantUserId(p) === userId && p.isAdmin && !p.kickedAt && !p.leftAt,
+        );
+
+      if (conversation.settings?.requireApproval && !isAdmin) {
+        // Tạo join requests song song (mỗi yêu cầu là 1 doc/op độc lập, không có cách nào gộp DB)
+        await Promise.all(
+          data.newUserIds.map((newId) =>
+            this.conversationService
+              .requestJoinGroup(data.conversationId, newId, `Được ${userId} giới thiệu`)
+              .catch(() => null),
+          ),
+        );
+
+        // Lấy account info 1 query duy nhất
+        const accounts = await this.accountModel
+          .find({ _id: { $in: data.newUserIds.map((id) => new Types.ObjectId(id)) } })
+          .select('firstName lastName username avatar')
+          .lean();
+
+        for (const acc of accounts as any[]) {
+          this.server.to(`room:${data.conversationId}`).emit('group:joinRequested', {
+            conversationId: data.conversationId,
+            user: {
+              _id: acc._id.toString(),
+              firstName: acc.firstName,
+              lastName: acc.lastName,
+              username: acc.username,
+              avatar: acc.avatar,
+            },
+            description: 'Được giới thiệu bởi thành viên',
+            requestedAt: new Date(),
+          });
+        }
+
+        return {
+          success: true,
+          requireApproval: true,
+          requestedCount: data.newUserIds.length,
+        };
+      }
+
+      const result = await this.conversationService.addMembers(
+        data.conversationId,
+        userId,
+        data.newUserIds,
+      );
+
+      // Bulk fetch user names cho system message (1 query duy nhất)
+      const involvedIds = [
+        userId,
+        ...result.addedUserIds,
+        ...result.rejoinedUserIds,
+      ].filter((id) => Types.ObjectId.isValid(id));
+      const accounts = await this.accountModel
+        .find({ _id: { $in: involvedIds.map((id) => new Types.ObjectId(id)) } })
+        .select('firstName lastName username')
+        .lean();
+      const nameMap = new Map<string, string>();
+      for (const acc of accounts as any[]) {
+        const id = acc._id.toString();
+        nameMap.set(id, `${acc.firstName || ''} ${acc.lastName || ''}`.trim() || acc.username || 'Ai đó');
+      }
+      const adderName = nameMap.get(userId) || 'Ai đó';
+      const newlyAddedIds = [...result.addedUserIds, ...result.rejoinedUserIds];
+      const addedNames = newlyAddedIds.map((id) => nameMap.get(id) || 'Ai đó');
+
+      // 1 system message duy nhất cho cả batch (thay vì N message)
+      if (addedNames.length > 0) {
+        const summary =
+          addedNames.length === 1
+            ? `${adderName} đã thêm ${addedNames[0]} vào nhóm`
+            : `${adderName} đã thêm ${addedNames.slice(0, -1).join(', ')} và ${addedNames.slice(-1)[0]} vào nhóm`;
+        const systemMsg = await this.chatService.sendSystemMessage(data.conversationId, summary);
+        this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+      }
+
+      // 1 emit broadcast duy nhất chứa toàn bộ danh sách
+      this.server.to(`room:${data.conversationId}`).emit('conversation:member:added', {
+        conversation: result.conversation,
+        newUserIds: newlyAddedIds,
+      });
+
+      // Notify mỗi member mới được add (chỉ socket emit, không có DB)
+      for (const newId of newlyAddedIds) {
+        this.server.to(`user:${newId}`).emit('conversation:created', result.conversation);
+        this.server.to(`user:${newId}`).emit('conversation:member:added', {
+          conversation: result.conversation,
+          newUserIds: newlyAddedIds,
+        });
+        this.joinUserSocketsToConversationRoom(newId, data.conversationId);
+      }
+
+      return {
+        success: true,
+        conversation: result.conversation,
+        addedUserIds: result.addedUserIds,
+        rejoinedUserIds: result.rejoinedUserIds,
+        alreadyActiveUserIds: result.alreadyActiveUserIds,
+      };
+    } catch (err: any) {
+      return { success: false, error: err.message };
+    }
+  }
+
   @SubscribeMessage('conversation:member:remove')
   async handleRemoveMember(
     @MessageBody() data: { conversationId: string; targetUserId: string },
@@ -1134,16 +1463,23 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         };
       }
 
-      const kicker = await this.accountModel.findById(userId);
-      const kicked = await this.accountModel.findById(data.targetUserId);
-      const kickerName = kicker ? `${kicker.firstName} ${kicker.lastName}` : 'Ai đó';
-      const kickedName = kicked ? `${kicked.firstName} ${kicked.lastName}` : 'Ai đó';
-
       const updated = await this.conversationService.removeMember(
         data.conversationId,
         userId,
         data.targetUserId
       );
+
+      // Bulk fetch kicker + kicked trong 1 query (thay vì 2 findById)
+      const accs = await this.accountModel
+        .find({
+          _id: { $in: [new Types.ObjectId(userId), new Types.ObjectId(data.targetUserId)] },
+        })
+        .select('firstName lastName')
+        .lean();
+      const kicker: any = accs.find((a: any) => a._id.toString() === userId);
+      const kicked: any = accs.find((a: any) => a._id.toString() === data.targetUserId);
+      const kickerName = kicker ? `${kicker.firstName} ${kicker.lastName}` : 'Ai đó';
+      const kickedName = kicked ? `${kicked.firstName} ${kicked.lastName}` : 'Ai đó';
 
       const systemMsg = await this.chatService.sendSystemMessage(
         data.conversationId,
@@ -1157,21 +1493,12 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         removedByUserId: userId,
       });
 
-      // Remove kicked member from room
-      const kickedUserSockets = userSockets.get(data.targetUserId);
-      if (kickedUserSockets && kickedUserSockets.size > 0) {
-        kickedUserSockets.forEach((socketId) => {
-          const socket = this.server.sockets.sockets?.get(socketId);
-          if (socket) {
-            socket.leave(`room:${data.conversationId}`);
-            socket.emit('conversation:kicked', {
-              conversationId: data.conversationId,
-              kickedByUserId: userId,
-              kickedByName: kickerName,
-            });
-          }
-        });
-      }
+      this.emitToUser(data.targetUserId, 'conversation:kicked', {
+        conversationId: data.conversationId,
+        kickedByUserId: userId,
+        kickedByName: kickerName,
+      });
+      this.server.in(`user:${data.targetUserId}`).socketsLeave(`room:${data.conversationId}`);
 
       return { success: true, conversation: updated };
     } catch (err: any) {
@@ -1180,7 +1507,8 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
   @SubscribeMessage('conversation:leave')
   async handleLeaveGroup(
-    @MessageBody() data: { conversationId: string },
+    @MessageBody()
+    data: { conversationId: string; transferToUserId?: string; transferToRandom?: boolean },
     @ConnectedSocket() client: Socket
   ) {
     const userId = client.data.userId;
@@ -1207,7 +1535,27 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       const user = await this.accountModel.findById(userId);
       const userName = user ? `${user.firstName} ${user.lastName}` : 'Ai đó';
 
-      const updated = await this.conversationService.leaveGroup(data.conversationId, userId);
+      const leaveResult = await this.conversationService.leaveGroup(data.conversationId, userId, {
+        transferToUserId: data.transferToUserId,
+        transferToRandom: data.transferToRandom,
+      });
+      const updated = leaveResult.conversation;
+
+      if (leaveResult.newCreatorId) {
+        const newOwner = await this.accountModel.findById(leaveResult.newCreatorId);
+        const newOwnerName = newOwner ? `${newOwner.firstName} ${newOwner.lastName}` : 'thành viên khác';
+        const transferMsg = await this.chatService.sendSystemMessage(
+          data.conversationId,
+          `${userName} đã chuyển quyền trưởng nhóm cho ${newOwnerName}`
+        );
+        this.server.to(`room:${data.conversationId}`).emit('message:new', transferMsg);
+
+        this.server.to(`room:${data.conversationId}`).emit('conversation:owner:transferred', {
+          conversation: updated,
+          oldOwnerId: userId,
+          newOwnerId: leaveResult.newCreatorId,
+        });
+      }
 
       const systemMsg = await this.chatService.sendSystemMessage(
         data.conversationId,
@@ -1222,13 +1570,95 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
       client.leave(`room:${data.conversationId}`);
 
-      return { success: true };
+      return { success: true, conversation: updated };
+    } catch (err: any) {
+      return { success: false, error: err.message };
+    }
+  }
+
+  @SubscribeMessage('conversation:owner:transfer')
+  async handleTransferOwnership(
+    @MessageBody() data: { conversationId: string; targetUserId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      const updated = await this.conversationService.transferOwnership(
+        data.conversationId,
+        userId,
+        data.targetUserId
+      );
+
+      const oldOwner = await this.accountModel.findById(userId);
+      const newOwner = await this.accountModel.findById(data.targetUserId);
+      const oldOwnerName = oldOwner ? `${oldOwner.firstName} ${oldOwner.lastName}` : 'Ai đó';
+      const newOwnerName = newOwner ? `${newOwner.firstName} ${newOwner.lastName}` : 'thành viên khác';
+
+      const systemMsg = await this.chatService.sendSystemMessage(
+        data.conversationId,
+        `${oldOwnerName} đã chuyển quyền trưởng nhóm cho ${newOwnerName}`
+      );
+      this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+
+      this.server.to(`room:${data.conversationId}`).emit('conversation:owner:transferred', {
+        conversation: updated,
+        oldOwnerId: userId,
+        newOwnerId: data.targetUserId,
+      });
+
+      return { success: true, conversation: updated };
     } catch (err: any) {
       return { success: false, error: err.message };
     }
   }
 
   // Phân quyền admin
+  @SubscribeMessage('conversation:dissolve')
+  async handleDissolveGroup(
+    @MessageBody() data: { conversationId: string },
+    @ConnectedSocket() client: Socket
+  ) {
+    const userId = client.data.userId;
+    if (!userId) {
+      return { success: false, error: 'User not authenticated' };
+    }
+
+    try {
+      const updated = await this.conversationService.dissolveGroup(data.conversationId, userId);
+      const deletedPayload = {
+        conversationId: data.conversationId,
+        reason: 'dissolved',
+        byUserId: userId,
+        conversationName: (updated as any)?.nickname || '',
+      };
+
+      const participantIds = Array.from(
+        new Set(
+          ((updated as any)?.participants || [])
+            .map((participant: any) => this.getParticipantUserId(participant))
+            .filter(Boolean)
+        )
+      );
+
+      participantIds.forEach((participantId) => {
+        this.server.to(`user:${participantId}`).emit('conversation:deleted', deletedPayload);
+      });
+
+      const roomSockets = await this.server.in(`room:${data.conversationId}`).fetchSockets();
+      roomSockets.forEach((socket) => {
+        socket.leave(`room:${data.conversationId}`);
+      });
+
+      return { success: true, conversation: updated };
+    } catch (err: any) {
+      return { success: false, error: err.message };
+    }
+  }
+
   @SubscribeMessage('conversation:admin')
   async handleAdminChange(
     @MessageBody() data: { conversationId: string; targetUserId: string; isAdmin: boolean },
@@ -1370,13 +1800,22 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
             `${userName} đã ${v ? 'cho phép' : 'không cho phép'} thành viên mới đọc tin nhắn gần nhất`,
         };
 
+        const pendingMessages: string[] = [];
+
         for (const [key, messageFn] of Object.entries(settingMessages)) {
           if (changedSettings[key] !== undefined) {
-            const systemMsg = await this.chatService.sendSystemMessage(
-              data.conversationId,
-              messageFn(changedSettings[key])
-            );
-            this.server.to(`room:${data.conversationId}`).emit('message:new', systemMsg);
+            pendingMessages.push(messageFn(changedSettings[key]));
+          }
+        }
+
+        if (pendingMessages.length > 0) {
+          // 1 insertMany + 1 lastMessage update thay vì N×2 calls
+          const inserted = await this.chatService.sendSystemMessages(
+            data.conversationId,
+            pendingMessages,
+          );
+          for (const msg of inserted) {
+            this.server.to(`room:${data.conversationId}`).emit('message:new', msg);
           }
         }
       }
@@ -1467,16 +1906,17 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         requestUserId: data.requestUserId,
       });
 
-      // Join new member to room
-      const newUserSockets = userSockets.get(data.requestUserId);
-      if (newUserSockets && newUserSockets.size > 0) {
-        newUserSockets.forEach((socketId) => {
-          const socket = this.server.sockets.sockets?.get(socketId);
-          if (socket) {
-            socket.join(`room:${data.conversationId}`);
-          }
-        });
-      }
+      this.server.to(`user:${data.requestUserId}`).emit('conversation:created', updated);
+      this.server.to(`user:${data.requestUserId}`).emit('conversation:member:added', {
+        conversation: updated,
+        newUserId: data.requestUserId,
+      });
+      this.server.to(`user:${data.requestUserId}`).emit('group:joinApproved', {
+        conversation: updated,
+        requestUserId: data.requestUserId,
+      });
+
+      this.joinUserSocketsToConversationRoom(data.requestUserId, data.conversationId);
 
       return { success: true, conversation: updated };
     } catch (err: any) {
@@ -1811,15 +2251,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
       // Join all members to room if online and emit conversation:created
       for (const memberId of data.memberIds) {
-        const memberSockets = userSockets.get(memberId);
-        if (memberSockets && memberSockets.size > 0) {
-          memberSockets.forEach((socketId) => {
-            const socket = this.server.sockets.sockets?.get(socketId);
-            if (socket) {
-              socket.join(`room:${newGroup._id.toString()}`);
-            }
-          });
-        }
+        this.joinUserSocketsToConversationRoom(memberId, newGroup._id.toString());
         this.server.to(`user:${memberId}`).emit('conversation:created', updatedGroup);
       }
 
@@ -1910,31 +2342,28 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @SubscribeMessage('call:start')
   async handleCallStart(@MessageBody() data: CallPayload, @ConnectedSocket() client: Socket) {
     const fromUserId = client.data.userId;
-    const recipientSockets = userSockets.get(data.toUserId);
     const callerProfile = await this.getSenderProfile(fromUserId);
 
     // Save pending call for reliability/refresh
-    pendingCalls.set(data.toUserId, {
+    await this.setPendingCall(data.toUserId, {
       fromUserId,
       offer: data.offer,
       conversationId: data.conversationId,
       timestamp: Date.now(),
     });
 
-    if (recipientSockets && recipientSockets.size > 0) {
-      recipientSockets.forEach((socketId) => {
-        this.server.to(socketId).emit('call:incoming', {
-          fromUserId,
-          callerName: callerProfile.name,
-          callerAvatar: callerProfile.avatar,
-          offer: data.offer,
-          conversationId: data.conversationId,
-        });
+    if (await this.hasUserSocket(data.toUserId)) {
+      this.emitToUser(data.toUserId, 'call:incoming', {
+        fromUserId,
+        callerName: callerProfile.name,
+        callerAvatar: callerProfile.avatar,
+        offer: data.offer,
+        conversationId: data.conversationId,
       });
       return { success: true };
-    } else {
-      return { success: false, reason: 'User offline (Calling...)' };
     }
+
+    return { success: false, reason: 'User offline (Calling...)' };
   }
 
   @SubscribeMessage('call:answer')
@@ -1942,17 +2371,12 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const fromUserId = client.data.userId;
 
     // Call accepted, remove pending
-    pendingCalls.delete(fromUserId);
+    await this.deletePendingCall(fromUserId);
 
-    const callerSockets = userSockets.get(data.toUserId);
-    if (callerSockets) {
-      callerSockets.forEach((socketId) => {
-        this.server.to(socketId).emit('call:accepted', {
-          fromUserId,
-          answer: data.answer,
-        });
-      });
-    }
+    this.emitToUser(data.toUserId, 'call:accepted', {
+      fromUserId,
+      answer: data.answer,
+    });
   }
 
   @SubscribeMessage('call:ice-candidate')
@@ -1961,16 +2385,10 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @ConnectedSocket() client: Socket
   ) {
     const fromUserId = client.data.userId;
-    const targetSockets = userSockets.get(data.toUserId);
-
-    if (targetSockets) {
-      targetSockets.forEach((socketId) => {
-        this.server.to(socketId).emit('call:ice-candidate', {
-          fromUserId,
-          candidate: data.candidate,
-        });
-      });
-    }
+    this.emitToUser(data.toUserId, 'call:ice-candidate', {
+      fromUserId,
+      candidate: data.candidate,
+    });
   }
 
   @SubscribeMessage('call:end')
@@ -1979,17 +2397,12 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @ConnectedSocket() client: Socket
   ) {
     const fromUserId = client.data.userId;
-    const targetSockets = userSockets.get(data.toUserId);
 
     // Remove pending call if exists
-    pendingCalls.delete(data.toUserId);
-    pendingCalls.delete(fromUserId);
+    await this.deletePendingCall(data.toUserId);
+    await this.deletePendingCall(fromUserId);
 
-    if (targetSockets) {
-      targetSockets.forEach((socketId) => {
-        this.server.to(socketId).emit('call:ended', { fromUserId });
-      });
-    }
+    this.emitToUser(data.toUserId, 'call:ended', { fromUserId });
   }
 
   // ============ GROUP CALL EVENTS ============
@@ -2007,24 +2420,20 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
 
     const callerProfile = await this.getSenderProfile(userId);
+    client.join(this.getGroupCallRoom(data.conversationId));
 
     // Notify all participants in the group
     conversation.participants.forEach((p: any) => {
       const pId = p.user._id.toString();
       if (pId === userId) return;
 
-      const sockets = userSockets.get(pId);
-      if (sockets) {
-        sockets.forEach((sId) => {
-          this.server.to(sId).emit('group-call:incoming', {
-            conversationId: data.conversationId,
-            callerName: callerProfile.name,
-            callerAvatar: callerProfile.avatar,
-            fromUserId: userId,
-            isGroup: true,
-          });
-        });
-      }
+      this.emitToUser(pId, 'group-call:incoming', {
+        conversationId: data.conversationId,
+        callerName: callerProfile.name,
+        callerAvatar: callerProfile.avatar,
+        fromUserId: userId,
+        isGroup: true,
+      });
     });
 
     return { success: true };
@@ -2036,31 +2445,16 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @ConnectedSocket() client: Socket
   ) {
     const userId = client.data.userId;
-    if (!activeGroupCalls.has(data.conversationId)) {
-      activeGroupCalls.set(data.conversationId, new Set());
+    const participantsList = (await this.getGroupCallParticipantIds(data.conversationId)).filter(
+      (id) => id !== userId
+    );
+
+    for (const participantId of participantsList) {
+      this.emitToUser(participantId, 'group-call:user-joined', { userId });
     }
 
-    const currentParticipants = activeGroupCalls.get(data.conversationId);
-
-    if (currentParticipants) {
-      // Notify existing participants that a new user joined
-      currentParticipants.forEach((pId) => {
-        if (pId === userId) return;
-        const sockets = userSockets.get(pId);
-        if (sockets) {
-          sockets.forEach((sId) => {
-            this.server.to(sId).emit('group-call:user-joined', { userId });
-          });
-        }
-      });
-
-      currentParticipants.add(userId);
-
-      const participantsList = Array.from(currentParticipants).filter((id) => id !== userId);
-      return { success: true, users: participantsList };
-    }
-
-    return { success: false, users: [] };
+    client.join(this.getGroupCallRoom(data.conversationId));
+    return { success: true, users: participantsList };
   }
 
   @SubscribeMessage('group-call:leave')
@@ -2069,25 +2463,14 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @ConnectedSocket() client: Socket
   ) {
     const userId = client.data.userId;
-    if (activeGroupCalls.has(data.conversationId)) {
-      const currentParticipants = activeGroupCalls.get(data.conversationId);
+    const participantsList = (await this.getGroupCallParticipantIds(data.conversationId)).filter(
+      (id) => id !== userId
+    );
 
-      if (currentParticipants) {
-        currentParticipants.delete(userId);
+    client.leave(this.getGroupCallRoom(data.conversationId));
 
-        currentParticipants.forEach((pId) => {
-          const sockets = userSockets.get(pId);
-          if (sockets) {
-            sockets.forEach((sId) => {
-              this.server.to(sId).emit('group-call:user-left', { userId });
-            });
-          }
-        });
-
-        if (currentParticipants.size === 0) {
-          activeGroupCalls.delete(data.conversationId);
-        }
-      }
+    for (const participantId of participantsList) {
+      this.emitToUser(participantId, 'group-call:user-left', { userId });
     }
   }
 
@@ -2097,16 +2480,11 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @ConnectedSocket() client: Socket
   ) {
     const fromUserId = client.data.userId;
-    const targetSockets = userSockets.get(data.toUserId);
-    if (targetSockets) {
-      targetSockets.forEach((sId) => {
-        this.server.to(sId).emit('call:signal', {
-          fromUserId,
-          signal: data.signal,
-          conversationId: data.conversationId,
-        });
-      });
-    }
+    this.emitToUser(data.toUserId, 'call:signal', {
+      fromUserId,
+      signal: data.signal,
+      conversationId: data.conversationId,
+    });
   }
 
   // ==================== POLL / BÌNH CHỌN ====================
@@ -2240,20 +2618,14 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const isBroadcaster = data.broadcasterId && data.broadcasterId === userId;
 
     if (isBroadcaster) {
-      this.livestreamBroadcasters.set(data.postId, userId);
-      if (!this.livestreamViewers.has(data.postId)) {
-        this.livestreamViewers.set(data.postId, new Set());
-      }
+      await this.setLivestreamBroadcaster(data.postId, userId);
       this.logger.log(`[Livestream] Broadcaster ${userId} joined room ${data.postId}`);
     } else {
-      if (!this.livestreamViewers.has(data.postId)) {
-        this.livestreamViewers.set(data.postId, new Set());
-      }
-      this.livestreamViewers.get(data.postId)!.add(userId);
+      await this.addLivestreamViewer(data.postId, userId);
       this.logger.log(`[Livestream] Viewer ${userId} joined room ${data.postId}`);
     }
 
-    const viewerCount = this.livestreamViewers.get(data.postId)?.size || 0;
+    const viewerCount = await this.getLivestreamViewerCount(data.postId);
 
     // Emit to entire room
     this.server.to(roomName).emit('livestream:viewers', {
@@ -2262,17 +2634,12 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     });
 
     // Also emit directly to broadcaster
-    const broadcasterId = this.livestreamBroadcasters.get(data.postId);
+    const broadcasterId = await this.getLivestreamBroadcaster(data.postId);
     if (broadcasterId) {
-      const broadcasterSockets = userSockets.get(broadcasterId);
-      if (broadcasterSockets) {
-        broadcasterSockets.forEach((socketId) => {
-          this.server.to(socketId).emit('livestream:viewers', {
-            postId: data.postId,
-            count: viewerCount,
-          });
-        });
-      }
+      this.emitToUser(broadcasterId, 'livestream:viewers', {
+        postId: data.postId,
+        count: viewerCount,
+      });
     }
   }
 
@@ -2287,12 +2654,9 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
     this.logger.log(`[Livestream] User ${userId} left room ${data.postId}`);
 
-    // Remove viewer from Set
-    if (this.livestreamViewers.has(data.postId)) {
-      this.livestreamViewers.get(data.postId)!.delete(userId);
-    }
+    await this.removeLivestreamViewer(data.postId, userId);
 
-    const viewerCount = this.livestreamViewers.get(data.postId)?.size || 0;
+    const viewerCount = await this.getLivestreamViewerCount(data.postId);
 
     // Emit to entire room
     this.server.to(roomName).emit('livestream:viewers', {
@@ -2301,17 +2665,12 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     });
 
     // Also emit directly to broadcaster
-    const broadcasterId = this.livestreamBroadcasters.get(data.postId);
+    const broadcasterId = await this.getLivestreamBroadcaster(data.postId);
     if (broadcasterId) {
-      const broadcasterSockets = userSockets.get(broadcasterId);
-      if (broadcasterSockets) {
-        broadcasterSockets.forEach((socketId) => {
-          this.server.to(socketId).emit('livestream:viewers', {
-            postId: data.postId,
-            count: viewerCount,
-          });
-        });
-      }
+      this.emitToUser(broadcasterId, 'livestream:viewers', {
+        postId: data.postId,
+        count: viewerCount,
+      });
     }
   }
 
@@ -2321,17 +2680,11 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @ConnectedSocket() client: Socket
   ) {
     const fromUserId = client.data.userId;
-    const targetSockets = userSockets.get(data.toUserId);
-
-    if (targetSockets) {
-      targetSockets.forEach((sId) => {
-        this.server.to(sId).emit('livestream:signal', {
-          fromUserId,
-          signal: data.signal,
-          postId: data.postId,
-        });
-      });
-    }
+    this.emitToUser(data.toUserId, 'livestream:signal', {
+      fromUserId,
+      signal: data.signal,
+      postId: data.postId,
+    });
   }
 
   @SubscribeMessage('livestream:end')
@@ -2347,9 +2700,9 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     // Clear room
     this.server.in(`livestream:${data.postId}`).socketsLeave(`livestream:${data.postId}`);
 
-    // Cleanup broadcaster mapping
-    this.livestreamBroadcasters.delete(data.postId);
-    this.livestreamViewers.delete(data.postId);
+    // Cleanup shared livestream metadata
+    await this.deleteLivestreamBroadcaster(data.postId);
+    await this.deleteLivestreamViewers(data.postId);
   }
 
   @SubscribeMessage('livestream:viewer-count')
@@ -2358,7 +2711,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @ConnectedSocket() client: Socket
   ) {
     try {
-      const viewerCount = this.livestreamViewers.get(data.postId)?.size || 0;
+      const viewerCount = await this.getLivestreamViewerCount(data.postId);
       return { success: true, viewerCount };
     } catch (err) {
       this.logger.error('[Livestream] Error in viewer-count:', err);

@@ -90,9 +90,7 @@ function RootLayoutContent() {
       <Stack
         screenOptions={{
           headerShown: false,
-          cardStyle: {
-            backgroundColor: theme === 'dark' ? '#000' : '#fff',
-          },
+          contentStyle: { backgroundColor: theme === 'dark' ? '#000' : '#fff' },
         }}
       >
         {/* Auth Stack */}
@@ -125,7 +123,7 @@ function RootLayoutContent() {
       </Stack>
 
       <StatusBar
-        barStyle={theme === 'dark' ? 'light-content' : 'dark-content'}
+        style={theme === 'dark' ? 'light' : 'dark'}
       />
     </ThemeProvider>
   );

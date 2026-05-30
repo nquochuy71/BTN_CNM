@@ -12,6 +12,7 @@ import { appAlert } from '@/src/utils/appAlertAdapter';
 import { shouldShowBlockedGroupAlert } from '@/src/utils/blockedGroupAlertGuard';
 import { buildGroupInviteRoute, parseShareGroupMessage } from '@/src/utils/groupInviteLink';
 import { parseSystemMessage } from '@/src/utils/messageParser';
+import { buildFallbackUploadFileName, normalizePickerMimeType } from '@/src/utils/uploadMime';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import * as DocumentPicker from 'expo-document-picker';
@@ -27,22 +28,22 @@ import { StatusBar } from 'expo-status-bar';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-    ActivityIndicator,
-    Dimensions,
-    FlatList,
-    Image,
-    Keyboard,
-    KeyboardAvoidingView,
-    Linking,
-    Modal,
-    Platform,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    useColorScheme,
-    View,
+  ActivityIndicator,
+  Dimensions,
+  FlatList,
+  Image,
+  Keyboard,
+  KeyboardAvoidingView,
+  Linking,
+  Modal,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  useColorScheme,
+  View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -84,7 +85,7 @@ interface ReplyToInfo {
 
 interface MessageCallData {
   callType?: 'audio' | 'video' | string;
-  callStatus?: 'MISSED' | 'CANCELLED' | 'REJECTED' | 'ENDED' | string;
+  callStatus?: 'ONGOING' | 'MISSED' | 'CANCELLED' | 'REJECTED' | 'ENDED' | string;
   callDuration?: number;
 }
 
@@ -119,6 +120,20 @@ interface Message {
   isForwarded?: boolean;
   originalSenderId?: string | { _id: string; firstName?: string; lastName?: string };
   originalMessageId?: string;
+  postId?: string | {
+    _id?: string;
+    content?: string;
+    media?: any[];
+    userId?: {
+      _id?: string;
+      firstName?: string;
+      lastName?: string;
+      username?: string;
+      avatar?: string;
+    };
+    totalReacts?: number;
+    totalComments?: number;
+  };
   sender?: {
     firstName: string;
     lastName: string;
@@ -135,6 +150,7 @@ type PendingOutgoingMessage = {
   type: string;
   content: string;
   replyTo?: ReplyToInfo;
+  attachmentSignature?: string;
 };
 
 
@@ -277,6 +293,12 @@ export default function ChatDetailScreen() {
   const messageSearchInputRef = useRef<TextInput>(null);
   const messageSearchRequestIdRef = useRef(0);
   const messageSearchLoadedMessageIdRef = useRef('');
+  const messageSearchPaginationRef = useRef<{ nextPage: number; hasMore: boolean; query: string }>({
+    nextPage: 1,
+    hasMore: false,
+    query: '',
+  });
+  const messageSearchLoadingMoreRef = useRef(false);
 
   const beginJumpLock = useCallback((durationMs: number = 1200) => {
     jumpLockRef.current = true;
@@ -621,19 +643,30 @@ export default function ChatDetailScreen() {
     /^\d{1,2}:\d{2}\s+\d{1,2}\/\d{1,2}\/\d{4}$/.test(String(content || '').trim());
 
   const normalizeUploadMimeType = (asset: any) => {
-    if (asset?.mimeType) return asset.mimeType;
-    if (asset?.type === 'video') return 'video/mp4';
-    return 'image/jpeg';
+    return normalizePickerMimeType(asset);
   };
 
   const buildUploadFileName = (asset: any, index: number) => {
-    if (asset?.fileName && String(asset.fileName).trim()) {
-      return asset.fileName;
+    return buildFallbackUploadFileName('chat-media', asset, {
+      index,
+      fallbackExtension: asset?.type === 'video' ? 'mp4' : 'jpg',
+    });
+  };
+
+  const buildAttachmentSignature = (attachments?: MessageAttachment[]) => {
+    if (!Array.isArray(attachments) || attachments.length === 0) {
+      return '';
     }
 
-    const mimeType = normalizeUploadMimeType(asset);
-    const extFromMime = mimeType.split('/')[1] || (asset?.type === 'video' ? 'mp4' : 'jpg');
-    return `chat-media-${Date.now()}-${index}.${extFromMime}`;
+    return attachments
+      .map((attachment) => {
+        const fileName = String(attachment?.fileName || '').trim().toLowerCase();
+        const mediaType = String(attachment?.mediaType || '').trim().toUpperCase();
+        const fileSize = Number(attachment?.fileSize || 0);
+        return [fileName, mediaType, Number.isFinite(fileSize) ? String(fileSize) : '0'].join('::');
+      })
+      .sort()
+      .join('||');
   };
 
   const resolveReplyTargetForSend = (candidate: Message | null) => {
@@ -963,6 +996,12 @@ export default function ChatDetailScreen() {
   useEffect(() => {
     if (!isMessageSearchMode) {
       messageSearchRequestIdRef.current += 1;
+      messageSearchLoadingMoreRef.current = false;
+      messageSearchPaginationRef.current = {
+        nextPage: 1,
+        hasMore: false,
+        query: '',
+      };
       setSearchingMessages(false);
       setMessageSearchResultIds([]);
       return;
@@ -974,6 +1013,12 @@ export default function ChatDetailScreen() {
 
     if (!query || !normalizedConversationId) {
       messageSearchRequestIdRef.current += 1;
+      messageSearchLoadingMoreRef.current = false;
+      messageSearchPaginationRef.current = {
+        nextPage: 1,
+        hasMore: false,
+        query: '',
+      };
       setSearchingMessages(false);
       setMessageSearchResultIds([]);
       return;
@@ -983,68 +1028,73 @@ export default function ChatDetailScreen() {
     messageSearchRequestIdRef.current = requestId;
     let disposed = false;
 
-    const fetchSearchResults = async () => {
+    const fetchInitialSearchResults = async () => {
       setSearchingMessages(true);
       setMessageSearchResultIds([]);
+      messageSearchLoadingMoreRef.current = false;
+      messageSearchPaginationRef.current = {
+        nextPage: 1,
+        hasMore: false,
+        query,
+      };
 
-      const seen = new Set<string>();
-      const collectedIds: string[] = [];
-      let page = 1;
-      let hasMore = true;
-
-      while (hasMore && page <= MESSAGE_SEARCH_MAX_PAGES) {
-        const res = await messageService.searchMessages(
-          normalizedConversationId,
-          query,
-          page,
-          MESSAGE_SEARCH_PAGE_LIMIT,
-        );
-
-        if (disposed || requestId !== messageSearchRequestIdRef.current) {
-          return;
-        }
-
-        const incoming = Array.isArray(res?.data)
-          ? res.data
-          : Array.isArray(res)
-            ? res
-            : [];
-
-        incoming.forEach((message: any) => {
-          const messageId = String(message?._id || '').trim();
-          if (!messageId || seen.has(messageId)) {
-            return;
-          }
-
-          seen.add(messageId);
-          collectedIds.push(messageId);
-        });
-
-        const backendHasMore = Boolean(res?.pagination?.hasMore);
-        hasMore = backendHasMore || incoming.length >= MESSAGE_SEARCH_PAGE_LIMIT;
-        if (incoming.length === 0) {
-          break;
-        }
-
-        page += 1;
-      }
+      const res = await messageService.searchMessages(
+        normalizedConversationId,
+        query,
+        1,
+        MESSAGE_SEARCH_PAGE_LIMIT,
+      );
 
       if (disposed || requestId !== messageSearchRequestIdRef.current) {
         return;
       }
 
-      // Convert descending search response into chronological order to keep
-      // next/prev navigation behavior consistent with the message list.
-      setMessageSearchResultIds(collectedIds.reverse());
+      const incoming = Array.isArray(res?.data)
+        ? res.data
+        : Array.isArray(res)
+          ? res
+          : [];
+
+      const seen = new Set<string>();
+      const chronologicalIds = incoming
+        .map((message: any) => String(message?._id || '').trim())
+        .filter((messageId: string) => {
+          if (!messageId || seen.has(messageId)) {
+            return false;
+          }
+
+          seen.add(messageId);
+          return true;
+        })
+        .reverse();
+
+      const backendHasMore = Boolean(res?.pagination?.hasMore);
+      const hasMore =
+        (backendHasMore || incoming.length >= MESSAGE_SEARCH_PAGE_LIMIT) &&
+        2 <= MESSAGE_SEARCH_MAX_PAGES;
+
+      messageSearchPaginationRef.current = {
+        nextPage: 2,
+        hasMore,
+        query,
+      };
+
+      setMessageSearchResultIds(chronologicalIds);
       setSearchingMessages(false);
     };
 
-    void fetchSearchResults().catch((error) => {
+    void fetchInitialSearchResults().catch((error) => {
       console.error('Failed to search messages in conversation:', error);
       if (requestId !== messageSearchRequestIdRef.current) {
         return;
       }
 
+      messageSearchLoadingMoreRef.current = false;
+      messageSearchPaginationRef.current = {
+        nextPage: 1,
+        hasMore: false,
+        query,
+      };
       setMessageSearchResultIds([]);
       setSearchingMessages(false);
     });
@@ -1053,6 +1103,96 @@ export default function ChatDetailScreen() {
       disposed = true;
     };
   }, [conversationId, isMessageSearchMode, messageSearchQuery]);
+
+  const loadOlderSearchResultPage = useCallback(async () => {
+    const query = String(messageSearchQuery || '').trim();
+    const normalizedConversationId = String(conversationId || '').trim();
+    const activeRequestId = messageSearchRequestIdRef.current;
+    const pagination = messageSearchPaginationRef.current;
+
+    if (!query || !normalizedConversationId) {
+      return [] as string[];
+    }
+
+    if (pagination.query !== query || !pagination.hasMore || messageSearchLoadingMoreRef.current) {
+      return [] as string[];
+    }
+
+    if (pagination.nextPage > MESSAGE_SEARCH_MAX_PAGES) {
+      messageSearchPaginationRef.current = {
+        ...pagination,
+        hasMore: false,
+      };
+      return [] as string[];
+    }
+
+    messageSearchLoadingMoreRef.current = true;
+
+    try {
+      const page = pagination.nextPage;
+      const res = await messageService.searchMessages(
+        normalizedConversationId,
+        query,
+        page,
+        MESSAGE_SEARCH_PAGE_LIMIT,
+      );
+
+      if (activeRequestId !== messageSearchRequestIdRef.current) {
+        return [] as string[];
+      }
+
+      const incoming = Array.isArray(res?.data)
+        ? res.data
+        : Array.isArray(res)
+          ? res
+          : [];
+
+      const seen = new Set<string>();
+      const incomingChronologicalIds = incoming
+        .map((message: any) => String(message?._id || '').trim())
+        .filter((messageId: string) => {
+          if (!messageId || seen.has(messageId)) {
+            return false;
+          }
+
+          seen.add(messageId);
+          return true;
+        })
+        .reverse();
+
+      let addedIds: string[] = [];
+
+      setMessageSearchResultIds((prev) => {
+        const existing = new Set(prev);
+        addedIds = incomingChronologicalIds.filter((messageId: string) => !existing.has(messageId));
+
+        if (addedIds.length === 0) {
+          return prev;
+        }
+
+        return [...addedIds, ...prev];
+      });
+
+      const backendHasMore = Boolean(res?.pagination?.hasMore);
+      const nextPage = page + 1;
+      const hasMore =
+        (backendHasMore || incoming.length >= MESSAGE_SEARCH_PAGE_LIMIT) &&
+        nextPage <= MESSAGE_SEARCH_MAX_PAGES;
+
+      messageSearchPaginationRef.current = {
+        nextPage,
+        hasMore,
+        query,
+      };
+
+      return addedIds;
+    } catch (error) {
+      console.error('Failed to load older search results:', error);
+      return [] as string[];
+    } finally {
+      messageSearchLoadingMoreRef.current = false;
+    }
+  }, [conversationId, messageSearchQuery]);
 
   const selectedSearchMessageId =
     messageSearchActiveIndex >= 0 && messageSearchActiveIndex < messageSearchResultIds.length
@@ -1067,6 +1207,12 @@ export default function ChatDetailScreen() {
   const closeMessageSearchMode = () => {
     messageSearchRequestIdRef.current += 1;
     messageSearchLoadedMessageIdRef.current = '';
+    messageSearchLoadingMoreRef.current = false;
+    messageSearchPaginationRef.current = {
+      nextPage: 1,
+      hasMore: false,
+      query: '',
+    };
     setSearchingMessages(false);
     setMessageSearchResultIds([]);
     setMessageSearchMode(false);
@@ -1074,18 +1220,30 @@ export default function ChatDetailScreen() {
     setMessageSearchActiveIndex(-1);
   };
 
-  const gotoPreviousSearchResult = () => {
+  const gotoPreviousSearchResult = async () => {
     if (messageSearchResultIds.length === 0) return;
-    setMessageSearchActiveIndex((prev) => {
-      if (prev <= 0) return messageSearchResultIds.length - 1;
-      return prev - 1;
-    });
+
+    const currentIndex =
+      messageSearchActiveIndex < 0
+        ? messageSearchResultIds.length - 1
+        : messageSearchActiveIndex;
+
+    if (currentIndex > 0) {
+      setMessageSearchActiveIndex(currentIndex - 1);
+      return;
+    }
+
+    const addedIds = await loadOlderSearchResultPage();
+    if (addedIds.length > 0) {
+      setMessageSearchActiveIndex(addedIds.length - 1);
+    }
   };
 
   const gotoNextSearchResult = () => {
     if (messageSearchResultIds.length === 0) return;
     setMessageSearchActiveIndex((prev) => {
-      if (prev < 0 || prev >= messageSearchResultIds.length - 1) return 0;
+      if (prev < 0) return messageSearchResultIds.length - 1;
+      if (prev >= messageSearchResultIds.length - 1) return prev;
       return prev + 1;
     });
   };
@@ -1145,7 +1303,13 @@ export default function ChatDetailScreen() {
       return;
     }
 
-    setMessageSearchActiveIndex(messageSearchResultIds.length - 1);
+    setMessageSearchActiveIndex((prev) => {
+      if (prev < 0 || prev >= messageSearchResultIds.length) {
+        return messageSearchResultIds.length - 1;
+      }
+
+      return prev;
+    });
   }, [isMessageSearchMode, messageSearchQuery, messageSearchResultIds.length]);
 
   useEffect(() => {
@@ -1264,13 +1428,23 @@ export default function ChatDetailScreen() {
       return;
     }
 
-    if (conversation?.isGroup) {
-      appAlert('Chưa hỗ trợ', 'Hiện chỉ hỗ trợ cuộc gọi 1:1.');
+    const isGroupCall = Boolean(isGroupConversation);
+
+    if (!isGroupCall && !targetUserId) {
+      appAlert('Không thể gọi', 'Không tìm thấy người nhận cuộc gọi.');
       return;
     }
 
-    if (!targetUserId) {
-      appAlert('Không thể gọi', 'Không tìm thấy người nhận cuộc gọi.');
+    if (isGroupCall) {
+      const query =
+        `conversationId=${encodeURIComponent(String(conversationId))}` +
+        `&role=caller` +
+        `&callType=${encodeURIComponent(callType)}` +
+        `&displayName=${encodeURIComponent(displayName || 'Nhóm chat')}` +
+        `&initiatorId=${encodeURIComponent(String(user?._id || ''))}` +
+        `&_attempt=${Date.now()}`;
+
+      router.push(`/(tabs)/video-call/group/${conversationId}?${query}` as any);
       return;
     }
 
@@ -1283,6 +1457,59 @@ export default function ChatDetailScreen() {
       `&_attempt=${Date.now()}`;
 
     router.push(`/(tabs)/video-call/${conversationId}?${query}` as any);
+  };
+
+  const handleCallLogAction = async (callType: 'video' | 'audio') => {
+    if (!conversationId) {
+      appAlert('Không thể gọi', 'Thiếu conversationId.');
+      return;
+    }
+
+    if (!isGroupConversation) {
+      await startCall(callType);
+      return;
+    }
+
+    const isCallSocketReady = await ensureCallSocketReady();
+    if (!isCallSocketReady) {
+      appAlert('Không thể gọi', 'Kết nối cuộc gọi chưa sẵn sàng, vui lòng thử lại sau vài giây.');
+      return;
+    }
+
+    const status = await new Promise<{
+      success?: boolean;
+      active?: boolean;
+      callerId?: string;
+      callType?: 'video' | 'audio';
+      error?: string;
+    }>((resolve) => {
+      callSocket.emitGroupCallStatus(
+        { conversationId: String(conversationId) },
+        (response: any) => resolve(response || {})
+      );
+    });
+
+    if (status?.success && status.active && status.callerId) {
+      const resolvedType = status.callType === 'audio' ? 'audio' : 'video';
+      const query =
+        `conversationId=${encodeURIComponent(String(conversationId))}` +
+        `&role=callee` +
+        `&autoAnswer=1` +
+        `&callerId=${encodeURIComponent(String(status.callerId))}` +
+        `&callType=${encodeURIComponent(resolvedType)}` +
+        `&displayName=${encodeURIComponent(displayName || 'Nhóm chat')}` +
+        `&_attempt=${Date.now()}`;
+
+      router.push(`/(tabs)/video-call/group/${conversationId}?${query}` as any);
+      return;
+    }
+
+    if (status?.success === false && status?.error) {
+      appAlert('Không thể gọi', status.error);
+      return;
+    }
+
+    await startCall(callType);
   };
 
   const fetchMessages = useCallback(async (cId: string = conversationId) => {
@@ -1462,13 +1689,22 @@ export default function ChatDetailScreen() {
           let normalizedIncoming = normalizeIncomingMessage(msg, prev);
           const incomingType = String(normalizedIncoming.type || 'TEXT').toUpperCase();
           const incomingContent = String(normalizedIncoming.content || '').trim();
+          const incomingAttachmentSignature = buildAttachmentSignature(normalizedIncoming.attachments);
 
           let pendingMatchIndex = -1;
           for (let i = pendingOutgoingRef.current.length - 1; i >= 0; i--) {
             const pending = pendingOutgoingRef.current[i];
             const sameType = String(pending.type || 'TEXT').toUpperCase() === incomingType;
             const sameContent = String(pending.content || '').trim() === incomingContent;
-            if (sameType && sameContent) {
+            const sameAttachments =
+              Boolean(incomingAttachmentSignature) &&
+              Boolean(pending.attachmentSignature) &&
+              incomingAttachmentSignature === pending.attachmentSignature;
+
+            if (
+              sameAttachments ||
+              (sameType && sameContent && (!pending.attachmentSignature || !incomingAttachmentSignature))
+            ) {
               pendingMatchIndex = i;
               break;
             }
@@ -1531,7 +1767,16 @@ export default function ChatDetailScreen() {
               .filter(({ message }) => {
                 const sameType = String(message.type || 'TEXT').toUpperCase() === incomingType;
                 const sameContent = String(message.content || '').trim() === incomingContent;
-                return sameType && sameContent;
+                const tempAttachmentSignature = buildAttachmentSignature(message.attachments);
+                const sameAttachments =
+                  Boolean(incomingAttachmentSignature) &&
+                  Boolean(tempAttachmentSignature) &&
+                  incomingAttachmentSignature === tempAttachmentSignature;
+
+                return (
+                  sameAttachments ||
+                  (sameType && sameContent && (!tempAttachmentSignature || !incomingAttachmentSignature))
+                );
               });
 
             if (tempIndex < 0) {
@@ -1814,6 +2059,77 @@ export default function ChatDetailScreen() {
       chatSocket.offGroupJoinApproved(handleJoinApproved);
     };
   }, [conversationId, user?._id, isCurrentUserActiveMember, handleBlockedGroupAccess]);
+
+  useEffect(() => {
+    const handleConversationProfileUpdated = (data: any) => {
+      const incomingConversation = data?.conversation;
+      const incomingConversationId = String(
+        incomingConversation?._id || data?.conversationId || ''
+      );
+
+      if (!incomingConversation || incomingConversationId !== String(conversationId || '')) {
+        return;
+      }
+
+      if (!isCurrentUserActiveMember(incomingConversation)) {
+        handleBlockedGroupAccess(incomingConversationId);
+        return;
+      }
+
+      setConversation((prev) => ({
+        ...(prev || {}),
+        ...incomingConversation,
+        participants: incomingConversation.participants || prev?.participants || [],
+        settings: {
+          ...(prev?.settings || {}),
+          ...(incomingConversation.settings || {}),
+        },
+      }));
+    };
+
+    const handleConversationDeleted = (data: any) => {
+      if (String(data?.conversationId || '') !== String(conversationId || '')) {
+        return;
+      }
+
+      emitConversationDeleted({ conversationId: String(conversationId || '') });
+
+      if (handledBlockedAccessRef.current) {
+        router.replace('/(tabs)/messages');
+        return;
+      }
+
+      handledBlockedAccessRef.current = true;
+
+      const wasDissolved = data?.reason === 'dissolved';
+      const wasDeletedByCurrentUser =
+        String(data?.byUserId || '') === String(user?._id || '');
+
+      if (wasDissolved && !wasDeletedByCurrentUser) {
+        appAlert('Nhóm đã giải tán', 'Trưởng nhóm đã giải tán nhóm chat này.', [
+          {
+            text: 'OK',
+            onPress: () => {
+              router.replace('/(tabs)/messages');
+            },
+          },
+        ]);
+        return;
+      }
+
+      router.replace('/(tabs)/messages');
+    };
+
+    chatSocket.onConversationNameUpdated(handleConversationProfileUpdated);
+    chatSocket.onConversationAvatarUpdated(handleConversationProfileUpdated);
+    chatSocket.onConversationDeleted(handleConversationDeleted);
+
+    return () => {
+      chatSocket.offConversationNameUpdated(handleConversationProfileUpdated);
+      chatSocket.offConversationAvatarUpdated(handleConversationProfileUpdated);
+      chatSocket.offConversationDeleted(handleConversationDeleted);
+    };
+  }, [conversationId, handleBlockedGroupAccess, isCurrentUserActiveMember, router, user?._id]);
 
   useEffect(() => {
     const handleQuickReactionUpdated = (data: any) => {
@@ -2185,6 +2501,12 @@ export default function ChatDetailScreen() {
       originalMessageId: forwardMessage._id,
     };
 
+    if (resolvedType === 'POST') {
+      payload.postId = typeof forwardMessage.postId === 'object'
+        ? String((forwardMessage.postId as any)?._id || '')
+        : String(forwardMessage.postId || '');
+    }
+
     chatSocket.sendMessage(payload, (res: any) => {
       if (res?.success !== false) {
         setForwardSentIds(prev => new Set(prev).add(targetConvId));
@@ -2450,13 +2772,10 @@ export default function ChatDetailScreen() {
       return;
     }
 
-    const index = messages.findIndex((message) => String(message._id || '') === String(pinnedMessage._id || ''));
-    if (index < 0) {
-      appAlert('Không tìm thấy', 'Tin nhắn đã ghim chưa có trong danh sách hiện tại.');
-      return;
-    }
-
-    flatListRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0.5 });
+    void jumpToMessageById(String(pinnedMessage._id), {
+      notFoundAlertMessage: 'Không tìm thấy tin nhắn đã ghim trong lịch sử.',
+      fallbackErrorMessage: 'Không thể mở vị trí tin nhắn đã ghim.',
+    });
   };
 
   const jumpToMessageById = useCallback(async (
@@ -2785,6 +3104,8 @@ export default function ChatDetailScreen() {
       return;
     }
 
+    let pendingMediaTempId: string | null = null;
+
     try {
       const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
 
@@ -2823,6 +3144,48 @@ export default function ChatDetailScreen() {
         return;
       }
 
+      const draftContent = messageText.trim();
+      const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      pendingMediaTempId = tempId;
+      const localAttachments: MessageAttachment[] = assets
+        .slice(0, files.length)
+        .map((asset: any, index: number) => ({
+          url: asset.uri,
+          fileName: files[index]?.name,
+          fileSize: Number(asset?.fileSize || 0),
+          mediaType: asset?.type === 'video' ? 'VIDEO' : 'IMAGE',
+        }));
+      const localAttachmentSignature = buildAttachmentSignature(localAttachments);
+      const localHasVideo = localAttachments.some((attachment) => attachment.mediaType === 'VIDEO');
+      const localMessageType = localHasVideo ? 'VIDEO' : 'IMAGE';
+
+      pendingOutgoingRef.current.push({
+        tempId,
+        type: localMessageType,
+        content: draftContent,
+        attachmentSignature: localAttachmentSignature,
+      });
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          _id: tempId,
+          conversationId,
+          content: draftContent,
+          senderId: user?._id || '',
+          type: localMessageType,
+          createdAt: new Date().toISOString(),
+          attachments: localAttachments,
+          sender: {
+            firstName: user?.firstName || '',
+            lastName: user?.lastName || '',
+            avatar: user?.avatar || '',
+          },
+        },
+      ]);
+      isNearBottomRef.current = true;
+      scrollToLatest(false, true);
+
       setIsUploadingMedia(true);
       const uploadResults =
         files.length === 1
@@ -2830,6 +3193,10 @@ export default function ChatDetailScreen() {
           : await chatUploadService.uploadMultipleFiles(files);
 
       if (!uploadResults || uploadResults.length === 0) {
+        pendingOutgoingRef.current = pendingOutgoingRef.current.filter(
+          (pending) => pending.tempId !== tempId,
+        );
+        setMessages((prev) => prev.filter((message) => message._id !== tempId));
         appAlert('Upload thất bại', 'Không nhận được dữ liệu upload từ máy chủ.');
         return;
       }
@@ -2845,46 +3212,65 @@ export default function ChatDetailScreen() {
       }));
       rememberAttachmentFileNames(attachments);
 
-      // Optimistic: add media message to UI immediately
-      const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      const optimisticMsg: Message = {
-        _id: tempId,
-        conversationId,
-        content: messageText.trim(),
-        senderId: user?._id || '',
-        type: messageType,
-        createdAt: new Date().toISOString(),
-        attachments,
-        sender: {
-          firstName: user?.firstName || '',
-          lastName: user?.lastName || '',
-          avatar: user?.avatar || '',
-        },
-      };
-      isNearBottomRef.current = true;
-      setMessages(prev => [...prev, optimisticMsg]);
-      scrollToLatest(false, true);
-
       const payload = {
         conversationId,
         senderId: user?._id,
         type: messageType,
-        content: messageText.trim(),
+        content: draftContent,
         attachments,
       };
 
       chatSocket.sendMessage(payload, (res: any) => {
         if (!res?.success) {
           // Remove optimistic message on failure
+          pendingOutgoingRef.current = pendingOutgoingRef.current.filter(
+            (pending) => pending.tempId !== tempId,
+          );
           setMessages(prev => prev.filter(m => m._id !== tempId));
           console.error('Failed to send media message:', res?.error || res);
           appAlert('Không thể gửi', 'Gửi tin nhắn media thất bại. Vui lòng thử lại.');
+          return;
+        }
+
+        const ackMessage = res?.message;
+        if (ackMessage?._id) {
+          setMessages((prev) => {
+            const tempIndex = prev.findIndex((message) => String(message._id || '') === tempId);
+            if (tempIndex < 0) {
+              return prev;
+            }
+
+            const normalizedAck = normalizeIncomingMessage(ackMessage, prev);
+            const tempMessage = prev[tempIndex];
+            const updated = [...prev];
+            updated[tempIndex] = {
+              ...tempMessage,
+              ...normalizedAck,
+              attachments:
+                (normalizedAck.attachments && normalizedAck.attachments.length > 0)
+                  ? normalizedAck.attachments
+                  : tempMessage.attachments,
+            };
+
+            return updated;
+          });
+
+          pendingOutgoingRef.current = pendingOutgoingRef.current.filter(
+            (pending) => pending.tempId !== tempId,
+          );
         }
       });
 
       setMessageText('');
       chatSocket.emitTypingStop(conversationId);
     } catch (error: any) {
+      if (pendingMediaTempId) {
+        pendingOutgoingRef.current = pendingOutgoingRef.current.filter(
+          (pending) => pending.tempId !== pendingMediaTempId,
+        );
+        setMessages((prev) => prev.filter((message) => message._id !== pendingMediaTempId));
+      }
+
       const backendMessage =
         error?.response?.data?.message ||
         error?.response?.message ||
@@ -3269,6 +3655,17 @@ export default function ChatDetailScreen() {
     const durationLabel = formatCallDurationLabel(message.callData?.callDuration);
     const subtitleIcon = callType === 'audio' ? 'call-outline' as const : 'videocam-outline' as const;
 
+    if (callStatus === 'ONGOING') {
+      return {
+        callType,
+        title: 'Cuộc gọi đang diễn ra',
+        subtitle: callTypeText,
+        titleColor: '#1d4ed8',
+        subtitleIcon,
+        actionLabel: 'THAM GIA',
+      };
+    }
+
     if (callStatus === 'MISSED') {
       return {
         callType,
@@ -3276,6 +3673,7 @@ export default function ChatDetailScreen() {
         subtitle: callTypeText,
         titleColor: isMe ? '#000000' : '#e11d48',
         subtitleIcon,
+        actionLabel: 'GỌI LẠI',
       };
     }
 
@@ -3286,6 +3684,7 @@ export default function ChatDetailScreen() {
         subtitle: callTypeText,
         titleColor: '#000000',
         subtitleIcon,
+        actionLabel: 'GỌI LẠI',
       };
     }
 
@@ -3296,6 +3695,7 @@ export default function ChatDetailScreen() {
         subtitle: callTypeText,
         titleColor: isMe ? '#000000' : '#e11d48',
         subtitleIcon,
+        actionLabel: 'GỌI LẠI',
       };
     }
 
@@ -3305,6 +3705,7 @@ export default function ChatDetailScreen() {
       subtitle: durationLabel ? `${callTypeText} • ${durationLabel}` : callTypeText,
       titleColor: '#000000',
       subtitleIcon,
+      actionLabel: 'GỌI LẠI',
     };
   };
 
@@ -3586,10 +3987,10 @@ export default function ChatDetailScreen() {
                 activeOpacity={0.8}
                 onPress={() => {
                   const callType = callSummary.callType === 'audio' ? 'audio' : 'video';
-                  void startCall(callType);
+                  void handleCallLogAction(callType);
                 }}
               >
-                <Text style={[styles.callLogActionText, { color: callCardPalette.actionColor }]}>GỌI LẠI</Text>
+                <Text style={[styles.callLogActionText, { color: callCardPalette.actionColor }]}>{callSummary.actionLabel || 'GỌI LẠI'}</Text>
               </TouchableOpacity>
             </View>
 
@@ -4082,6 +4483,55 @@ export default function ChatDetailScreen() {
                 </TouchableOpacity>
               );
             })()
+          ) : messageType === 'POST' ? (
+            (() => {
+              const post = typeof item.postId === 'object' ? item.postId as any : null;
+              const postId = String(post?._id || item.postId || '');
+              const author = post?.userId;
+              const authorName = `${author?.firstName || ''} ${author?.lastName || ''}`.trim() || author?.username || 'Người dùng';
+              const rawMedia = Array.isArray(post?.media) ? post.media[0] : undefined;
+              const mediaUri = typeof rawMedia === 'string' ? rawMedia : rawMedia?.url || rawMedia?.secure_url;
+              const postText = String(post?.content || item.content || 'Bài viết được chia sẻ')
+                .replace(/<[^>]*>/g, '')
+                .trim() || 'Bài viết được chia sẻ';
+
+              const openPost = () => {
+                if (!postId) return;
+                router.push({ pathname: '/(tabs)/feed/[postId]', params: { postId } } as any);
+              };
+
+              return (
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={openPost}
+                  onLongPress={() => openMessageAction(item)}
+                  delayLongPress={260}
+                  style={[styles.sharedPostCard, { backgroundColor: isDark ? '#1f1f1f' : '#fff', borderColor: isDark ? '#333' : '#e4e6eb' }]}
+                >
+                  {mediaUri ? (
+                    <Image source={{ uri: mediaUri }} style={styles.sharedPostMedia} resizeMode="cover" />
+                  ) : (
+                    <View style={[styles.sharedPostMediaPlaceholder, { backgroundColor: isDark ? '#27272a' : '#f0f2f5' }]}>
+                      <Ionicons name="newspaper-outline" size={34} color="#0084ff" />
+                    </View>
+                  )}
+                  <View style={styles.sharedPostBody}>
+                    <View style={styles.sharedPostAuthorRow}>
+                      <Image
+                        source={{ uri: author?.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(authorName)}&background=random` }}
+                        style={styles.sharedPostAvatar}
+                      />
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.sharedPostAuthor, { color: isDark ? '#fff' : '#111' }]} numberOfLines={1}>{authorName}</Text>
+                        <Text style={[styles.sharedPostMeta, { color: isDark ? '#aaa' : '#666' }]}>Bài viết được chia sẻ</Text>
+                      </View>
+                    </View>
+                    <Text style={[styles.sharedPostText, { color: isDark ? '#f5f5f5' : '#111827' }]} numberOfLines={3}>{postText}</Text>
+                    <Text style={[styles.sharedPostStats, { color: isDark ? '#aaa' : '#6b7280' }]}>{post?.totalReacts || 0} cảm xúc · {post?.totalComments || 0} bình luận</Text>
+                  </View>
+                </TouchableOpacity>
+              );
+            })()
           ) : (item.replyTo || !!textContent) && (
             <View
               style={[
@@ -4147,22 +4597,62 @@ export default function ChatDetailScreen() {
           )}
 
           {imageAttachments.length > 0 && (
-            <View style={styles.mediaListContainer}>
-              {imageAttachments.map((attachment, index) => (
-                <TouchableOpacity
-                  key={`${item._id}-image-${index}`}
-                  activeOpacity={0.92}
-                  onPress={() => openImageViewer(imageUrls, index)}
-                  onLongPress={() => openMessageAction(item)}
-                  delayLongPress={260}
-                >
-                  <Image
-                    source={{ uri: attachment.url }}
-                    style={styles.imageAttachment}
-                    resizeMode="contain"
-                  />
-                </TouchableOpacity>
-              ))}
+            <View
+              style={[
+                styles.mediaListContainer,
+                styles.imageGalleryWrap,
+                {
+                  backgroundColor: isMe
+                    ? 'rgba(255,255,255,0.14)'
+                    : (isDark ? 'rgba(255,255,255,0.06)' : '#f8fafc'),
+                  borderColor: isMe
+                    ? 'rgba(255,255,255,0.24)'
+                    : (isDark ? 'rgba(148,163,184,0.26)' : '#dbe4ef'),
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.imageGalleryGrid,
+                  imageAttachments.length === 1
+                    ? styles.imageGalleryGridSingle
+                    : styles.imageGalleryGridMulti,
+                ]}
+              >
+                {imageAttachments.slice(0, 4).map((attachment, index) => {
+                  const isSingleImage = imageAttachments.length === 1;
+                  const isThreeImageWideTile = imageAttachments.length === 3 && index === 2;
+                  const remainingCount = imageAttachments.length - 4;
+                  const showMoreOverlay = index === 3 && remainingCount > 0;
+
+                  return (
+                    <TouchableOpacity
+                      key={`${item._id}-image-${index}`}
+                      activeOpacity={0.9}
+                      onPress={() => openImageViewer(imageUrls, index)}
+                      onLongPress={() => openMessageAction(item)}
+                      delayLongPress={260}
+                      style={[
+                        styles.imageGalleryTile,
+                        isSingleImage ? styles.imageGalleryTileSingle : styles.imageGalleryTileMulti,
+                        isThreeImageWideTile && styles.imageGalleryTileWide,
+                      ]}
+                    >
+                      <Image
+                        source={{ uri: attachment.url }}
+                        style={styles.imageGalleryImage}
+                        resizeMode="cover"
+                      />
+
+                      {showMoreOverlay ? (
+                        <View style={styles.imageGalleryMoreOverlay}>
+                          <Text style={styles.imageGalleryMoreText}>+{remainingCount}</Text>
+                        </View>
+                      ) : null}
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
             </View>
           )}
 
@@ -4681,8 +5171,8 @@ export default function ChatDetailScreen() {
                 : isSearchingMessages
                   ? 'Đang tìm trong toàn bộ cuộc trò chuyện...'
                   : messageSearchResultIds.length === 0
-                  ? 'Không tìm thấy kết quả'
-                  : `Kết quả thứ ${messageSearchActiveIndex + 1}/${messageSearchResultIds.length}`}
+                    ? 'Không tìm thấy kết quả'
+                    : `Kết quả thứ ${messageSearchActiveIndex + 1}/${messageSearchResultIds.length}`}
             </Text>
             <View style={styles.searchResultActions}>
               <TouchableOpacity
@@ -5699,11 +6189,59 @@ const styles = StyleSheet.create({
   },
   messageTime: { fontSize: 11 },
   mediaListContainer: { marginTop: 6, gap: 6 },
-  imageAttachment: {
+  imageGalleryWrap: {
+    borderWidth: 1,
+    borderRadius: 16,
+    padding: 4,
+    alignSelf: 'flex-start',
+  },
+  imageGalleryGrid: {
+    borderRadius: 12,
+    overflow: 'hidden',
+  },
+  imageGalleryGridSingle: {
     width: CHAT_IMAGE_SIZE,
-    height: CHAT_IMAGE_SIZE,
-    borderRadius: 10,
-    backgroundColor: 'transparent',
+    height: Math.round(CHAT_IMAGE_SIZE * 0.92),
+  },
+  imageGalleryGridMulti: {
+    width: CHAT_IMAGE_SIZE,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    gap: 4,
+  },
+  imageGalleryTile: {
+    position: 'relative',
+    overflow: 'hidden',
+    borderRadius: 12,
+    backgroundColor: '#0f172a',
+  },
+  imageGalleryTileSingle: {
+    width: '100%',
+    height: '100%',
+  },
+  imageGalleryTileMulti: {
+    width: '49%',
+    aspectRatio: 1,
+  },
+  imageGalleryTileWide: {
+    width: '100%',
+    aspectRatio: 1.35,
+  },
+  imageGalleryImage: {
+    width: '100%',
+    height: '100%',
+  },
+  imageGalleryMoreOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(2, 6, 23, 0.58)',
+  },
+  imageGalleryMoreText: {
+    color: '#fff',
+    fontSize: 22,
+    fontWeight: '700',
   },
   videoAttachmentCard: {
     flexDirection: 'row',
@@ -6189,6 +6727,57 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
     color: '#0068ff',
+  },
+  sharedPostCard: {
+    width: 280,
+    borderWidth: 1,
+    borderRadius: 12,
+    overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 6,
+    elevation: 3,
+  },
+  sharedPostMedia: {
+    width: '100%',
+    height: 140,
+  },
+  sharedPostMediaPlaceholder: {
+    width: '100%',
+    height: 92,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sharedPostBody: {
+    padding: 12,
+  },
+  sharedPostAuthorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  sharedPostAvatar: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    marginRight: 8,
+  },
+  sharedPostAuthor: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  sharedPostMeta: {
+    fontSize: 11,
+    marginTop: 1,
+  },
+  sharedPostText: {
+    fontSize: 14,
+    lineHeight: 19,
+  },
+  sharedPostStats: {
+    marginTop: 8,
+    fontSize: 12,
   },
   pollCard: {
     minWidth: 230,

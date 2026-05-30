@@ -6,6 +6,7 @@ import { ReactionGateway } from './reaction.gateway';
 import { Reaction, ReactionSchema } from './entities/reaction.entity';
 import { Post, PostSchema } from '../post/entities/post.entity';
 import { Comment, CommentSchema } from '../comment/entities/comment.entity';
+import { NotificationModule } from '../notification/notification.module';
 
 @Module({
   imports: [
@@ -14,6 +15,7 @@ import { Comment, CommentSchema } from '../comment/entities/comment.entity';
       { name: Post.name, schema: PostSchema },
       { name: Comment.name, schema: CommentSchema },
     ]),
+    NotificationModule,
   ],
   controllers: [ReactionController],
   providers: [ReactionService, ReactionGateway],

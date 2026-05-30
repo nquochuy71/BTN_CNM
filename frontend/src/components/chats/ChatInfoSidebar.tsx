@@ -41,6 +41,8 @@ import { conversationService } from "@/services/conversation.service";
 import { useRouter } from "next/navigation";
 import { uploadService } from "@/services/upload.service";
 import PhotoCameraIcon from "@mui/icons-material/PhotoCamera";
+import QrCodeIcon from "@mui/icons-material/QrCode";
+import GroupInviteQRDialog from "./GroupInviteQRDialog";
 
 interface SelectedConversation {
   _id: string;
@@ -116,6 +118,7 @@ export default function ChatInfoSidebar({
   const [isMuted, setIsMuted] = useState(initialMuted);
   const [isEditingGroupName, setIsEditingGroupName] = useState(false);
   const [groupNameValue, setGroupNameValue] = useState(conversation.nickname || "");
+  const [qrDialogOpen, setQrDialogOpen] = useState(false);
 
   // Nicknames state (initialized from props, updated via socket)
   const [nicknames, setNicknames] = useState<Record<string, string>>({});
@@ -530,22 +533,18 @@ export default function ChatInfoSidebar({
                 <Typography fontSize={12}>Thêm thành viên</Typography>
               </Box>
 
-              {/* Quản lý nhóm - placeholder */}
+              {/* Quản lý nhóm / QR */}
               <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 0.5 }}>
                 <IconButton
                   sx={{
                     bgcolor: "#f0f2f5",
                     "&:hover": { bgcolor: "#e4e6eb" },
                   }}
-                  onClick={() => {
-                    if (typeof window !== "undefined") {
-                      window.alert("Màn hình quản lý nhóm sẽ được bổ sung sau.");
-                    }
-                  }}
+                  onClick={() => setQrDialogOpen(true)}
                 >
-                  <SettingsIcon sx={{ color: "#050505" }} />
+                  <QrCodeIcon sx={{ color: "#050505" }} />
                 </IconButton>
-                <Typography fontSize={12}>Quản lý nhóm</Typography>
+                <Typography fontSize={12}>Link tham gia</Typography>
               </Box>
             </>
           ) : (
@@ -1088,6 +1087,16 @@ export default function ChatInfoSidebar({
         currentThemeId={currentTheme}
         onSelectTheme={onThemeChange}
       />
+
+      {/* Group QR Invite Dialog */}
+      {conversation.type === "GROUP" && (
+        <GroupInviteQRDialog
+          open={qrDialogOpen}
+          onClose={() => setQrDialogOpen(false)}
+          conversationId={conversation._id}
+          groupName={conversation.nickname || conversation.fullName}
+        />
+      )}
     </>
   );
 }

@@ -25,12 +25,24 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   constructor(private configService: ConfigService) {}
 
   onModuleInit() {
-    this.client = new Redis({
-      host: this.configService.get<string>('REDIS_HOST') || 'localhost',
-      port: this.configService.get<number>('REDIS_PORT') || 6379,
-      password: this.configService.get<string>('REDIS_PASSWORD') || undefined,
-      db: this.configService.get<number>('REDIS_DB') || 0,
-    });
+    const redisUrl = this.configService.get<string>('REDIS_URL');
+    const redisPassword = this.configService.get<string>('REDIS_PASSWORD') || undefined;
+    const redisDb = this.configService.get<string>('REDIS_DB');
+    const redisTlsOptions = this.configService.get<string>('REDIS_TLS') === 'true' ? { tls: {} } : {};
+
+    this.client = redisUrl
+      ? new Redis(redisUrl, {
+          ...(redisPassword ? { password: redisPassword } : {}),
+          ...(redisDb ? { db: Number(redisDb) } : {}),
+          ...redisTlsOptions,
+        })
+      : new Redis({
+          host: this.configService.get<string>('REDIS_HOST') || 'localhost',
+          port: Number(this.configService.get<string>('REDIS_PORT') || 6379),
+          password: redisPassword,
+          db: Number(redisDb || 0),
+          ...redisTlsOptions,
+        });
 
     this.client.on('connect', () => this.logger.log('Redis connected'));
     this.client.on('error', (err) => this.logger.error('Redis error', err));
@@ -103,6 +115,41 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   /** Xóa session (logout) */
   async deleteSession(sessionId: string): Promise<void> {
     await this.client.del(`session:${sessionId}`);
+  }
+
+  async setJson(key: string, value: unknown, ttlSeconds?: number): Promise<void> {
+    const payload = JSON.stringify(value);
+    if (ttlSeconds && ttlSeconds > 0) {
+      await this.client.set(key, payload, 'EX', ttlSeconds);
+      return;
+    }
+
+    await this.client.set(key, payload);
+  }
+
+  async getJson<T>(key: string): Promise<T | null> {
+    const raw = await this.client.get(key);
+    return raw ? (JSON.parse(raw) as T) : null;
+  }
+
+  async deleteKey(key: string): Promise<void> {
+    await this.client.del(key);
+  }
+
+  async addSetMembers(key: string, members: string[], ttlSeconds?: number): Promise<void> {
+    if (members.length === 0) return;
+    await this.client.sadd(key, ...members);
+    if (ttlSeconds && ttlSeconds > 0) {
+      await this.client.expire(key, ttlSeconds);
+    }
+  }
+
+  async removeSetMember(key: string, member: string): Promise<void> {
+    await this.client.srem(key, member);
+  }
+
+  async getSetMembers(key: string): Promise<string[]> {
+    return this.client.smembers(key);
   }
 
   /** Lưu OTP theo key nghiệp vụ */

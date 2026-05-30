@@ -39,6 +39,7 @@ export default function FeedScreen() {
   const isDark = colorScheme === 'dark';
   const [searchText, setSearchText] = useState('');
   const [activePostId, setActivePostId] = useState<string | null>(null);
+  const [isBootstrapping, setIsBootstrapping] = useState(true);
   const currentUser = useAuthStore((state) => state.user);
   const unreadNotifications = useNotificationStore((state) => state.unreadCount);
 
@@ -106,6 +107,9 @@ export default function FeedScreen() {
         console.error('[Feed] Error loading posts:', err);
       } finally {
         setType(false);
+        if (page === 1 && !isRefresh) {
+          setIsBootstrapping(false);
+        }
         isFetchingRef.current = false;
       }
     },
@@ -332,7 +336,7 @@ export default function FeedScreen() {
   /**
    * Render loading state
    */
-  if (isLoading && posts.length === 0) {
+  if ((isLoading || isBootstrapping || isRefreshing) && posts.length === 0) {
     return (
       <View style={[styles.container, { backgroundColor: isDark ? '#000' : '#fff' }]}>
         <SearchHeader
@@ -373,7 +377,7 @@ export default function FeedScreen() {
       />
 
       {/* Posts List */}
-      {posts.length === 0 && !isLoading ? (
+      {posts.length === 0 && !isLoading && !isRefreshing ? (
         renderEmptyState()
       ) : (
         <FlatList

@@ -8,6 +8,7 @@ import { useAuthStore } from '@/src/store/useAuthStore';
 import { appAlert } from '@/src/utils/appAlertAdapter';
 import { shouldShowBlockedGroupAlert } from '@/src/utils/blockedGroupAlertGuard';
 import { buildGroupInviteDeepLink, buildGroupInviteWebFallback } from '@/src/utils/groupInviteLink';
+import { buildFallbackUploadFileName, normalizePickerMimeType } from '@/src/utils/uploadMime';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
@@ -69,18 +70,13 @@ const GRADIENT_SAMPLES = [
 ];
 
 const normalizeUploadMimeType = (asset: any) => {
-  if (asset?.mimeType) return asset.mimeType;
-  return 'image/jpeg';
+  return normalizePickerMimeType(asset);
 };
 
 const buildUploadFileName = (asset: any) => {
-  if (asset?.fileName && String(asset.fileName).trim()) {
-    return asset.fileName;
-  }
-
-  const mimeType = normalizeUploadMimeType(asset);
-  const extFromMime = mimeType.split('/')[1] || 'jpg';
-  return `group-avatar-${Date.now()}.${extFromMime}`;
+  return buildFallbackUploadFileName('group-avatar', asset, {
+    fallbackExtension: 'jpg',
+  });
 };
 
 function extractGroupSettings(rawConversation: any): GroupSettingsState {
@@ -150,12 +146,12 @@ export default function ChatInfoScreen() {
       const imageUri = imageUriRaw.trim();
       // console.log('[Theme][SwatchRendering] Rendering with ExpoImage. Extracted URI:', imageUri, 'Length:', imageUri.length);
       return (
-        <ExpoImage 
-          source={{ uri: imageUri }} 
-          style={styles.themeSwatch} 
-          contentFit="cover" 
+        <ExpoImage
+          source={{ uri: imageUri }}
+          style={styles.themeSwatch}
+          contentFit="cover"
           transition={300}
-          onLoad={() => {}}
+          onLoad={() => { }}
           onError={(e) => console.log('[Theme][SwatchRendering] ExpoImage Failed for:', imageUri, e)}
         />
       );
@@ -197,6 +193,9 @@ export default function ChatInfoScreen() {
     `linear-gradient(${angle}deg, ${c1}, ${stop}%, ${c2})`;
 
   const [isLeavingGroup, setIsLeavingGroup] = useState(false);
+  const [isDissolvingGroup, setIsDissolvingGroup] = useState(false);
+  const [leaveTransferModalVisible, setLeaveTransferModalVisible] = useState(false);
+  const [selectedTransferUserId, setSelectedTransferUserId] = useState<string | null>(null);
   const [isDeletingHistory, setIsDeletingHistory] = useState(false);
   const [isConversationHidden, setIsConversationHidden] = useState(false);
   const [isTogglingConversationHidden, setIsTogglingConversationHidden] = useState(false);
@@ -477,6 +476,45 @@ export default function ChatInfoScreen() {
     }
   }, [conversationId, router, user?._id]);
 
+  useEffect(() => {
+    if (!conversationId) {
+      return;
+    }
+
+    chatSocket.joinRoom(String(conversationId));
+
+    const handleConversationDeleted = (data: any) => {
+      if (String(data?.conversationId || '') !== String(conversationId || '')) {
+        return;
+      }
+
+      emitConversationDeleted({ conversationId: String(conversationId) });
+
+      const wasDissolved = data?.reason === 'dissolved';
+      const wasDeletedByCurrentUser =
+        String(data?.byUserId || '') === String(user?._id || '');
+
+      if (wasDissolved && !wasDeletedByCurrentUser) {
+        appAlert('Nhóm đã giải tán', 'Trưởng nhóm đã giải tán nhóm chat này.', [
+          {
+            text: 'OK',
+            onPress: () => {
+              router.replace('/(tabs)/messages');
+            },
+          },
+        ]);
+        return;
+      }
+
+      router.replace('/(tabs)/messages');
+    };
+
+    chatSocket.onConversationDeleted(handleConversationDeleted);
+    return () => {
+      chatSocket.offConversationDeleted(handleConversationDeleted);
+    };
+  }, [conversationId, router, user?._id]);
+
   const otherParticipantParams = conversation?.participants?.find((p: any) => p.user._id !== user?._id);
   const otherParticipant = otherParticipantParams?.user;
   const activeNickname = otherParticipantParams?.nickname;
@@ -507,6 +545,9 @@ export default function ChatInfoScreen() {
   const memberCount = conversation?.participants?.length || 1;
   const activeGroupParticipants = (conversation?.participants || []).filter(
     (p: any) => !p?.leftAt && !p?.kickedAt
+  );
+  const leaveTransferCandidates = activeGroupParticipants.filter(
+    (p: any) => String(p?.user?._id || p?.user || '') !== currentUserId
   );
   const routeGroupAvatarUris = useMemo(() => {
     if (!routeGroupAvatarsRaw) return [];
@@ -839,14 +880,34 @@ export default function ChatInfoScreen() {
     );
   };
 
+  const executeLeaveGroup = (options?: { transferToUserId?: string; transferToRandom?: boolean }) => {
+    if (!conversationId) return;
+
+    setIsLeavingGroup(true);
+    chatSocket.leaveGroup(String(conversationId), options, (res: any) => {
+      setIsLeavingGroup(false);
+      setLeaveTransferModalVisible(false);
+
+      if (res && !res.success) {
+        appAlert('Lỗi', res.error || 'Rời nhóm thất bại.');
+        return;
+      }
+
+      emitConversationDeleted({ conversationId: String(conversationId) });
+      router.replace('/(tabs)/messages');
+    });
+  };
+
   const handleLeaveGroup = () => {
     if (!conversationId) return;
 
     if (isCreator) {
-      appAlert(
-        'Không thể rời nhóm',
-        'Bạn đang là trưởng nhóm. Vui lòng chuyển quyền trưởng nhóm cho một thành viên khác trước khi rời nhóm.'
-      );
+      if (leaveTransferCandidates.length === 0) {
+        appAlert('Không thể rời nhóm', 'Không còn thành viên khác để nhận quyền trưởng nhóm.');
+        return;
+      }
+      setSelectedTransferUserId(null);
+      setLeaveTransferModalVisible(true);
       return;
     }
 
@@ -858,13 +919,30 @@ export default function ChatInfoScreen() {
         {
           text: 'Rời nhóm',
           style: 'destructive',
+          onPress: () => executeLeaveGroup(),
+        },
+      ]
+    );
+  };
+
+  const handleDissolveGroup = () => {
+    if (!conversationId || !isCreator || isDissolvingGroup) return;
+
+    appAlert(
+      'Giải tán nhóm',
+      'Nhóm sẽ bị đóng cho toàn bộ thành viên và không thể khôi phục. Bạn có chắc chắn muốn tiếp tục không?',
+      [
+        { text: 'Hủy', style: 'cancel' },
+        {
+          text: 'Giải tán',
+          style: 'destructive',
           onPress: () => {
-            setIsLeavingGroup(true);
-            chatSocket.leaveGroup(String(conversationId), (res: any) => {
-              setIsLeavingGroup(false);
+            setIsDissolvingGroup(true);
+            chatSocket.dissolveGroup(String(conversationId), (res: any) => {
+              setIsDissolvingGroup(false);
 
               if (res && !res.success) {
-                appAlert('Lỗi', res.error || 'Rời nhóm thất bại.');
+                appAlert('Lỗi', res.error || 'Giải tán nhóm thất bại.');
                 return;
               }
 
@@ -1575,9 +1653,18 @@ export default function ChatInfoScreen() {
                 isLeavingGroup ? undefined : handleLeaveGroup,
                 true,
                 isLeavingGroup ? <ActivityIndicator size="small" color="#ff3b30" /> : undefined,
-                undefined,
+                isCreator ? 'Chọn người nhận quyền trưởng nhóm trước khi rời.' : undefined,
                 !isLeavingGroup
               )}
+              {isCreator ? renderOption(
+                'trash-outline',
+                'Giải tán nhóm',
+                isDissolvingGroup ? undefined : handleDissolveGroup,
+                true,
+                isDissolvingGroup ? <ActivityIndicator size="small" color="#ff3b30" /> : undefined,
+                undefined,
+                !isDissolvingGroup
+              ) : null}
             </View>
           </>
         ) : (
@@ -1607,6 +1694,74 @@ export default function ChatInfoScreen() {
           </>
         )}
       </ScrollView>
+
+      <Modal visible={leaveTransferModalVisible} transparent animationType="fade" onRequestClose={() => !isLeavingGroup && setLeaveTransferModalVisible(false)}>
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { backgroundColor: sectionBg }]}>
+            <Text style={[styles.modalTitle, { color: textColor }]}>Rời nhóm</Text>
+            <Text style={[styles.modalSubtitle, { color: subTextColor }]}>Bạn đang là trưởng nhóm. Chọn người nhận quyền hoặc để hệ thống chọn ngẫu nhiên.</Text>
+
+            <TouchableOpacity
+              style={[styles.transferRandomButton, { backgroundColor: isDark ? '#1f2b38' : '#eaf4ff' }]}
+              onPress={() => executeLeaveGroup({ transferToRandom: true })}
+              disabled={isLeavingGroup}
+            >
+              {isLeavingGroup ? <ActivityIndicator size="small" color="#0084ff" /> : <Ionicons name="shuffle-outline" size={18} color="#0084ff" />}
+              <Text style={styles.transferRandomText}>Chọn ngẫu nhiên</Text>
+            </TouchableOpacity>
+
+            <ScrollView style={styles.transferListWrap} showsVerticalScrollIndicator={false}>
+              {leaveTransferCandidates.map((participant: any) => {
+                const targetId = String(participant?.user?._id || participant?.user || '');
+                const firstName = participant?.user?.firstName || '';
+                const lastName = participant?.user?.lastName || '';
+                const fullName = `${firstName} ${lastName}`.trim() || participant?.user?.username || 'Thành viên';
+                const avatarUri = participant?.user?.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(fullName)}&background=random`;
+                const selected = selectedTransferUserId === targetId;
+
+                return (
+                  <TouchableOpacity
+                    key={targetId}
+                    style={[
+                      styles.transferCandidateRow,
+                      {
+                        borderColor: selected ? '#0084ff' : (isDark ? '#333' : '#e5e7eb'),
+                        backgroundColor: selected ? (isDark ? '#172333' : '#eaf4ff') : 'transparent',
+                      },
+                    ]}
+                    onPress={() => setSelectedTransferUserId(targetId)}
+                    disabled={isLeavingGroup}
+                  >
+                    <Image source={{ uri: avatarUri }} style={styles.transferCandidateAvatar} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.transferCandidateName, { color: textColor }]} numberOfLines={1}>{fullName}</Text>
+                      <Text style={[styles.transferCandidateRole, { color: subTextColor }]}>{participant?.isAdmin ? 'Phó nhóm' : 'Thành viên'}</Text>
+                    </View>
+                    {selected ? <Ionicons name="checkmark-circle" size={22} color="#0084ff" /> : null}
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+
+            <View style={styles.modalButtons}>
+              <TouchableOpacity
+                style={styles.modalButton}
+                onPress={() => setLeaveTransferModalVisible(false)}
+                disabled={isLeavingGroup}
+              >
+                <Text style={styles.modalButtonCancel}>Hủy</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalButton, (!selectedTransferUserId || isLeavingGroup) && styles.modalButtonDisabled]}
+                onPress={() => selectedTransferUserId && executeLeaveGroup({ transferToUserId: selectedTransferUserId })}
+                disabled={!selectedTransferUserId || isLeavingGroup}
+              >
+                <Text style={[styles.modalButtonSave, (!selectedTransferUserId || isLeavingGroup) && styles.modalButtonDisabledText]}>Rời nhóm</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       <Modal visible={isQuickReactionModalVisible} transparent animationType="fade">
         <View style={styles.modalOverlay}>
@@ -1821,9 +1976,9 @@ export default function ChatInfoScreen() {
                         <View key={idx} style={{ marginRight: 12, alignItems: 'center' }}>
                           <View style={{ flexDirection: 'row', gap: 4 }}>
                             {p.colors.map((c, cIdx) => (
-                              <TouchableOpacity 
-                                key={cIdx} 
-                                style={[styles.paletteCircle, { backgroundColor: c }]} 
+                              <TouchableOpacity
+                                key={cIdx}
+                                style={[styles.paletteCircle, { backgroundColor: c }]}
                                 onPress={() => setNewThemeColor(c)}
                               />
                             ))}
@@ -1867,19 +2022,19 @@ export default function ChatInfoScreen() {
                     <Text style={[styles.createThemeLabel, { color: subTextColor, fontSize: 12, marginBottom: 8 }]}>Mẫu gradient phổ biến</Text>
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 16 }}>
                       {GRADIENT_SAMPLES.map((s, idx) => (
-                        <TouchableOpacity 
-                          key={idx} 
+                        <TouchableOpacity
+                          key={idx}
                           onPress={() => {
                             setGradColor1(s.colors[0]);
                             setGradColor2(s.colors[1]);
                           }}
                           style={{ marginRight: 12, alignItems: 'center' }}
                         >
-                          <LinearGradient 
-                            colors={s.colors as [string, string]} 
-                            style={styles.gradientSampleSquare} 
-                            start={{x:0, y:0}} 
-                            end={{x:1, y:1}} 
+                          <LinearGradient
+                            colors={s.colors as [string, string]}
+                            style={styles.gradientSampleSquare}
+                            start={{ x: 0, y: 0 }}
+                            end={{ x: 1, y: 1 }}
                           />
                           <Text style={{ fontSize: 10, color: subTextColor, marginTop: 4 }}>{s.name}</Text>
                         </TouchableOpacity>
@@ -1926,13 +2081,13 @@ export default function ChatInfoScreen() {
                         { angle: 180, label: '↓' }, { angle: 225, label: '↙' },
                         { angle: 270, label: '←' }, { angle: 315, label: '↖' },
                       ].map(({ angle, label }) => (
-                        <TouchableOpacity 
-                          key={`angle-${angle}`} 
-                          style={{ 
-                            width: 36, height: 36, borderRadius: 18, 
-                            alignItems: 'center', justifyContent: 'center', 
-                            backgroundColor: gradAngle === angle ? '#0084ff' : (isDark ? '#333' : '#f0f0f0') 
-                          }} 
+                        <TouchableOpacity
+                          key={`angle-${angle}`}
+                          style={{
+                            width: 36, height: 36, borderRadius: 18,
+                            alignItems: 'center', justifyContent: 'center',
+                            backgroundColor: gradAngle === angle ? '#0084ff' : (isDark ? '#333' : '#f0f0f0')
+                          }}
                           onPress={() => setGradAngle(angle)}
                         >
                           <Text style={{ fontSize: 16, color: gradAngle === angle ? '#fff' : textColor }}>{label}</Text>
@@ -2604,6 +2759,55 @@ const styles = StyleSheet.create({
     color: '#0084ff',
     fontSize: 16,
     fontWeight: '600',
+  },
+  modalButtonDisabled: {
+    opacity: 0.45,
+  },
+  modalButtonDisabledText: {
+    color: '#9aa0a6',
+  },
+  transferRandomButton: {
+    marginTop: 14,
+    marginBottom: 12,
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  transferRandomText: {
+    color: '#0084ff',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  transferListWrap: {
+    maxHeight: 260,
+    marginBottom: 16,
+  },
+  transferCandidateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    marginBottom: 8,
+  },
+  transferCandidateAvatar: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    marginRight: 10,
+  },
+  transferCandidateName: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  transferCandidateRole: {
+    marginTop: 2,
+    fontSize: 12,
   },
   nicknameTargetRow: {
     flexDirection: 'row',

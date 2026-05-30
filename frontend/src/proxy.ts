@@ -9,6 +9,7 @@ const PUBLIC_PATHS = [
   "/auth/verify-setup",
   "/auth/account-locked",
 ];
+const AUTH_ENTRY_PATHS = ["/auth/login", "/auth/register"];
 const API_PREFIX = "/api/";
 
 export function proxy(request: NextRequest) {
@@ -24,13 +25,17 @@ export function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
+  // Check for sessionId cookie (httpOnly) for protected routes
+  const sessionId = request.cookies.get("sessionId")?.value;
+
+  if (sessionId && AUTH_ENTRY_PATHS.some((p) => pathname.startsWith(p))) {
+    return NextResponse.redirect(new URL("/", request.url));
+  }
+
   // Public paths — allow even without session
   if (PUBLIC_PATHS.some((p) => pathname.startsWith(p))) {
     return NextResponse.next();
   }
-
-  // Check for sessionId cookie (httpOnly) for protected routes
-  const sessionId = request.cookies.get("sessionId")?.value;
 
   if (!sessionId && pathname !== "/") {
     const loginUrl = new URL("/auth/login", request.url);

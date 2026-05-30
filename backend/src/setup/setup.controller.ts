@@ -2,6 +2,7 @@ import { Controller, Post, Body, BadRequestException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import * as bcrypt from 'bcrypt';
+import { ConfigService } from '@nestjs/config';
 import { Account, AccountDocument } from '../account/entities/account.entity';
 import { Public } from '../../decorators/customize';
 
@@ -16,14 +17,20 @@ import { Public } from '../../decorators/customize';
 export class SetupController {
   constructor(
     @InjectModel(Account.name) private readonly accountModel: Model<AccountDocument>,
+    private readonly configService: ConfigService,
   ) {}
 
   @Public()
   @Post('seed-admin')
   async seedAdmin(@Body('secretKey') secretKey: string) {
+    const setupSecret = this.configService.get<string>('SETUP_SECRET_KEY');
 
-    // Bảo vệ bằng secret key đơn giản
-    if (secretKey !== 'SETUP_SECRET_2024') {
+    if (!setupSecret) {
+      throw new BadRequestException('Setup secret is not configured');
+    }
+
+    // Bảo vệ bằng secret key cấu hình qua env để mọi EC2 dùng cùng một giá trị
+    if (secretKey !== setupSecret) {
       throw new BadRequestException('Invalid secret key');
     }
 

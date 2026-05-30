@@ -9,15 +9,7 @@ import VideocamIcon from '@mui/icons-material/Videocam';
 import VideocamOffIcon from '@mui/icons-material/VideocamOff';
 import ExitToAppIcon from '@mui/icons-material/ExitToApp';
 import { Socket } from 'socket.io-client';
-
-// STUN servers for NAT traversal
-const ICE_SERVERS: RTCConfiguration = {
-  iceServers: [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun2.l.google.com:19302' },
-  ],
-};
+import { WEBRTC_ICE_CONFIG } from '@/config/webrtc';
 
 interface Participant {
   _id: string;
@@ -85,6 +77,8 @@ export default function GroupCallDialog({
 
   // Track active peers for cleanup
   const activePeersRef = useRef<Set<string>>(new Set());
+  // Queue ICE candidates that arrive before remote description is set
+  const pendingIceCandidatesRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
 
   // Get participant info by userId
   const getParticipantInfo = useCallback((uid: string): Participant => {
@@ -99,6 +93,29 @@ export default function GroupCallDialog({
     return p.username || 'Unknown';
   }, [getParticipantInfo]);
 
+  const queuePendingIceCandidate = useCallback((peerUserId: string, candidate: RTCIceCandidateInit) => {
+    const existing = pendingIceCandidatesRef.current.get(peerUserId) || [];
+    existing.push(candidate);
+    pendingIceCandidatesRef.current.set(peerUserId, existing);
+  }, []);
+
+  const flushPendingIceCandidates = useCallback(async (peerUserId: string, pc: RTCPeerConnection) => {
+    const queued = pendingIceCandidatesRef.current.get(peerUserId) || [];
+    if (!queued.length) return;
+
+    pendingIceCandidatesRef.current.set(peerUserId, []);
+
+    for (const candidatePayload of queued) {
+      if (!candidatePayload?.candidate) continue;
+
+      try {
+        await pc.addIceCandidate(new RTCIceCandidate(candidatePayload));
+      } catch (error) {
+        console.warn(`[GroupCall] Failed to flush ICE candidate for ${peerUserId}:`, error);
+      }
+    }
+  }, []);
+
   // Create peer connection for a specific user
   const createPeerForUser = useCallback((targetUserId: string): RTCPeerConnection => {
     const existing = peerConnections.current.get(targetUserId);
@@ -106,7 +123,7 @@ export default function GroupCallDialog({
       return existing;
     }
 
-    const pc = new RTCPeerConnection(ICE_SERVERS);
+    const pc = new RTCPeerConnection(WEBRTC_ICE_CONFIG);
 
     // Add local tracks
     if (localStream) {
@@ -129,10 +146,28 @@ export default function GroupCallDialog({
 
     // Handle remote stream
     pc.ontrack = (event) => {
-      console.log(`[GroupCall] Received track from ${targetUserId}`, event.streams[0]);
+      const incomingStream = event.streams?.[0];
+      console.log(`[GroupCall] Received track from ${targetUserId}`, incomingStream);
+
+      if (incomingStream) {
+        setRemoteStreams(prev => {
+          const newMap = new Map(prev);
+          newMap.set(targetUserId, incomingStream);
+          return newMap;
+        });
+        return;
+      }
+
+      if (!event.track) return;
+
       setRemoteStreams(prev => {
         const newMap = new Map(prev);
-        newMap.set(targetUserId, event.streams[0]);
+        const existingStream = newMap.get(targetUserId) || new MediaStream();
+        const existingTrackIds = new Set((existingStream.getTracks() || []).map(track => track.id));
+        if (!existingTrackIds.has(event.track.id)) {
+          existingStream.addTrack(event.track);
+        }
+        newMap.set(targetUserId, existingStream);
         return newMap;
       });
     };
@@ -191,12 +226,24 @@ export default function GroupCallDialog({
   const handleRelay = useCallback(async (data: { fromUserId: string; conversationId: string; type: string; payload: any }) => {
     if (data.conversationId !== conversationId) return;
     const { fromUserId, type, payload } = data;
+    const shouldCreateOffer = userId < fromUserId;
 
     if (type === 'offer') {
       console.log(`[GroupCall] Received offer from ${fromUserId}`);
       const pc = createPeerForUser(fromUserId);
       try {
+        if (pc.signalingState === 'have-local-offer' && shouldCreateOffer) {
+          // Keep local-offer side unchanged to avoid glare deadlock.
+          return;
+        }
+
+        if (pc.signalingState !== 'stable' && !shouldCreateOffer) {
+          await pc.setLocalDescription({ type: 'rollback' } as RTCSessionDescriptionInit).catch(() => undefined);
+        }
+
         await pc.setRemoteDescription(new RTCSessionDescription(payload));
+        await flushPendingIceCandidates(fromUserId, pc);
+
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
         socketCall.emit('group-call:relay', {
@@ -217,6 +264,7 @@ export default function GroupCallDialog({
           // Only set answer if we're in the correct state (have-local-offer)
           if (pc.signalingState === 'have-local-offer') {
             await pc.setRemoteDescription(new RTCSessionDescription(payload));
+            await flushPendingIceCandidates(fromUserId, pc);
             console.log(`[GroupCall] Set answer from ${fromUserId}, state: ${pc.signalingState}`);
           } else {
             console.warn(`[GroupCall] Ignoring answer from ${fromUserId}, wrong state: ${pc.signalingState}`);
@@ -228,14 +276,21 @@ export default function GroupCallDialog({
     } else if (type === 'ice-candidate') {
       const pc = peerConnections.current.get(fromUserId);
       if (pc) {
+        if (!payload?.candidate) return;
+
         try {
-          await pc.addIceCandidate(new RTCIceCandidate(payload));
+          if (pc.remoteDescription && pc.remoteDescription.type) {
+            await pc.addIceCandidate(new RTCIceCandidate(payload));
+          } else {
+            queuePendingIceCandidate(fromUserId, payload);
+          }
         } catch (error) {
+          queuePendingIceCandidate(fromUserId, payload);
           console.error(`[GroupCall] Error adding ICE from ${fromUserId}:`, error);
         }
       }
     }
-  }, [conversationId, createPeerForUser, socketCall]);
+  }, [conversationId, createPeerForUser, flushPendingIceCandidates, queuePendingIceCandidate, socketCall, userId]);
 
   // Handle new peer joining
   const handleNewPeer = useCallback((data: { conversationId: string; userId: string }) => {
@@ -256,6 +311,7 @@ export default function GroupCallDialog({
       pc.close();
       peerConnections.current.delete(data.userId);
     }
+    pendingIceCandidatesRef.current.delete(data.userId);
     activePeersRef.current.delete(data.userId);
 
     setRemoteStreams(prev => {
@@ -300,6 +356,7 @@ export default function GroupCallDialog({
       pc.close();
     });
     peerConnections.current.clear();
+    pendingIceCandidatesRef.current.clear();
     activePeersRef.current.clear();
     setRemoteStreams(new Map());
     setConnectedPeers(new Set());

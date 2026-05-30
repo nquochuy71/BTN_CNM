@@ -14,13 +14,12 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
     const isReels = pathname?.startsWith('/reels');
     const isFriends = pathname?.startsWith('/friends');
     const isProfile = pathname?.startsWith('/profile');
-    const isGroups = pathname?.startsWith('/groups');
     const isSettins = pathname?.startsWith('/settings');
 
 
 
     // If it's a standalone page like Chat or Reels (full screen), just render children
-    if (isChat || isReels || isFriends || isProfile || isGroups || isSettins) {
+    if (isChat || isReels || isFriends || isProfile || isSettins) {
         return <>{children}</>;
     }
 

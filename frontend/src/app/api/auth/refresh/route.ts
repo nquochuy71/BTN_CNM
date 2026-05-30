@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_API_URL;
+const ACCESS_TOKEN_COOKIE_NAMES = ["accessToken", "access_token"];
 
 /** POST /api/auth/refresh — use httpOnly sessionId cookie to refresh access token */
 export async function POST(request: NextRequest) {
@@ -18,13 +19,15 @@ export async function POST(request: NextRequest) {
     });
 
     if (!backendRes.ok) {
-      // Session expired or invalid — clear cookies
+      const shouldClearSession = backendRes.status >= 400 && backendRes.status < 500;
       const errorResponse = NextResponse.json(
-        { error: "Session expired" },
-        { status: 401 },
+        { error: shouldClearSession ? "Session expired" : "Failed to refresh" },
+        { status: shouldClearSession ? 401 : 502 },
       );
-      errorResponse.cookies.delete("sessionId");
-      errorResponse.cookies.delete("accessToken");
+      if (shouldClearSession) {
+        errorResponse.cookies.delete("sessionId");
+        ACCESS_TOKEN_COOKIE_NAMES.forEach((cookieName) => errorResponse.cookies.delete(cookieName));
+      }
       return errorResponse;
     }
 
@@ -41,15 +44,18 @@ export async function POST(request: NextRequest) {
     // Set new access token cookie
     const response = NextResponse.json({
       access_token: data.access_token,
+      loginNonce: data.loginNonce,
       payload: data.payload,
     });
 
-    response.cookies.set("accessToken", data.access_token, {
-      httpOnly: false,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      path: "/",
-      maxAge: 60 * 60,
+    ACCESS_TOKEN_COOKIE_NAMES.forEach((cookieName) => {
+      response.cookies.set(cookieName, data.access_token, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "lax",
+        path: "/",
+        maxAge: 60 * 60,
+      });
     });
 
     return response;

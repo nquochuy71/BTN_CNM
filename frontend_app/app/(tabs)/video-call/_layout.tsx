@@ -10,6 +10,7 @@ export default function VideoCallLayout() {
     >
       <Stack.Screen name="incoming" />
       <Stack.Screen name="[callId]" />
+      <Stack.Screen name="group/[conversationId]" />
     </Stack>
   );
 }

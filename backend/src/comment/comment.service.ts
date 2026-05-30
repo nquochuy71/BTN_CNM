@@ -4,6 +4,7 @@ import {
   BadRequestException,
   Inject,
   forwardRef,
+  Logger,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
@@ -15,15 +16,22 @@ import { CloudinaryService } from '../cloudinary/cloudinary.service';
 import { HashtagService } from '../hashtag/hashtag.service';
 import { HashtagEntityType } from '../hashtag/entities/hashtag-mapping.entity';
 import { Reaction, ReactionDocument, TypeFactor } from '../reaction/entities/reaction.entity';
+import { NotificationService } from '../notification/notification.service';
+import { NotificationGateway } from '../notification/notification.gateway';
+import { NotificationType } from '../notification/entities/notification.entity';
 
 @Injectable()
 export class CommentService {
+  private readonly logger = new Logger(CommentService.name);
+
   constructor(
     @InjectModel(Comment.name) private commentModel: Model<CommentDocument>,
     @InjectModel(Reaction.name) private reactionModel: Model<ReactionDocument>,
     @InjectModel(Post.name) private postModel: Model<PostDocument>,
     private cloudinaryService: CloudinaryService,
-    private hashtagService: HashtagService
+    private hashtagService: HashtagService,
+    private notificationService: NotificationService,
+    private notificationGateway: NotificationGateway,
   ) {}
 
   async create(createCommentDto: CreateCommentDto, userId: string) {
@@ -74,6 +82,49 @@ export class CommentService {
 
     // Populate user info
     await comment.populate('userId', 'firstName lastName avatar');
+
+    // ── Notification (try-catch riêng, không ảnh hưởng logic chính) ──
+    try {
+      const commenterName = `${(comment.userId as any).firstName || ''} ${(comment.userId as any).lastName || ''}`.trim();
+
+      if (parentId) {
+        // Reply → thông báo cho chủ comment gốc
+        const parentComment = await this.commentModel.findById(parentId).lean();
+        if (parentComment && parentComment.userId.toString() !== userId) {
+          const notif = await this.notificationService.create({
+            recipientId: parentComment.userId.toString(),
+            senderId: userId,
+            type: NotificationType.COMMENT_REPLIED,
+            title: 'Phản hồi bình luận',
+            message: `${commenterName} đã trả lời bình luận của bạn`,
+            postId: postId,
+            commentId: comment._id.toString(),
+          });
+          this.notificationGateway.sendNotificationToUser(parentComment.userId.toString(), notif);
+          const count = await this.notificationService.getUnreadCount(parentComment.userId.toString());
+          this.notificationGateway.sendUnreadCountToUser(parentComment.userId.toString(), count);
+        }
+      } else {
+        // Comment mới → thông báo cho chủ bài viết
+        const postOwnerId = post.userId.toString();
+        if (postOwnerId !== userId) {
+          const notif = await this.notificationService.create({
+            recipientId: postOwnerId,
+            senderId: userId,
+            type: NotificationType.POST_COMMENTED,
+            title: 'Bình luận mới',
+            message: `${commenterName} đã bình luận bài viết của bạn`,
+            postId: postId,
+            commentId: comment._id.toString(),
+          });
+          this.notificationGateway.sendNotificationToUser(postOwnerId, notif);
+          const count = await this.notificationService.getUnreadCount(postOwnerId);
+          this.notificationGateway.sendUnreadCountToUser(postOwnerId, count);
+        }
+      }
+    } catch (err) {
+      this.logger.error('Failed to create comment notification', err);
+    }
 
     return comment;
   }
@@ -243,11 +294,10 @@ export class CommentService {
       typeFactor: TypeFactor.COMMENT,
     });
 
-    // Remove hashtag mappings for deleted comments
-    await Promise.all(
-      commentIdsToDelete.map((commentId) =>
-        this.hashtagService.removeHashtagMappings(commentId, HashtagEntityType.COMMENT)
-      )
+    // Remove hashtag mappings for deleted comments (1 bulk call thay vì N call)
+    await this.hashtagService.removeHashtagMappingsBulk(
+      commentIdsToDelete,
+      HashtagEntityType.COMMENT,
     );
 
     // Soft delete all comments in cascade

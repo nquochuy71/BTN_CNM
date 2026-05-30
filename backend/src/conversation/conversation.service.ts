@@ -29,6 +29,19 @@ export class ConversationService {
     return !participant?.kickedAt && !participant?.leftAt;
   }
 
+  private getParticipantUserId(participant: any): string {
+    return participant?.user?._id?.toString?.() || participant?.user?.toString?.() || '';
+  }
+
+  private getUnreadCountForUser(unreadCount: any, userId: string): number {
+    if (!unreadCount) return 0;
+
+    const value =
+      typeof unreadCount.get === 'function' ? unreadCount.get(userId) : unreadCount[userId];
+    const count = Number(value || 0);
+    return Number.isFinite(count) ? Math.max(0, count) : 0;
+  }
+
   private async appendSystemJoinMessage(conversationId: string, joinedUserId: string) {
     const joinedUser = await this.accountModel.findById(joinedUserId).lean();
     const joinedName = joinedUser
@@ -61,11 +74,28 @@ export class ConversationService {
     return await this.conversationModel.find().exec();
   }
 
-  async findConversationByUserId(userId: string) {
+  async findConversationByUserId(userId: string, options?: { filter?: string; search?: string }) {
+    const filter = (options?.filter || 'all').toLowerCase();
+    const rawSearch = String(options?.search || '').trim();
+    const hasSearch = rawSearch.length > 0;
+
+    const query: any = {
+      'participants.user': new Types.ObjectId(userId),
+      isDeleted: { $ne: true },
+    };
+
+    if (filter === 'group') {
+      query.type = 'GROUP';
+    } else if (filter === 'direct') {
+      query.type = 'DIRECT';
+    }
+
+    if (filter === 'unread') {
+      query[`unreadCount.${userId}`] = { $gt: 0 };
+    }
+
     const conversations = await this.conversationModel
-      .find({
-        'participants.user': new Types.ObjectId(userId),
-      })
+      .find(query)
       .populate('participants.user', 'firstName lastName username avatar status lastActive')
       .populate('lastMessage', 'content type createdAt senderId attachments isForwarded')
       .populate('pinnedMessage')
@@ -98,62 +128,11 @@ export class ConversationService {
       return [];
     }
 
-    // Batch query: tính unread count cho tất cả conversations trong 1 aggregation
-    const conversationData = validConversations.map((conv) => {
-      const participant = conv.participants.find((p) => {
-        const pUserId = p.user && (p.user as any)._id ? (p.user as any)._id.toString() : null;
-        return pUserId === userId;
-      });
-      return {
-        id: conv._id.toString(),
-        lastReadAt: participant?.lastReadAt || new Date(0),
-      };
-    });
-
-    // Sử dụng aggregation pipeline để đếm unread cho tất cả conversations cùng lúc
-    const unreadCounts = await this.messageModel.aggregate([
-      {
-        $match: {
-          conversationId: { $in: conversationData.map((c) => c.id) },
-          senderId: { $ne: new Types.ObjectId(userId) },
-        },
-      },
-      {
-        $addFields: {
-          lastReadAt: {
-            $switch: {
-              branches: conversationData.map((c) => ({
-                case: { $eq: ['$conversationId', c.id] },
-                then: c.lastReadAt,
-              })),
-              default: new Date(0),
-            },
-          },
-        },
-      },
-      {
-        $match: {
-          $expr: { $gt: ['$createdAt', '$lastReadAt'] },
-        },
-      },
-      {
-        $group: {
-          _id: '$conversationId',
-          count: { $sum: 1 },
-        },
-      },
-    ]);
-
-    const unreadMap = new Map<string, number>();
-    for (const item of unreadCounts) {
-      unreadMap.set(item._id.toString(), item.count);
-    }
-
     const result = validConversations.map((conv) => {
       const conversationObj = conv.toObject();
       return {
         ...conversationObj,
-        unreadCount: unreadMap.get(conv._id.toString()) || 0,
+        unreadCount: this.getUnreadCountForUser(conversationObj.unreadCount, userId),
         participants: conversationObj.participants.map((p: any) => ({
           ...p,
           isPinned: p.isPinned ?? false,
@@ -161,6 +140,26 @@ export class ConversationService {
         })),
       };
     });
+
+    if (hasSearch) {
+      const lower = rawSearch.toLowerCase();
+      return result.filter((conv: any) => {
+        if (conv.type === 'GROUP') {
+          return String(conv.nickname || '').toLowerCase().includes(lower);
+        }
+        const other = (conv.participants || []).find(
+          (p: any) => p.user && String(p.user._id) !== userId,
+        );
+        const nick = other?.nickname || '';
+        const fullName = `${other?.user?.firstName || ''} ${other?.user?.lastName || ''}`;
+        const uname = other?.user?.username || '';
+        return (
+          String(nick).toLowerCase().includes(lower) ||
+          fullName.toLowerCase().includes(lower) ||
+          String(uname).toLowerCase().includes(lower)
+        );
+      });
+    }
 
     return result;
   }
@@ -182,6 +181,7 @@ export class ConversationService {
 
     const filter: any = {
       type: 'GROUP',
+      isDeleted: { $ne: true },
       participants: {
         $elemMatch: participantFilter,
       },
@@ -251,8 +251,13 @@ export class ConversationService {
   async markAsRead(conversationId: string, userId: string) {
     return await this.conversationModel
       .updateOne(
-        { _id: conversationId, 'participants.user': userId },
-        { $set: { 'participants.$.lastReadAt': new Date() } }
+        { _id: conversationId, 'participants.user': new Types.ObjectId(userId) },
+        {
+          $set: {
+            'participants.$.lastReadAt': new Date(),
+            [`unreadCount.${userId}`]: 0,
+          },
+        }
       )
       .exec();
   }
@@ -283,6 +288,9 @@ export class ConversationService {
 
   async findConversationDetailForUser(conversationId: string, userId: string) {
     const conversation = await this.findById(conversationId);
+    if ((conversation as any)?.isDeleted) {
+      throw new NotFoundException('NhÃ³m nÃ y Ä‘Ã£ bá»‹ giáº£i tÃ¡n');
+    }
     if (!conversation) {
       throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
     }
@@ -335,10 +343,67 @@ export class ConversationService {
   async isUserInConversation(conversationId: string, userId: string): Promise<boolean> {
     const conversation = await this.conversationModel.findById(conversationId);
     if (!conversation) return false;
+    if (conversation.isDeleted) return false;
 
     return conversation.participants.some(
       (p) => p.user.toString() === userId && !p.kickedAt && !p.leftAt
     );
+  }
+
+  async dissolveGroup(conversationId: string, userId: string) {
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) {
+      throw new NotFoundException('KhÃ´ng tÃ¬m tháº¥y cuá»™c trÃ² chuyá»‡n');
+    }
+
+    if (conversation.type !== 'GROUP') {
+      throw new BadRequestException('Chá»‰ cÃ³ thá»ƒ giáº£i tÃ¡n nhÃ³m chat');
+    }
+
+    if (conversation.creator?.toString() !== userId) {
+      throw new ForbiddenException('Chá»‰ trÆ°á»Ÿng nhÃ³m má»›i cÃ³ thá»ƒ giáº£i tÃ¡n nhÃ³m');
+    }
+
+    if (conversation.isDeleted) {
+      return await this.conversationModel
+        .findById(conversationId)
+        .populate('participants.user', 'firstName lastName username avatar')
+        .populate('lastMessage', 'content type createdAt senderId attachments isForwarded')
+        .exec();
+    }
+
+    const dissolvedAt = new Date();
+    const currentParticipants = Array.isArray((conversation as any).participants)
+      ? (conversation as any).participants
+      : [];
+
+    const nextParticipants = currentParticipants.map((participant: any) => {
+      const rawParticipant = participant?.toObject ? participant.toObject() : participant;
+      const isActive = !rawParticipant?.leftAt && !rawParticipant?.kickedAt;
+
+      return {
+        ...rawParticipant,
+        leftAt: rawParticipant?.leftAt || (isActive ? dissolvedAt : rawParticipant?.leftAt),
+        deletedAt: rawParticipant?.deletedAt || dissolvedAt,
+      };
+    });
+
+    return await this.conversationModel
+      .findByIdAndUpdate(
+        conversationId,
+        {
+          $set: {
+            isDeleted: true,
+            deletedAt: dissolvedAt,
+            participants: nextParticipants,
+            joinRequests: [],
+          },
+        },
+        { new: true }
+      )
+      .populate('participants.user', 'firstName lastName username avatar')
+      .populate('lastMessage', 'content type createdAt senderId attachments isForwarded')
+      .exec();
   }
   async updateGroupName(conversationId: string, userId: string, name: string) {
     const conversation = await this.conversationModel.findById(conversationId);
@@ -488,6 +553,126 @@ export class ConversationService {
       .exec();
   }
 
+  /**
+   * Bulk add members vào nhóm. Thay vì gọi addMember N lần (mỗi lần ~3-4 query),
+   * gom thành: 1 findById + 1 updateOne (re-add đã rời) + 1 updateOne (push mới) + 1 final populate.
+   * Tổng query c\u1ED1 \u0111\u1ECBnh = O(1) theo số members.
+   */
+  async addMembers(
+    conversationId: string,
+    requestUserId: string,
+    newUserIds: string[],
+    options?: {
+      skipPermissionCheck?: boolean;
+      skipRequesterMembershipCheck?: boolean;
+    },
+  ): Promise<{
+    conversation: Conversation | null;
+    addedUserIds: string[];
+    rejoinedUserIds: string[];
+    alreadyActiveUserIds: string[];
+  }> {
+    const validIds = Array.from(
+      new Set(newUserIds.filter((id) => id && Types.ObjectId.isValid(id))),
+    );
+    if (validIds.length === 0) {
+      throw new BadRequestException('Danh sách thành viên không hợp lệ');
+    }
+
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) {
+      throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+    }
+
+    if (conversation.type === 'DIRECT') {
+      conversation.type = 'GROUP';
+      conversation.nickname = conversation.nickname || 'Nhóm mới';
+      conversation.creator = new Types.ObjectId(requestUserId) as any;
+      const creatorParticipant = conversation.participants.find(
+        (p) => p.user.toString() === requestUserId,
+      );
+      if (creatorParticipant) creatorParticipant.isAdmin = true;
+      await conversation.save();
+    }
+
+    if (conversation.type !== 'GROUP') {
+      throw new BadRequestException('Chỉ có thể thêm thành viên vào nhóm chat');
+    }
+
+    const skipPermissionCheck = Boolean(options?.skipPermissionCheck);
+    const skipRequesterMembershipCheck = Boolean(options?.skipRequesterMembershipCheck);
+
+    const requesterParticipant = conversation.participants.find(
+      (p) => p.user.toString() === requestUserId && !p.kickedAt && !p.leftAt,
+    );
+    const isAdmin = !!requesterParticipant?.isAdmin || conversation.creator?.toString() === requestUserId;
+    const allowMembersToAdd = conversation.settings?.allowMembersToAdd ?? true;
+
+    if (!skipPermissionCheck && !allowMembersToAdd && !isAdmin) {
+      throw new ForbiddenException('Chỉ quản trị viên mới có thể thêm thành viên');
+    }
+
+    if (!skipRequesterMembershipCheck && !requesterParticipant) {
+      throw new ForbiddenException('Bạn không phải thành viên của nhóm này');
+    }
+
+    const alreadyActive: string[] = [];
+    const toRejoin: string[] = [];
+    const toPush: string[] = [];
+
+    for (const newId of validIds) {
+      const existing = conversation.participants.find((p) => p.user.toString() === newId);
+      if (existing && this.isParticipantActive(existing)) {
+        alreadyActive.push(newId);
+      } else if (existing && (existing.kickedAt || existing.leftAt)) {
+        toRejoin.push(newId);
+      } else {
+        toPush.push(newId);
+      }
+    }
+
+    if (toRejoin.length > 0) {
+      const rejoinObjectIds = toRejoin.map((id) => new Types.ObjectId(id));
+      await this.conversationModel.updateOne(
+        { _id: conversationId },
+        {
+          $set: {
+            'participants.$[elem].kickedAt': null,
+            'participants.$[elem].leftAt': null,
+            'participants.$[elem].joinedAt': new Date(),
+            'participants.$[elem].deletedAt': null,
+          },
+        },
+        { arrayFilters: [{ 'elem.user': { $in: rejoinObjectIds } }] },
+      );
+    }
+
+    if (toPush.length > 0) {
+      const newParticipants = toPush.map((id) => ({
+        user: new Types.ObjectId(id),
+        joinedAt: new Date(),
+        isAdmin: false,
+        nickname: '',
+      }));
+      await this.conversationModel.updateOne(
+        { _id: conversationId },
+        { $push: { participants: { $each: newParticipants } } },
+      );
+    }
+
+    const updated = await this.conversationModel
+      .findById(conversationId)
+      .populate('participants.user', 'firstName lastName username avatar')
+      .exec();
+
+    return {
+      conversation: updated,
+      addedUserIds: toPush,
+      rejoinedUserIds: toRejoin,
+      alreadyActiveUserIds: alreadyActive,
+    };
+  }
+
   // Helper method
   async isUserAdmin(conversationId: string, userId: string): Promise<boolean> {
     const conversation = await this.conversationModel.findById(conversationId);
@@ -564,7 +749,61 @@ export class ConversationService {
       .populate('participants.user', 'firstName lastName username avatar')
       .exec();
   }
-  async leaveGroup(conversationId: string, userId: string) {
+  async transferOwnership(conversationId: string, currentOwnerId: string, targetUserId: string) {
+    if (!Types.ObjectId.isValid(conversationId) || !Types.ObjectId.isValid(targetUserId)) {
+      throw new BadRequestException('ID không hợp lệ');
+    }
+
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) {
+      throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
+    }
+
+    if (conversation.type !== 'GROUP') {
+      throw new BadRequestException('Chỉ có thể chuyển trưởng nhóm trong nhóm chat');
+    }
+
+    if (conversation.creator?.toString() !== currentOwnerId) {
+      throw new ForbiddenException('Chỉ trưởng nhóm mới có thể chuyển quyền trưởng nhóm');
+    }
+
+    if (currentOwnerId === targetUserId) {
+      throw new BadRequestException('Người nhận quyền phải là thành viên khác');
+    }
+
+    const targetParticipant = conversation.participants.find(
+      (p) => this.getParticipantUserId(p) === targetUserId
+    );
+
+    if (!targetParticipant || !this.isParticipantActive(targetParticipant)) {
+      throw new BadRequestException('Người nhận quyền không phải thành viên đang hoạt động');
+    }
+
+    return await this.conversationModel
+      .findByIdAndUpdate(
+        conversationId,
+        {
+          $set: {
+            creator: new Types.ObjectId(targetUserId) as any,
+            'participants.$[target].isAdmin': true,
+          },
+        },
+        {
+          new: true,
+          arrayFilters: [{ 'target.user': new Types.ObjectId(targetUserId) }],
+        }
+      )
+      .populate('participants.user', 'firstName lastName username avatar status lastActive')
+      .populate('lastMessage', 'content type createdAt senderId attachments isForwarded')
+      .populate('joinRequests.user', 'firstName lastName username avatar')
+      .exec();
+  }
+
+  async leaveGroup(
+    conversationId: string,
+    userId: string,
+    options?: { transferToUserId?: string; transferToRandom?: boolean }
+  ) {
     const conversation = await this.conversationModel.findById(conversationId);
     if (!conversation) {
       throw new NotFoundException('Không tìm thấy cuộc trò chuyện');
@@ -574,37 +813,79 @@ export class ConversationService {
       throw new BadRequestException('Chỉ có thể rời khỏi nhóm chat');
     }
 
-    const participant = conversation.participants.find((p) => p.user.toString() === userId);
+    const participant = conversation.participants.find((p) => this.getParticipantUserId(p) === userId);
     if (!participant) {
       throw new BadRequestException('Bạn không phải thành viên của nhóm này');
     }
 
     if (!this.isParticipantActive(participant)) {
       // Idempotent behavior: already left/kicked.
-      return await this.conversationModel
+      const conversationUpdated = await this.conversationModel
         .findById(conversationId)
         .populate('participants.user', 'firstName lastName username avatar')
         .exec();
+
+      return { conversation: conversationUpdated, newCreatorId: undefined };
     }
 
-    // Creator cannot leave the group - must transfer ownership first
+    let newCreatorId: string | undefined;
     if (conversation.creator?.toString() === userId) {
-      throw new BadRequestException(
-        'Chủ nhóm không thể rời nhóm. Vui lòng chuyển quyền trưởng nhóm cho người khác trước.'
+      const activeCandidates = conversation.participants.filter(
+        (p) => this.getParticipantUserId(p) !== userId && this.isParticipantActive(p)
       );
+
+      if (activeCandidates.length === 0) {
+        throw new BadRequestException('Không còn thành viên khác để nhận quyền trưởng nhóm');
+      }
+
+      if (options?.transferToUserId) {
+        const target = activeCandidates.find(
+          (p) => this.getParticipantUserId(p) === options.transferToUserId
+        );
+
+        if (!target) {
+          throw new BadRequestException('Người nhận quyền không phải thành viên đang hoạt động');
+        }
+
+        newCreatorId = options.transferToUserId;
+      } else if (options?.transferToRandom) {
+        const randomIndex = Math.floor(Math.random() * activeCandidates.length);
+        newCreatorId = this.getParticipantUserId(activeCandidates[randomIndex]);
+      } else {
+        throw new BadRequestException(
+          'Chủ nhóm cần chọn người nhận quyền hoặc cho phép chọn ngẫu nhiên trước khi rời nhóm'
+        );
+      }
     }
 
     const userObjectId = new Types.ObjectId(userId);
     const leftAt = new Date();
 
-    return await this.conversationModel
-      .findOneAndUpdate(
-        { _id: conversationId, 'participants.user': userObjectId },
-        { $set: { 'participants.$.leftAt': leftAt } },
-        { new: true }
+    const setObj: Record<string, any> = {
+      'participants.$[leaver].leftAt': leftAt,
+      'participants.$[leaver].isAdmin': false,
+    };
+
+    const arrayFilters: Record<string, any>[] = [{ 'leaver.user': userObjectId }];
+
+    if (newCreatorId) {
+      setObj.creator = new Types.ObjectId(newCreatorId) as any;
+      setObj['participants.$[newOwner].isAdmin'] = true;
+      arrayFilters.push({ 'newOwner.user': new Types.ObjectId(newCreatorId) });
+    }
+
+    const conversationUpdated = await this.conversationModel
+      .findByIdAndUpdate(
+        conversationId,
+        { $set: setObj },
+        { new: true, arrayFilters }
       )
-      .populate('participants.user', 'firstName lastName username avatar')
+      .populate('participants.user', 'firstName lastName username avatar status lastActive')
+      .populate('lastMessage', 'content type createdAt senderId attachments isForwarded')
+      .populate('joinRequests.user', 'firstName lastName username avatar')
       .exec();
+
+    return { conversation: conversationUpdated, newCreatorId };
   }
 
   // Phân quyền phó nhóm (chỉ trưởng nhóm mới có thể thực hiện, tối đa 3 phó nhóm)
@@ -691,8 +972,7 @@ export class ConversationService {
       throw new ForbiddenException('Bạn không phải thành viên của cuộc trò chuyện này');
     }
 
-    // Nếu có setting onlyAdminCanChat, chỉ admin/creator mới được thay đổi
-    if (settings.onlyAdminCanChat !== undefined) {
+    if (Object.keys(settings || {}).length > 0) {
       const isCreator = await this.isUserCreator(conversationId, userId);
       const isAdmin = await this.isUserAdmin(conversationId, userId);
 
@@ -999,8 +1279,13 @@ export class ConversationService {
     }
 
     await this.conversationModel.updateOne(
-      { _id: conversationId },
-      { $set: { [`unreadCount.${userId}`]: 0 } }
+      { _id: conversationId, 'participants.user': new Types.ObjectId(userId) },
+      {
+        $set: {
+          [`unreadCount.${userId}`]: 0,
+          'participants.$.lastReadAt': new Date(),
+        },
+      }
     );
 
     return await this.conversationModel.findById(conversationId).lean();

@@ -39,6 +39,7 @@ import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import HelpOutlineIcon from "@mui/icons-material/HelpOutline";
 import PhotoCameraIcon from "@mui/icons-material/PhotoCamera";
 import PersonRemoveIcon from "@mui/icons-material/PersonRemove";
+import PersonAddIcon from "@mui/icons-material/PersonAdd";
 import VpnKeyIcon from "@mui/icons-material/VpnKey";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
 import CloudQueueIcon from "@mui/icons-material/CloudQueue";
@@ -47,6 +48,7 @@ import ShareIcon from "@mui/icons-material/Share";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import ScheduleIcon from "@mui/icons-material/Schedule";
 import PaletteIcon from "@mui/icons-material/Palette";
+import QrCodeIcon from "@mui/icons-material/QrCode";
 import ThemePickerDialog from "./ThemePickerDialog";
 import { useSocket } from "@/contexts/SocketContext";
 import { chatService } from "@/services/chat.service";
@@ -61,6 +63,9 @@ import "yet-another-react-lightbox/styles.css";
 import LightboxZoom from "yet-another-react-lightbox/plugins/zoom";
 import LightboxDownload from "yet-another-react-lightbox/plugins/download";
 import { normalizeAvatarUrl, getAvatarFallback } from "@/utils/avatarFallback";
+import { relationshipService } from "@/services/relationship.service";
+import { useQueryClient } from "@tanstack/react-query";
+import { QUERY_KEYS } from "@/constants/query-keys";
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || (typeof window !== "undefined" ? window.location.origin : "");
 
@@ -78,6 +83,7 @@ interface NewChatInfoSidebarProps {
   onManageGroup?: () => void;
   onDeleteHistory?: () => void;
   onLeaveGroup?: () => void;
+  onDissolveGroup?: () => void;
   onReport?: () => void;
 }
 
@@ -216,9 +222,11 @@ export default function NewChatInfoSidebar({
   onAddMember,
   onDeleteHistory,
   onLeaveGroup,
+  onDissolveGroup,
   onReport,
 }: NewChatInfoSidebarProps) {
   const { socketChat } = useSocket();
+  const queryClient = useQueryClient();
 
   // Compute display name from ConversationResponseData
   const displayName = useMemo(() => {
@@ -305,6 +313,7 @@ export default function NewChatInfoSidebar({
   const [manageGroupView, setManageGroupView] = useState(false);
   const [memberListView, setMemberListView] = useState(false);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
+  const [inviteDialogOpen, setInviteDialogOpen] = useState(false);
   const [localJoinRequests, setLocalJoinRequests] = useState(conversation.joinRequests || []);
 
   // Nickname (biệt danh) for DM
@@ -432,9 +441,21 @@ export default function NewChatInfoSidebar({
   // Member management
   const [memberMenuAnchor, setMemberMenuAnchor] = useState<HTMLElement | null>(null);
   const [selectedMember, setSelectedMember] = useState<ConversationParticipant | null>(null);
+  const [friendIds, setFriendIds] = useState<Set<string>>(new Set());
+  const [friendsLoaded, setFriendsLoaded] = useState(false);
+  const [sentRequestIds, setSentRequestIds] = useState<Set<string>>(new Set());
+  const [pendingFriendId, setPendingFriendId] = useState<string | null>(null);
 
   const isAlone = conversation.type === 'ALONE';
-  const isCreator = conversation.creator === userId;
+  const creatorId = useMemo(() => {
+    const creator = conversation.creator;
+    if (creator && typeof creator === 'object') {
+      return String((creator as { _id?: string })._id || '');
+    }
+
+    return String(creator || '');
+  }, [conversation.creator]);
+  const isCreator = creatorId === String(userId);
   // Check if current user is admin (deputy)
   const myParticipant = (conversation.participants || []).find(
     (p) => p.user._id === userId
@@ -444,6 +465,46 @@ export default function NewChatInfoSidebar({
   const activeParticipants = (conversation.participants || []).filter(
     (p) => !p.kickedAt && !p.leftAt
   );
+
+  useEffect(() => {
+    if (!memberListView || !userId) return;
+
+    let isMounted = true;
+    relationshipService.getFriends()
+      .then((response) => {
+        if (!isMounted) return;
+        const ids = new Set<string>();
+        (response.data || []).forEach((friend: any) => {
+          const friendId = String(friend?._id || friend?.id || friend?.user?._id || friend?.friendId?._id || '');
+          if (friendId) ids.add(friendId);
+        });
+        setFriendIds(ids);
+        setFriendsLoaded(true);
+      })
+      .catch(() => {
+        if (!isMounted) return;
+        setFriendsLoaded(true);
+      });
+
+    // Load lời mời đã gửi để hiển thị nút "Hủy lời mời" đúng trạng thái
+    relationshipService.getSentFriendRequests()
+      .then((response) => {
+        if (!isMounted) return;
+        const ids = new Set<string>();
+        (response.data || []).forEach((req: any) => {
+          const targetId = String(req?._id || req?.id || req?.user?._id || req?.friendId?._id || req?.friendId || '');
+          if (targetId) ids.add(targetId);
+        });
+        setSentRequestIds(ids);
+      })
+      .catch(() => {
+        // ignore
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [memberListView, userId]);
 
   useEffect(() => {
     setEditedName(conversation.nickname || displayName);
@@ -618,6 +679,70 @@ export default function NewChatInfoSidebar({
     );
     setMemberMenuAnchor(null);
     setSelectedMember(null);
+  };
+
+  const handleTransferOwnership = (member: ConversationParticipant) => {
+    if (!socketChat || !isCreator) {
+      toast.error("Chỉ trưởng nhóm mới có thể chuyển quyền trưởng nhóm");
+      setMemberMenuAnchor(null);
+      setSelectedMember(null);
+      return;
+    }
+
+    socketChat.emit(
+      "conversation:owner:transfer",
+      { conversationId: conversation._id, targetUserId: member.user._id },
+      (response: { success: boolean; error?: string }) => {
+        if (response?.success) {
+          toast.success("Đã chuyển quyền trưởng nhóm");
+          queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.CONVERSATION_BY_USER] });
+        } else {
+          toast.error(response?.error || "Không thể chuyển quyền trưởng nhóm");
+        }
+      }
+    );
+    setMemberMenuAnchor(null);
+    setSelectedMember(null);
+  };
+
+  const handleAddFriend = async (member: ConversationParticipant) => {
+    if (!userId || !member.user._id || pendingFriendId) return;
+
+    setPendingFriendId(member.user._id);
+    try {
+      await relationshipService.addFriend(userId, member.user._id);
+      setSentRequestIds((prev) => {
+        const next = new Set(prev);
+        next.add(member.user._id);
+        return next;
+      });
+      toast.success("Đã gửi lời mời kết bạn");
+    } catch (error: any) {
+      toast.error(error?.response?.data?.message || "Không thể gửi lời mời kết bạn");
+    } finally {
+      setPendingFriendId(null);
+      setMemberMenuAnchor(null);
+      setSelectedMember(null);
+    }
+  };
+
+  const handleCancelFriendRequest = async (member: ConversationParticipant) => {
+    if (!userId || !member.user._id || pendingFriendId) return;
+
+    setPendingFriendId(member.user._id);
+    try {
+      await relationshipService.updateStatusRelationship(userId, member.user._id, 'CANCELED');
+      setSentRequestIds((prev) => {
+        const next = new Set(prev);
+        next.delete(member.user._id);
+        return next;
+      });
+      toast.success("Đã hủy lời mời kết bạn");
+    } catch (error: any) {
+      toast.error(error?.response?.data?.message || "Không thể hủy lời mời kết bạn");
+    } finally {
+      setPendingFriendId(null);
+    }
   };
 
   if (!isOpen) return null;
@@ -873,9 +998,16 @@ export default function NewChatInfoSidebar({
               `${p.user.firstName || ""} ${p.user.lastName || ""}`.trim() ||
               p.user.username ||
               "Unknown";
-            const isMemberCreator = p.user._id === conversation.creator;
+            const isMemberCreator = p.user._id === creatorId;
             const isMemberAdmin = p.isAdmin;
             const isMe = p.user._id === userId;
+            const isFriend = friendsLoaded && friendIds.has(p.user._id);
+            const hasSentRequest = sentRequestIds.has(p.user._id);
+            const showAddFriendButton = !isMe && friendsLoaded && !isFriend && !hasSentRequest;
+            const showCancelRequestButton = !isMe && hasSentRequest && !isFriend;
+            // Kebab menu chỉ hiển thị cho admin/trưởng nhóm với quyền quản trị thật sự
+            const canManageThisMember =
+              !isMe && isAdmin && !isMemberCreator && (isCreator || !isMemberAdmin);
 
             return (
               <Box
@@ -938,7 +1070,66 @@ export default function NewChatInfoSidebar({
                     <Typography fontSize={11} color="#1877f2">Phó nhóm</Typography>
                   )}
                 </Box>
-                {isAdmin && !isMe && (
+                {showAddFriendButton && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    startIcon={
+                      pendingFriendId === p.user._id
+                        ? <CircularProgress size={12} sx={{ color: "#1877f2" }} />
+                        : <PersonAddIcon sx={{ fontSize: 16 }} />
+                    }
+                    disabled={pendingFriendId === p.user._id}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleAddFriend(p);
+                    }}
+                    sx={{
+                      textTransform: "none",
+                      fontSize: 12,
+                      fontWeight: 600,
+                      px: 1.25,
+                      py: 0.25,
+                      minWidth: 0,
+                      borderColor: "#1877f2",
+                      color: "#1877f2",
+                      "&:hover": { borderColor: "#1565d8", bgcolor: "#e7f0fd" },
+                    }}
+                  >
+                    {pendingFriendId === p.user._id ? "Đang gửi" : "Kết bạn"}
+                  </Button>
+                )}
+                {showCancelRequestButton && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="warning"
+                    disabled={pendingFriendId === p.user._id}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleCancelFriendRequest(p);
+                    }}
+                    startIcon={
+                      pendingFriendId === p.user._id ? (
+                        <CircularProgress size={12} sx={{ color: "#d97706" }} />
+                      ) : null
+                    }
+                    sx={{
+                      textTransform: "none",
+                      fontSize: 12,
+                      fontWeight: 600,
+                      px: 1.25,
+                      py: 0.25,
+                      minWidth: 0,
+                      borderColor: "#f59e0b",
+                      color: "#b45309",
+                      "&:hover": { borderColor: "#d97706", bgcolor: "#fef3c7" },
+                    }}
+                  >
+                    {pendingFriendId === p.user._id ? "Đang hủy" : "Hủy lời mời"}
+                  </Button>
+                )}
+                {canManageThisMember && (
                   <IconButton
                     size="small"
                     onClick={(e) => {
@@ -962,7 +1153,13 @@ export default function NewChatInfoSidebar({
           onClose={() => { setMemberMenuAnchor(null); setSelectedMember(null); }}
           PaperProps={{ sx: { borderRadius: 2, minWidth: 180 } }}
         >
-          {isCreator && selectedMember && selectedMember.user._id !== conversation.creator && (
+          {isCreator && selectedMember && selectedMember.user._id !== creatorId && (
+            <MenuItem onClick={() => selectedMember && handleTransferOwnership(selectedMember)}>
+              <VpnKeyIcon sx={{ fontSize: 18, mr: 1, color: "#111827" }} />
+              <Typography fontSize={13} color="#111827">Chuyển trưởng nhóm</Typography>
+            </MenuItem>
+          )}
+          {isCreator && selectedMember && selectedMember.user._id !== creatorId && (
             <MenuItem onClick={() => selectedMember && handleToggleAdminStatus(selectedMember)}>
               <VpnKeyIcon sx={{ fontSize: 18, mr: 1, color: "#1877f2" }} />
               <Typography fontSize={13} color="#1877f2">
@@ -970,7 +1167,7 @@ export default function NewChatInfoSidebar({
               </Typography>
             </MenuItem>
           )}
-          {selectedMember && selectedMember.user._id !== conversation.creator &&
+          {isAdmin && selectedMember && selectedMember.user._id !== creatorId &&
             (!selectedMember.isAdmin || isCreator) && (
               <MenuItem onClick={() => selectedMember && handleRemoveMember(selectedMember)}>
                 <PersonRemoveIcon sx={{ fontSize: 18, mr: 1, color: "#e41e3f" }} />
@@ -1221,6 +1418,7 @@ export default function NewChatInfoSidebar({
             sx={{
               display: "flex",
               gap: 2,
+              flexWrap: "wrap",
               justifyContent: "center",
               width: "100%",
               px: 2,
@@ -1320,6 +1518,24 @@ export default function NewChatInfoSidebar({
                   </IconButton>
                   <Typography fontSize={11} color="#65676b" textAlign="center">
                     Quản lý nhóm
+                  </Typography>
+                </Box>
+                <Box
+                  sx={{
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "center",
+                    gap: 0.5,
+                  }}
+                >
+                  <IconButton
+                    onClick={() => setInviteDialogOpen(true)}
+                    sx={{ width: 36, height: 36, color: "#65676b" }}
+                  >
+                    <QrCodeIcon sx={{ fontSize: 20 }} />
+                  </IconButton>
+                  <Typography fontSize={11} color="#65676b" textAlign="center">
+                    Liên kết mời
                   </Typography>
                 </Box>
               </>
@@ -2353,22 +2569,42 @@ export default function NewChatInfoSidebar({
             </Typography>
           </Box>
           {isGroup && (
-            <Box
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                gap: 1.5,
-                py: 1.5,
-                cursor: "pointer",
-                "&:hover": { bgcolor: "#f0f2f5" },
-              }}
-              onClick={onLeaveGroup}
-            >
-              <ExitToAppIcon sx={{ fontSize: 20, color: "#e41e3f" }} />
-              <Typography fontSize={14} fontWeight={600} color="#050505">
-                Rời nhóm
-              </Typography>
-            </Box>
+            <>
+              <Box
+                sx={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 1.5,
+                  py: 1.5,
+                  cursor: "pointer",
+                  "&:hover": { bgcolor: "#f0f2f5" },
+                }}
+                onClick={onLeaveGroup}
+              >
+                <ExitToAppIcon sx={{ fontSize: 20, color: "#e41e3f" }} />
+                <Typography fontSize={14} fontWeight={600} color="#050505">
+                  Rời nhóm
+                </Typography>
+              </Box>
+              {isCreator && (
+                <Box
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 1.5,
+                    py: 1.5,
+                    cursor: "pointer",
+                    "&:hover": { bgcolor: "#f0f2f5" },
+                  }}
+                  onClick={onDissolveGroup}
+                >
+                  <DeleteIcon sx={{ fontSize: 20, color: "#e41e3f" }} />
+                  <Typography fontSize={14} fontWeight={600} color="#050505">
+                    Giải tán nhóm
+                  </Typography>
+                </Box>
+              )}
+            </>
           )}
         </Box>
       </Box>
@@ -2470,6 +2706,62 @@ export default function NewChatInfoSidebar({
         currentThemeId={conversation.theme || "default"}
         onSelectTheme={handleThemeChange}
       />
+
+      {/* Invite Link Dialog */}
+      <Dialog
+        open={inviteDialogOpen}
+        onClose={() => setInviteDialogOpen(false)}
+        maxWidth="xs"
+        fullWidth
+        PaperProps={{ sx: { borderRadius: 2, p: 2 } }}
+      >
+        <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 2 }}>
+          <Typography fontSize={16} fontWeight={600}>
+            Liên kết mời tham gia
+          </Typography>
+          <IconButton size="small" onClick={() => setInviteDialogOpen(false)}>
+            <CloseIcon fontSize="small" />
+          </IconButton>
+        </Box>
+        <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}>
+          <img 
+            src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(`${APP_URL}/join/${conversation._id?.slice(-8)}`)}`} 
+            alt="QR Code" 
+            style={{ width: 160, height: 160 }} 
+          />
+          <Typography fontSize={13} color="#65676b" textAlign="center">
+            Quét mã QR hoặc chia sẻ liên kết để mời mọi người tham gia nhóm
+          </Typography>
+          <Box sx={{ width: "100%", display: "flex", gap: 1, mt: 1 }}>
+            <Button
+              variant="outlined"
+              fullWidth
+              startIcon={<ContentCopyIcon />}
+              onClick={() => {
+                const link = `${APP_URL}/join/${conversation._id?.slice(-8)}`;
+                navigator.clipboard.writeText(link);
+                toast.success("Đã sao chép liên kết");
+                setInviteDialogOpen(false);
+              }}
+              sx={{ textTransform: "none", borderRadius: 2, fontWeight: 600 }}
+            >
+              Sao chép
+            </Button>
+            <Button
+              variant="contained"
+              fullWidth
+              startIcon={<ShareIcon />}
+              onClick={() => {
+                setInviteDialogOpen(false);
+                setShareDialogOpen(true);
+              }}
+              sx={{ textTransform: "none", borderRadius: 2, fontWeight: 600, bgcolor: "#0068ff" }}
+            >
+              Chia sẻ
+            </Button>
+          </Box>
+        </Box>
+      </Dialog>
     </Box>
   );
 }

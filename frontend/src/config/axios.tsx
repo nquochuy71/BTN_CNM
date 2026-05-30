@@ -33,7 +33,7 @@ instance.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
     const token =
       typeof window !== "undefined"
-        ? getCookie("accessToken") || useAuthStore.getState().accessToken || ""
+        ? getCookie("accessToken") || getCookie("access_token") || useAuthStore.getState().accessToken || ""
         : "";
     if (token && config.url !== "/auth/login" && config.url !== "/accounts/register") {
       config.headers.Authorization = `Bearer ${token}`;
@@ -92,9 +92,16 @@ instance.interceptors.response.use(
 
         try {
           // Use Next.js API route which reads httpOnly sessionId cookie
-          const res = await fetch("/api/auth/refresh", { method: "POST" });
+          const res = await fetch("/api/auth/refresh", {
+            method: "POST",
+            credentials: "same-origin",
+          });
 
-          if (!res.ok) throw new Error("Refresh failed");
+          if (!res.ok) {
+            const refreshError = new Error("Refresh failed") as Error & { status?: number };
+            refreshError.status = res.status;
+            throw refreshError;
+          }
 
           const refreshData = await res.json();
           const newAccessToken = refreshData.access_token as string;
@@ -106,6 +113,7 @@ instance.interceptors.response.use(
           // Update store
           useAuthStore.setState({
             accessToken: newAccessToken,
+            loginNonce: refreshData.loginNonce ?? useAuthStore.getState().loginNonce,
             user: userData
               ? {
                 id: userData._id,
@@ -127,14 +135,19 @@ instance.interceptors.response.use(
           return instance(originalRequest);
         } catch (err) {
           processQueue(err, null);
-          useAuthStore.setState({ accessToken: null, user: null, sessionId: null });
+          const refreshStatus = (err as { status?: number })?.status;
+          const shouldClearSession = refreshStatus === 401 || refreshStatus === 403;
 
-          // Clear cookies via Next.js API
-          fetch("/api/auth/session", { method: "DELETE" }).catch(() => { });
+          if (shouldClearSession) {
+            useAuthStore.setState({ accessToken: null, user: null, sessionId: null });
+            fetch("/api/auth/session", { method: "DELETE" }).catch(() => { });
 
-          toast.error("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
-          if (typeof window !== "undefined") {
-            window.location.href = CLIENT_PATH.LOGIN;
+            toast.error("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
+            if (typeof window !== "undefined") {
+              window.location.href = CLIENT_PATH.LOGIN;
+            }
+          } else {
+            toast.error("Không thể làm mới phiên đăng nhập. Vui lòng thử lại.");
           }
           return Promise.reject(err);
         } finally {
@@ -151,7 +164,16 @@ instance.interceptors.response.use(
           );
           break;
         case 403:
-          toast.error("Không có quyền truy cập (403)");
+          if (data.message && data.message.toLowerCase().includes('khóa')) {
+            toast.error(data.message);
+            useAuthStore.setState({ accessToken: null, user: null, sessionId: null });
+            fetch("/api/auth/session", { method: "DELETE" }).catch(() => { });
+            if (typeof window !== "undefined") {
+              window.location.href = CLIENT_PATH.LOGIN;
+            }
+          } else {
+            toast.error(data.message || "Không có quyền truy cập (403)");
+          }
           break;
         case 404:
           toast.info("Không tìm thấy tài nguyên (404)");
