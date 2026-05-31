@@ -24,7 +24,7 @@ export enum PostType {
 export interface MediaItem {
   mediaType: MediaType;
   url: string;
-  publicId: string; // Cloudinary public_id for deletion
+  publicId: string; // S3 object key for deletion
   width?: number;
   height?: number;
   duration?: number; // For videos

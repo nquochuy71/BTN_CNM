@@ -28,7 +28,7 @@ import {
     Lock as LockIcon,
 } from '@mui/icons-material';
 import { useStoriesFeed, useCreateStory } from '@/queries/useStoryQueries';
-import { uploadChatMedia } from '@/services/cloudinary.service';
+import { uploadChatMedia } from '@/services/media.service';
 import StoryViewer from '@/components/story/StoryViewer';
 import DraggableCaption from '@/components/story/DraggableCaption';
 import { UserLoginType } from '@/types/account';

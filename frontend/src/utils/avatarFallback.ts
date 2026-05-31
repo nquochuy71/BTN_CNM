@@ -15,8 +15,6 @@ const AVATAR_PLACEHOLDER_PATTERNS = [
     /ui-avatars\.com/i,
     /api\.dicebear\.com/i,
     /avatar-placeholder\.jpg/i,
-    /cloudynary-uri\.com/i,
-    /cloudinary-uri\.com/i,
 ];
 
 const removeDiacritics = (value: string) =>

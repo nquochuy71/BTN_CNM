@@ -19,7 +19,7 @@ import { postService } from '@/services/post.service';
 import CreatePostModal from '../posts/CreatePostModal';
 import EditPostModal from '../posts/EditPostModal';
 import ImageViewer from '../posts/ImageViewer';
-import { deleteCloudinaryMedia } from '@/services/cloudinary.service';
+import { deleteMedia } from '@/services/media.service';
 import PostItem from '@/components/posts/PostItem';
 import { getPrivacyIcon } from '@/utils/formatPost';
 import CommentContentModal from '@/components/posts/CommentContentModal';
@@ -292,7 +292,7 @@ export default function HomeFeed() {
 
         setIsDeleting(true);
         try {
-            // 1. Delete media from Cloudinary first (via backend API)
+            // 1. Delete media from S3 first (via backend API)
             if (menuPost.media && menuPost.media.length > 0) {
                 const mediaItems = menuPost.media
                     .filter(m => m.publicId)
@@ -301,7 +301,7 @@ export default function HomeFeed() {
                         mediaType: m.mediaType
                     }));
                 if (mediaItems.length > 0) {
-                    await deleteCloudinaryMedia(mediaItems);
+                    await deleteMedia(mediaItems);
                 }
             }
 

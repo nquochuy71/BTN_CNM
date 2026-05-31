@@ -12,7 +12,7 @@ import { Comment, CommentDocument } from './entities/comment.entity';
 import { CreateCommentDto } from './dto/create-comment.dto';
 import { UpdateCommentDto } from './dto/update-comment.dto';
 import { Post, PostDocument } from '../post/entities/post.entity';
-import { CloudinaryService } from '../cloudinary/cloudinary.service';
+import { MediaUploadService } from '../media-upload/media-upload.service';
 import { HashtagService } from '../hashtag/hashtag.service';
 import { HashtagEntityType } from '../hashtag/entities/hashtag-mapping.entity';
 import { Reaction, ReactionDocument, TypeFactor } from '../reaction/entities/reaction.entity';
@@ -28,7 +28,7 @@ export class CommentService {
     @InjectModel(Comment.name) private commentModel: Model<CommentDocument>,
     @InjectModel(Reaction.name) private reactionModel: Model<ReactionDocument>,
     @InjectModel(Post.name) private postModel: Model<PostDocument>,
-    private cloudinaryService: CloudinaryService,
+    private mediaUploadService: MediaUploadService,
     private hashtagService: HashtagService,
     private notificationService: NotificationService,
     private notificationGateway: NotificationGateway,
@@ -264,7 +264,7 @@ export class CommentService {
     const commentIdsToDelete = commentsToDelete.map((c) => c._id.toString());
     const objectIdsToDelete = commentIdsToDelete.map((commentId) => new Types.ObjectId(commentId));
 
-    // Delete media from Cloudinary for all deleted comments
+    // Delete media from S3 for all deleted comments
     const mediaToDelete = commentsToDelete
       .flatMap((c) => c.media || [])
       .filter((m) => m?.publicId)
@@ -274,17 +274,17 @@ export class CommentService {
       }));
 
     if (mediaToDelete.length > 0) {
-      await this.cloudinaryService.deleteMultipleMedia(mediaToDelete);
+      await this.mediaUploadService.deleteMultipleMedia(mediaToDelete);
     }
 
-    // Delete legacy image field (if exists)
+    // Delete legacy image field (if it stores an S3 key or URL)
     const legacyImagePublicIds = commentsToDelete
-      .map((c) => (c.image || '').match(/\/upload\/(?:v\d+\/)?(.+)\.\w+$/)?.[1])
+      .map((c) => c.image)
       .filter((publicId): publicId is string => !!publicId);
 
     if (legacyImagePublicIds.length > 0) {
       await Promise.all(
-        legacyImagePublicIds.map((publicId) => this.cloudinaryService.deleteMedia(publicId, 'IMAGE'))
+        legacyImagePublicIds.map((publicId) => this.mediaUploadService.deleteMedia(publicId))
       );
     }
 

@@ -51,7 +51,7 @@ import PollIcon from "@mui/icons-material/Poll";
 import { getAvatarFallback, normalizeAvatarUrl } from "@/utils/avatarFallback";
 import { ChatHeader } from "./area-chat-message/ChatHeader";
 import { ChatDialogs } from "./area-chat-message/ChatDialogs";
-import { EMOJI_MAP, EMOJI_LIST, formatFileSize, fixCloudinaryRawUrl, downloadFileWithCustomName, MIN_EMOJI_SIZE, MAX_EMOJI_SIZE, isAiBotSender } from "./area-chat-message/area-chat-utils";
+import { EMOJI_MAP, EMOJI_LIST, formatFileSize, downloadFileWithCustomName, MIN_EMOJI_SIZE, MAX_EMOJI_SIZE, isAiBotSender } from "./area-chat-message/area-chat-utils";
 
 
 import { getFileIcon } from "./area-chat-message/getFileIcon";
@@ -742,7 +742,7 @@ export default function AreaChatMessages({ selectedConversation, userId, onVideo
                 virtuosoRef.current?.scrollToIndex({ index: 'LAST', behavior: 'auto' });
             }, 50);
 
-            // Upload files to Cloudinary
+            // Upload files to S3
             const uploadResults = await uploadService.uploadMultiple(fileArray);
 
             if (!uploadResults || uploadResults.length === 0) {

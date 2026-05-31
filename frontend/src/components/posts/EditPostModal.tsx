@@ -28,7 +28,7 @@ import {
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useUpdatePost } from "@/queries/usePostQueries";
 import { UploadMediaFiles } from "@/utils/uploadImage";
-import { deleteCloudinaryMedia } from "@/services/cloudinary.service";
+import { deleteMedia } from "@/services/media.service";
 import { PostType, PendingMediaItem, PostPrivacy, MediaItem } from "@/types/post";
 import data from "@emoji-mart/data";
 import Picker from "@emoji-mart/react";
@@ -197,7 +197,7 @@ export default function EditPostModal({ open, onClose, post, onPostUpdated }: Ed
     // Handle save
     const handleSave = async () => {
         try {
-            // 1. Delete removed media from Cloudinary via backend API
+            // 1. Delete removed media from S3 via backend API
             if (deletedMediaIds.length > 0) {
                 const deletedMedia = post.media?.filter(m => deletedMediaIds.includes(m.publicId)) || [];
                 const mediaToDelete = deletedMedia.map(m => ({
@@ -205,7 +205,7 @@ export default function EditPostModal({ open, onClose, post, onPostUpdated }: Ed
                     mediaType: m.mediaType
                 }));
                 if (mediaToDelete.length > 0) {
-                    await deleteCloudinaryMedia(mediaToDelete);
+                    await deleteMedia(mediaToDelete);
                 }
             }
 
