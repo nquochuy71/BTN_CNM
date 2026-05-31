@@ -12,7 +12,6 @@ import { RelationshipModule } from './relationship/relationship.module';
 import { ConversationModule } from './conversation/conversation.module';
 import { ChatModule } from './chat/chat.module';
 import { PostModule } from './post/post.module';
-import { CloudinaryModule } from './cloudinary/cloudinary.module';
 import { CommentModule } from './comment/comment.module';
 import { ReactionModule } from './reaction/reaction.module';
 import { HashtagModule } from './hashtag/hashtag.module';
@@ -55,7 +54,6 @@ const mongooseAutoPopulate = require('mongoose-autopopulate');
     ChatModule,
     MediaUploadModule,
     PostModule,
-    CloudinaryModule,
     CommentModule,
     ReactionModule,
     HashtagModule,

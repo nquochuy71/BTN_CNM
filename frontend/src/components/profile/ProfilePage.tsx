@@ -65,7 +65,7 @@ import { relationshipService } from '@/services/relationship.service';
 import { postService } from '@/services/post.service';
 import { ProfileType, FriendType } from '@/types/account';
 import { PostType, PostPrivacy, MediaItem } from '@/types/post';
-import { deleteCloudinaryMedia } from '@/services/cloudinary.service';
+import { deleteMedia } from '@/services/media.service';
 import { mediaUploadService } from '@/services/media-upload.service';
 import { useRouter } from 'next/navigation';
 import EditProfileModal from '@/components/profile/EditProfileModal';
@@ -410,7 +410,7 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
 
         setIsDeleting(true);
         try {
-            // Delete media from Cloudinary first
+            // Delete media from S3 first
             if (menuPost.media && menuPost.media.length > 0) {
                 const mediaItems = menuPost.media
                     .filter(m => m.publicId)
@@ -419,7 +419,7 @@ export default function ProfilePage({ userName }: ProfilePageProps) {
                         mediaType: m.mediaType
                     }));
                 if (mediaItems.length > 0) {
-                    await deleteCloudinaryMedia(mediaItems);
+                    await deleteMedia(mediaItems);
                 }
             }
 

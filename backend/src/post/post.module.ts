@@ -4,7 +4,7 @@ import { PostService } from './post.service';
 import { PostController } from './post.controller';
 import { Post, PostSchema } from './entities/post.entity';
 import { HashtagModule } from '../hashtag/hashtag.module';
-import { CloudinaryModule } from '../cloudinary/cloudinary.module';
+import { MediaUploadModule } from '../media-upload/media-upload.module';
 import { ReactionModule } from '../reaction/reaction.module';
 import { Reaction, ReactionSchema } from '../reaction/entities/reaction.entity';
 import { ConfigModule } from '@nestjs/config';
@@ -20,7 +20,7 @@ import { NotificationModule } from '../notification/notification.module';
       { name: Account.name, schema: AccountSchema },
     ]),
     HashtagModule,
-    CloudinaryModule,
+    MediaUploadModule,
     ReactionModule,
     ConfigModule,
     RelationshipModule,

@@ -2,6 +2,7 @@ import axiosInstance from "@/config/axios";
 
 export interface UploadResult {
   url: string;
+  publicId: string;
   fileName: string;
   fileSize: number;
   mediaType: "IMAGE" | "VIDEO" | "RAW";
@@ -11,10 +12,11 @@ export const uploadService = {
   async uploadFile(file: File): Promise<UploadResult> {
     const formData = new FormData();
     formData.append("file", file);
+    formData.append("purpose", "chat");
 
-    // Backend baseURL đã bao gồm /api/v1 nên chỉ cần /cloudinary/upload
-    const response = await axiosInstance.post("/cloudinary/upload", formData, {
+    const response = await axiosInstance.post("/media/upload", formData, {
       headers: { "Content-Type": "multipart/form-data" },
+      params: { purpose: "chat" },
     });
     // Backend TransformInterceptor wraps response: { statusCode, message, data, timestamp }
     // Extract actual data from wrapper
@@ -24,12 +26,14 @@ export const uploadService = {
   async uploadMultiple(files: File[]): Promise<UploadResult[]> {
     const formData = new FormData();
     files.forEach((file) => formData.append("files", file));
+    formData.append("purpose", "chat");
 
     const response = await axiosInstance.post(
-      "/cloudinary/upload-multiple",
+      "/media/upload-multiple",
       formData,
       {
         headers: { "Content-Type": "multipart/form-data" },
+        params: { purpose: "chat" },
       },
     );
     // Backend TransformInterceptor wraps response: { statusCode, message, data, timestamp }

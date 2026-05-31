@@ -7,7 +7,7 @@ export interface MediaUploadResult {
     publicId: string;
     fileName: string;
     fileSize: number;
-    mediaType: "IMAGE" | "VIDEO";
+    mediaType: "IMAGE" | "VIDEO" | "RAW";
     purpose: MediaUploadPurpose;
 }
 

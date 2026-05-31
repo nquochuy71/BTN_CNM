@@ -2,6 +2,8 @@ import {
   BadRequestException,
   Body,
   Controller,
+  HttpCode,
+  HttpStatus,
   Post,
   Query,
   UploadedFile,
@@ -10,7 +12,7 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
-import { MediaUploadService } from './media-upload.service';
+import { DeleteMediaDto, MediaUploadService } from './media-upload.service';
 
 const MEDIA_UPLOAD_MAX_FILE_SIZE = 50 * 1024 * 1024;
 const MEDIA_UPLOAD_MAX_FILES = 10;
@@ -54,5 +56,25 @@ export class MediaUploadController {
 
     const purpose = this.mediaUploadService.parsePurpose(bodyPurpose || queryPurpose);
     return this.mediaUploadService.uploadMultiple(files, purpose);
+  }
+
+  @Post('/delete')
+  @HttpCode(HttpStatus.OK)
+  async deleteMedia(@Body() body?: { media?: DeleteMediaDto[] }) {
+    if (!body?.media || body.media.length === 0) {
+      return { success: true, results: [] };
+    }
+
+    const results = await this.mediaUploadService.deleteMultipleMedia(body.media);
+    const allSuccess = results.every((result) => result.success);
+    const failedCount = results.filter((result) => !result.success).length;
+
+    return {
+      success: allSuccess,
+      message: allSuccess
+        ? `Successfully deleted ${results.length} media files`
+        : `Deleted ${results.length - failedCount} files, ${failedCount} failed`,
+      results,
+    };
   }
 }

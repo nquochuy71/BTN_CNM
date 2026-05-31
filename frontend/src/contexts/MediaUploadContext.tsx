@@ -87,7 +87,7 @@ export function MediaUploadProvider({ children }: { children: ReactNode }) {
             // Revoke object URL to free memory
             URL.revokeObjectURL(mediaItem.preview);
 
-            // If already uploaded, delete from Cloudinary
+            // If already uploaded, delete from S3
             if (mediaItem.uploadStatus === "uploaded" && mediaItem.publicId) {
                 await DeleteMedia(mediaItem.publicId, mediaItem.mediaType);
                 setUploadedMedia((prev) =>

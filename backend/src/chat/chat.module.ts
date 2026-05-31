@@ -14,7 +14,6 @@ import { Message, MessageSchema } from './entities/message.entity';
 import { Account, AccountSchema } from '../account/entities/account.entity';
 import { AuthModule } from '../auth/auth.module';
 import { ConversationModule } from '../conversation/conversation.module';
-import { CloudinaryModule } from '../cloudinary/cloudinary.module';
 import { RelationshipModule } from '../relationship/relationship.module';
 import { CommentModule } from '../comment/comment.module';
 import { ReactionModule } from '../reaction/reaction.module';
@@ -32,7 +31,6 @@ import { MediaUploadModule } from '../media-upload/media-upload.module';
     ]),
     AuthModule,
     ConversationModule,
-    CloudinaryModule,
     RelationshipModule,
     CommentModule,
     ReactionModule,

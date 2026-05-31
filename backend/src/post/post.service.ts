@@ -6,7 +6,7 @@ import { UpdatePostDto } from './dto/update-post.dto';
 import { Post, PostDocument, PostPrivacy } from './entities/post.entity';
 import { HashtagService } from '../hashtag/hashtag.service';
 import { HashtagEntityType } from '../hashtag/entities/hashtag-mapping.entity';
-import { CloudinaryService } from '../cloudinary/cloudinary.service';
+import { MediaUploadService } from '../media-upload/media-upload.service';
 import { ReactionService } from '../reaction/reaction.service';
 import { RelationshipService } from '../relationship/relationship.service';
 import { Account, AccountDocument } from '../account/entities/account.entity';
@@ -35,7 +35,7 @@ export class PostService {
     private accountModel: Model<AccountDocument>,
     private hashtagService: HashtagService,
     private reactionService: ReactionService,
-    private cloudinaryService: CloudinaryService,
+    private mediaUploadService: MediaUploadService,
     private relationshipService: RelationshipService,
     private notificationService: NotificationService,
     private notificationGateway: NotificationGateway,
@@ -553,8 +553,8 @@ export class PostService {
 
       if (mediaToDelete.length > 0) {
         // Xóa async, không block response
-        this.cloudinaryService.deleteMultipleMedia(mediaToDelete).catch((err) => {
-          console.error('Failed to delete old media from Cloudinary:', err);
+        this.mediaUploadService.deleteMultipleMedia(mediaToDelete).catch((err) => {
+          console.error('Failed to delete old media from S3:', err);
         });
       }
     }
@@ -591,7 +591,7 @@ export class PostService {
       throw new BadRequestException('You can only delete your own posts');
     }
 
-    // Xóa media trên Cloudinary nếu có
+    // Xóa media trên S3 nếu có
     if (post.media && post.media.length > 0) {
       const mediaToDelete = post.media
         .filter((media) => media.publicId)
@@ -602,8 +602,8 @@ export class PostService {
 
       if (mediaToDelete.length > 0) {
         // Xóa async, không block response
-        this.cloudinaryService.deleteMultipleMedia(mediaToDelete).catch((err) => {
-          console.error('Failed to delete post media from Cloudinary:', err);
+        this.mediaUploadService.deleteMultipleMedia(mediaToDelete).catch((err) => {
+          console.error('Failed to delete post media from S3:', err);
         });
       }
     }

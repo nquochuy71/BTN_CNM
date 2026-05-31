@@ -1,4 +1,4 @@
-import { PutObjectCommand, S3Client, S3ClientConfig } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, PutObjectCommand, S3Client, S3ClientConfig } from '@aws-sdk/client-s3';
 import { BadRequestException, Injectable, InternalServerErrorException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'crypto';
@@ -14,6 +14,11 @@ export interface MediaUploadResult {
   fileSize: number;
   mediaType: MediaUploadMediaType;
   purpose: MediaUploadPurpose;
+}
+
+export interface DeleteMediaDto {
+  publicId: string;
+  mediaType?: MediaUploadMediaType;
 }
 
 interface PurposeUploadPolicy {
@@ -267,6 +272,38 @@ export class MediaUploadService {
     return Promise.all(files.map((file) => this.uploadFile(file, purpose)));
   }
 
+  async deleteMedia(publicId: string): Promise<boolean> {
+    if (!publicId) {
+      return true;
+    }
+
+    this.ensureS3Config();
+
+    try {
+      await this.s3Client.send(
+        new DeleteObjectCommand({
+          Bucket: this.bucketName,
+          Key: this.resolveObjectKey(publicId),
+        })
+      );
+      return true;
+    } catch (error) {
+      console.error(`Failed to delete S3 object ${publicId}:`, error);
+      return false;
+    }
+  }
+
+  async deleteMultipleMedia(
+    mediaItems: DeleteMediaDto[]
+  ): Promise<{ publicId: string; success: boolean }[]> {
+    const deletePromises = mediaItems.map(async (item) => {
+      const success = await this.deleteMedia(item.publicId);
+      return { publicId: item.publicId, success };
+    });
+
+    return Promise.all(deletePromises);
+  }
+
   private ensureS3Config() {
     if (!this.bucketName) {
       throw new InternalServerErrorException(
@@ -340,6 +377,27 @@ export class MediaUploadService {
     }
 
     return `https://${this.bucketName}.s3.${this.region}.amazonaws.com/${encodedKey}`;
+  }
+
+  private resolveObjectKey(publicId: string): string {
+    const trimmedPublicId = publicId.trim();
+
+    if (!/^https?:\/\//i.test(trimmedPublicId)) {
+      return trimmedPublicId.replace(/^\/+/, '');
+    }
+
+    try {
+      const url = new URL(trimmedPublicId);
+      const pathParts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
+
+      if (pathParts[0] === this.bucketName) {
+        return pathParts.slice(1).join('/');
+      }
+
+      return pathParts.join('/');
+    } catch {
+      return trimmedPublicId;
+    }
   }
 
   private resolvePurposePrefix(configKey: string, fallbackPrefix: string): string {

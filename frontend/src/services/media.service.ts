@@ -2,12 +2,12 @@ import axios from "@/config/axios";
 
 export interface DeleteMediaItem {
   publicId: string;
-  mediaType: "IMAGE" | "VIDEO";
+  mediaType: "IMAGE" | "VIDEO" | "RAW";
 }
 
 export interface DeleteMediaResponse {
   success: boolean;
-  message: string;
+  message?: string;
   results: Array<{
     publicId: string;
     success: boolean;
@@ -29,11 +29,7 @@ export interface UploadMediaResponse {
   results: UploadMediaResult[];
 }
 
-/**
- * Delete media files from Cloudinary via backend API
- * This is the secure way to delete media - uses server-side API secret
- */
-export const deleteCloudinaryMedia = async (
+export const deleteMedia = async (
   media: DeleteMediaItem[],
 ): Promise<DeleteMediaResponse> => {
   if (!media || media.length === 0) {
@@ -41,15 +37,13 @@ export const deleteCloudinaryMedia = async (
   }
 
   try {
-    const response = await axios.post<DeleteMediaResponse>(
-      "/cloudinary/delete",
-      {
-        media,
-      },
-    );
-    return response.data;
+    const response = await axios.post<DeleteMediaResponse>("/media/delete", {
+      media,
+    });
+    const result = response.data as any;
+    return result?.data ?? result;
   } catch (error) {
-    console.error("Failed to delete media from Cloudinary:", error);
+    console.error("Failed to delete media from S3:", error);
     return {
       success: false,
       message: "Failed to delete media",
@@ -58,10 +52,6 @@ export const deleteCloudinaryMedia = async (
   }
 };
 
-/**
- * Upload media files to Cloudinary via backend API
- * This is faster and more secure than direct Cloudinary upload
- */
 export const uploadChatMedia = async (
   files: File[],
 ): Promise<UploadMediaResponse> => {
@@ -74,20 +64,21 @@ export const uploadChatMedia = async (
     files.forEach((file) => {
       formData.append("files", file);
     });
+    formData.append("purpose", "chat");
 
-    const response = await axios.post("/cloudinary/upload", formData, {
+    const response = await axios.post("/media/upload-multiple", formData, {
       headers: {
         "Content-Type": "multipart/form-data",
       },
-      timeout: 180000, // 3 minutes for large video uploads
+      params: { purpose: "chat" },
+      timeout: 180000,
     });
 
-    // Handle wrapped response: { data: { success, results } }
-    const result = response.data?.data || response.data;
+    const data = response.data?.data || response.data;
+    const results = Array.isArray(data) ? data : [data];
     return {
-      success: result.success,
-      message: result.message,
-      results: result.results || [],
+      success: true,
+      results,
     };
   } catch (error) {
     console.error("Failed to upload media:", error);

@@ -50,14 +50,7 @@ export const formatFileSize = (bytes: number): string => {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 };
 
-export const fixCloudinaryRawUrl = (url: string): string => {
-  if (
-    url.includes("cloudinary.com") &&
-    url.includes("/raw/upload/") &&
-    !url.includes("fl_attachment")
-  ) {
-    return url.replace("/upload/", "/upload/fl_attachment/");
-  }
+export const normalizeDownloadUrl = (url: string): string => {
   return url;
 };
 
@@ -66,7 +59,7 @@ export const downloadFileWithCustomName = async (
   fileName: string,
 ) => {
   try {
-    const fixedUrl = fixCloudinaryRawUrl(url);
+    const fixedUrl = normalizeDownloadUrl(url);
     const response = await fetch(fixedUrl);
     const blob = await response.blob();
     const blobUrl = window.URL.createObjectURL(blob);
@@ -79,7 +72,7 @@ export const downloadFileWithCustomName = async (
     window.URL.revokeObjectURL(blobUrl);
   } catch (error) {
     console.error("Download failed:", error);
-    window.open(fixCloudinaryRawUrl(url), "_blank", "noopener,noreferrer");
+    window.open(normalizeDownloadUrl(url), "_blank", "noopener,noreferrer");
   }
 };
 
