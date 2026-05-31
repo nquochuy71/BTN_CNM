@@ -36,6 +36,13 @@ export class CommentService {
 
   async create(createCommentDto: CreateCommentDto, userId: string) {
     const { postId, parentId, ...rest } = createCommentDto;
+    const hasContent = !!createCommentDto.content?.trim();
+    const hasLegacyImage = !!createCommentDto.image;
+    const hasMedia = Array.isArray(createCommentDto.media) && createCommentDto.media.length > 0;
+
+    if (!hasContent && !hasLegacyImage && !hasMedia) {
+      throw new BadRequestException('Comment must have content, image, or media');
+    }
 
     // Check if post exists
     const post = await this.postModel.findById(postId);

@@ -37,7 +37,19 @@ export class Comment {
   })
   userId: mongoose.Schema.Types.ObjectId;
 
-  @Prop({ required: true })
+  @Prop({
+    type: String,
+    default: '',
+    validate: {
+      validator(this: Comment, value?: string) {
+        const hasContent = !!value?.trim();
+        const hasLegacyImage = !!this.image;
+        const hasMedia = Array.isArray(this.media) && this.media.length > 0;
+        return hasContent || hasLegacyImage || hasMedia;
+      },
+      message: 'Comment must have content, image, or media',
+    },
+  })
   content: string;
 
   @Prop({ type: String, default: null })
