@@ -38,7 +38,7 @@ jobs:
   deploy:
     name: Deploy to frontend EC2
     needs: build
-    runs-on: [self-hosted, zalo-frontend]
+    runs-on: self-hosted
     # Image trên Docker Hub là public nên runner không cần đăng nhập Docker Hub.
     # CD chỉ pull image frontend + check health.
     # DEPLOY_DIR là thư mục đã chứa sẵn ./.env trên EC2 frontend.
