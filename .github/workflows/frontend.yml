@@ -39,32 +39,34 @@ jobs:
     name: Deploy to frontend EC2
     needs: build
     runs-on: self-hosted
-    # Image trên Docker Hub là public nên runner không cần đăng nhập Docker Hub.
-    # CD chỉ pull image frontend + check health.
-    # DEPLOY_DIR là thư mục đã chứa sẵn ./.env trên EC2 frontend.
+  
     env:
       DEPLOY_DIR: ${{ vars.FRONTEND_DEPLOY_DIR != '' && vars.FRONTEND_DEPLOY_DIR || '/home/ubuntu/zalo/deploy/frontend' }}
       HEALTH_URL: ${{ vars.FRONTEND_HEALTH_URL != '' && vars.FRONTEND_HEALTH_URL || 'http://localhost:3000' }}
+  
     steps:
-      - name: Checkout source
-        uses: actions/checkout@v4
-
-      - name: Sync compose file vào thư mục deploy
+      - name: Check deploy folder
         run: |
-          mkdir -p "$DEPLOY_DIR"
-          cp deploy/frontend/docker-compose.yml "$DEPLOY_DIR/docker-compose.yml"
-
+          echo "DEPLOY_DIR=$DEPLOY_DIR"
+          ls -la "$DEPLOY_DIR"
+  
+          if [ ! -f "$DEPLOY_DIR/docker-compose.yml" ]; then
+            echo "Thiếu docker-compose.yml trong $DEPLOY_DIR" >&2
+            exit 1
+          fi
+  
+          if [ ! -f "$DEPLOY_DIR/.env" ]; then
+            echo "Thiếu .env trong $DEPLOY_DIR" >&2
+            exit 1
+          fi
+  
       - name: Pull image mới và restart
         working-directory: ${{ env.DEPLOY_DIR }}
         run: |
-          if [ ! -f .env ]; then
-            echo "Thiếu file .env trong $DEPLOY_DIR. Tạo .env từ deploy/frontend/.env.production.example trước." >&2
-            exit 1
-          fi
           docker compose pull
           docker compose up -d --remove-orphans
           docker image prune -f
-
+  
       - name: Health check
         run: |
           echo "Kiểm tra health tại $HEALTH_URL"
@@ -79,3 +81,7 @@ jobs:
           echo "Frontend không healthy sau 30 lần thử." >&2
           docker logs --tail 100 social-frontend || true
           exit 1
+            done
+            echo "Frontend không healthy sau 30 lần thử." >&2
+            docker logs --tail 100 social-frontend || true
+            exit 1
