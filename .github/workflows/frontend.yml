@@ -42,7 +42,7 @@ jobs:
   
     env:
       DEPLOY_DIR: ${{ vars.FRONTEND_DEPLOY_DIR != '' && vars.FRONTEND_DEPLOY_DIR || '/home/ubuntu/zalo/deploy/frontend' }}
-      HEALTH_URL: ${{ vars.FRONTEND_HEALTH_URL != '' && vars.FRONTEND_HEALTH_URL || 'http://localhost:3000' }}
+      HEALTH_URL: ${{ vars.FRONTEND_HEALTH_URL != '' && vars.FRONTEND_HEALTH_URL || 'https://goodbye.social-chat-xuanho.io.vn' }}
   
     steps:
       - name: Check deploy folder
