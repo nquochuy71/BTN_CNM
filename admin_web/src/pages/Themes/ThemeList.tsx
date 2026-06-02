@@ -405,9 +405,9 @@ const ThemeListPage: React.FC = () => {
         rowKey="_id"
         search={false}
         options={{
-          reload: { tooltip: 'Làm mới' },
-          density: { tooltip: 'Mật độ hiển thị' },
-          setting: { tooltip: 'Cài đặt cột' },
+          reload: true,
+          density: true,
+          setting: true,
         }}
         loading={loading}
         dataSource={data}

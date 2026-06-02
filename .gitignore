@@ -34,7 +34,8 @@ Thumbs.db
 .env.production.local
 
 # Project specific
-/deploy
+# Keep deploy manifests trackable because GitHub Actions copies them during CD.
+deploy/
 .agent/
 .gemini/
 fix_index_syntax.py
