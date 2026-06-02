@@ -40,7 +40,7 @@ jobs:
 
     env:
       DEPLOY_DIR: ${{ vars.BACKEND_DEPLOY_DIR != '' && vars.BACKEND_DEPLOY_DIR || '/home/ubuntu/zalo/deploy/backend' }}
-      HEALTH_URL: ${{ vars.BACKEND_HEALTH_URL != '' && vars.BACKEND_HEALTH_URL || 'http://localhost:8080/api/v1' }}
+      HEALTH_URL: ${{ vars.BACKEND_HEALTH_URL != '' && vars.BACKEND_HEALTH_URL || 'https://zalo.social-chat-xuanho.io.vn/api/v1' }}
 
     steps:
       - name: Checkout source
