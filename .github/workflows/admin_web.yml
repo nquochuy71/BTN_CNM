@@ -44,7 +44,7 @@ jobs:
   deploy:
     name: Deploy to admin web EC2
     needs: build
-    runs-on: [self-hosted, zalo-frontend]
+    runs-on: self-hosted
     env:
       DEPLOY_DIR: ${{ vars.ADMIN_DEPLOY_DIR != '' && vars.ADMIN_DEPLOY_DIR || '/home/ubuntu/zalo/deploy/admin' }}
       HEALTH_URL: ${{ vars.ADMIN_HEALTH_URL != '' && vars.ADMIN_HEALTH_URL || 'http://localhost:3001/healthz' }}
