@@ -10,6 +10,7 @@ on:
 
 jobs:
   build:
+    name: Build and push backend image
     runs-on: ubuntu-latest
 
     steps:
@@ -35,44 +36,64 @@ jobs:
   deploy:
     name: Deploy to backend EC2
     needs: build
-    runs-on: [self-hosted, zalo-backend]
-    # Image trên Docker Hub là public nên runner không cần đăng nhập Docker Hub.
-    # rabbitmq/redis deploy thủ công, CD chỉ pull image backend + check health.
-    # DEPLOY_DIR là thư mục đã chứa sẵn ./.env trên EC2 backend.
+    runs-on: self-hosted
+
     env:
       DEPLOY_DIR: ${{ vars.BACKEND_DEPLOY_DIR != '' && vars.BACKEND_DEPLOY_DIR || '/home/ubuntu/zalo/deploy/backend' }}
       HEALTH_URL: ${{ vars.BACKEND_HEALTH_URL != '' && vars.BACKEND_HEALTH_URL || 'http://localhost:8080/api/v1' }}
-    steps:
-      - name: Checkout source
-        uses: actions/checkout@v4
 
-      - name: Sync compose file vào thư mục deploy
+    steps:
+      - name: Check deploy folder
         run: |
-          mkdir -p "$DEPLOY_DIR"
-          cp deploy/backend/docker-compose.yml "$DEPLOY_DIR/docker-compose.yml"
+          echo "DEPLOY_DIR=$DEPLOY_DIR"
+          echo "HEALTH_URL=$HEALTH_URL"
+
+          if [ ! -d "$DEPLOY_DIR" ]; then
+            echo "Thiếu thư mục deploy: $DEPLOY_DIR" >&2
+            exit 1
+          fi
+
+          echo "Danh sách file trong deploy folder:"
+          ls -la "$DEPLOY_DIR"
+
+          if [ ! -f "$DEPLOY_DIR/docker-compose.yml" ]; then
+            echo "Thiếu docker-compose.yml trong $DEPLOY_DIR" >&2
+            exit 1
+          fi
+
+          if [ ! -f "$DEPLOY_DIR/.env" ]; then
+            echo "Thiếu .env trong $DEPLOY_DIR" >&2
+            exit 1
+          fi
 
       - name: Pull image mới và restart
         working-directory: ${{ env.DEPLOY_DIR }}
         run: |
-          if [ ! -f .env ]; then
-            echo "Thiếu file .env trong $DEPLOY_DIR. Tạo .env từ deploy/backend/.env.production.example trước." >&2
-            exit 1
-          fi
+          docker compose config
           docker compose pull
           docker compose up -d --remove-orphans
           docker image prune -f
 
+      - name: Check running containers
+        working-directory: ${{ env.DEPLOY_DIR }}
+        run: |
+          docker compose ps
+          docker ps
+
       - name: Health check
         run: |
           echo "Kiểm tra health tại $HEALTH_URL"
+
           for i in $(seq 1 30); do
             if curl -fsS -o /dev/null "$HEALTH_URL"; then
               echo "Backend healthy sau $i lần thử."
               exit 0
             fi
-            echo "Lần $i: chưa sẵn sàng, chờ 5s..."
+
+            echo "Lần $i: backend chưa sẵn sàng, chờ 5s..."
             sleep 5
           done
+
           echo "Backend không healthy sau 30 lần thử." >&2
           docker logs --tail 100 social-backend || true
           exit 1
