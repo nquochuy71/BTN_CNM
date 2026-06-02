@@ -5,8 +5,8 @@ on:
     branches: ["main"]
     paths:
       - "backend/**"
-      - "deploy/backend/**"
       - ".github/workflows/backend.yml"
+  workflow_dispatch:
 
 jobs:
   build:
@@ -43,19 +43,10 @@ jobs:
       HEALTH_URL: ${{ vars.BACKEND_HEALTH_URL != '' && vars.BACKEND_HEALTH_URL || 'https://zalo.social-chat-xuanho.io.vn/api/v1' }}
 
     steps:
-      - name: Checkout source
-        uses: actions/checkout@v4
-
-      - name: Sync compose file vào thư mục deploy
-        run: |
-          echo "DEPLOY_DIR=$DEPLOY_DIR"
-          echo "HEALTH_URL=$HEALTH_URL"
-          mkdir -p "$DEPLOY_DIR"
-          cp deploy/backend/docker-compose.yml "$DEPLOY_DIR/docker-compose.yml"
-
       - name: Check deploy folder
         run: |
           echo "DEPLOY_DIR=$DEPLOY_DIR"
+          echo "HEALTH_URL=$HEALTH_URL"
 
           if [ ! -d "$DEPLOY_DIR" ]; then
             echo "Thiếu thư mục deploy: $DEPLOY_DIR" >&2
@@ -76,16 +67,19 @@ jobs:
           fi
 
       - name: Pull image mới và restart
-        working-directory: ${{ env.DEPLOY_DIR }}
         run: |
+          cd "$DEPLOY_DIR"
+
+          echo "Danh sách service trong docker-compose:"
           docker compose config --services
+
           docker compose pull
           docker compose up -d --remove-orphans
           docker image prune -f
 
       - name: Check running containers
-        working-directory: ${{ env.DEPLOY_DIR }}
         run: |
+          cd "$DEPLOY_DIR"
           docker compose ps
           docker ps
 
