@@ -15,6 +15,7 @@ services:
       - rabbitmq_data:/var/lib/rabbitmq
     restart: unless-stopped
 
+
   zalo-redis:
     image: redis:7-alpine
     container_name: zalo-redis
@@ -25,33 +26,7 @@ services:
       - redis_data:/data
     restart: unless-stopped
 
-  ollama:
-    image: ollama/ollama
-    container_name: ollama
-    ports:
-      - "11434:11434"
-    volumes:
-      - ollama_data:/root/.ollama
-    healthcheck:
-      test: ["CMD", "ollama", "list"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    restart: unless-stopped
-
-  ollama-pull:
-    image: ollama/ollama
-    container_name: ollama-pull
-    depends_on:
-      ollama:
-        condition: service_healthy
-    restart: "no"
-    entrypoint: ["ollama", "pull", "qwen2.5:1.5b"]
-    environment:
-      - OLLAMA_HOST=http://ollama:11434
-
 
 volumes:
   rabbitmq_data:
   redis_data:
-  ollama_data:
