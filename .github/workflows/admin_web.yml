@@ -48,22 +48,15 @@ jobs:
     env:
       DEPLOY_DIR: ${{ vars.ADMIN_DEPLOY_DIR != '' && vars.ADMIN_DEPLOY_DIR || '/home/ubuntu/zalo/deploy/admin' }}
       HEALTH_URL: ${{ vars.ADMIN_HEALTH_URL != '' && vars.ADMIN_HEALTH_URL || 'https://adminzalo.social-chat-xuanho.io.vn' }}
+  
     steps:
-      - name: Checkout source
-        uses: actions/checkout@v4
-
-      - name: Sync compose file vào thư mục deploy
-        run: |
-          mkdir -p "$DEPLOY_DIR"
-          cp deploy/admin/docker-compose.yml "$DEPLOY_DIR/docker-compose.yml"
-
       - name: Pull image mới và restart
-        working-directory: ${{ env.DEPLOY_DIR }}
         run: |
+          cd "$DEPLOY_DIR"
           docker compose pull
           docker compose up -d --remove-orphans
           docker image prune -f
-
+  
       - name: Health check
         run: |
           echo "Kiểm tra admin web tại $HEALTH_URL"
@@ -75,6 +68,7 @@ jobs:
             echo "Lần $i: chưa sẵn sàng, chờ 5s..."
             sleep 5
           done
+  
           echo "Admin web không healthy sau 30 lần thử." >&2
           docker logs --tail 100 social-admin-web || true
           exit 1
